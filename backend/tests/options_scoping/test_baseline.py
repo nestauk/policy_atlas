@@ -35,8 +35,8 @@ from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSea
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
 from policy_atlas.options_scoping.baseline.write_prompt import BASELINE_SECTIONS, BaselineWire
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.analyst import ANALYST_LAST_TURN, run_analyst
-from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
+from policy_atlas.options_scoping.reads.analyst import run_analyst
+from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import AnalystTurn, StubReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
