@@ -10,6 +10,8 @@ Evidence for the build of both pull requests. Filled as the build goes; sections
 |---|---|---:|---|
 | Build open (Phase 0), `790ceca2` | `make verify` | pass | The base was green before any change |
 | Phase 1 (schema revision 1), `7508b768` | `make verify` | pass | 4,996 backend tests, 2,025 frontend tests |
+| Phase 2 (reads), `19aa8e81` | `make verify` | pass | 5,012 backend tests |
+| Phase 3, first half (baseline chain), `adb402cb` | `make verify` | pass, then one red commit | The agent's tree passed (5,018 backend tests). The lead then moved one line of prompt text and committed before reading the type check, which failed on a test import. Fixed in the next commit, `803adb24` (type check and lint pass). A lead error: the commit command did not stop on the failed check |
 
 ## Phase 0: facts proved at build open
 
@@ -81,6 +83,9 @@ To fill.
 | Every prompt module (`*_prompt.py` under `options_scoping/reads/` and `options_scoping/baseline/`) | lead |
 | Schema revision 1, its declarations and migration test | deep-reasoner |
 | Facts F1 to F3 | builder |
+| The reads module (`options_scoping/reads/` except prompts), the embedding switch | deep-reasoner |
+| The baseline chain (`options_scoping/baseline/` except prompts), `reads/analyst.py`, `reads/write.py`, planned queries in `search_loop.py` | deep-reasoner |
+| Stage wording for the new baseline stages (`api/stage_vocabulary.py`) | deep-reasoner, one blurb reworded by the lead |
 
 **Knowledge candidates**
 
@@ -91,6 +96,14 @@ To fill.
   vector cannot be told from a real one.
 - One document can have many full-text snapshots across tasks, so a line range means
   something only with its snapshot id.
+- A document handle is `D` plus eight hex digits of the task's document row id, not a rank:
+  several walks insert document rows at once, so a rank by creation order can shift.
+- `runtime/task_plan.py` is hash-pinned as a whole file, so adding a step name to its step
+  list needs a re-pin although no prompt text changes.
+- A new route step must be added in six places beside `model_routes.toml` (cache modes,
+  stage vocabulary, two test registries, the request capture and `scripts/step_timeouts.py`).
+- The ledger wire's `unsure` clause is not stored (no column).
+- A year or a month as a measure's newest support is stored as its first day.
 
 **Deferred candidates**
 
