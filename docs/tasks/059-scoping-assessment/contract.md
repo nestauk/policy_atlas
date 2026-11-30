@@ -182,6 +182,12 @@ guidance in the prompt. No stage has a coded rule for what the model must conclu
   documents through the analysts' three tools (notes, word search, read a line range), in
   place of the search over embedded chunks that it uses today (`api/chat_scope.py`). The
   rest of chat does not change.
+- **BL11. No embedding anywhere in Options scoping** (owner, 2026-11-30, in the build: "Turn
+  off the longlist's embedding too. The idea is to get rid of embeddings altogether in
+  future tasks"). No scope of a scoping task writes a vector: the baseline, the longlist,
+  the option searches, an added option and the assessment. Chat's word search and line
+  read therefore cover every document the task holds, not only the baseline's; a document
+  with no first read answers the notes tool with its abstract. Evidence search still embeds.
 
 ### The longlist status
 

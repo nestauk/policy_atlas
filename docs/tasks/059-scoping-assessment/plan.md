@@ -101,6 +101,10 @@ chunks are shared between tasks, so another task's search would read stub vector
   limited to the calling scope's own documents, so the longlist's acquire does not embed
   the baseline's texts. For a task with one scope this is the same as today;
 - a later Evidence search that meets a stored document without vectors embeds it then.
+**Changed in the build (owner, 2026-11-30; contract BL11):** every scope of a scoping task
+has the switch on, the longlist and option searches included, so acquire's pass does not
+run on a scoping task and needs no narrowing. Chat's tools (P15) cover every document the
+task holds.
 Tests: a baseline and an assessment write no embedding row; an Evidence search over a
 document first stored by a baseline gets real vectors; Evidence search tests pass with no
 assertion changed.
