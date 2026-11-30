@@ -115,7 +115,7 @@ Status legend: ✅ settled · 🟡 leaning · ❓ open · ⏸ deferred.
      classify, appraise; no full-text ingest — task 046, R13) once at the plan level, then
      clustering into options with per-option coverage: documents by role, evidence type and
      **quality tier**, where tried, the folded *tried on* and *measures* kinds, counts by plan
-     outcome; then the **option profile** (lever type, ambition, the eight lines of "What it
+     outcome; then the **option profile** (lever type, ambition, the nine lines of "What it
      would take", the place sentences) (owner, 2026-09-07: classify and appraise always run on
      acquired documents, so a **source-quality profile** of the documents that mention an option
      exists before assessment — shown on the option card and as a user-requested sort, never a
@@ -151,8 +151,8 @@ Status legend: ✅ settled · 🟡 leaning · ❓ open · ⏸ deferred.
   every time (ruling 25). ⏸ What a rapid and a deep version of the whole capability should be
   (ruling 40's rapid / standard / deep) is designed once the capability is complete, as one
   question for all its stages, not stage by stage.
-- ✅ **Cost lever.** If a standard run is too expensive the cut is depth, not coverage: a lighter
-  longlist search, and the transferability working only for shortlisted options. ❓ The
+- ✅ **Cost lever.** If a run is too expensive the cut is the limits on documents and on options
+  assessed, not coverage of the longlist. ❓ The
   per-run price envelope (≈ N shortlisted options × one mini search) is open question 2.
 
 ## Pipeline and gates
@@ -168,7 +168,7 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
 
 - ✅ **Plan.** A scaffolded conversation fills the plan: the question · what we are trying to
   change · **who or what should change** (the target unit — people, firms, places,
-  organisations, systems; PICO's "population" is the special case) · where · outcomes · depth ·
+  organisations, systems; PICO's "population" is the special case) · where · outcomes ·
   constraints, each tagged *from your question* / *assumed* / *your call*. Presented exactly like
   the ES search plan (ruling 1; see § Product surface). *(Owner ruling 2026-09-09, with
   decision-sheet row D3.)* **Where** is the jurisdiction the policy would apply to — country, UK
@@ -358,7 +358,7 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
   of what was searched; it claims breadth, never exhaustiveness. The author's own steer is
   written outside Atlas.
 - ⏸ **The full evidence search mints its own ES task** (rulings 9, 41) — deferred to a later
-  task; the design below predates the assessment page and is revisited when it is built: seeded from the option,
+  task. The design that follows predates the assessment page and is revisited when it is built. It is seeded from the option,
   synthesis template = the option-profile sections, listed under the parent scoping task and
   linked both ways, sharing its project and visibility. The child report, written with that
   template and given the scoping task's user context as input, **computes the profile's
@@ -373,7 +373,7 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
 ### ⏸ The sense-check branch (ruling 25)
 
 Deferred to a later task; only the explore branch is built. The design below stands for when
-it is.
+it is: a ✅ in this section marks settled design, not something built.
 
 - ✅ **Input:** one named option, often a minister's. The agent infers the problem it addresses,
   the target unit, the outcome and the place; the user confirms a short plan. The option enters
@@ -438,7 +438,7 @@ it is.
   measures in force and who holds the powers) · what is already changing · how well current
   measures are working · **what is contested** (rival explanations of the problem;
   disagreements between sources) · what is not known. There is **no "Key assumption" section
-  and no section the writer proposes**; the shape is **the same at both depths**. Each section
+  and no section the writer proposes**; there is **one shape**. Each section
   after the first carries a summary of one or two sentences for when it is closed. The measures
   in force and the changes under way are shown **from the stored ledger, in groups**, not from a
   table the writer writes. Sourced sentences cite their documents sentence by sentence; the
@@ -545,9 +545,9 @@ it is.
   would be new and says what exists. A **basis line** at the foot states the searches run and the
   documents found, read in full and read as abstract only. It downloads as PDF and Markdown.
   Never a score, a traffic light for the option as a whole, or a recommendation. Next steps: ⏸
-  run a full evidence search · ✅ start a theory of change ("How would this option work?", with
-  the theories already made from it; task 054, ADR 0042, owner 2026-10-23) · remove from
-  shortlist.
+  run a full evidence search · ⏸ start a theory of change ("How would this option work?"; a
+  later task, which starts from the chain the assessment stores; design agreed in ADR 0042) ·
+  remove from shortlist.
 - ✅ **Case studies** come from three tiers typed by provenance: the academic corpus (especially
   observational and quasi-experimental implementation accounts), **Overton grey literature (the
   workhorse and the USP)**, and supplementary verified web links (gap-filler, lowest tier). A
@@ -639,9 +639,13 @@ contracts:
   titles — dedupe first; categories are descriptions, not validated jobs): refineries,
   insolvency, regional disparities, R&D talent, digital infrastructure, waste management,
   university finances, small boats, industrial energy prices.
-- **Screening-reason quality**; **transferability-judgment calibration** (the transferability
-  cell is a first-class eval axis); **effect-cell fidelity** against the studies;
-  **guess-versus-evidence agreement** for the reasoned guesses (ruling 12).
+- **Screening-reason quality**; **guess-versus-evidence agreement** for the reasoned guesses
+  (ruling 12).
+- **The assessment and the baseline** are evaluated against briefings written by people: for an
+  option, the share of a reference briefing's key points that the page states and of its
+  references that the search found, and the points the page adds; for the baseline, the share of
+  a reference list of current measures that it holds with the right state. The measures record;
+  they do not pass or fail.
 - ✅ **Feasibility checks before any contract, in order** (ruling 42, which calls them spikes): 1 advice and commissioning on live asks ·
   2 evidence attribution and confidence · 3 option-grain construction and selection stability ·
   4 local-condition adjudication · 5 balanced reading within a real budget · 6 a

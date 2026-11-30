@@ -599,7 +599,7 @@ flagged; sentences by kind); the A3 comparison; the A6 table; the refinement-loo
 
 ## Spec changes for the owner
 
-The owner accepted SC1 to SC16 on 2026-11-30 (SC14: "focus on a standard search for now"; a rapid or deep setting for the baseline and the assessment is a later question). They are applied to the specs in this task's
+The owner accepted SC1 to SC17 on 2026-11-30, and the follow-on corrections in other specs that the spec log lists (SC14: "focus on a standard search for now"; a rapid or deep setting for the baseline and the assessment is a later question). They are applied to the specs in this task's
 design commit, each with a line in the spec bundle's `log.md`.
 
 | # | Spec | Change |
@@ -618,6 +618,7 @@ design commit, each with a line in the spec bundle's `log.md`.
 | SC14 | capability § Depths; capability ("Assess these N" time estimate) | Depth no longer sets the documents read for an option (one constant, B6). The Assess action shows no time estimate. |
 | SC15 | system `provenance-grounding.md` | In the outputs of options scoping, a sentence with no citation is the model's own reasoning; the absence of a citation is its label and no other label is shown. |
 | SC16 | capability § Depths; components § 1; plan-as-object § Thoroughness | Options scoping has no depth setting for now and runs at the standard one. The plan does not ask. |
+| SC17 | capability § Output structure, § Pipeline; components (export) | The specs state the report's sections, its out-of-date mark and rewrite, no report below two assessed options, the limit of ten options with a failure isolated, chat on the baseline through the analysts' tools, and export as PDF and Markdown. |
 | SC12 | components § 9 | The option search is planned in six lanes, with relatives in two rings (B5). |
 | SC13 | capability § Output structure (ruling 19) | The report no longer lists the kept options that were not assessed; a scope line gives their number. |
 

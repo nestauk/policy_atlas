@@ -10,6 +10,26 @@ in this bundle; change 8 is dropped.
   [plan-as-object § Thoroughness](system/plan-as-object.md) — Options scoping runs at one depth,
   the standard one; the plan no longer asks for a depth. What rapid and deep versions of the
   whole capability should be is a later design question (SC16). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [provenance-grounding](system/provenance-grounding.md), [OS components](capabilities/options-scoping/components.md),
+  [OS trust](capabilities/options-scoping/trust.md), [OS capability](capabilities/options-scoping/capability.md) —
+  the column-grounded block (the old transferability working) is removed, since transferability is
+  now conditions and a summary in words; the longlist can still be sorted by one judgement when the
+  user asks, while the report's comparison is not sorted and nothing is ranked; the direction
+  vote-count rule stays removed; deferred sections say that a tick marks settled design, not
+  something built; leftover mentions of depth and of the old profile are corrected. Owner rulings
+  of 2026-11-30 on the review of these spec changes.
+* **Update**: [OS capability](capabilities/options-scoping/capability.md), [OS components](capabilities/options-scoping/components.md) —
+  the report's sections, its out-of-date mark and rewrite, no report for fewer than two assessed
+  options, at most ten options assessed with one failure isolated, chat on the baseline through
+  the analysts' tools, and export as PDF and Markdown (SC17). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [web-api](system/web-api.md), [data-model](system/data-model.md),
+  [ES capability](capabilities/evidence-search/capability.md), [OS trust](capabilities/options-scoping/trust.md),
+  [OS capability](capabilities/options-scoping/capability.md), [index](index.md) — follow-on corrections:
+  the baseline check-in no longer quotes a key assumption; an option's state is "assessed" with no
+  "scoping pass / full run"; the full evidence search for an option is marked deferred where it
+  is described; the ratings line is not analytical banding; "start a theory of change" from an
+  option is a later task that starts from the assessment's chain; the evaluation section names
+  the reference-briefing measures. Owner-accepted 2026-11-30.
 * **Update**: [OS capability § Artefact & scope, § Depths and modes](capabilities/options-scoping/capability.md) —
   the assessment is an in-depth page per option plus one report against current policy; it
   reads by a first read of every held document and analysts with tools (no `select` read set, no

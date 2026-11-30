@@ -66,10 +66,9 @@ may be refined as implementation lands.
   id** through the turn's conversation, never a literal "you": every user-originated label ("stated
   by you", "planned by you", "added by you") is rendered from the id — "you" when it is the
   viewer, the person's name otherwise. *(Owner ruling on OS decision-sheet row E13, 2026-09-09.)*
-  An entry may be flagged **"test this as a condition"**: the transferability working then gives
-  it a factor row of its own, its evidence cell reading "not addressed by the evidence" when the
-  evidence does not name it, its context cell carrying the entry under its own type. How the
-  evidence's own blockers are found, quote-vetted and judged necessary is task 3's, not the plan's.
+  An entry may be flagged **"test this as a condition"**: the assessment then treats
+  it as a condition of its own under "Would it work here", and says "not addressed by the
+  evidence" when the evidence does not name it.
 - **Options you already have in mind** *(options scoping; [task 045 contract](../tasks/045-scoping-longlist/contract.md), D19, accepted by the
   owner as a spec addition)* — an optional slot, asked once in the planning conversation: the options
   the user named, in their own words, each with the turn that produced it and a specified design the

@@ -12,8 +12,9 @@ executor checks it again before editing.
 > All are folded in (§ Plan-review folds). **Plan
 > approved (before implementation): 2026-11-30 · owner ("approve the plan and C1 to C5,
 > start at 5").** ADR [0051](../../adr/0051-options-scoping-assessment-reads-without-embedding.md)
-> written the same day. Design phase closed; the build runs in a fresh conversation with
-> `task-cycle-build`, pull request 1 first (Phases 0 to 6).
+> written the same day. Design phase closed. The build runs in one fresh conversation with
+> `task-cycle-build` for both pull requests (one orchestrator, so the shared seams stay
+> cohesive); each review runs in its own fresh conversation.
 
 The task is two stacked pull requests (contract § Delivery): (1) reads, baseline, longlist
 status; (2) assessment, page, report. An option's chain is a snapshot on its assessment,

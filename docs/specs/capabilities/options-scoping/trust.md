@@ -9,7 +9,7 @@ timestamp: 2026-11-30
 # Options Scoping — trust rules
 
 OS's most consequential outputs are **judgments about options** — how big, how sure, does it
-transfer, what to test first — made early, on a shallow pass, in domains the corpus may cover
+transfer, would it work here — made early, on a shallow pass, in domains the corpus may cover
 thinly. The design must make it structurally impossible for a suggestion, a guess or a shallow
 pass to masquerade as an assessed fact, and for a fused number to stand in for a judgment. This
 file is OS's instance of the system trust contract
@@ -58,8 +58,8 @@ supported sentence, and the sentence is what gets copied into advice.
   document that discusses two designs may support both through distinct findings; a substantive
   edit suspends inherited claims until the variant's own assessment. Evidence for a youth guarantee with
   an obligation is not evidence for one without. A user-modified option is a variant with its
-  own assessment; the parent's evidence appears in its profile only as *related evidence for a
-  different design*, never in its row or the summary. The unresolved difference stays in the
+  own assessment; the parent's evidence appears on its page only as *related evidence for a
+  different design*, never in the report's row for it. The unresolved difference stays in the
   main proposition ("a hypothesis, with evidence from related implementations and an unresolved
   difference"), not in a caveat beside the parent's numbers.
 - ✅ **Claim depth follows reading depth** (ruling 16). Every claim carries the depth of what was
@@ -118,9 +118,12 @@ supported sentence, and the sentence is what gets copied into advice.
   is stronger on each thing that could matter most, and names an option that is clearly weaker.
   Cost comparisons only on matching bases. Scoping does not forecast.
 - ✅ **Scannability** via the source's own characterisation, quoted with provenance ("a small but
-  robust effect"). ✅ **No analytical banding in v1**; ❓ banding after v1 requires its own eval
+  robust effect"). ✅ **No analytical banding in v1** (the ratings line on an assessment page is the analyst's
+  judgement in plain words, not a band computed from scores); ❓ banding after v1 requires its own eval
   (literature-anchored or session-calibrated, concept open question 9).
-- ✅ **There is no impact scalar** and no sort of options on any measure.
+- ✅ **There is no impact scalar**, no rank and no number that fuses judgements. The longlist can
+  be sorted by one judgement at a time when the user asks (its higher, average and lower
+  groupings against the plan's requirements); the report's comparison is not sorted.
 
 ## The transferability cell: would it work here, working shown
 
@@ -195,11 +198,12 @@ supported sentence, and the sentence is what gets copied into advice.
 - A local transferability factor filled by an aggregate or average from a containing geography.
 - A claim asserted at a depth greater than the material read for it.
 - An assessment page, the baseline or the report shown or exported without its basis.
-- A number or ordering that was computed by fusing judgments; a sort of options; a rank.
+- A number or ordering that was computed by fusing judgments; a rank; a default order of
+  options by merit.
 - A guess that excludes an option, that reaches the shortlist pick as anything but a labelled
   conditional, or that survives the reported fact without both being shown.
 - An option excluded by a restriction on evidence.
-- A "your context" entry that was neither retrieved with a citation nor stated by the user.
+- A "your context" entry that was the user did not state.
 - A cost comparison across options on non-matching denominators, price bases or scope.
 - A factor count standing in for a transferability judgment.
 - A case study raising the how-sure rating.

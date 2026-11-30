@@ -34,8 +34,7 @@ Honesty about what "reuse" means (pass-3 review): by the execution contract's I/
 two-stage grouping engine and deterministic coverage utilities; the per-item judgment fan-out) —
 nothing is mirrored, but their I/O is new. Reuse of the spine also asks **declared changes to
 ES interfaces** (ruling 43): `extract` registers the **intervention profile**, run
-over every screened-in document ("abstract profile" until task 045, owner naming D3); the
-provenance contract declares one new block kind (the transferability working). The baseline,
+over every screened-in document ("abstract profile" until task 045, owner naming D3). The baseline,
 the assessment pages and the report are **not** written by the ES's `synthesise`: OS has its
 own reading chain, one set of components serving the baseline and the options — the **first
 read**, a **ledger** (measures for the baseline, schemes for an option), **analysts with
@@ -79,7 +78,7 @@ guidance in the prompt, and no stage has a coded rule for what the model must co
 | # | Component | Origin | What OS uses it for | Realisation | Gating |
 |---|---|---|---|---|---|
 | 0 | inherit | **shared** — new in OS, adopted by the Evidence search (ruling 48); a thin procedure over Links, authored once, what crosses depends on the source task's kind | seed the plan, the pool, the longlist and — from a deep search — the extracted findings, from a linked Evidence search task | procedure | optional; user chooses the task |
-| 1 | plan | system plan-as-object instance (the ES plan UI), OS slots | the scaffolded Task Agent conversation → plan object: target unit, setting and Where as three slots, four constraint kinds (boundary · consideration · preference · evidence restriction), entry branch, depth asked every time, risk appetite | agent (lead-authored prompt) | mandatory; gate: confirm |
+| 1 | plan | system plan-as-object instance (the ES plan UI), OS slots | the scaffolded Task Agent conversation → plan object: target unit, setting and Where as three slots, four constraint kinds (boundary · consideration · preference · evidence restriction), entry branch, risk appetite | agent (lead-authored prompt) | mandatory; gate: confirm |
 | 2 | acquire | is ES (no ingest at longlist depth — task 046, R13) | `search` with intent = the plan, an option or a variant; source policy for the baseline; seed corpus from `inherit` | procedure | mandatory |
 | 3 | screen | is ES, stage 1 only, **unchanged** | title-and-abstract consensus screen for relevance, plan as intent (compiled to carry the target unit read wide and the outcomes, no setting; for the baseline, the place explicitly; in the longlist intent the place in the plan's words is the user's place, not a criterion, by a rule in words — task 045 D20; task 046, R15, R74); an **evidence restriction** (ruling 23) is the search directive's country-group, year and language filters applied at retrieval — never here (owner ruling on decision-sheet row C1, 2026-09-09) | per-doc fan-out | mandatory; **no stage 2 in OS** |
 | 4 | classify | is ES | primary evidence type + open tags per screened-in document; Unknown and Non-evidence shown as their own buckets in an option's source-quality profile (a non-evidence document counts as a mention, never as evidence); Unknown is not resolved within scoping (ruling 43) | per-doc fan-out | mandatory |
@@ -89,7 +88,7 @@ guidance in the prompt, and no stage has a coded rule for what the model must co
 | 7 | constrain | ES screen, **modified** — object = option, criteria = the plan's constraints | the plan's boundaries and the three default screens, judged on the specified design as a kind of action; the authority label when the plan holds a who-can-act consideration; reasoned guesses for preferences | per-option fan-out (LLM judgment, checkable, cited when corpus-based) | mandatory; every exclusion carries its constraint |
 | 7a | theme | ES characterise, **modified** — unit = option, after `constrain` | groups the **included** options into generated themes, each with a one-line "what it does"; an excluded or merged option is in no theme | procedure + agent | runs on every longlist; **not a spine step**: a failure degrades the walk and the options show under "No theme" |
 | 8 | shortlist | **new** — an allocation of reading effort over options has no ES analogue | one model call over the full card text of every included option, the plan, the baseline and the risk appetite: about five places, one reason each, and a note on what the set leaves out; code checks only the hard things | agent + code checks | mandatory; user adds/removes on top; re-run alone as the shortlist walk |
-| 9 | first read | **new** — the ES reads chunks, not whole documents | one read of each held document on a cheap model: notes in its own words, each with an exact quote and its line numbers, an outline, and a card of one or two sentences; stored, never changed; serves the baseline and the assessment | per-document fan-out | every held document, for the baseline and inside ⟨assess⟩ |
+| 9 | first read | **new** — the ES reads chunks, not whole documents | one read of each held document: notes in its own words, each with an exact quote and its line numbers, an outline, and a card of one or two sentences; stored, never changed; serves the baseline and the assessment | per-document fan-out | every held document, for the baseline and inside ⟨assess⟩ |
 | 10 | extract | is ES, **one new profile** | **intervention profile** over every screened-in document at longlist depth, with no `select` step (the interventions each abstract covers, each with its role and stated design features; setting, study geography and study country, unit, outcome, programme name; three tags against the plan — unit, outcome, object; reused by memo; task 046, R3, R63, R72, R73) — the source of `intervention_profile_record` rows (ruling 43; task 045 D3, D24); inherited findings reused at finding grain (ruling 35). Not used inside ⟨assess⟩ | per-source fan-out | intervention profile mandatory |
 | 11 | ledger · analysts · writer | **new** — one pattern for the baseline and the options | a **ledger** built from the first reads (measures for the baseline; schemes for an option); **analysts** as a tool loop over the held texts (a document's notes, a word search, a read of a line range), one working paper per question; **one writer** per output (the baseline, an assessment page, the report) | agent-loop | per composition |
 
@@ -188,7 +187,7 @@ Evidence search direction (from a scoping task, the child full run's normal case
   it, removable, checked at assessment, with no reasoned guess before it.
 - ✅ **Risk appetite** is one plan field with three answers in words — *Only options tried
   elsewhere* · *Mostly tried, one or two new* · *Include the biggest ideas, even untested* — the
-  middle by default. The Task Agent offers it in the planning conversation as it offers depth,
+  middle by default. The Task Agent offers it once in the planning conversation,
   and never infers it from the plan's wording; the user changes it later from the plan document
   or the shortlist view. It sets the mix of tried and untried places on the shortlist, never an
   order, and a change of appetite alone does not make the longlist stale.
@@ -583,9 +582,8 @@ model decides under guidance in the prompt, not under coded rules.
   papers, the scheme ledger and the balances ([capability.md](capability.md) § Output
   structure), and the report after every option. The writer cites sentence by sentence; every
   sentence carries its kind (sourced, counted, or the model's own). Every sourced sentence is
-  checked by the grounding judge against the cited source text; a claim that fails gets one
-  repair, then stays visible and flagged. A number in a sourced sentence that code cannot find
-  in the cited lines is flagged on the sentence.
+  checked against its cited source; one that fails stays visible and flagged, as does a number
+  that is not found in the cited lines.
 - ✅ **Reads the full text of the documents it holds where it can be had; every claim carries
   the depth of what was read** (`text_basis`; ruling 16). ✅ A variant is assessed on its own
   design (ruling 15). ✅ Shortlist only, on the user's word; every page states its basis.
@@ -599,7 +597,7 @@ model decides under guidance in the prompt, not under coded rules.
 ## ⏸ ⟨full run⟩ — the boundary with ES (ruling 9)
 
 Deferred to a later task. The design below predates the assessment page and is revisited when
-it is built.
+it is built. A ✅ in this section marks settled design, not something built.
 
 - **In:** one shortlisted option and the scoping task's user context. **Out:** a new Evidence
   search task whose `inherit` (ruling 48) takes from the scoping task the option's specified design
@@ -631,9 +629,7 @@ The six open interfaces the third review pass raised, ruled:
 3. ~~**The read set** is built by `select` with a scoping strategy~~ — superseded: the assessment
    gives a first read to every document it holds, with no selected read set.
 4. **Claim kinds:** membership and countable aggregates are ES pattern claims; relations are
-   reasoning claims or user actions; constraint states are records; the **transferability
-   working** is a new grounded-block kind with per-column grounding, declared in
-   [../../system/provenance-grounding.md](../../system/provenance-grounding.md).
+   reasoning claims or user actions; constraint states are records.
 5. **Baseline backends:** Overton and OpenAlex only in v1; the coverage statement names live
    statistics and departmental pages as not searched; the open-web seam stays closed.
 6. **Uploaded snapshots:** deferred — no upload feature exists; when it does, uploads do not cross
