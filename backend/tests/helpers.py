@@ -520,6 +520,12 @@ def delete_task_data(conn: Connection, task_id: uuid.UUID) -> None:
         "toc_link",
         "toc_box",
         "toc_band_item",
+        # Options scoping reads and baseline rows: they name documents and walks.
+        "document_read",
+        "scoping_paper",
+        "baseline_measure",
+        "baseline_driver",
+        "baseline_power",
     ):
         conn.execute(text(f"DELETE FROM {toc_table} WHERE task_id = :tid"), {"tid": task_id})
     # Task 045 option records first: membership and relation FK onto option;

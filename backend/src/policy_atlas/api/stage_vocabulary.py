@@ -244,6 +244,7 @@ STEP_VERBS: dict[str, str] = {
     "option_profile_setting": "Judging the setting",
     "option_profile_fold": "Folding duplicate options",
     "option_profile_place_sentences": "Describing the places",
+    "first_read": "Reading the documents",
     # The theory of change: the trace's own words where it has them
     # (``TocTrace.tsx``), else one plain line per call.
     "task_agent_toc": "Drafting the plan",
@@ -302,6 +303,7 @@ ACTIVITY: dict[str, str] = {
     "ingest.progress": "collecting {done} of {total}",
     "extract.progress": "{done} of {total} read for findings",
     "extract_interventions.progress": "{done:,} of {total:,} abstracts read",
+    "first_read.progress": "{done:,} of {total:,} documents read",
     # batch stages: "batch n of M"
     "select.batches": "Ranking sources · batch {done} of {total}",
     "characterise.batches": "Assigning themes · batch {done} of {total}",

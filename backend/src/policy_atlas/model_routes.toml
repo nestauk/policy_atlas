@@ -119,6 +119,7 @@ option_profile_ambition = { tier = "standard", reasoning_effort = "low", timeout
 option_profile_setting = { tier = "standard", reasoning_effort = "high", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
 option_profile_fold = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
 option_profile_place_sentences = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
+first_read = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }   # one document's notes, outline and card
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle
 # tier). Effort as the branch sent it: "none" on Terra (the judge was measured at it;

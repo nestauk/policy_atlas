@@ -83,6 +83,7 @@ CACHE_MODES: dict[str, PromptCache] = {
     "longlist_distinct": "breakpoint",
     "longlist_authority": "breakpoint",
     "longlist_shortlist": "breakpoint",
+    "first_read": "breakpoint",
     "option_profile_line": "breakpoint",
     "option_profile_potential_impact": "breakpoint",
     "option_profile_ambition": "breakpoint",

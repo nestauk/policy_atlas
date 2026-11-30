@@ -111,6 +111,8 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.longlist import longlist_scope
 from policy_atlas.options_scoping.longlist_intent import plan_tagging_context
 from policy_atlas.options_scoping.option_profile.option_profile import option_profile_scope
+from policy_atlas.options_scoping.reads.first_read import first_read_scope
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend, StubReadsBackend
 from policy_atlas.options_scoping.scoping_backend import (
     LonglistBackend,
     StubLonglistBackend,
@@ -191,6 +193,7 @@ class HarnessState(TypedDict):
     grounding_judge_backend: GroundingJudgeBackend
     suggest_backend: SuggestBackend
     longlist_backend: LonglistBackend
+    reads_backend: ReadsBackend
     toc_backend: TocBackend
     summary: dict[str, Any] | None
     progress_emitter: ProgressEmitter | None
@@ -494,7 +497,7 @@ def _inherit_sources(
 #: spine step (a failure fails the walk); ``theme`` is not (a failure
 #: degrades the walk), nor is ``shortlist``. ``constrain``,
 #: ``option_profile``, ``theme`` and ``shortlist`` ride the longlist backend.
-_BackendKey = Literal["suggest_backend", "longlist_backend"]
+_BackendKey = Literal["suggest_backend", "longlist_backend", "reads_backend"]
 _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | None]] = {
     "inherit": (_inherit_sources, None),
     "suggest": (suggest_options, "suggest_backend"),
@@ -503,6 +506,7 @@ _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | Non
     "constrain": (constrain_scope, "longlist_backend"),
     "theme": (theme_scope, "longlist_backend"),
     "shortlist": (shortlist_scope, "longlist_backend"),
+    "first_read": (first_read_scope, "reads_backend"),
 }
 
 
@@ -798,6 +802,7 @@ def build_graph() -> Any:
             "constrain": "constrain",
             "theme": "theme",
             "shortlist": "shortlist",
+            "first_read": "first_read",
             "group": "group",
             "synthesise": "synthesise",
             **{name: name for name in _TOC_STEPS},
@@ -819,6 +824,7 @@ def build_graph() -> Any:
     g.add_edge("constrain", "finish")
     g.add_edge("theme", "finish")
     g.add_edge("shortlist", "finish")
+    g.add_edge("first_read", "finish")
     g.add_edge("group", "finish")
     g.add_edge("synthesise", "finish")
     for name in _TOC_STEPS:
@@ -901,6 +907,7 @@ def run_harness(
     grounding_judge_backend: GroundingJudgeBackend | None = None,
     suggest_backend: SuggestBackend | None = None,
     longlist_backend: LonglistBackend | None = None,
+    reads_backend: ReadsBackend | None = None,
     toc_backend: TocBackend | None = None,
     progress_emitter: ProgressEmitter | None = None,
     stage: StageKey | None = None,
@@ -978,6 +985,8 @@ def run_harness(
         longlist_backend: Model seam for the longlist, option_profile,
             constrain and theme components;
             defaults to ``StubLonglistBackend()`` — no default egress.
+        reads_backend: Model seam for the ``first_read`` step; defaults to
+            ``StubReadsBackend()`` — no default egress.
         toc_backend: Model seam for every theory-of-change step;
             defaults to ``StubTocBackend()`` — no default egress.
         stage: The public stage the runner stamped on this run, when its walk
@@ -1085,6 +1094,7 @@ def run_harness(
         "longlist_backend": (
             longlist_backend if longlist_backend is not None else StubLonglistBackend()
         ),
+        "reads_backend": reads_backend if reads_backend is not None else StubReadsBackend(),
         "toc_backend": toc_backend if toc_backend is not None else StubTocBackend(),
         "summary": None,
         "progress_emitter": progress_emitter,

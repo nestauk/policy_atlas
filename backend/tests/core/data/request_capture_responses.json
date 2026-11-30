@@ -542,6 +542,33 @@
  {
   "body": {
    "input": [
+    "system:5e2e6cf3591466ed",
+    "user:6d1d2fba8aa5eb9f"
+   ],
+   "max_output_tokens": 12000,
+   "model": "global.openai.gpt-6-luna",
+   "prompt_cache_options": {
+    "mode": "explicit"
+   },
+   "reasoning": {
+    "effort": "low"
+   },
+   "store": false,
+   "text": "e111bf9ec3788f87"
+  },
+  "path": "/openai/v1/responses",
+  "step": "first_read",
+  "timeout": {
+   "connect": 120.0,
+   "pool": 120.0,
+   "read": 120.0,
+   "write": 120.0
+  },
+  "variant": ""
+ },
+ {
+  "body": {
+   "input": [
     "system:d9365286ccc643d1",
     "user:ccfcbd7d451094ea"
    ],

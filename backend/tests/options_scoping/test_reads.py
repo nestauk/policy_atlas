@@ -1,0 +1,360 @@
+"""The reads module: numbered lines, the first read, and the analysts' tools."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+from openai.types.chat import ChatCompletionMessageParam
+from sqlalchemy import select
+from sqlalchemy.engine import Connection
+
+from policy_atlas.core.inference import StubEchoProvider
+from policy_atlas.core.schema import chunk, document_read, source_snapshot, task_source_snapshot
+from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.reads.first_read import first_read_scope
+from policy_atlas.options_scoping.reads.first_read_prompt import FirstReadWire, ReadNote
+from policy_atlas.options_scoping.reads.handles import document_handle, resolve_handle
+from policy_atlas.options_scoping.reads.lines import (
+    LINE_WIDTH,
+    ChunkPart,
+    chunks_for_range,
+    document_text,
+    lines_for_chunk,
+)
+from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
+from policy_atlas.options_scoping.reads.tools import DocumentTools
+from policy_atlas.runtime.harness import run_harness
+from policy_atlas.runtime.run_spec import Plan, compile
+from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
+from tests.runtime.test_baseline_gate import scoping_plan
+
+# --- numbered lines -----------------------------------------------------------
+
+
+def _chunk(sequence: int, content: str, heading_path: list[str] | None = None) -> Any:
+    locator = {"heading_path": heading_path} if heading_path is not None else {}
+    return SimpleNamespace(
+        chunk_id=uuid.uuid4(), sequence=sequence, content=content, locator=locator
+    )
+
+
+_LONG = " ".join(f"word{i:03d}" for i in range(60))  # 479 characters, one line
+
+
+def _document(*chunks: Any) -> Any:
+    return document_text(
+        task_source_snapshot_id=uuid.uuid4(),
+        snapshot_id=uuid.uuid4(),
+        text_kind="full text",
+        chunks=list(chunks),
+    )
+
+
+def test_a_line_range_across_a_chunk_boundary_maps_to_each_chunk_and_back() -> None:
+    first = _chunk(1, "First line.\n\nSecond line of the first chunk.")
+    second = _chunk(2, "Opening of the second chunk.\nIts last line.")
+    doc = _document(second, first)  # any order: the sequence decides
+
+    assert [line.text for line in doc.lines] == [
+        "First line.",
+        "Second line of the first chunk.",
+        "Opening of the second chunk.",
+        "Its last line.",
+    ]
+    assert chunks_for_range(doc, 2, 3) == [
+        ChunkPart(first.chunk_id, "Second line of the first chunk."),
+        ChunkPart(second.chunk_id, "Opening of the second chunk."),
+    ]
+    assert lines_for_chunk(doc, first.chunk_id) == (1, 2)
+    assert lines_for_chunk(doc, second.chunk_id) == (3, 4)
+
+
+def test_a_heading_held_only_in_the_locator_is_its_own_line_in_no_chunk() -> None:
+    intro = _chunk(1, "Body of the introduction.", ["Report", "Introduction"])
+    table = _chunk(2, "| cost | 12 |", ["Report", "Introduction"])
+    costs = _chunk(3, "Costs were high.", ["Report", "Costs"])
+    doc = _document(intro, table, costs)
+
+    assert [(line.text, line.chunk_id) for line in doc.lines] == [
+        ("Report", None),
+        ("Introduction", None),
+        ("Body of the introduction.", intro.chunk_id),
+        ("| cost | 12 |", table.chunk_id),
+        ("Costs", None),
+        ("Costs were high.", costs.chunk_id),
+    ]
+    assert chunks_for_range(doc, 1, 2) == []
+    assert chunks_for_range(doc, 5, 6) == [ChunkPart(costs.chunk_id, "Costs were high.")]
+
+
+def test_a_long_line_is_wrapped_at_words_and_maps_back_to_its_exact_text() -> None:
+    long = _chunk(1, _LONG)
+    doc = _document(long)
+
+    assert len(doc.lines) == 3
+    assert all(len(line.text) <= LINE_WIDTH for line in doc.lines)
+    assert " ".join(line.text for line in doc.lines) == _LONG
+    assert all(not line.text.startswith(" ") and not line.text.endswith(" ") for line in doc.lines)
+    assert chunks_for_range(doc, 1, 3) == [ChunkPart(long.chunk_id, _LONG)]
+    assert chunks_for_range(doc, 2, 2)[0].text == doc.lines[1].text
+
+
+# --- seeding ------------------------------------------------------------------
+
+
+def _scoping_walk(conn: Connection) -> tuple[uuid.UUID, Any]:
+    task_id, _ = seed_task_and_run(conn)
+    walk = seed_walk(
+        conn,
+        task_id,
+        purpose="baseline",
+        plan_payload=scoping_plan().model_dump(mode="json"),
+        with_run=True,
+    )
+    return task_id, walk
+
+
+def _document_row(
+    conn: Connection,
+    task_id: uuid.UUID,
+    walk: Any,
+    contents: list[str],
+    *,
+    title: str = "A document",
+) -> uuid.UUID:
+    """One acquired document whose envelope holds ``contents`` as chunks, screened in."""
+    snapshot_id, tss_id = uuid.uuid4(), uuid.uuid4()
+    conn.execute(
+        source_snapshot.insert().values(
+            source_snapshot_id=snapshot_id,
+            content_hash=str(uuid.uuid4()),
+            text_basis="abstract_only",
+            source_locator=f"https://example.org/{snapshot_id}",
+            metadata={"title": title, "year": 2024, "abstract": " ".join(contents)},
+            created_at=now(),
+        )
+    )
+    for sequence, content in enumerate(contents, start=1):
+        conn.execute(
+            chunk.insert().values(
+                chunk_id=uuid.uuid4(),
+                source_snapshot_id=snapshot_id,
+                sequence=sequence,
+                content=content,
+                content_hash=str(uuid.uuid4()),
+                locator={"sequence": sequence},
+                segmentation_policy="metadata_envelope_v1",
+                created_at=now(),
+            )
+        )
+    conn.execute(
+        task_source_snapshot.insert().values(
+            task_source_snapshot_id=tss_id,
+            task_id=task_id,
+            source_snapshot_id=snapshot_id,
+            origin="acquired",
+            run_id=walk.run_id,
+            ingested_at=now(),
+        )
+    )
+    seed_screening_result(conn, task_id, walk.run_id, walk.scope_id, tss_id)
+    return tss_id
+
+
+def _first_read(conn: Connection, task_id: uuid.UUID, walk: Any, backend: StubReadsBackend) -> Any:
+    return first_read_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=ScopeContext(scope_id=walk.scope_id, intent="baseline", context={}),
+        backend=backend,
+    )
+
+
+def _reads(conn: Connection, task_id: uuid.UUID, purpose: str) -> list[Any]:
+    return list(
+        conn.execute(
+            select(document_read)
+            .where(document_read.c.task_id == task_id)
+            .where(document_read.c.purpose == purpose)
+        )
+    )
+
+
+def _wire(notes: list[ReadNote]) -> FirstReadWire:
+    return FirstReadWire(
+        card="A council report on bus fares.",
+        kind="statistics_or_audit",
+        publisher_kind="government",
+        schemes=[],
+        data_years="2023",
+        notes=notes,
+        outline=[],
+        not_covered="Costs.",
+    )
+
+
+def _note(quote: str) -> ReadNote:
+    return ReadNote(
+        topic="problem", note="A note.", basis="measured", quote=quote, line_from=1, line_to=1
+    )
+
+
+# --- the first read -----------------------------------------------------------
+
+
+def test_a_note_whose_quote_is_not_in_the_text_is_removed_and_counted(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    tss_id = _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    backend = StubReadsBackend(
+        lambda _messages: _wire(
+            [_note("Fares rose by 12 percent"), _note("Fares fell by half")]
+        )
+    )
+
+    summary = _first_read(conn, task_id, walk, backend)
+
+    (row,) = _reads(conn, task_id, "first_read")
+    assert [note["quote"] for note in row.content["notes"]] == ["Fares rose by 12 percent"]
+    assert row.content["quotes_removed"] == 1
+    assert summary["quotes_removed"] == 1
+    card = conn.execute(
+        select(task_source_snapshot.c.card).where(
+            task_source_snapshot.c.task_source_snapshot_id == tss_id
+        )
+    ).scalar_one()
+    assert card == "A council report on bus fares."
+
+
+def test_a_second_run_makes_no_second_first_read(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    backend = StubReadsBackend()
+
+    _first_read(conn, task_id, walk, backend)
+    second = _first_read(conn, task_id, walk, backend)
+
+    assert len(_reads(conn, task_id, "first_read")) == 1
+    assert len(backend.calls) == 1
+    assert (second["read"], second["already_read"]) == (0, 1)
+
+
+def test_a_failed_call_is_counted_and_the_other_documents_are_read(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    _document_row(conn, task_id, walk, ["This document cannot be read."])
+    _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+
+    def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        if "cannot be read" in str(messages[-1]["content"]):
+            raise RuntimeError("provider down")
+        return _wire([])
+
+    summary = _first_read(conn, task_id, walk, StubReadsBackend(answer))
+
+    assert (summary["read"], summary["failed"]) == (1, 1)
+    assert len(_reads(conn, task_id, "first_read")) == 1
+
+
+def test_document_text_holding_template_braces_reaches_the_model_unchanged(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    text = "Raise the {{levy}} for {name} by {0} and {}."
+    _document_row(conn, task_id, walk, [text], title="The {title} {{report}}")
+    backend = StubReadsBackend()
+
+    _first_read(conn, task_id, walk, backend)
+
+    (messages,) = backend.calls
+    assert f"1| {text}" in messages[-1]["content"]
+    assert "The {title} {{report}}" in messages[-1]["content"]
+
+
+# --- the tools ----------------------------------------------------------------
+
+
+def _tools(conn: Connection, task_id: uuid.UUID, held: set[uuid.UUID]) -> DocumentTools:
+    return DocumentTools(
+        db=conn,
+        task_id=task_id,
+        held=frozenset(held),
+        purpose="analyst",
+        step="baseline_analyst",
+        prompt_version="analyst_v1",
+    )
+
+
+def test_no_tool_reads_a_document_of_another_task(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    other_task, other_walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["Own text about buses."])
+    foreign = _document_row(conn, other_task, other_walk, ["Foreign text about trams."])
+    tools = _tools(conn, task_id, {own, foreign})  # even when the caller lists it
+    handle = document_handle(foreign)
+
+    assert "error" in tools.read_lines(handle, 1, 1)
+    assert "error" in tools.document_notes(handle)
+    assert tools.search_text("trams")["total"] == 0
+    assert [d["document"] for d in tools.catalogue()["documents"]] == [document_handle(own)]
+    assert resolve_handle(conn, task_id=task_id, handle=handle) is None
+    assert tools.read_lines(document_handle(own), 1, 1)["lines"] == "1| Own text about buses."
+    assert _reads(conn, other_task, "analyst") == []
+
+
+def test_a_line_read_is_stored_with_its_range_and_purpose(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["One.", "Two.", "Three."])
+    tools = _tools(conn, task_id, {own})
+
+    result = tools.read_lines(document_handle(own).lower(), 2, 3)
+
+    assert result["lines"] == "2| Two.\n3| Three."
+    (row,) = _reads(conn, task_id, "analyst")
+    assert (row.task_source_snapshot_id, row.line_from, row.line_to) == (own, 2, 3)
+    assert (row.line_policy, row.content, row.step) == ("lines_v1", None, "baseline_analyst")
+
+
+def test_search_finds_a_phrase_across_a_line_break_with_the_lines_around_it(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["Intro.\nThe bus\nfare cap held.\nEnd."])
+
+    result = _tools(conn, task_id, {own}).search_text("BUS fare")
+
+    assert result["total"] == 1
+    (hit,) = result["hits"]
+    assert (hit["document"], hit["line"]) == (document_handle(own), 2)
+    assert hit["lines"] == "1| Intro.\n2| The bus\n3| fare cap held.\n4| End."
+
+
+def test_notes_of_a_document_with_no_first_read_are_its_numbered_abstract(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["Title line.", "Abstract line."])
+
+    notes = _tools(conn, task_id, {own}).document_notes(document_handle(own))
+
+    assert notes["abstract"] == "1| Title line.\n2| Abstract line."
+
+
+def test_the_harness_runs_the_first_read_step_on_the_reads_backend(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    backend = StubReadsBackend()
+
+    outcome = run_harness(
+        conn,
+        config=compile(Plan(component="first_read", evidence_scope_id=walk.scope_id)),
+        task_id=task_id,
+        run_id=walk.run_id,
+        provider=StubEchoProvider(),
+        reads_backend=backend,
+    )
+
+    assert outcome["error"] is None
+    assert outcome["summary"]["read"] == 1
+    assert len(backend.calls) == 1

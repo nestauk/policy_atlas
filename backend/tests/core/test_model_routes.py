@@ -52,6 +52,7 @@ STEP_TIER_AND_EFFORT: dict[str, tuple[str, str]] = {
     "longlist_assign": ("fast", "medium"),
     "option_profile_fold": ("fast", "medium"),
     "option_profile_place_sentences": ("fast", "medium"),
+    "first_read": ("fast", "low"),
     "classify_document": ("fast", "medium"),
     "extract_vet_iof_findings": ("fast", "medium"),
     "extract_vet_icf_findings": ("fast", "medium"),
@@ -167,6 +168,7 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "task_agent_toc": 180.0,
     "task_title": 20.0,
     "shortlist_note": 30.0,
+    "first_read": 120.0,
     "chat_title": 20.0,
 }
 
@@ -186,7 +188,7 @@ def test_every_step_resolves_todays_model_and_effort_on_every_route(name: str) -
     route = load_route(ROUTE_FILE, name, {})
     assert set(route.steps) == set(STEP_TIER_AND_EFFORT)
     # task 058 adds synthesise_section_emit, task_title, chat_title and shortlist_note
-    assert len(route.steps) == 74
+    assert len(route.steps) == 75
     for step, (tier, effort) in STEP_TIER_AND_EFFORT.items():
         assert route.model_for(step) == TIER_MODELS[name][tier], step
         if name == "bedrock" and step == "judge_grounding":

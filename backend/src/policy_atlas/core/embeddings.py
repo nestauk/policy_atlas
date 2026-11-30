@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -66,6 +66,24 @@ EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS = 4
 #: batches in a row before one more is allowed, and how many times one batch may
 #: be throttled before it is given up for this pass (its chunks stay pending).
 POOL_START_WIDTH = 6
+
+#: The scope context key that turns embedding off for one scope: set to ``true``,
+#: its acquire and full-text ingest write no ``chunk_embedding`` row at all (not
+#: even a stub one, which would count as embedded for every task sharing the
+#: chunk and block its real vectors for good).
+NO_EMBEDDING_KEY = "no_embedding"
+
+
+def scope_embeds(scope_context: Mapping[str, Any]) -> bool:
+    """Return whether a scope's stages embed the chunks they store.
+
+    Args:
+        scope_context: The scope's context JSONB.
+
+    Returns:
+        False only when :data:`NO_EMBEDDING_KEY` is ``true``.
+    """
+    return scope_context.get(NO_EMBEDDING_KEY) is not True
 POOL_CLEAN_RUN = 5
 POOL_MAX_THROTTLES_PER_BATCH = 8
 #: The longest wait a provider's ``Retry-After`` may ask the pool for.

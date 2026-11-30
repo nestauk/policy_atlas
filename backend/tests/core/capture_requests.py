@@ -88,6 +88,8 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
     OpenAIGroundingJudgeBackend,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
+from policy_atlas.options_scoping.reads.first_read_prompt import build_first_read_messages
+from policy_atlas.options_scoping.reads.reads_backend import OpenAIReadsBackend
 from policy_atlas.options_scoping.scoping_backend import OpenAILonglistBackend
 from policy_atlas.options_scoping.suggest.suggest_prompt import SuggestPlanContext
 from policy_atlas.runtime.agent_backend import OpenAIAgentBackend
@@ -407,6 +409,10 @@ def _longlist() -> OpenAILonglistBackend:
     return OpenAILonglistBackend(API_KEY)
 
 
+def _reads() -> OpenAIReadsBackend:
+    return OpenAIReadsBackend(API_KEY)
+
+
 def _toc() -> OpenAITocBackend:
     return OpenAITocBackend(API_KEY)
 
@@ -681,6 +687,16 @@ ENTRIES: tuple[Entry, ...] = (
         vocabulary={"measures": ["Rough sleeping"], "tried_on": ["Adults"]},
         places=[{"place": "Finland", "records": []}],
     )),
+    Entry("first_read", "", lambda: _reads().first_read(build_first_read_messages(
+        question="What reduces rough sleeping?",
+        where="England",
+        focus="the current situation",
+        title="Housing First evaluation",
+        year="2023",
+        publisher="publisher not known",
+        text_kind="abstract only",
+        numbered_text="1| Housing First evaluation\n2| An RCT.",
+    ))),
     # Theory of change
     Entry("toc_draft", "", lambda: _toc().draft(plan=_PLAN, existing_theory=None)),
     Entry("toc_draft", "stream", lambda: _toc().draft_stream(

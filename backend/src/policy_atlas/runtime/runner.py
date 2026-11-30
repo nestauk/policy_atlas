@@ -71,6 +71,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     write_summaries_after_commit,
 )
 from policy_atlas.options_scoping.labels import labels_for_snapshots
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
 from policy_atlas.runtime import option_search, steering_events
@@ -214,6 +215,8 @@ LLM_BEARING_COMPONENTS = frozenset(
         "toc_report",
         # Shortlist makes the one proposal call (and its re-ask).
         "shortlist",
+        # One first-read call for each document.
+        "first_read",
     }
 )
 SPINE_COMPONENTS = frozenset(SPINE)
@@ -331,6 +334,8 @@ class RunnerBackends:
         longlist: Optional model seam for the options-scoping ``longlist``
             step; ``None`` lets the harness resolve the
             deterministic ``StubLonglistBackend``.
+        reads: Optional model seam for the options-scoping ``first_read``
+            step; ``None`` lets the harness resolve ``StubReadsBackend``.
         toc: Optional model seam for every theory-of-change step;
             ``None`` lets the harness resolve ``StubTocBackend``.
         queue: The full-text ingest queue client. ``None`` lets the
@@ -358,6 +363,7 @@ class RunnerBackends:
     langfuse_client: Langfuse | None = None
     suggest: SuggestBackend | None = None
     longlist: LonglistBackend | None = None
+    reads: ReadsBackend | None = None
     toc: TocBackend | None = None
     queue: QueueClient | None = None
     connect: ConnectFactory | None = None
@@ -6122,6 +6128,7 @@ def _run_step_attempt(
                     grounding_judge_backend=backends.grounding_judge,
                     suggest_backend=backends.suggest,
                     longlist_backend=backends.longlist,
+                    reads_backend=backends.reads,
                     toc_backend=backends.toc,
                     search_backends=backends.search_backends,
                     search_generation_backend=backends.search_generation,
