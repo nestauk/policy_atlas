@@ -3,7 +3,7 @@ type: Capability spec
 title: Options Scoping — trust rules
 description: OS's instance of the trust contract — generation is free, interpretation is labelled, assessment is grounded; the effect and transferability cells report and never compute.
 tags: [capability, options-scoping, provenance, honest-absence, no-composite]
-timestamp: 2026-09-07
+timestamp: 2026-11-30
 ---
 
 # Options Scoping — trust rules
@@ -29,22 +29,31 @@ supported sentence, and the sentence is what gets copied into advice.
   **ambition tag** (assigned at longlist depth before any evidence is read, relative to the list —
   Smaller · Middle · Bigger — by `option_profile`, task 046 R40, R65; a tier-4 reasoning
   claim, ruling 20; the option card no longer carries the words "as described, not measured" —
-  owner 2026-09-24, task 045 D33: "D33 wins, amend trust.md") and the eight lines of "What it
-  would take" (an estimate before assessment, task 046 amendment 2) reuse the ES's claim-type and
+  owner 2026-09-24, task 045 D33: "D33 wins, amend trust.md") and the nine lines of "What it
+  would take" (an estimate before assessment, task 046 amendment 2; the ninth, Potential impact,
+  is the model's reasoning, labelled like the legal-change line) reuse the ES's claim-type and
   grounding-tier machinery rather than a new scheme: tier-2/3 inferences
   where the literature supports them; capped, visibly labelled *reasoning* claims (tier 4,
   "reasoning, not evidence", which must not smuggle findings) where they are the model's own
   analysis. The full evidence search is what upgrades interpretive claims toward cited tiers.
-- ✅ **Assessment is grounded.** Anything *asserted* about an option — evidence strength, effect,
-  transferability, case studies, costs — requires retrieval: tiers 1–3 only. Unassessed cells
-  are honest empty states: "not yet searched" or "no credible evidence found", never a hedged
-  guess. Before assessment an option shows what the screened set holds — the **evidence signal**
+- ✅ **Assessment is grounded.** What an assessment reports about an option — what happened
+  where it was tried, effects, costs, views — is a **sourced** sentence that cites its documents,
+  with line ranges where read. A **counted** sentence gives a count of schemes or documents. The
+  model may also reason beyond the documents and use what it knows, in any section; such a
+  sentence is its **own**, and in options scoping a sentence with no citation is the model's own
+  — the absence of a citation is its label, and no label is written into the prose
+  ([../../system/provenance-grounding.md](../../system/provenance-grounding.md)). A labelled
+  **conditional** magnitude ("large if it works"), bound to a pathway and a reach, is permitted
+  on the card and in a shortlist reason; an unconditional magnitude, a probability, a number or
+  a forecast of what will happen is not. Unassessed options show honest empty states: "not yet
+  searched" or "no credible evidence found", never a hedged guess. Before assessment an option shows what the screened set holds — the **evidence signal**
   and the **source-quality profile** of its documents (by role, evidence type and appraisal
   tier), where it has been evaluated, the plan outcomes with an evaluation — plus its labelled
   reasoned guesses, its ambition and its estimate of what it would take, and says so;
-  it never shows "how sure", which after assessment means confidence in the specified
-  design–outcome claim from relevant evidence, documents counted until independence is known
-  (ruling 33).
+  it never shows "how sure" (ruling 33). After assessment, **"how sure" is the analyst's
+  judgement in words**; the computed balance of the evidence for each step of the chain is a
+  cross-check shown beside it, and where the two differ the page says why. The units counted are
+  **schemes**, not documents, so several papers on one scheme count once.
 - ✅ **Support belongs to the specified design, and binds to a finding** (rulings 15, 36): a
   document that discusses two designs may support both through distinct findings; a substantive
   edit suspends inherited claims until the variant's own assessment. Evidence for a youth guarantee with
@@ -65,20 +74,19 @@ supported sentence, and the sentence is what gets copied into advice.
 
 ## Provenance labels every surface carries
 
-- ✅ **Depth label per row and per profile:** *scoping pass* (screened on titles and abstracts;
-  at the longlist, abstracts only; full text read for the documents an assessment cites;
-  document set not confirmed — task 046, AM12) or *full run* (the ES
-  task's confirmed document set). The label describes the work done; it does not stand in for
-  claim-specific support, which each claim carries itself (ruling 16).
+- ✅ **Basis on every assessed output:** an assessment page and the baseline state what they
+  rest on — searches run, documents found, read in full, read as abstract only; an export
+  carries it too. This replaces the *scoping pass* label. The basis describes the work done; it
+  does not stand in for claim-specific support, which each claim carries itself (ruling 16).
 - ✅ **Source tier per case study:** academic · Overton grey literature · verified web. A web
   case study never raises an evidence-strength rating. The baseline's skew to official
   statistics and grey literature is shown, not hidden.
 - ✅ **Coverage denominators:** "3 of 5 documents", "6 of 9 evaluations" — never a bare
   adjective standing in for a count. A denominator plus the option's sources list is the
   citation form for corpus-level claims.
-- ✅ **Editorial structure is unlabelled; propositions never are** (ruling 39). The report's "What
-  needs deciding or commissioning next" and the sense-check's "questions to put to the
-  department" are scaffolding assembled from already-labelled unresolved points and carry no tier
+- ✅ **Editorial structure is unlabelled; propositions never are** (ruling 39). The report's "Next
+  steps" and "Questions for decision makers", and the sense-check's "questions to put to the
+  department", are scaffolding assembled from already-labelled unresolved points and carry no tier
   label of their own — but no new empirical or evaluative proposition may enter them unlabelled,
   including inside a question ("how will you scale this proven low-cost intervention?" carries
   two assessment claims). Before assessment they identify unknowns only.
@@ -96,57 +104,41 @@ supported sentence, and the sentence is what gets copied into advice.
   similarity weights and dampening with undefined buckets, unknown treated as a small positive,
   two competing formulas, and extracted uncertainty that never entered the score). The
   no-composite rule extends to **cells, not just rankings**.
-- ✅ **Direction** by transparent vote count of quality-screened studies ("9 of 11 found
-  reductions") with a **discord flag** when the evidence genuinely conflicts. Rules (ruling 26):
-  one vote per independent study; direction defined per outcome family; statistical
-  significance never counted. Tallies are per option and **not sortable across options**.
+- ✅ **Potential impact is a reasoned judgement, not a computed figure.** The assessment's
+  "Potential impact" block judges how much of the problem the option could shift here,
+  reasoned from the driver's size, the option's reach, its effect where it was tried and any
+  existing estimate, with its assumptions stated. A figure that others modelled is reported as
+  theirs and marked so.
 - ✅ **Magnitude** quoted in native units with citations ("10–25% across 3 RCTs"), each with
   its own comparator, population and period, never converted across measure families, never
   pooled across contexts.
-- ✅ **No false common comparison** (ruling 17). Scoping does not forecast, so it never compares
-  an option against the UK baseline. The do-nothing band is worded as the situation these
-  options would change, never "compared against". The summary uses no superlatives across
-  options and makes conditional recommendations only on comparable axes (evidence strength,
-  where tried, cost as reported), never on magnitude or direction.
+- ✅ **The comparison is in the report only** (ruling 17 as revised). One table, with "Current
+  policy continues" as its first row; no table on the Shortlist view. No ordering of options, no
+  number that fuses judgements, no sort; ratings are plain words. The report says which option
+  is stronger on each thing that could matter most, and names an option that is clearly weaker.
+  Cost comparisons only on matching bases. Scoping does not forecast.
 - ✅ **Scannability** via the source's own characterisation, quoted with provenance ("a small but
   robust effect"). ✅ **No analytical banding in v1**; ❓ banding after v1 requires its own eval
   (literature-anchored or session-calibrated, concept open question 9).
-- ✅ Sortable by evidence strength and study count only (the direction-consensus sort is
-  dropped, ruling 17); **there is no impact scalar**.
+- ✅ **There is no impact scalar** and no sort of options on any measure.
 
-## The transferability cell: the one opinionated cell, working shown
+## The transferability cell: would it work here, working shown
 
-- ✅ The **three-legs argument** (worked somewhere · same causal role · support factors present);
-  any weak leg collapses the argument.
-- ✅ **Moderator and dealbreaker extraction** with verbatim quotes and evidence-basis tags
-  (empirical · author hypothesis · theory background).
-- ✅ The working is a **column-grounded block** (ruling 43; declared in
-  [../../system/provenance-grounding.md](../../system/provenance-grounding.md)): the evidence cell
-  of each row is grounded at tiers 1–3, the context cell is typed retrieved / stated / planned,
-  the basis tag names which, and the verdict word is derived deterministically from the rows.
-- ✅ **Default-to-Unknown context discipline, three sources** (ruling 18): the Factor | Evidence
-  says | Your context | Basis table takes context entries typed **retrieved** (from the
-  baseline or the assessment, cited and geography-tagged; a fact at a containing geography
-  fills a local factor **only when the proposition applies at the target unit by its nature** —
-  rules, entitlements, duties, universal provisions — while aggregates, averages and
-  implementation observations are shown as context with their level and date and the factor
-  stays Unknown; ruling 34), **stated by you** (a fact about the present) or **planned by you** (a
-  commitment). Never inferred. *(Owner ruling on decision-sheet row C3, 2026-09-09: stated and
-  planned entries are the plan's **Your context** section, typed present fact or commitment with
-  the user's verbatim words and turn provenance — [plan-as-object](../../system/plan-as-object.md);
-  retrieved context is an ordinary grounded claim; "you" is rendered from the user id.)* Unknown
-  stays unknown. Only the first two can lift a cap; a
-  commitment becomes a named condition of a conditional verdict ("Conditional on: local
-  delivery funded"). A stated intention never acquires the force of verified capacity.
-- ✅ **Ceiling rule: the weakest leg decides.** The verdict word is set by the weakest of the
-  three legs; an unknown or absent dealbreaker caps the verdict on its own whatever the other
-  factors say; prior use somewhere satisfies one leg only. **No factor fractions anywhere.**
-  The cap reason is always shown. Calibrated language, not a number. ✅ **No numeric fit score,
-  no dampening**; the two V2 scoring mechanisms do not fold in.
-- ✅ The user's context lives with the scoping task and is passed to a child full evidence search
-  as input; the child report computes the verdict under these same rules (ruling 41), so a cap
-  caused by unstated context survives until the plan says otherwise. The cell is a first-class
-  eval axis (calibration).
+- ✅ The *here* working paper asks whether the option would work in the Where and what the
+  smallest fair test would be. The page states the **conditions** the option depends on, each
+  with its state in the Where, and a **summary in words**. There is **no verdict word derived
+  from rows and no ceiling rule**; the judgement is the analyst's, reasoned in the open.
+- ✅ The model's general knowledge is allowed here as anywhere, as its own sentence with no
+  citation. A fact about the Where that the documents give is cited; a fact at a containing
+  geography is shown as context with its level and date, and is not presented as a local fact
+  (ruling 34).
+- ✅ The user's context is typed **stated by you** (a fact about the present) or **planned by
+  you** (a commitment) — the plan's **Your context** section, with the user's verbatim words and
+  turn provenance ([plan-as-object](../../system/plan-as-object.md)); "you" is rendered from the
+  user id. A commitment becomes a named condition ("Conditional on: local delivery funded"). A
+  stated intention never acquires the force of verified capacity.
+- ✅ **No numeric fit score, no dampening, no factor fractions**; the two V2 scoring mechanisms
+  do not fold in. The cell is a first-class eval axis (calibration).
 
 ## Reasoned guesses: interpretation in the shortlisting stage
 
@@ -160,11 +152,13 @@ supported sentence, and the sentence is what gets copied into advice.
   reading "checked at assessment" (task 045, D22; owner: "Should be a default preference"; an
   argument-only transferability cell was rejected, ruling 29).
 - ✅ Guard rails: capped wording ("likely", never "is"); visibly labelled on every surface; a
-  flag and a **user-requested** sort, **never a screen, never an exclusion, never an input to
-  the shortlist proposal or to any pre-assessment recommendation** (ruling 19: guesses must not
-  allocate attention, or the options they discourage never reach the assessment that would
-  correct them); replaced by the reported fact with provenance after assessment, with any
-  disagreement shown side by side ("guessed low; reported £6,500 per placement"). ✅
+  flag and a **user-requested** sort, **never a screen and never an exclusion**. Labelled
+  reasoned estimates on the card **may inform the shortlist pick** when stated as conditionals
+  (this amends ruling 19's "guesses must not feed the proposal"); what stays out of the pick is
+  any claim of reported effect, cost-effectiveness or evidence strength, study count and quality
+  tier. After assessment each plan preference is checked (*met*, *not met* or *cannot be
+  checked*, with its reason; never an exclusion), with any disagreement with the earlier guess
+  shown side by side ("guessed low; reported £6,500 per placement"). ✅
   Guess-versus-evidence agreement is an eval axis.
 
 ## Screening and shortlisting: judgments that are checkable, never silent
@@ -177,13 +171,16 @@ supported sentence, and the sentence is what gets copied into advice.
   only example is out of scope stays, marked "no in-scope evidence". The agent asks when a
   sentence is ambiguous. Screens judge the option as a kind of action, on its specified design
   (task 046, R21); screen findings that rest on the corpus are cited.
-- ✅ Shortlist places carry a **single named reason** on a single axis, limited to what is known
-  at that depth; study count alone is never a reason; thin evidence is a reason to assess
-  (ruling 19). Coverage is one place per lever type present (ruling 20). **Never a fused
-  cross-list score**; weights are a political question. "Most promising" is per-axis sorts and
-  conditional recommendations only, on comparable axes.
-- ✅ **Omissions are explicit.** The summary and the export list every kept option that was not
-  assessed, by theme, so "no ranking" cannot be defeated by silent selection (ruling 19).
+- ✅ Shortlist places carry **one reason** that names a fact on the card, limited to what is
+  known at that depth; study count alone is never a reason, nor is a claim that the option
+  works; thin evidence is a reason to assess (ruling 19). About five places by default, with a
+  spread of lever types and ambition as a preference (this replaces ruling 20's one place per
+  lever type). **Never a fused cross-list score**; weights are a political question. After
+  assessment the report compares, without an order or a sort.
+- ✅ **Omissions are explicit.** The report's scope line names the options compared and gives
+  the number of other longlist options that were not assessed, and the export carries the full
+  longlist with states and reasons, so "no ranking" cannot be defeated by silent selection
+  (ruling 19 as revised).
 - ✅ The report's top line is PA's reading, never a ranking, and says so; the proposal is a
   provisional allocation of reading effort, never "representative coverage" (ruling 37).
 
@@ -197,14 +194,12 @@ supported sentence, and the sentence is what gets copied into advice.
   record behind it.
 - A local transferability factor filled by an aggregate or average from a containing geography.
 - A claim asserted at a depth greater than the material read for it.
-- A scoping-pass cell displayed without its depth label, or a full-run cell without its task.
-- A number in any cell or ordering that was computed by fusing judgments; a sort across
-  options on a non-comparable measure; a superlative across options in the summary.
-- A guess that excludes an option, that feeds the shortlist proposal, or that survives the
-  reported fact without both being shown.
+- An assessment page, the baseline or the report shown or exported without its basis.
+- A number or ordering that was computed by fusing judgments; a sort of options; a rank.
+- A guess that excludes an option, that reaches the shortlist pick as anything but a labelled
+  conditional, or that survives the reported fact without both being shown.
 - An option excluded by a restriction on evidence.
-- A transferability verdict stronger than its weakest leg allows, a "your context" entry that
-  was neither retrieved with a citation nor stated by the user, or a cap lifted by a plan.
+- A "your context" entry that was neither retrieved with a citation nor stated by the user.
 - A cost comparison across options on non-matching denominators, price bases or scope.
 - A factor count standing in for a transferability judgment.
 - A case study raising the how-sure rating.

@@ -517,6 +517,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - "Assess all kept options" beside "Assess these N": see
   [options-scoping/capability.md](specs/capabilities/options-scoping/capability.md) (ruling 19).
   Condition: live runs show what a standard run costs.
+- "Assess an option I describe": a second way into Options scoping for a user who already has
+  one option in mind (plan, baseline, the stated option, its assessment; no longlist and no
+  report). It needs a place to describe the option and a step that makes the same option record
+  the longlist makes. It would also let a user state a novel option, or an extension of a measure
+  already in place. Condition: the options scoping assessment is merged.
 - A report written from the longlist alone: the report comes from the assessment, so before it the
   Result is the longlist
   ([options-scoping/capability.md](specs/capabilities/options-scoping/capability.md), ruling 50).

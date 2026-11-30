@@ -3,7 +3,7 @@ type: System contract
 title: The plan as an object
 description: The plan object, plan→config compile, two-level/progressive planning, source/evidence policy and depth.
 tags: [system, plan, compile, planning]
-timestamp: 2026-07-05
+timestamp: 2026-11-30
 ---
 
 # System contract — The plan as an object
@@ -126,28 +126,19 @@ referent). Instead:
   minutes, 59 percent; reading all of an option's 10 to 12 documents 16 to 25 seconds in parallel.
   **Writing, not reading, is where the time goes.** Time to a result is stated as **compute time**
   and, separately, **waiting time at pauses** (median 17 minutes, up to two hours, on staging);
-  depth is asked every time (OS ruling 25). **Reading is not capped for focus**: the assessment
-  reads every document whose evaluated mention belongs to the option; a high safety ceiling (a
-  plan setting decided in task 3, of the order of 25 documents) applies stratified selection only
-  above it, with omissions listed. Time is managed by **design targets verified during
-  development, never by run-time cut-offs**. *(Revised by the owner on 2026-09-09 at the task 044
-  contract: the baseline is **not graded by depth** — dropping two of eight sections saved about
-  95 s of a roughly 380 s sequential write against a retrieval spine of about 4.6 min, "not a
-  difference the user feels", so the section count is not the lever. *Re-revised (owner ruling 2026-09-17, task 044 phase 8: "Go with options 2 and 5, targets 20 and 10"; the rapid section merge was measured, then reverted the same day: "Revert the merge, seven sections at both depths"): the measured
-  standard baselines ran 4.3 to 7.5 minutes, so depth now sets the acquisition target (20 · 10 **per search backend**; owner ruling 2026-09-18) and
-  the proposed-section allowance (two · none); the eight sections stay the same at both depths — a
-  five-section rapid merge was measured at 168 s and 189 s against 183 s for seven and dropped — and
-  the wider classify and ingest fan-out is the other lever taken.* The baseline has **one measured
-  compute target** per depth, verified on the NEET question during the build. The levers are a small acquisition target, a per-section
-  tool-call cap; writing is **sequential**, as the Evidence search writes today — the durability
-  contract's "never fan out the conclusion" holds — and a development-time **feasibility check**
-  compares it with a parallel version before the baseline is finalised (owner, 2026-09-09: "let's go
-  with sequential, but we should also do some sort of test comparing it to a parallel version
-  before finalising"); a parallel mode in the product would be a revision of that contract. Later levers, recorded in `docs/deferred.md`: showing
-  sections as they finish; starting the longlist's retrieval while the user reads the baseline;
-  a faster model tier for the sections when Bedrock lands, quality-tested first. The owner's
-  expectation for a whole rapid path is about 15 to 20 minutes.)* The option profile's
-  targets are set in task 3. *(The longlist's targets, [task 045 contract](../tasks/045-scoping-longlist/contract.md), D2 — owner: "start there,
+  Options scoping asks for no depth for now and runs at the standard one
+  ([capability § Depths](../capabilities/options-scoping/capability.md)); where a line below
+  gives a rapid figure for Options scoping, the standard figure applies. **Reading is not capped for focus**: the
+  baseline gives a first read to every relevant document its search finds, and the assessment to
+  every document it holds for an option, each under one high limit; there is no selected read
+  set and no document target keyed on depth for the baseline. Time is managed by **design
+  targets verified during development, never by run-time cut-offs**. **The baseline has one
+  shape at both depths**: the same sections, none proposed by the writer, built by the same chain
+  (first reads, a measures ledger, analysts with tools, one writer); this replaces the earlier
+  rulings that let depth set the baseline's acquisition target and the writer's extra sections.
+  The working papers run side by side and **one writer** writes the conclusion, so the durability
+  contract's "never fan out the conclusion" holds. Step times are measured on staging, not on a
+  laptop. *(The longlist's targets, [task 045 contract](../tasks/045-scoping-longlist/contract.md), D2 — owner: "start there,
   measure, I'll set it after"; "cap at 15, run the live check at rapid":)* the broad search acquires
   **50 per search backend at standard and 25 at rapid**; each **option search** acquires **10 per
   backend**; a longlist walk runs **at most 15 option searches**, the user's own options and those

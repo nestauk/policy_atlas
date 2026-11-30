@@ -3,7 +3,7 @@ type: Capability spec
 title: Options Scoping — component skeleton
 description: The OS components — the Evidence search spine reused as is at longlist depth, three OS variations, two new components, and the named compositions (baseline, assess, full run) that give the three depths.
 tags: [capability, options-scoping, components]
-timestamp: 2026-09-07
+timestamp: 2026-11-30
 ---
 
 # Options Scoping — component skeleton
@@ -25,28 +25,33 @@ template or field set) or **new**, and every "new" is justified. The ES's mandat
 acquire, screen, classify, appraise — runs **as is** at longlist depth, **without ingest**: the
 longlist is built from titles and abstracts, and task 3 fetches full text for shortlisted options
 ([task 046 contract](../../../tasks/046-longlist-refinement/contract.md), R13; owner: "remove ingest, full text fetched in task 3"). OS adds four
-variations (plan slots, `longlist`, `constrain`, `theme`) and three new components (`inherit`,
-`option_profile`, `shortlist`); `inherit` is now **shared**, the Evidence search having adopted it for the reverse direction (ruling 48).
+variations (plan slots, `longlist`, `constrain`, `theme`) and, up to the shortlist, three new
+components (`inherit`, `option_profile`, `shortlist`), with its own reading chain for the
+baseline and the assessment (§ 9–11); `inherit` is now **shared**, the Evidence search having adopted it for the reverse direction (ruling 48).
 The three depths of ruling 3 are **compositions** of these components, not components themselves.
 Honesty about what "reuse" means (pass-3 review): by the execution contract's I/O test, `longlist`,
 `constrain` and `theme` are OS components in their own right, **built on the shared ES engines** (the
 two-stage grouping engine and deterministic coverage utilities; the per-item judgment fan-out) —
-nothing is mirrored, but their I/O is new. Reuse of the spine also asks three **declared changes to
-ES interfaces** (ruling 43): `extract` registers two new profiles (the **intervention profile** run
-over every screened-in document — "abstract profile" until task 045, owner naming D3 — and a
-**light full-text profile**) and `select` gains a scoping
-read-set strategy; `synthesise` gains the report, profile and baseline templates; the provenance
-contract declares one new block kind (the transferability working). The **screen is unchanged**: it
-screens for relevance only. The execution contract was amended 2026-09-07 to say components are shared
-across capabilities (ruling 40).
+nothing is mirrored, but their I/O is new. Reuse of the spine also asks **declared changes to
+ES interfaces** (ruling 43): `extract` registers the **intervention profile**, run
+over every screened-in document ("abstract profile" until task 045, owner naming D3); the
+provenance contract declares one new block kind (the transferability working). The baseline,
+the assessment pages and the report are **not** written by the ES's `synthesise`: OS has its
+own reading chain, one set of components serving the baseline and the options — the **first
+read**, a **ledger** (measures for the baseline, schemes for an option), **analysts with
+tools**, and **one writer** (§ 9–11). Stages are fixed; inside a stage the model decides under
+guidance in the prompt, and no stage has a coded rule for what the model must conclude. The
+**screen is unchanged**: it screens for relevance only. The execution contract was amended
+2026-09-07 to say components are shared across capabilities (ruling 40).
 
 ```
 [0 inherit] ─▶ 1 plan ──▶ ⟨baseline⟩ ══gate: confirm plan against baseline══▶
    suggest ─▶ option searches (child walks, acquire only) ∥ 2 acquire ─▶ join ─▶ 3 screen ─▶ 4 classify ─▶ 5 appraise
      ─▶ 10 extract(interventions) ─▶ 6 longlist ─▶ 6a option_profile ─▶ 7 constrain ─▶ 7a theme ─▶ 8 shortlist
                                        (the ES spine as is, then the longlist; runs over every option)
-   ══gate: "Assess these N"══▶ ⟨assess⟩ per shortlisted option ─▶ 11 synthesise(report, assessed) ─▶ export (Share seam)
-                                     └──▶ ⟨full run⟩ per option = the whole ES chain as a child task (user-triggered)
+     (the shortlist walk runs `shortlist` alone, on an appetite change or Suggest more)
+   ══gate: "Assess these N"══▶ ⟨assess⟩ per shortlisted option, in parallel ─▶ 11 report ─▶ export (Share seam)
+                                     └──▶ ⏸ ⟨full run⟩ per option = the whole ES chain as a child task (user-triggered)
 ```
 
 - ✅ **Two gates are structural, not discretionary.** Nothing after the baseline runs until the
@@ -61,9 +66,10 @@ across capabilities (ruling 40).
   user kept.
 - ✅ **Classify and appraise run at longlist depth** (owner, 2026-09-07), so every option carries
   a **source-quality profile** of its mentioning documents before assessment — never called "how
-  sure" (ruling 33). Full text is fetched and ingested at assessment depth, each source carrying
-  `text_basis` (full text | abstract only) — the label ruling 16 needs; at longlist depth every
-  source is *abstract only* (task 046, R13).
+  sure" (ruling 33). For the baseline and at assessment depth, full text is fetched and parsed
+  with line numbers, and not embedded, each source carrying `text_basis` (full text | abstract
+  only) — the label ruling 16 needs; at longlist depth every source is *abstract only* (task
+  046, R13).
 
 ## Components
 
@@ -73,28 +79,28 @@ across capabilities (ruling 40).
 | # | Component | Origin | What OS uses it for | Realisation | Gating |
 |---|---|---|---|---|---|
 | 0 | inherit | **shared** — new in OS, adopted by the Evidence search (ruling 48); a thin procedure over Links, authored once, what crosses depends on the source task's kind | seed the plan, the pool, the longlist and — from a deep search — the extracted findings, from a linked Evidence search task | procedure | optional; user chooses the task |
-| 1 | plan | system plan-as-object instance (the ES plan UI), OS slots | the scaffolded Task Agent conversation → plan object: target unit, setting and Where as three slots, four constraint kinds (boundary · consideration · preference · evidence restriction), entry branch, depth asked every time | agent (lead-authored prompt) | mandatory; gate: confirm |
+| 1 | plan | system plan-as-object instance (the ES plan UI), OS slots | the scaffolded Task Agent conversation → plan object: target unit, setting and Where as three slots, four constraint kinds (boundary · consideration · preference · evidence restriction), entry branch, depth asked every time, risk appetite | agent (lead-authored prompt) | mandatory; gate: confirm |
 | 2 | acquire | is ES (no ingest at longlist depth — task 046, R13) | `search` with intent = the plan, an option or a variant; source policy for the baseline; seed corpus from `inherit` | procedure | mandatory |
 | 3 | screen | is ES, stage 1 only, **unchanged** | title-and-abstract consensus screen for relevance, plan as intent (compiled to carry the target unit read wide and the outcomes, no setting; for the baseline, the place explicitly; in the longlist intent the place in the plan's words is the user's place, not a criterion, by a rule in words — task 045 D20; task 046, R15, R74); an **evidence restriction** (ruling 23) is the search directive's country-group, year and language filters applied at retrieval — never here (owner ruling on decision-sheet row C1, 2026-09-09) | per-doc fan-out | mandatory; **no stage 2 in OS** |
 | 4 | classify | is ES | primary evidence type + open tags per screened-in document; Unknown and Non-evidence shown as their own buckets in an option's source-quality profile (a non-evidence document counts as a mention, never as evidence); Unknown is not resolved within scoping (ruling 43) | per-doc fan-out | mandatory |
 | 5 | appraise | is ES | quality tier per document under the versioned rubric; the per-option roll-up happens in `longlist` | per-doc fan-out | mandatory |
-| 6 | longlist | ES characterise, **modified** — unit = intervention profile record (or finding), many-to-many | the first characterise machine at option grain: cluster **intervention profile records** (or extracted findings where a deep search was inherited) into options — a document may support several options *(the second machine, options into themes, is `theme`, § 7a)*; per-option coverage (documents by role, evidence type and tier; where tried in two levels; the folded *tried on* and *measures* kinds; example programme names; counts by plan outcome); entrants without documents; option schema (specified design, relations, *also found as*); the lever type and the ambition are written by `option_profile` (§ 6a) | procedure + agent | mandatory; ✅ shown to work at option grain by check 3 (task 045) |
-| 6a | option_profile | **new** — nothing in the ES judges an option against a baseline | per option: the lever type (primary and secondary, with a reason), the ambition, the eight lines of "What it would take", the setting; per list: the two folding calls (*tried on*, *measures*); per option: one generated sentence per place its evaluating documents name, trace-checked, with a template fallback (task 046 amendments 2–4; R37, R55, R80) | one call per line over the whole list (judgment model); the folds and the sentences on the mini model | mandatory; **a spine step**: a failure fails the walk; runs before `constrain`, so an excluded option has its profile |
+| 6 | longlist | ES characterise, **modified** — unit = intervention profile record (or finding), many-to-many | the first characterise machine at option grain: cluster **intervention profile records** (or extracted findings where a deep search was inherited) into options — a document may support several options *(the second machine, options into themes, is `theme`, § 7a)*; per-option coverage (documents by role, evidence type and tier; where tried in two levels; the folded *tried on* and *measures* kinds; example programme names; counts by plan outcome); entrants without documents; option schema (specified design, relations, *also found as*); the lever type and the ambition are written by `option_profile` (§ 6a); once the list is built, each option's **status** against the baseline's measures ledger (§ 6) | procedure + agent | mandatory; ✅ shown to work at option grain by check 3 (task 045) |
+| 6a | option_profile | **new** — nothing in the ES judges an option against a baseline | per option: the lever type (primary and secondary, with a reason), the ambition, the nine lines of "What it would take" (the ninth is Potential impact), the setting; per list: the two folding calls (*tried on*, *measures*); per option: one generated sentence per place its evaluating documents name, trace-checked, with a template fallback (task 046 amendments 2–4; R37, R55, R80) | one call per line over the whole list (judgment model); the folds and the sentences on the mini model | mandatory; **a spine step**: a failure fails the walk; runs before `constrain`, so an excluded option has its profile |
 | 7 | constrain | ES screen, **modified** — object = option, criteria = the plan's constraints | the plan's boundaries and the three default screens, judged on the specified design as a kind of action; the authority label when the plan holds a who-can-act consideration; reasoned guesses for preferences | per-option fan-out (LLM judgment, checkable, cited when corpus-based) | mandatory; every exclusion carries its constraint |
 | 7a | theme | ES characterise, **modified** — unit = option, after `constrain` | groups the **included** options into generated themes, each with a one-line "what it does"; an excluded or merged option is in no theme | procedure + agent | runs on every longlist; **not a spine step**: a failure degrades the walk and the options show under "No theme" |
-| 8 | shortlist | **new** — coverage over primary lever types has no ES analogue | one place per primary lever type present, one named reason each; gap messages; warnings; the unassessed list | procedure + agent | mandatory; user adds/removes on top |
-| 9 | select | is ES (new strategy) | the capped **read set** for one shortlisted option: stratify by implementation and outcome family, reserve the counter-case, cap per option, record omissions (ruling 38) | procedure (+ optional bounded rerank) | inside ⟨assess⟩ only |
-| 10 | extract | is ES, **two new profiles** | **intervention profile** over every screened-in document at longlist depth, with no `select` step (the interventions each abstract covers, each with its role and stated design features; setting, study geography and study country, unit, outcome, programme name; three tags against the plan — unit, outcome, object; reused by memo; task 046, R3, R63, R72, R73) — the source of `intervention_profile_record` rows (ruling 43; task 045 D3, D24); 🟡 **light full-text profile** over the selected read set inside ⟨assess⟩ (proposed: direction, outcome family, magnitude with comparator and period, design, setting; a trial/registration identifier only if independence detection needs it); inherited findings reused at finding grain (ruling 35) | per-source fan-out | intervention profile mandatory; light profile inside ⟨assess⟩; field sets and independence method are check 2 |
-| 11 | synthesise | is ES, templates | `produce-grounded-block` over the run's substrate with a template: **report** (written from the assessment, rewritten by a full run — ruling 50; the sense-check's questions are its closing section) · **profile** · **baseline** | agent-loop | per composition |
+| 8 | shortlist | **new** — an allocation of reading effort over options has no ES analogue | one model call over the full card text of every included option, the plan, the baseline and the risk appetite: about five places, one reason each, and a note on what the set leaves out; code checks only the hard things | agent + code checks | mandatory; user adds/removes on top; re-run alone as the shortlist walk |
+| 9 | first read | **new** — the ES reads chunks, not whole documents | one read of each held document on a cheap model: notes in its own words, each with an exact quote and its line numbers, an outline, and a card of one or two sentences; stored, never changed; serves the baseline and the assessment | per-document fan-out | every held document, for the baseline and inside ⟨assess⟩ |
+| 10 | extract | is ES, **one new profile** | **intervention profile** over every screened-in document at longlist depth, with no `select` step (the interventions each abstract covers, each with its role and stated design features; setting, study geography and study country, unit, outcome, programme name; three tags against the plan — unit, outcome, object; reused by memo; task 046, R3, R63, R72, R73) — the source of `intervention_profile_record` rows (ruling 43; task 045 D3, D24); inherited findings reused at finding grain (ruling 35). Not used inside ⟨assess⟩ | per-source fan-out | intervention profile mandatory |
+| 11 | ledger · analysts · writer | **new** — one pattern for the baseline and the options | a **ledger** built from the first reads (measures for the baseline; schemes for an option); **analysts** as a tool loop over the held texts (a document's notes, a word search, a read of a line range), one working paper per question; **one writer** per output (the baseline, an assessment page, the report) | agent-loop | per composition |
 
 **Named compositions** (the three depths, ruling 3; not components):
 
 | Composition | Made of | Runs |
 |---|---|---|
-| ⟨baseline⟩ | acquire (Overton and OpenAlex only in v1, grey-literature-weighted source policy; the coverage statement names live official statistics and departmental pages as not searched — ruling 43) → screen → classify → appraise → ingest → synthesise(**baseline**) | once, after plan confirmation; the run pauses after it |
+| ⟨baseline⟩ | acquire (searches planned across the lead department, the other departments that bear on the problem, and each nation or tier with relevant powers; Overton and OpenAlex only in v1; the coverage statement names live official statistics and departmental pages as not searched — ruling 43) → screen → fetch and parse full text with line numbers, no embedding → **first read** of every document that passed → **measures ledger** (in batches, then merged) → **analysts** (the problem now and the gap to any target; the drivers and their sizes; what is in place, what is changing and who holds the powers, which checks and corrects the ledger; how well current measures work, the trend and the cost of inaction — side by side; then what is contested, which receives them) → **one writer**; stores the drivers, the corrected ledger and the powers by level beside the text | once, after plan confirmation; the run pauses after it |
 | ⟨longlist depth⟩ | suggest → an **option search** per entrant (child walks, acquire only, in parallel) beside the broad acquire → *join* → screen → classify → appraise → extract(**intervention profile**) over every screened-in document → longlist → option_profile → constrain → theme → shortlist (task 045, deliverable 3; task 046, R13, R18, R28, R37) | over every option; the Result is the longlist until assessment (ruling 50) |
-| ⟨assess⟩ | [acquire with the option as intent, if its document set is thin → screen → classify → appraise → ingest → extract(intervention profile)] → **select** (the scoping read-set strategy: stratify by implementation and outcome family, reserve the counter-case, cap per option, record omissions — rulings 38, 43) → extract(**light**) over the selected set (inherited findings reused at finding grain — ruling 35) → synthesise(**profile**); then synthesise(**report**, assessed). "How sure" = confidence in the specified claim from relevant evidence, documents counted until independence is known (ruling 33) | per shortlisted option, on "Assess these N" |
-| ⟨full run⟩ | the whole ES chain (incl. classify, select, stage-2, full extract, group) as a **child Evidence search task**, opened by the child's `inherit` from the scoping task (the option's design, documents, light findings, user context and evidence scope — ruling 48) with the profile template; its report **is** the option profile, shown in place in the scoping task (ruling 47) | per option, user-triggered (ruling 9) |
+| ⟨assess⟩ | **plan the searches** in six lanes → **option search** → screen → fetch and parse full text, no embedding → **first read** of every held document → **scheme ledger** → orientation for the analysts → **six working papers** → the chain's claims, their placements and the computed balance → **one writer** writes the page → the preference checks; then, after every option, the **report**. "How sure" = the analyst's judgement in words, with the computed balance as a cross-check; schemes are counted, not documents | per shortlisted option, at most ten, in parallel, on "Assess these N" |
+| ⏸ ⟨full run⟩ (deferred) | the whole ES chain (incl. classify, select, stage-2, full extract, group) as a **child Evidence search task**, opened by the child's `inherit` from the scoping task (the option's design, documents, light findings, user context and evidence scope — ruling 48) with the profile template; its report **is** the option profile, shown in place in the scoping task (ruling 47) | per option, user-triggered (ruling 9) |
 | export | the Share/export seam (arch §10; no contract yet), not a component | user-triggered |
 
 ## 0 — inherit (optional; ruling 22; shared, ruling 48)
@@ -147,8 +153,7 @@ Evidence search direction (from a scoping task, the child full run's normal case
 
 - **In:** the user's question (or, in the sense-check branch, a named option); the conversation.
   **Out:** the plan object — question · what we are trying to change · who or what should change
-  (target unit) · where · setting (optional) · outcomes · **depth (rapid / standard / deep, asked
-  every time, no default; the Evidence search's words)** · constraints (each tagged *from your
+  (target unit) · where · setting (optional) · outcomes · constraints (each tagged *from your
   question* / *assumed* / *your call*), of four kinds: **boundary** (what the option is or must
   not be; can exclude at the longlist; shown as "requirement"), **consideration** (what the
   adopter has or lacks, who can act, or how far evidence from elsewhere applies; it names the
@@ -170,8 +175,7 @@ Evidence search direction (from a scoping task, the child full run's normal case
   the user wants, and will feed into things like transferability assessment."
 - ✅ Branches on the two jobs: *explore the option space* vs *sense-check one option* (ruling 25:
   the latter seeds the working set with one option as added by you with its specified design, and
-  the agent infers problem, target unit, outcome and place for the user to confirm). Depth (rapid /
-  standard) is orthogonal to the branch. ✅ A plan object in the system sense
+  the agent infers problem, target unit, outcome and place for the user to confirm). There is no depth setting for now. ✅ A plan object in the system sense
   ([plan-as-object](../../system/plan-as-object.md)), compiled to the run configuration; ❓ the
   scaffolding chat as a shared component with ES (open question 8). ✅ Prompt-bearing:
   lead-authored under [prompting.md](../../system/prompting.md).
@@ -182,6 +186,12 @@ Evidence search direction (from a scoping task, the child full run's normal case
   *Where*" is a default preference** on every scoping plan (D22; owner: "Should be a default
   preference"): kind preference, origin *assumed*, its text following Where until the user edits
   it, removable, checked at assessment, with no reasoned guess before it.
+- ✅ **Risk appetite** is one plan field with three answers in words — *Only options tried
+  elsewhere* · *Mostly tried, one or two new* · *Include the biggest ideas, even untested* — the
+  middle by default. The Task Agent offers it in the planning conversation as it offers depth,
+  and never infers it from the plan's wording; the user changes it later from the plan document
+  or the shortlist view. It sets the mix of tried and untried places on the shortlist, never an
+  order, and a change of appetite alone does not make the longlist stale.
 
 ## 2 — acquire · 3 — screen · 4 — classify · 5 — appraise (the ES spine, as is) · extract(intervention profile)
 
@@ -309,6 +319,15 @@ Evidence search direction (from a scoping task, the child full run's normal case
   and a **`design_feature_not_stated`** flag — the document covers this kind of action but its
   abstract does not state one of the option's defining features; the full text may say —
   counted and shown, never dropped; no stability marker (D11, accepted).
+- ✅ **Status against the measures ledger** (after the longlist is built; the longlist's own
+  build does not change). One call marks each option against the baseline's measures and
+  powers: its status for the home government (*in place* · *in place in part* · *announced* ·
+  *ended* · *none found*), the other parts of the Where in which it exists, and one sentence on
+  what choosing it could still add. The model judges which government is the home government
+  from the stored powers, and never marks an option in place from memory alone. The status
+  groups the list (an option fully in place sits under "Already in place here") and never
+  excludes; for an option in place in part the assessment covers what would be new
+  ([capability.md](capability.md) § Pipeline and gates).
 - ✅ Top-down: the **small, curated, versioned list of about ten domain-agnostic lever types**
   (regulate, subsidise, tax or charge, inform, provide a service, enforce existing powers, devolve,
   change who runs the system) prompts suggestions and checks coverage. Under `lever_types_v2`
@@ -336,10 +355,10 @@ Evidence search direction (from a scoping task, the child full run's normal case
   only); the baseline; the list's coverage. **Out:** per option the **lever type** (primary and
   secondary, with a reason; the typing of § 6 moved here), the **ambition** (how big a proposal
   the option is against what the baseline says is in place: one sentence and a relative mark),
-  the eight lines of **"What it would take"** (cost · time to set up · time to effect · workforce
-  requirements · who decides · dependencies · coordination requirements · delivery complexity;
-  one plain sentence each, and on six of them a relative mark — the lower word, Middle or the
-  higher word; who decides and dependencies carry no mark), and the **setting** (one main kind
+  the nine lines of **"What it would take"** (cost · time to set up · time to effect · workforce
+  requirements · who decides · dependencies · coordination requirements · delivery complexity ·
+  potential impact; one plain sentence each, and on seven of them a relative mark — the lower
+  word, Middle or the higher word; who decides and dependencies carry no mark), and the **setting** (one main kind
   of place and at most one more, empty for a system-level instrument). Per list, the two
   **folding calls**: the record's `unit` words → *tried on* kinds and the record's `outcome`
   words → *measures* kinds, one call each over the list's distinct words, in the field's words,
@@ -361,6 +380,16 @@ Evidence search direction (from a scoping task, the child full run's normal case
   or whether the option works. No option is called "do minimum" at the longlist (R40, R65;
   owner: "I think relative levels are quite good, it would make a better grid view"). The Green
   Book compares versions of one option; Policy Atlas compares kinds of action on one list.
+- ✅ **Potential impact** is the ninth line: one conditional sentence on how big a difference the
+  option could make to the user's outcomes if it works ("large if it works"), reasoned from the
+  mechanism against the drivers the baseline names, from the reach (who it would apply to in the
+  user's setting, against who it has been tried on) and from the scale of the change, with its
+  evidence footing in one clause. Its call also receives the plan's outcomes as written, the
+  target unit and Where, and per option the units it was tried on and the countries of its
+  evaluations. For an untried option it is the model's own reasoning, labelled as such; it is
+  never an unconditional magnitude, a probability or a number. Its mark (Lower · Middle ·
+  Higher) compares the options of the list on their conditional potential. It feeds the
+  shortlist pick.
 - ✅ **A spine step**, the same form as `theme`. A failure fails the walk. It runs before
   `constrain`, on the whole list, so an excluded option has its profile (owner: "Why don't we
   just run profile before constrain").
@@ -408,8 +437,9 @@ Evidence search direction (from a scoping task, the child full run's normal case
   again*), and every exclusion is kept with its reason as institutional memory; the user's own
   exclusion takes a reason when given and never requires one (task 045 review; owner,
   2026-09-24: "Also allow empty reasons via the button"). ✅ Reasoned guesses
-  are capped reasoning claims: a flag and a user-requested sort, never a screen and **never an
-  input to `shortlist`** (rulings 12, 19; [trust.md](trust.md)).
+  are capped reasoning claims: a flag and a user-requested sort, never a screen; as labelled conditionals on the card
+  they may inform the shortlist pick, which reads the card (rulings 12, 19 as amended;
+  [trust.md](trust.md)).
 - ✅ **No in-scope evidence is a deterministic check** ([task 045 contract](../../../tasks/045-scoping-longlist/contract.md), D9; owner: "the ruling
   stands, deterministic check"): an option none of whose documents pass the plan's evidence
   restriction — country group and years read from publication metadata, the fields retrieval
@@ -466,91 +496,110 @@ Evidence search direction (from a scoping task, the child full run's normal case
 The shortlisting component (renamed from `propose`, owner 2026-09-07, to pair with `longlist`); its
 output is still called *the proposal* — the proposed shortlist the user adds to and removes from.
 
-- **In:** the included options with coverage and relations; the user's additions. **Out:** the
-  proposed shortlist — **one place per primary lever type present among the kept options**
-  (ruling 20) — a **provisional allocation of reading effort**, never "representative coverage"
-  (ruling 37) — each with one named reason from what coverage knows (distinctness; widest
-  implementation record = implementations and countries recorded in the mentioning documents;
-  only option of its lever type; thin evidence = few mentioning documents or none of the required
-  outcome); gap messages naming
-  secondary lever types ("Regulate: no dedicated option; touched by the youth guarantee package");
-  the list of kept options not proposed, by theme; warnings when every place shares one ambition
-  band or when a package and its own ingredient would both take places.
-- ✅ Never a top-N; never a fused score; **study count alone and quality-tier distribution are
-  never place reasons** (tiers are display and a user-requested sort only — owner, 2026-09-07,
-  guarding hierarchy bias); reasoned guesses are not inputs (ruling 19); thin evidence is a reason
-  to assess. ✅ Themes group but do not earn places; a singleton theme is proposed only if its
-  primary lever type is otherwise uncovered. ✅ Places the user added are respected and worked
-  around; PA advises on gaps and never removes (ruling 6). ✅ In the sense-check branch the
-  proposal is the named option (rapid) or the named option plus its most similar neighbours
-  **plus one challenger** reaching the same outcome through a different primary lever type,
-  pre-ticked, each with its reason (standard) (rulings 25, 37; ❓ similarity measure = open
-  question 10). ✅ "Most promising"
-  only after assessment, as per-axis sorts on comparable axes and conditional recommendations on
-  those axes; before assessment `shortlist` describes coverage and gaps only.
-- **Why new:** nothing in the ES selects a representative set over a fixed taxonomy; ES `select`
-  picks documents for extraction by strategy, not options for coverage.
+- **In:** the plan (with its constraints, context and risk appetite); the baseline; every
+  included option as **card text** — the same content the user sees on the card, from one shared
+  builder, in a shuffled order; the user's places, marked to keep; the set-asides, marked not to
+  propose; one line per excluded option; the previous proposal, so the note can say what
+  changed; the number of places to fill. **Out:** the proposed shortlist — a **provisional
+  allocation of reading effort**, never "representative coverage" (ruling 37) — **five places by
+  default**, each with one reason that names a fact on the card, and a short **note on what the
+  set leaves out** (a lever type, an ambition band, an excluded option that would have covered
+  something) that replaces gap messages and warnings. Each proposal is recorded as one event,
+  the shortlist assembly record.
+- ✅ **Model reasoning over every card, not a rule ladder.** The prompt carries the purpose (an
+  allocation of reading effort, not a verdict), the mix for the stated appetite, a preference
+  for a spread of lever types and ambition, and what to weigh (potential impact, reach, fit
+  with the plan's constraints and preferences, the outcomes the option bears on). A reason
+  never uses study count, quality tier or a claim that the option works, and speaks of potential
+  as a conditional. **Code checks only the hard things**: the user's places kept, no set-aside
+  proposed, every id an included option, the count right, every reason present. One re-ask on a
+  failed check; then the walk degrades and the previous places stay. Nothing else is enforced.
+- ✅ Never a top-N; never a fused score. ✅ Themes group but do not earn places. ✅ Places the
+  user added are respected and worked around; PA never removes them (ruling 6); a removed pick is
+  set aside and not proposed again; a removed place is not refilled. ✅ **The proposal runs at
+  the end of the longlist walk** (so a rebuild proposes again around the user's places) and **as
+  a shortlist walk of its own** when the appetite changes or the user presses Suggest more
+  (fill the open places up to five; at five or more, one place per press). ⏸ In the
+  sense-check branch the proposal is the named option (rapid) or the named option plus its most
+  similar neighbours **plus one challenger** reaching the same outcome through a different
+  primary lever type, pre-ticked, each with its reason (standard) (rulings 25, 37; ❓ similarity
+  measure = open question 10); deferred with the branch. ✅ No ordering of options before or
+  after assessment; the comparison lives in the report.
+- **Why new:** nothing in the ES selects options to read; ES `select` picks documents for
+  extraction by strategy, not options for reading.
 
-## 9 — select · 10 — extract (light profile) · 11 — synthesise (templates): inside ⟨assess⟩
+## 9 — first read · 11 — ledger, analysts and writer: the baseline and ⟨assess⟩
 
-- **In:** a shortlisted option with its specified design and ingested documents; the baseline's
-  retrieved context (geography-tagged; a containing geography counts unless a more local fact
-  contradicts it, ruling 18). **Out:** the verdict strip and the profile sections (§ Output
-  structure in [capability.md](capability.md)).
-- ✅ **select, scoping read-set strategy** (ruling 43): from the option's screened documents,
-  stratify by implementation and outcome family, reserve places for the counter-case, cap per
-  option, and record what was left out and why — the ES's own `select` tool with a second strategy
-  beside its coverage-aware-stratified-over-clusters one. The omissions record feeds the report's
-  "what was not read".
-- ✅ **extract, light field set** for the countable cells over the selected set: direction (one vote per independent
-  study, per outcome family, significance never counted — ruling 26; ❓ independence detection
-  open, a trial/registration identifier is the candidate field), magnitude in native units with
-  its comparator, population and period, design, setting. Run as a parallel per-source fan-out
-  over the **read set** — chosen under the per-option cap so that distinct implementations, the
-  required outcomes and the counter-case survive, with omissions represented and a
-  budget-limited result allowed to be explicitly incomplete (ruling 38) — so one stage's latency
-  is close to one document's; whole-run latency is what the rapid budget measures. Inherited
-  findings are reused at finding grain: only the requirements they satisfy are skipped (ruling
-  35). ✅ **synthesise(profile)** by
-  retrieval-augmented reading over the option's chunks for the narrative sections: mechanism and
-  failure mode (tier-labelled) · constituents (a variant's parent evidence here as related
-  evidence for a different design) · evidence for and against · variants in practice · case
-  studies typed by tier · transferability working (three legs; moderator/dealbreaker extraction
-  with quotes; context typed retrieved / stated by you / planned by you; weakest leg decides; no
-  factor fractions — ruling 18) · assumptions · what it would take · reported cost beside the
-  earlier guess. "How sure" = confidence in the specified design–outcome claim from evidence
-  found relevant to it; documents counted until independence is known; the pre-assessment
-  source-quality profile is shown beside it, not in place of it (ruling 33). Retrieved context
-  fills a local transferability factor only where the proposition applies at the target unit by
-  its nature (ruling 34).
-- ✅ **Reads the full text of the documents it relies on, capped per option; every claim carries
+One set of components serves the baseline and the options. Stages are fixed; inside a stage the
+model decides under guidance in the prompt, not under coded rules.
+
+- ✅ **First read.** One read of each held document: notes in its own words,
+  each with an exact quote and its line numbers, an outline of the text, and a **card** (one or
+  two sentences on what the document is; one card per document in a task). Text is fetched and
+  parsed with line numbers and is not embedded; a document with no usable full text is read
+  from its abstract and stays in, labelled so. Every first read and every analyst's read of a
+  line range is stored and never changed; the store is keyed by the task. A quote that the
+  shared quote matcher cannot find in the text is removed with what rests on it, and counted.
+- ✅ **Plan the searches** (⟨assess⟩). One call reads the option's design, the plan, the
+  longlist's findings, the option's status and the baseline's short form. It states the
+  option's mechanism in one sentence with the topic taken out, and plans searches in **six
+  lanes**: effects · schemes · here (the Where) · delivery · against (the case against) ·
+  relatives. The relatives lane has **two rings**: **near relatives** (policies in the same
+  field that work through the same mechanism), then **analogues** from other fields, starting
+  with the Where's own regimes. The plan is stored; the user does not edit it. The searches run
+  through the option search; the screen keeps proposals and position papers and marks each
+  document as about the option, a relative, or neither; documents the task already holds are
+  reused.
+- ✅ **Ledger.** For the baseline, the **measures ledger** (capability § Pipeline and gates).
+  For an option, the **scheme ledger**: one call groups the documents into schemes — one real
+  case of the option or of a relative, with a place, a period and a state (in force · ended ·
+  pilot · proposed · modelled only) — each with its documents and whether an evaluation or an
+  official appraisal is held. Schemes the documents name but that were not brought in are
+  listed apart. The assessment counts schemes, not documents.
+- ✅ **Analysts.** Each analyst gets the counts, the ledger and a thematic map of the documents
+  (themes found from the documents, core documents with reasons, where kinds of publisher
+  split, what is thin), and can ask for the catalogue of cards. Each works as a **tool loop**
+  over the held texts (a document's notes, a word search, a read of a line range) and writes one
+  **working paper**. For an option there are six: *status* (what it is and where it stands),
+  *happened* (what happened where it or a relative was done, step by step along the chain),
+  *views* (the case against and where views differ), *takes* (cost, time, workforce, powers,
+  dependencies, what proved hard) — side by side — then *here* (would it work in the Where; the
+  smallest fair test) and *impact* (its potential impact), which receive the first four.
+  Guidance, not rules: how well tested and how promising are different things; for an option
+  that is little tried, take the chain one step at a time and say which step is the leap and
+  why it has not been tried; choose comparators as a senior official would, and none is better
+  than a weak one. The model may reason beyond the documents and use what it knows, in any
+  paper, as its own sentence. Each paper ends with how sure it is, what it looked for and did
+  not find, and what it read. An analyst that runs out of tool calls writes from what it has and
+  says so.
+- ✅ **The chain and its balance.** The *happened* paper names the steps of the option's chain
+  from the first change to the final outcome and the one link that is the leap. Each step is
+  one claim; each document that bears on it is placed, and code computes the **balance** with
+  the Theory of change capability's own rule. The analyst's judgement comes first; the balance
+  is a cross-check that the writer sees, and where the two differ the page says why. 🟡 Whether
+  the balance plot shows on the page is decided on measured output. The chain, its claims and
+  placements are stored as the option's early theory of change.
+- ✅ **One writer** per output: the baseline from its papers, an assessment page from the six
+  papers, the scheme ledger and the balances ([capability.md](capability.md) § Output
+  structure), and the report after every option. The writer cites sentence by sentence; every
+  sentence carries its kind (sourced, counted, or the model's own). Every sourced sentence is
+  checked by the grounding judge against the cited source text; a claim that fails gets one
+  repair, then stays visible and flagged. A number in a sourced sentence that code cannot find
+  in the cited lines is flagged on the sentence.
+- ✅ **Reads the full text of the documents it holds where it can be had; every claim carries
   the depth of what was read** (`text_basis`; ruling 16). ✅ A variant is assessed on its own
-  design (ruling 15). ✅ Shortlist only, on the user's word; every cell labelled *scoping pass*.
-  ✅ Unassessed cells are honest empty states. 🟡 **Shape to check** (open question 2): extraction
-  is slower than reading, so the per-option document cap is the latency lever and the check
-  measures fit to the rapid budget; the intervention-profile extraction already on every document
-  gives the abstract-level strip shown first.
-- ✅ **synthesise(report)** writes the Result (rulings 32, 50) **from the assessment**, never
-  before it: top line · the problem and what is contested · the approaches · what the evidence
-  base holds (one verdict strip per option; the comparison table as a working view) ·
-  transferability and assumptions · what needs deciding or commissioning next · what was searched.
-  A full run rewrites it. (An on-demand report from the longlist alone is deferred.) The report
-  is never a ranking — no superlatives across options; each effect with its own
-  comparator, population and period; conditional recommendations only on comparable axes and
-  matching bases (rulings 17, 33); the kept-but-unassessed options listed (ruling 19); in the
-  sense-check branch the closing section carries **"questions to put to the department"**
-  (ruling 25), bounded by ruling 39 (structure unlabelled; no unsupported proposition, even
-  inside a question). Not user-editable in v1 (ruling 14). ✅ **synthesise(baseline)** writes the
-  "Do nothing" profile (what is in place · trend if nothing changes · who is affected · what is
-  already changing · what is contested · cost of inaction · key assumption · sources — the eight
-  required sections at both depths — **plus up to two writer-proposed problem-specific sections** at
-  standard depth and none at rapid, (owner ruling 2026-09-17, task 044 phase 8: "Go with options 2 and 5, targets 20 and 10"; the rapid section merge was measured, then reverted the same day: "Revert the merge, seven sections at both depths")), empirical
-  premises sourced and interpretations labelled reasoning (ruling 40), every statement
-  provenance-carrying, "not found" stated as such; the run **pauses** after it and the
-  pause is a place to question it in chat (rulings 2, 24). ❓ Baseline sourcing mechanics (open
-  question 6).
+  design (ruling 15). ✅ Shortlist only, on the user's word; every page states its basis.
+  ✅ Unassessed options show honest empty states. ✅ A new run of a failed option reuses its
+  stored searches, reads and finished papers; a rewrite of a page or the report starts from the
+  stored evidence and does not search again.
+- ✅ **The report** is written last, from the page and papers of every
+  shortlisted option with a finished assessment of its current design and the whole stored
+  baseline (capability § Output structure). Not user-editable in v1 (ruling 14).
 
-## ⟨full run⟩ — the boundary with ES (ruling 9)
+## ⏸ ⟨full run⟩ — the boundary with ES (ruling 9)
+
+Deferred to a later task. The design below predates the assessment page and is revisited when
+it is built.
 
 - **In:** one shortlisted option and the scoping task's user context. **Out:** a new Evidence
   search task whose `inherit` (ruling 48) takes from the scoping task the option's specified design
@@ -579,8 +628,8 @@ The six open interfaces the third review pass raised, ruled:
 2. **Classify at option level:** Unknown and Non-evidence documents appear as their own buckets in
    the source-quality profile; non-evidence counts as a mention, never as evidence; Unknown is
    not resolved within scoping.
-3. **The read set** is built by `select` with a scoping strategy (ruling 38's discipline); `extract`
-   keeps taking a selected set.
+3. ~~**The read set** is built by `select` with a scoping strategy~~ — superseded: the assessment
+   gives a first read to every document it holds, with no selected read set.
 4. **Claim kinds:** membership and countable aggregates are ES pattern claims; relations are
    reasoning claims or user actions; constraint states are records; the **transferability
    working** is a new grounded-block kind with per-column grounding, declared in
@@ -596,7 +645,9 @@ identity and relations across runs.
 
 ## export (Share seam)
 
-- ✅ Bundles the **report** with its attachments: the option profiles, the baseline profile, the
+- ✅ A page, the baseline and the report each download as PDF and Markdown, carrying the scope
+  line, the basis and the citations.
+- ✅ Bundles the **report** with its attachments: the assessment pages, the baseline, the
   **full longlist with states and reasons**, the **shortlist assembly record** and the Sources
   statement (inherited versus added; what was read at which depth; what was not read under the
   cap); the same complete bundle in both branches (ruling 32); claims breadth, never

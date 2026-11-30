@@ -3,7 +3,7 @@ type: System contract
 title: Provenance & grounding
 description: The trust invariant — claims, citations, grounding tiers, produce-grounded-block/verify, gaps, patterns and summaries.
 tags: [system, provenance, grounding, citations, trust]
-timestamp: 2026-07-05
+timestamp: 2026-11-30
 ---
 
 # System contract — Provenance & grounding (the trust invariant)
@@ -34,7 +34,12 @@ Ordered by epistemic strength (inference distance from evidence):
    labelled**. **Not a common-knowledge safe harbour** — policy-specific, empirical, causal,
    comparative, evaluative or "the evidence suggests…" claims must be supported or classified
    Unsupported/mis-cited; they must not escape into Tier 4. Never counts toward
-   evidence-strength roll-ups.
+   evidence-strength roll-ups. **In the outputs of options scoping** (the baseline, an
+   assessment page, the report), a sentence with no citation is the model's own reasoning: the
+   absence of a citation is its label, and no other label is shown
+   ([options-scoping trust rules](../capabilities/options-scoping/trust.md)). ⏸ A check of such
+   sentences for facts stated without a source is deferred; until it exists they are not
+   checked, a known gap.
 
 **Two non-tier outcomes, kept distinct**:
 - **Unsupported / mis-cited** — a **failure state, not a tier**: cited source(s) don't support
