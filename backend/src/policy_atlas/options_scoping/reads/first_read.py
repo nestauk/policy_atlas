@@ -44,7 +44,7 @@ from policy_atlas.options_scoping.reads.first_read_prompt import (
     build_first_read_messages,
 )
 from policy_atlas.options_scoping.reads.limits import (
-    FIRST_READ_LIMIT,
+    BASELINE_READ_LIMIT,
     FIRST_READ_MAX_LINES,
     FIRST_READ_WIDTH,
     READ_SLOTS,
@@ -82,9 +82,20 @@ def _scrub(value: Any) -> Any:
     return value
 
 
-def _candidates(
+def chosen_documents(
     conn: Connection, *, task_id: uuid.UUID, scope_id: uuid.UUID, limit: int
 ) -> list[uuid.UUID]:
+    """Return the scope's documents that passed the screen, best screen result first.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        scope_id: The scope whose screen is read.
+        limit: The most documents returned.
+
+    Returns:
+        The task's document rows, in screen order.
+    """
     effective = effective_screen_rows()
     return list(
         conn.execute(
@@ -165,7 +176,7 @@ def first_read_scope(
     run_id: uuid.UUID,
     context: ScopeContext,
     backend: ReadsBackend,
-    limit: int = FIRST_READ_LIMIT,
+    limit: int = BASELINE_READ_LIMIT,
     focus: str = CURRENT_SITUATION,
 ) -> dict[str, Any]:
     """Give every document of the scope that passed the screen one first read.
@@ -189,7 +200,7 @@ def first_read_scope(
     capability_run_id = conn.execute(
         select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
     ).scalar_one_or_none()
-    chosen = _candidates(conn, task_id=task_id, scope_id=context.scope_id, limit=limit)
+    chosen = chosen_documents(conn, task_id=task_id, scope_id=context.scope_id, limit=limit)
     done = _already_read(conn, task_id=task_id, ids=chosen)
     todo = [tss_id for tss_id in chosen if tss_id not in done]
     documents = load_documents(conn, task_id=task_id, task_source_snapshot_ids=todo)

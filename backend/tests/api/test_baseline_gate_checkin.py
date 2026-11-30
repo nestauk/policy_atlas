@@ -141,7 +141,7 @@ def test_confirm_plan_ends_the_walk_and_asks_for_the_longlist(engine: Engine) ->
         decision = next(
             payload
             for payload in reversed(_decisions(engine, task_id))
-            if payload.get("component") == "synthesise"
+            if payload.get("component") == "baseline_write"
         )
         assert decision["response"] == "continue"
         assert decision["action"] == "confirm_plan"
@@ -241,7 +241,7 @@ def test_the_gate_refuses_everything_but_its_own_two_options(engine: Engine) -> 
         assert [
             payload
             for payload in _decisions(engine, task_id)
-            if payload.get("component") == "synthesise"
+            if payload.get("component") == "baseline_write"
         ] == []
 
         # The two real options are untouched.
@@ -306,7 +306,7 @@ def test_the_card_shows_the_two_options_the_assumption_and_the_settings(
         assert card["bundle"]["key_assumption"] is None or isinstance(
             card["bundle"]["key_assumption"], str
         )
-        assert card["stage"] == "synthesise"
+        assert card["stage"] == "baseline_write"
     finally:
         _cleanup(engine, task_id)
 

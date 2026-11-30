@@ -1,0 +1,433 @@
+"""The ``baseline_analysts`` step: five working papers, then the ledger corrected by code.
+
+The four first papers (``now``, ``drivers``, ``in_place``, ``outlook``) run side
+by side; ``contested`` then runs with their text. Each analyst works with the
+read tools over the baseline's documents (:mod:`~policy_atlas.options_scoping.reads.analyst`).
+Each paper is stored as a ``scoping_paper`` row. Then, by code:
+
+- the ``in_place`` paper's changes, joins, removals and additions are applied
+  to the stored ledger (a removal sets ``removed``; a join keeps the first row
+  and takes the union of the rows' documents and events, the others removed),
+  and its powers are stored as ``baseline_power`` rows;
+- the ``drivers`` paper's drivers are stored as ``baseline_driver`` rows.
+
+A walk whose papers are already stored makes only the missing ones. An analyst
+that fails after the built retries fails the step.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime
+from typing import Any, cast
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.engine import Connection
+
+from policy_atlas.core import tracing
+from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.schema import (
+    baseline_driver,
+    baseline_measure,
+    baseline_power,
+    scoping_paper,
+)
+from policy_atlas.core.usage import UsageAccumulator
+from policy_atlas.options_scoping.baseline.analyst_prompt import (
+    BASELINE_ANALYST_PROMPT_VERSION,
+    BASELINE_FIRST_PAPERS,
+    BASELINE_LAST_PAPER,
+    BASELINE_PAPER_QUESTIONS,
+    BaselinePaperKind,
+    DriversPaperWire,
+    InPlacePaperWire,
+    baseline_paper_wire,
+    build_baseline_analyst_brief,
+)
+from policy_atlas.options_scoping.baseline.ledger import (
+    LedgerEntry,
+    capability_run_of,
+    insert_measures,
+    ledger_json,
+    load_ledger,
+    measure_values,
+    resolve_sources,
+)
+from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.reads.analyst import AnalystResult, run_analyst
+from policy_atlas.options_scoping.reads.first_read import chosen_documents
+from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.options_scoping.reads.tools import DocumentTools
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
+
+log = structlog.get_logger()
+
+#: The route step of every baseline analyst's turns.
+BASELINE_ANALYST_STEP = "baseline_analyst"
+
+
+def stored_papers(
+    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
+) -> dict[str, Any]:
+    """The walk's baseline papers by kind (no option's papers).
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        capability_run_id: The walk.
+
+    Returns:
+        Each stored ``scoping_paper`` row by its kind.
+    """
+    rows = conn.execute(
+        select(scoping_paper)
+        .where(scoping_paper.c.task_id == task_id)
+        .where(scoping_paper.c.capability_run_id == capability_run_id)
+        .where(scoping_paper.c.option_assessment_id.is_(None))
+        .order_by(scoping_paper.c.created_at)
+    ).all()
+    return {row.kind: row for row in rows}
+
+
+def papers_text(papers: Mapping[str, str], kinds: Sequence[str]) -> str:
+    """The papers as a later model reads them: each under its question.
+
+    Args:
+        papers: Each paper's Markdown by kind.
+        kinds: The kinds to include, in order.
+
+    Returns:
+        The papers' text.
+    """
+    return "\n\n".join(
+        f"QUESTION: {BASELINE_PAPER_QUESTIONS[cast(BaselinePaperKind, kind)]}\n\n{papers[kind]}"
+        for kind in kinds
+    )
+
+
+def _catalogue_lines(tools: DocumentTools) -> tuple[str, str]:
+    documents = tools.catalogue()["documents"]
+    full = sum(1 for document in documents if document["text"] == "full text")
+    counts = (
+        f"{len(documents)} documents held: {full} full text, "
+        f"{len(documents) - full} abstract only."
+    )
+    lines = "\n".join(json.dumps(document, ensure_ascii=False) for document in documents)
+    return counts, lines
+
+
+def _store_paper(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    kind: str,
+    result: AnalystResult,
+) -> None:
+    meta = json.loads(scrub_nul(json.dumps(result.meta(), ensure_ascii=False)))
+    conn.execute(
+        scoping_paper.insert().values(
+            scoping_paper_id=uuid.uuid4(),
+            task_id=task_id,
+            capability_run_id=capability_run_id,
+            option_assessment_id=None,
+            kind=kind,
+            content=scrub_nul(result.paper.paper_markdown),
+            meta=meta,
+            created_at=datetime.now(UTC),
+        )
+    )
+
+
+def apply_ledger_corrections(
+    conn: Connection,
+    paper: InPlacePaperWire,
+    *,
+    entries: Sequence[LedgerEntry],
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    held: Collection[uuid.UUID] | None,
+) -> dict[str, int]:
+    """Apply the ``in_place`` paper's corrections to the stored ledger.
+
+    Changes first, then joins, removals and additions. A row id the ledger
+    does not hold is skipped and counted.
+
+    Args:
+        conn: Open connection.
+        paper: The ``in_place`` paper.
+        entries: The ledger the analyst was shown, with its row ids.
+        task_id: The task.
+        capability_run_id: The walk.
+        held: The documents a handle may name.
+
+    Returns:
+        ``changed``, ``joined`` (rows folded into another), ``removed``,
+        ``added`` and ``unknown_rows``.
+    """
+    by_label = {entry.label: entry.row.baseline_measure_id for entry in entries}
+    counts = {"changed": 0, "joined": 0, "removed": 0, "added": 0, "unknown_rows": 0}
+    now = datetime.now(UTC)
+
+    def known(label: str) -> uuid.UUID | None:
+        measure_id = by_label.get(label.strip().upper())
+        if measure_id is None:
+            counts["unknown_rows"] += 1
+        return measure_id
+
+    def update(measure_id: uuid.UUID, **values: Any) -> None:
+        conn.execute(
+            baseline_measure.update()
+            .where(baseline_measure.c.baseline_measure_id == measure_id)
+            .values(updated_at=now, **values)
+        )
+
+    for change in paper.changes:
+        measure_id = known(change.row)
+        if measure_id is None:
+            continue
+        if change.replace_with is not None:
+            values, _, _ = measure_values(
+                conn, change.replace_with, task_id=task_id, held=held
+            )
+            update(measure_id, **values)
+        elif change.state is not None:
+            update(measure_id, state=change.state)
+        else:
+            continue
+        counts["changed"] += 1
+    for join in paper.joins:
+        ids = [measure_id for label in join.rows if (measure_id := known(label)) is not None]
+        ids = list(dict.fromkeys(ids))
+        if len(ids) < 2:
+            continue
+        rows = {
+            row.baseline_measure_id: row
+            for row in conn.execute(
+                select(baseline_measure).where(baseline_measure.c.baseline_measure_id.in_(ids))
+            )
+        }
+        sources: list[str] = []
+        events: list[dict[str, Any]] = []
+        newest: list[date] = []
+        for measure_id in ids:
+            row = rows[measure_id]
+            sources.extend(s for s in row.sources if s not in sources)
+            events.extend(e for e in row.events if e not in events)
+            if row.newest_support is not None:
+                newest.append(row.newest_support)
+        update(
+            ids[0],
+            sources=sources,
+            events=events,
+            newest_support=max(newest) if newest else None,
+        )
+        for measure_id in ids[1:]:
+            update(measure_id, removed=True)
+        counts["joined"] += len(ids) - 1
+    for removal in paper.removals:
+        measure_id = known(removal.row)
+        if measure_id is not None:
+            update(measure_id, removed=True)
+            counts["removed"] += 1
+    counts["added"] = insert_measures(
+        conn, paper.additions, task_id=task_id, capability_run_id=capability_run_id, held=held
+    )["stored"]
+    return counts
+
+
+def _store_powers(
+    conn: Connection,
+    paper: InPlacePaperWire,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    held: Collection[uuid.UUID] | None,
+) -> int:
+    now = datetime.now(UTC)
+    for position, power in enumerate(paper.powers):
+        sources, _ = resolve_sources(conn, task_id=task_id, handles=power.documents, held=held)
+        conn.execute(
+            baseline_power.insert().values(
+                baseline_power_id=uuid.uuid4(),
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                level=scrub_nul(power.level),
+                body=scrub_nul(power.body),
+                powers=scrub_nul(power.powers),
+                sources=sources,
+                position=position,
+                created_at=now,
+            )
+        )
+    return len(paper.powers)
+
+
+def _store_drivers(
+    conn: Connection,
+    paper: DriversPaperWire,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    held: Collection[uuid.UUID] | None,
+) -> int:
+    now = datetime.now(UTC)
+    for position, driver in enumerate(paper.drivers):
+        sources, _ = resolve_sources(conn, task_id=task_id, handles=driver.documents, held=held)
+        conn.execute(
+            baseline_driver.insert().values(
+                baseline_driver_id=uuid.uuid4(),
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                name=scrub_nul(driver.name),
+                evidence=scrub_nul(driver.evidence),
+                size=scrub_nul(driver.size) if driver.size is not None else None,
+                measures=[],
+                sources=sources,
+                position=position,
+                created_at=now,
+            )
+        )
+    return len(paper.drivers)
+
+
+def baseline_analysts_scope(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    context: ScopeContext,
+    backend: ReadsBackend,
+) -> dict[str, Any]:
+    """Write the baseline's five working papers and store what they correct and list.
+
+    Args:
+        conn: The component's connection; every write happens on it.
+        task_id: The scoping task.
+        run_id: This component run.
+        context: The walk's intent record (the scope).
+        backend: The reads model seam.
+
+    Returns:
+        Counts: ``papers`` (stored for the walk), ``written`` (made now),
+        ``tool_calls``, ``ran_out`` (papers whose tool calls ran out), the
+        ledger corrections, ``drivers``, ``powers``, and ``usage_totals``.
+
+    Raises:
+        RuntimeError: If an analyst fails after the built retries.
+    """
+    walk = capability_run_of(conn, run_id)
+    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    held = chosen_documents(
+        conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
+    )
+    stored = stored_papers(conn, task_id=task_id, capability_run_id=walk)
+    tools = DocumentTools(
+        db=conn,
+        task_id=task_id,
+        held=frozenset(held),
+        purpose="analyst",
+        step=BASELINE_ANALYST_STEP,
+        prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
+        capability_run_id=walk,
+    )
+    entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
+    counts_line, catalogue = _catalogue_lines(tools)
+    today = date.today().isoformat()
+    lock = threading.Lock()
+    usage = UsageAccumulator()
+    made: dict[str, AnalystResult] = {}
+
+    def brief(kind: BaselinePaperKind, other_papers: str = "") -> str:
+        return build_baseline_analyst_brief(
+            kind=kind,
+            question=plan.question,
+            where=plan.where.text,
+            today=today,
+            counts=counts_line,
+            ledger_json=ledger_json(entries),
+            catalogue=catalogue,
+            other_papers=other_papers,
+        )
+
+    def analyse(kind: BaselinePaperKind, text: str) -> AnalystResult:
+        return run_analyst(
+            step=BASELINE_ANALYST_STEP,
+            brief=text,
+            wire=baseline_paper_wire(kind),
+            tools=tools,
+            backend=backend,
+            prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
+            lock=lock,
+        )
+
+    first = [kind for kind in BASELINE_FIRST_PAPERS if kind not in stored]
+    if first:
+        with ThreadPoolExecutor(max_workers=len(first), thread_name_prefix="analyst") as pool:
+            futures = {
+                kind: tracing.submit_with_context(pool, analyse, kind, brief(kind))
+                for kind in first
+            }
+            for kind, future in futures.items():
+                made[kind] = future.result()
+    for made_kind, made_result in made.items():
+        _store_paper(
+            conn, task_id=task_id, capability_run_id=walk, kind=made_kind, result=made_result
+        )
+    if BASELINE_LAST_PAPER not in stored:
+        texts: dict[str, str] = {
+            kind: stored[kind].content for kind in BASELINE_FIRST_PAPERS if kind in stored
+        }
+        texts.update({kind: made_result.paper.paper_markdown for kind, made_result in made.items()})
+        result = analyse(
+            BASELINE_LAST_PAPER,
+            brief(BASELINE_LAST_PAPER, papers_text(texts, BASELINE_FIRST_PAPERS)),
+        )
+        made[BASELINE_LAST_PAPER] = result
+        _store_paper(
+            conn, task_id=task_id, capability_run_id=walk, kind=BASELINE_LAST_PAPER, result=result
+        )
+
+    corrections: dict[str, int] = {}
+    powers = drivers = 0
+    in_place = made.get("in_place")
+    if in_place is not None and isinstance(in_place.paper, InPlacePaperWire):
+        corrections = apply_ledger_corrections(
+            conn,
+            in_place.paper,
+            entries=entries,
+            task_id=task_id,
+            capability_run_id=walk,
+            held=held,
+        )
+        powers = _store_powers(
+            conn, in_place.paper, task_id=task_id, capability_run_id=walk, held=held
+        )
+    driver_paper = made.get("drivers")
+    if driver_paper is not None and isinstance(driver_paper.paper, DriversPaperWire):
+        drivers = _store_drivers(
+            conn, driver_paper.paper, task_id=task_id, capability_run_id=walk, held=held
+        )
+    for result in made.values():
+        usage.add_payload(result.usage_totals)
+    summary = {
+        "papers": len(stored) + len(made),
+        "written": len(made),
+        "tool_calls": sum(result.tool_calls for result in made.values()),
+        "ran_out": sum(1 for result in made.values() if result.tool_calls_ran_out),
+        **{f"ledger_{key}": value for key, value in corrections.items()},
+        "drivers": drivers,
+        "powers": powers,
+        "usage_totals": usage.payload(),
+    }
+    log.info(
+        "baseline_analysts.summary",
+        **{key: value for key, value in summary.items() if key != "usage_totals"},
+    )
+    return summary

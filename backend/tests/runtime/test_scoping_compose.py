@@ -18,20 +18,12 @@ from policy_atlas.evidence_search.sourcing.search_loop import (
     parse_record_cap,
     parse_search_directive,
 )
-from policy_atlas.evidence_search.synthesis.baseline_prompt import (
-    BASELINE_PROPOSED_SECTIONS_MAX,
-    BASELINE_SECTION_TURN_CAP,
-    BASELINE_SECTIONS,
-    SOURCES_SECTION_TITLE,
-    required_titles,
-)
 from policy_atlas.evidence_search.synthesis.synthesis_tools import (
-    SECTION_CAP,
     SynthesisDirectiveError,
     parse_synthesis_directive,
 )
+from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.runtime.scoping_plan import (
-    BASELINE_ACQUISITION_TARGETS,
     ScopingPlan,
     build_scoping_plan,
     compose_scoping,
@@ -71,41 +63,19 @@ def _delta(plan: ScopingPlan, component: str) -> dict[str, Any]:
 # --- the chain --------------------------------------------------------------
 
 
-def test_depth_changes_the_directives_never_the_chain() -> None:
-    """D7 (revised 2026-09-17): depth shapes the target and the section list."""
+def test_depth_changes_nothing_in_the_baseline_chain() -> None:
     rapid = compose_scoping(_plan(depth="rapid"))
     standard = compose_scoping(_plan(depth="standard"))
-    assert rapid.components == standard.components
-    assert rapid != standard
-
-
-# --- synthesise -------------------------------------------------------------
-
-
-def test_standard_supplies_seven_sections_plus_sources_and_allows_two_proposals() -> None:
-    synthesis = _delta(_plan(depth="standard"), "synthesise")["synthesis"]
-    assert [s["title"] for s in synthesis["sections"]] == list(required_titles())
-    assert len(synthesis["sections"]) == 8
-    assert synthesis["section_budget"] == BASELINE_PROPOSED_SECTIONS_MAX
-
-
-def test_rapid_supplies_the_same_seven_sections_and_no_proposal_budget() -> None:
-    """Owner ruling 2026-09-17: seven sections at both depths; rapid proposes none."""
-    synthesis = _delta(_plan(depth="rapid"), "synthesise")["synthesis"]
-    standard = _delta(_plan(depth="standard"), "synthesise")["synthesis"]
-    assert synthesis["sections"] == standard["sections"]
-    assert len(synthesis["sections"]) == 8
-    assert "section_budget" not in synthesis
+    assert rapid == standard
 
 
 # --- acquire ----------------------------------------------------------------
 
 
-def test_acquire_carries_the_depths_acquisition_target() -> None:
-    assert BASELINE_ACQUISITION_TARGETS == {"standard": 20, "rapid": 10}
-    for depth, target in BASELINE_ACQUISITION_TARGETS.items():
-        search = _delta(_plan(depth=depth), "acquire")["search"]
-        assert search["record_cap"] == target
+def test_acquire_asks_each_source_for_the_read_limit_and_runs_the_planned_queries() -> None:
+    search = _delta(_plan(), "acquire")["search"]
+    assert search["record_cap"] == BASELINE_READ_LIMIT
+    assert search["planned_queries"] is True
 
 
 def test_the_acquire_directive_parses_under_the_search_grammar() -> None:
@@ -113,7 +83,7 @@ def test_the_acquire_directive_parses_under_the_search_grammar() -> None:
     depth, filters, guidance = parse_search_directive(context)
     assert depth == "rapid"
     assert guidance is None
-    assert parse_record_cap(context) == BASELINE_ACQUISITION_TARGETS["standard"]
+    assert parse_record_cap(context) == BASELINE_READ_LIMIT
     assert filters is None
 
 
@@ -226,47 +196,6 @@ def test_a_year_restriction_is_not_repeated_as_a_screening_criterion() -> None:
     assert len(_delta(plan, "screen_abstract")["screening"]["criteria"]) == 1
 
 
-# --- synthesise -------------------------------------------------------------
-
-
-def test_synthesise_carries_the_baseline_template_and_its_sections() -> None:
-    synthesis = _delta(_plan(), "synthesise")["synthesis"]
-    assert synthesis["template"] == "baseline"
-    assert synthesis["section_budget"] == BASELINE_PROPOSED_SECTIONS_MAX
-    titles = [section["title"] for section in synthesis["sections"]]
-    assert titles == [section.title for section in BASELINE_SECTIONS] + [
-        SOURCES_SECTION_TITLE
-    ]
-    assert all(section["nav_label"] for section in synthesis["sections"])
-    # The per-section turn cap travels with the section (task 044 phase 4.2);
-    # the code-rendered Sources section runs no loop, so it carries none.
-    written = synthesis["sections"][:-1]
-    assert [section["turn_cap"] for section in written] == [
-        BASELINE_SECTION_TURN_CAP
-    ] * len(BASELINE_SECTIONS)
-    assert "turn_cap" not in synthesis["sections"][-1]
-
-
-def test_the_supplied_sections_fit_the_section_cap() -> None:
-    """Seven written sections plus the code-rendered Sources section."""
-    sections = _delta(_plan(), "synthesise")["synthesis"]["sections"]
-    assert len(sections) == len(BASELINE_SECTIONS) + 1 == SECTION_CAP
-
-
-def test_the_synthesise_directive_parses_under_the_synthesis_grammar() -> None:
-    directive = parse_synthesis_directive(
-        _delta(_plan(), "synthesise"), grouping_group_ids=None
-    )
-    assert directive.template == "baseline"
-    assert directive.section_budget == BASELINE_PROPOSED_SECTIONS_MAX
-    assert directive.sections is not None
-    assert len(directive.sections) == SECTION_CAP
-    # The nav labels survive the parse: before task 044 the key set rejected
-    # them, so a supplied section could never carry one.
-    assert directive.sections[0]["nav_label"] == BASELINE_SECTIONS[0].nav_label
-    assert directive.sections[0]["turn_cap"] == BASELINE_SECTION_TURN_CAP
-
-
 def test_an_unknown_template_is_refused() -> None:
     with pytest.raises(SynthesisDirectiveError, match="template"):
         parse_synthesis_directive({"synthesis": {"template": "briefing"}}, grouping_group_ids=None)
@@ -286,10 +215,3 @@ def test_outside_template_mode_the_section_budget_still_caps_the_list() -> None:
             },
             grouping_group_ids=None,
         )
-
-
-def test_synthesise_threads_the_deepest_successful_reference() -> None:
-    step = next(
-        step for step in compose_scoping(_plan()).steps if step.component == "synthesise"
-    )
-    assert step.reference_rule == "deepest_successful_reference"

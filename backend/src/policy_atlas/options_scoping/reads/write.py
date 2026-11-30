@@ -1,0 +1,952 @@
+"""The writer pattern: one call writes the sections; code checks and stores them.
+
+Used for the baseline, and later for an option's page and the report. The
+caller assembles the writer's messages and names the expected sections; the
+writer returns a wire with ``sections: list[Section]``
+(:mod:`~policy_atlas.options_scoping.reads.written_prompt`). Then:
+
+1. The section keys must be exactly the expected list, in order; otherwise one
+   more call (``call_with_retry``), then the step fails.
+2. Each citation (``D3F9A2C1 L120-134``) is resolved to the document and to
+   the chunks its lines touch. A citation that does not resolve is dropped. A
+   ``sourced`` or ``counted`` sentence left with no citation fails.
+3. Number check, by code: every number in a ``sourced`` sentence must appear in
+   its cited lines (see :func:`numbers_in` and :func:`number_in_text`).
+4. The built grounding judge, unchanged, once for each section, over the
+   ``sourced`` and ``counted`` sentences only, reading the cited chunks' text.
+   ``own`` sentences are stored but never sent; the judge's list of uncited
+   assertions is not stored.
+5. One repair call for every failed sentence, with its cited lines; steps 2 to
+   4 run again on the repaired sentences only. What still fails is stored and
+   flagged.
+6. Stored as one ``artefact`` with one ``block`` for each section: each
+   sentence is a span. A ``sourced`` or ``counted`` sentence carries a
+   ``citation`` annotation with one ``citation`` row for each chunk its cited
+   lines touch (the quote is that chunk's part of the lines); an ``own``
+   sentence carries a ``reasoning`` annotation. Each section's summary is
+   checked by the built summary judge before it is marked verified.
+
+**How a flag is stored.** A failed sentence's annotation payload has
+``flagged: true``, ``flags`` (any of ``no_citation``, ``numbers``, ``judge``,
+``not_checked``) and ``verdict: "unsupported_mis_cited"`` with a plain
+``rationale``: the same verdict field the grounding judge writes for Evidence
+search, which the artefact read model returns as the claim's
+``grounding_tier`` and the frontend already shows. The judge's own verdict is
+kept beside it as ``judge_verdict``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from collections.abc import Collection, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Protocol, cast
+
+import structlog
+from openai.types.chat import ChatCompletionMessageParam
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.engine import Connection
+
+from policy_atlas.core import tracing
+from policy_atlas.core.hashing import content_hash
+from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.schema import (
+    addressable_unit,
+    annotation,
+    artefact,
+    block,
+    chunk,
+    citation,
+    source_snapshot,
+)
+from policy_atlas.core.usage import UsageAccumulator, UsageResult
+from policy_atlas.evidence_search.synthesis.grounding_judge import (
+    ENVELOPE_VERSION,
+    JUDGE_MODEL,
+    JUDGE_PROMPT_VERSION,
+    GroundingJudgeBackend,
+    JudgeResponseWire,
+    build_envelope,
+)
+from policy_atlas.evidence_search.synthesis.section_prompt import SummaryJudgeWire
+from policy_atlas.options_scoping.model_calls import call_with_retry
+from policy_atlas.options_scoping.reads.handles import document_handle, resolve_handle
+from policy_atlas.options_scoping.reads.lines import (
+    LINE_POLICY,
+    ChunkPart,
+    DocumentText,
+    chunks_for_range,
+    load_document,
+    render_lines,
+)
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.options_scoping.reads.repair_prompt import (
+    WRITTEN_REPAIR_MAX_OUTPUT_TOKENS,
+    WRITTEN_REPAIR_PROMPT_VERSION,
+    WrittenRepairWire,
+    build_written_repair_messages,
+)
+from policy_atlas.options_scoping.reads.written_prompt import Section, Sentence
+
+log = structlog.get_logger()
+
+#: Judge and summary-judge calls one write makes at once.
+JUDGE_WIDTH = 12
+
+_CITE = re.compile(r"^\s*(D[0-9A-F]{8})\s+L(\d+)(?:\s*[-–—]\s*L?(\d+))?\s*$", re.I)
+
+# A number as a writer writes it: digits with optional thousands commas and
+# decimals, not inside a word or a code ("PM2", "B12"), not an ordinal ("2nd").
+_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!st\b|nd\b|rd\b|th\b)"
+)
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+
+FlagReason = str
+
+
+class SummaryJudge(Protocol):
+    """The built summary judge (any synthesis backend)."""
+
+    def judge_summary(
+        self, *, summary: str, detail: dict[str, Any]
+    ) -> UsageResult[SummaryJudgeWire]:
+        """Judge one summary against its section's stored detail."""
+        ...
+
+
+class _HasSections(Protocol):
+    sections: list[Section]
+
+
+def _sections_of(reply: BaseModel) -> list[Section]:
+    return cast(_HasSections, reply).sections
+
+
+class WriteFailed(RuntimeError):
+    """The writer gave no reply with the expected sections, after its retry."""
+
+
+def numbers_in(text: str) -> list[str]:
+    """The numbers a sentence states, normalised for the number check.
+
+    Normalisation: thousands commas are removed (``12,500`` is ``12500``); a
+    percent sign or a currency sign is not part of the number (``12%`` checks
+    ``12``); a scale word stays a word (``1.2 million`` checks ``1.2``, so the
+    cited lines must give ``1.2`` too); an ordinal (``2nd``) and digits inside a
+    word or code (``PM2``) are not numbers.
+
+    Args:
+        text: The sentence.
+
+    Returns:
+        Each number once, in order.
+    """
+    found: list[str] = []
+    for match in _NUMBER.finditer(text):
+        number = match.group(0).replace(",", "")
+        if number not in found:
+            found.append(number)
+    return found
+
+
+def number_in_text(number: str, text: str) -> bool:
+    """Whether a normalised number appears in a text, normalised the same way.
+
+    Args:
+        number: A number from :func:`numbers_in`.
+        text: The cited lines.
+
+    Returns:
+        True when the text gives the number exactly (``12`` is not found in
+        ``12.5`` or ``120``).
+    """
+    plain = _THOUSANDS.sub("", text)
+    return re.search(rf"(?<![0-9.]){re.escape(number)}(?![0-9]|\.[0-9])", plain) is not None
+
+
+def _clean(text: str) -> str:
+    return " ".join(scrub_nul(text).split())
+
+
+def _scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return scrub_nul(value)
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _scrub(item) for key, item in value.items()}
+    return value
+
+
+@dataclass(frozen=True)
+class _Cite:
+    written: str
+    tss_id: uuid.UUID
+    line_from: int
+    line_to: int
+    parts: tuple[ChunkPart, ...]
+    lines: str
+    plain: str
+
+
+@dataclass
+class _Sentence:
+    sid: str
+    section: int
+    text: str
+    kind: str
+    written_cites: list[str]
+    cites: list[_Cite] = field(default_factory=list)
+    dropped: int = 0
+    numbers_missing: list[str] = field(default_factory=list)
+    flags: list[FlagReason] = field(default_factory=list)
+    judge_verdict: str | None = None
+    judge_rationale: str | None = None
+    weakly_grounded: bool = False
+    judge_io_ref: str | None = None
+    repaired: bool = False
+    span: tuple[int, int] | None = None
+
+    @property
+    def checked(self) -> bool:
+        return self.kind in ("sourced", "counted")
+
+
+@dataclass
+class _Item:
+    form: str
+    groups: list[list[_Sentence]]
+
+
+@dataclass(frozen=True)
+class WrittenSection:
+    """One stored section.
+
+    Attributes:
+        key: The section's key.
+        heading: Its heading.
+        role: ``key_findings`` or ``standard``.
+        block_id: Its block.
+        summary: The verified summary, or ``None``.
+        summary_status: ``verified``, ``failed``, or ``None`` when none was written.
+    """
+
+    key: str
+    heading: str
+    role: str
+    block_id: uuid.UUID
+    summary: str | None
+    summary_status: str | None
+
+    def spec(self) -> dict[str, Any]:
+        """The section as the artefact read model reads it from a section list.
+
+        Returns:
+            ``title``, ``role``, ``key``, ``block_id`` (text) and ``summary_status``.
+        """
+        return {
+            "title": self.heading,
+            "role": self.role,
+            "key": self.key,
+            "block_id": str(self.block_id),
+            "summary_status": self.summary_status,
+        }
+
+
+@dataclass(frozen=True)
+class WriteResult[W: BaseModel]:
+    """What a write stored.
+
+    Attributes:
+        artefact_id: The artefact.
+        emission: The writer's reply as checked (before repairs), for fields
+            beside the sections.
+        sections: The stored sections, in order.
+        counts: ``sentences`` by kind, ``quotes`` (citation rows), ``flagged``,
+            ``repaired``, ``cites_dropped``, ``numbers_not_found``,
+            ``judge_calls``, ``summaries`` by status.
+        usage_totals: Token usage of the writer, the repair and both judges.
+    """
+
+    artefact_id: uuid.UUID
+    emission: W
+    sections: list[WrittenSection]
+    counts: dict[str, Any]
+    usage_totals: dict[str, int]
+
+
+class _Writer:
+    """One write's state: the documents it has loaded and the sentences."""
+
+    def __init__(
+        self,
+        conn: Connection,
+        *,
+        task_id: uuid.UUID,
+        held: Collection[uuid.UUID] | None,
+    ) -> None:
+        self.conn = conn
+        self.task_id = task_id
+        self.held = held
+        self._handles: dict[str, uuid.UUID | None] = {}
+        self._documents: dict[uuid.UUID, DocumentText | None] = {}
+        self._chunk_facts: dict[uuid.UUID, tuple[str, str]] = {}
+
+    def resolve(self, written: str) -> _Cite | None:
+        match = _CITE.match(written)
+        if match is None:
+            return None
+        handle = match.group(1).upper()
+        first = int(match.group(2))
+        last = int(match.group(3) or match.group(2))
+        if handle not in self._handles:
+            self._handles[handle] = resolve_handle(
+                self.conn, task_id=self.task_id, handle=handle, held=self.held
+            )
+        tss_id = self._handles[handle]
+        if tss_id is None:
+            return None
+        if tss_id not in self._documents:
+            self._documents[tss_id] = load_document(
+                self.conn, task_id=self.task_id, task_source_snapshot_id=tss_id
+            )
+        document = self._documents[tss_id]
+        if document is None:
+            return None
+        try:
+            parts = chunks_for_range(document, first, last)
+        except ValueError:
+            return None
+        if not parts:
+            return None
+        return _Cite(
+            written=f"{handle} L{first}-{last}",
+            tss_id=tss_id,
+            line_from=first,
+            line_to=last,
+            parts=tuple(parts),
+            lines=render_lines(document.lines[first - 1 : last]),
+            plain="\n".join(line.text for line in document.lines[first - 1 : last]),
+        )
+
+    def chunk_content(self, cite: _Cite, chunk_id: uuid.UUID) -> str:
+        """The full text of one chunk a citation touches."""
+        document = self._documents[cite.tss_id]
+        if document is None:
+            raise RuntimeError("a resolved citation names a document that did not load")
+        return document.contents[chunk_id]
+
+    def chunk_facts(self, chunk_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, tuple[str, str]]:
+        """Each chunk's segmentation policy and its snapshot's text basis."""
+        todo = [cid for cid in chunk_ids if cid not in self._chunk_facts]
+        if todo:
+            for row in self.conn.execute(
+                select(chunk.c.chunk_id, chunk.c.segmentation_policy, source_snapshot.c.text_basis)
+                .join(
+                    source_snapshot,
+                    source_snapshot.c.source_snapshot_id == chunk.c.source_snapshot_id,
+                )
+                .where(chunk.c.chunk_id.in_(todo))
+            ):
+                self._chunk_facts[row.chunk_id] = (row.segmentation_policy, row.text_basis)
+        return {cid: self._chunk_facts[cid] for cid in chunk_ids if cid in self._chunk_facts}
+
+    def check_citations(self, sentence: _Sentence) -> None:
+        """Steps 2 and 3: resolve the citations and check the numbers."""
+        sentence.cites, sentence.dropped = [], 0
+        sentence.flags, sentence.numbers_missing = [], []
+        if not sentence.checked:
+            return
+        for written in sentence.written_cites:
+            cite = self.resolve(written)
+            if cite is None:
+                sentence.dropped += 1
+            else:
+                sentence.cites.append(cite)
+        if not sentence.cites:
+            sentence.flags.append("no_citation")
+            return
+        if sentence.kind == "sourced":
+            cited = "\n".join(cite.plain for cite in sentence.cites)
+            sentence.numbers_missing = [
+                number for number in numbers_in(sentence.text) if not number_in_text(number, cited)
+            ]
+            if sentence.numbers_missing:
+                sentence.flags.append("numbers")
+
+
+def _layout(section: Section, index: int, counter: list[int]) -> list[_Item]:
+    def sentence(item: Sentence) -> _Sentence | None:
+        text = _clean(item.text)
+        if not text:
+            return None
+        counter[0] += 1
+        return _Sentence(
+            sid=f"S{counter[0]}",
+            section=index,
+            text=text,
+            kind=item.kind,
+            written_cites=[_clean(cite) for cite in item.cites] if item.kind != "own" else [],
+        )
+
+    items: list[_Item] = []
+    for paragraph in section.paragraphs:
+        raw_groups = paragraph.bullets if paragraph.form == "bullets" else [paragraph.sentences]
+        groups = [
+            [s for s in (sentence(item) for item in group) if s is not None]
+            for group in raw_groups
+        ]
+        groups = [group for group in groups if group]
+        if groups:
+            items.append(_Item(paragraph.form, groups))
+    return items
+
+
+def _prose(items: Sequence[_Item]) -> str:
+    """Join a section's items into its block text and set each sentence's span.
+
+    Paragraphs and sub-headings are separated by a blank line; a bullet list is
+    one ``- `` line for each bullet, the form the report renderer shows as a list.
+    """
+    text = ""
+    for item_index, item in enumerate(items):
+        if item_index:
+            text += "\n\n"
+        for group_index, group in enumerate(item.groups):
+            if item.form == "bullets":
+                text += ("\n" if group_index else "") + "- "
+            for sentence_index, sentence in enumerate(group):
+                if sentence_index:
+                    text += " "
+                sentence.span = (len(text), len(text) + len(sentence.text))
+                text += sentence.text
+    return text
+
+
+def _sentences(items: Sequence[_Item]) -> list[_Sentence]:
+    return [sentence for item in items for group in item.groups for sentence in group]
+
+
+def _envelope(
+    writer: _Writer,
+    *,
+    judged: Sequence[_Sentence],
+    everyone: Sequence[_Sentence],
+    prose: str,
+    intent: str,
+    heading: str,
+) -> dict[str, Any]:
+    chunk_ids = {part.chunk_id for s in judged for cite in s.cites for part in cite.parts}
+    facts = writer.chunk_facts(chunk_ids)
+    contents: dict[uuid.UUID, str] = {}
+    for s in judged:
+        for cite in s.cites:
+            for part in cite.parts:
+                contents[part.chunk_id] = writer.chunk_content(cite, part.chunk_id)
+    return build_envelope(
+        claims=[
+            {
+                "claim_id": s.sid,
+                "claim_type": "chunk",
+                "text": s.text,
+                "citations": [
+                    {"chunk_id": str(part.chunk_id), "quote": part.text}
+                    for cite in s.cites
+                    for part in cite.parts
+                ],
+            }
+            for s in judged
+        ],
+        chunks=[
+            {
+                "chunk_record_id": str(cid),
+                "segmentation_policy": facts.get(cid, ("", ""))[0],
+                "text_basis": facts.get(cid, ("", ""))[1],
+                "content": contents[cid],
+            }
+            for cid in sorted(contents, key=str)
+        ],
+        section_prose=prose,
+        span_map=[
+            {"claim_id": s.sid, "start": s.span[0], "end": s.span[1]}
+            for s in everyone
+            if s.span is not None
+        ],
+        intent=intent,
+        section_focus=heading,
+    )
+
+
+def _apply_verdicts(
+    judged: Sequence[_Sentence], response: JudgeResponseWire, envelope: dict[str, Any]
+) -> None:
+    by_id = {verdict.claim_id: verdict for verdict in response.verdicts}
+    io_ref = content_hash(
+        json.dumps(
+            {"envelope": envelope, "verdicts": response.model_dump(mode="json")},
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+    )
+    for sentence in judged:
+        verdict = by_id.get(sentence.sid)
+        if verdict is None:
+            sentence.flags.append("not_checked")
+            continue
+        sentence.judge_verdict = verdict.verdict
+        sentence.judge_rationale = scrub_nul(verdict.rationale)
+        sentence.weakly_grounded = verdict.weakly_grounded
+        sentence.judge_io_ref = io_ref
+        if verdict.verdict == "unsupported_mis_cited":
+            sentence.flags.append("judge")
+
+
+def _judge(
+    writer: _Writer,
+    judge: GroundingJudgeBackend,
+    sections: Sequence[tuple[str, list[_Item]]],
+    *,
+    only: set[str] | None,
+    intent: str,
+    usage: UsageAccumulator,
+) -> int:
+    """Step 4 for each section, side by side; returns the calls made."""
+    jobs: list[tuple[list[_Sentence], dict[str, Any]]] = []
+    for heading, items in sections:
+        everyone = _sentences(items)
+        judged = [
+            s
+            for s in everyone
+            if s.checked and s.cites and "no_citation" not in s.flags
+            and (only is None or s.sid in only)
+        ]
+        if judged:
+            envelope = _envelope(
+                writer,
+                judged=judged,
+                everyone=everyone,
+                prose=_prose(items),
+                intent=intent,
+                heading=heading,
+            )
+            jobs.append((judged, envelope))
+    if not jobs:
+        return 0
+    with ThreadPoolExecutor(max_workers=JUDGE_WIDTH, thread_name_prefix="written-judge") as pool:
+        futures = [
+            tracing.submit_with_context(pool, judge.judge_block, envelope) for _, envelope in jobs
+        ]
+        for (judged, envelope), future in zip(jobs, futures, strict=True):
+            response, call_usage = future.result()
+            usage.add(call_usage)
+            _apply_verdicts(judged, response, envelope)
+    return len(jobs)
+
+
+def _why(sentence: _Sentence) -> str:
+    reasons: list[str] = []
+    if "no_citation" in sentence.flags:
+        reasons.append("None of its citations names a passage with line numbers.")
+    if "numbers" in sentence.flags:
+        reasons.append(
+            "These figures are not in the cited lines: "
+            + ", ".join(sentence.numbers_missing)
+            + "."
+        )
+    if "judge" in sentence.flags:
+        reasons.append(
+            "The cited lines do not support it as written: " + (sentence.judge_rationale or "")
+        )
+    if "not_checked" in sentence.flags:
+        reasons.append("Its check returned no verdict.")
+    return " ".join(reasons)
+
+
+def _repair(
+    writer: _Writer,
+    failed: Sequence[_Sentence],
+    *,
+    backend: ReadsBackend,
+    step: str,
+    usage: UsageAccumulator,
+) -> set[str]:
+    """Step 5's one call; returns the ids of the sentences it changed."""
+    payload = [
+        {
+            "id": s.sid,
+            "text": s.text,
+            "kind": s.kind,
+            "cites": s.written_cites,
+            "why": _why(s),
+            "cited_lines": [{"cite": cite.written, "lines": cite.lines} for cite in s.cites],
+        }
+        for s in failed
+    ]
+    messages = build_written_repair_messages(
+        sentences_json=json.dumps(payload, ensure_ascii=False, indent=1)
+    )
+    outcome = call_with_retry(
+        step,
+        lambda: backend.structured(
+            step=step,
+            messages=messages,
+            wire=WrittenRepairWire,
+            max_output_tokens=WRITTEN_REPAIR_MAX_OUTPUT_TOKENS,
+            prompt_version=WRITTEN_REPAIR_PROMPT_VERSION,
+        ),
+        lambda wire: wire,
+        event="written_repair",
+    )
+    for call_usage in outcome.usages:
+        usage.add(call_usage)
+    if outcome.value is None:
+        log.warning("written.repair_failed", sentences=len(failed))
+        return set()
+    by_id = {s.sid: s for s in failed}
+    changed: set[str] = set()
+    for item in outcome.value.repaired:
+        sentence = by_id.get(item.id)
+        text = _clean(item.sentence.text)
+        if sentence is None or item.id in changed or not text:
+            continue
+        sentence.text = text
+        sentence.kind = item.sentence.kind
+        sentence.written_cites = (
+            [_clean(cite) for cite in item.sentence.cites] if sentence.kind != "own" else []
+        )
+        sentence.repaired = True
+        sentence.judge_verdict = sentence.judge_rationale = sentence.judge_io_ref = None
+        sentence.weakly_grounded = False
+        writer.check_citations(sentence)
+        changed.add(item.id)
+    return changed
+
+
+def _payload(sentence: _Sentence) -> dict[str, Any]:
+    if not sentence.checked:
+        return {"kind": "own", "sentence_id": sentence.sid, "repaired": sentence.repaired}
+    flagged = bool(sentence.flags)
+    payload: dict[str, Any] = {
+        "kind": sentence.kind,
+        "sentence_id": sentence.sid,
+        "cites": [
+            {
+                "document": document_handle(cite.tss_id),
+                "task_source_snapshot_id": str(cite.tss_id),
+                "line_from": cite.line_from,
+                "line_to": cite.line_to,
+            }
+            for cite in sentence.cites
+        ],
+        "line_policy": LINE_POLICY,
+        "cites_dropped": sentence.dropped,
+        "numbers_not_found": sentence.numbers_missing,
+        "repaired": sentence.repaired,
+        "flagged": flagged,
+        "flags": list(sentence.flags),
+        "verdict": "unsupported_mis_cited" if flagged else sentence.judge_verdict,
+        "rationale": _why(sentence) if flagged else sentence.judge_rationale,
+        "weakly_grounded": sentence.weakly_grounded,
+        "judge_verdict": sentence.judge_verdict,
+        "judge_rationale": sentence.judge_rationale,
+        "judge_io_ref": sentence.judge_io_ref,
+    }
+    if sentence.judge_verdict is not None:
+        payload.update(
+            judge_model=JUDGE_MODEL,
+            judge_prompt_version=JUDGE_PROMPT_VERSION,
+            envelope_version=ENVELOPE_VERSION,
+        )
+    return cast(dict[str, Any], _scrub(payload))
+
+
+def _store_block(
+    conn: Connection,
+    *,
+    artefact_id: uuid.UUID,
+    prose: str,
+    sentences: Sequence[_Sentence],
+    created_at: datetime,
+) -> tuple[uuid.UUID, int]:
+    block_id = uuid.uuid4()
+    conn.execute(
+        block.insert().values(
+            block_id=block_id,
+            artefact_id=artefact_id,
+            content=prose,
+            content_hash=content_hash(prose),
+            created_at=created_at,
+        )
+    )
+    units: list[dict[str, Any]] = []
+    annotations: list[dict[str, Any]] = []
+    citations: list[dict[str, Any]] = []
+    for sentence in sentences:
+        if sentence.span is None or prose[sentence.span[0] : sentence.span[1]] != sentence.text:
+            raise RuntimeError("a sentence's span does not hold its text")
+        unit_id, annotation_id = uuid.uuid4(), uuid.uuid4()
+        units.append(
+            {
+                "unit_id": unit_id,
+                "block_id": block_id,
+                "unit_type": "text_span",
+                "locator": {"start": sentence.span[0], "end": sentence.span[1]},
+                "content": sentence.text,
+                "created_at": created_at,
+            }
+        )
+        annotations.append(
+            {
+                "annotation_id": annotation_id,
+                "block_id": block_id,
+                "unit_id": unit_id,
+                "annotation_type": "citation" if sentence.checked else "reasoning",
+                "payload": _payload(sentence),
+                "created_at": created_at,
+            }
+        )
+        seen: set[tuple[uuid.UUID, str]] = set()
+        for cite in sentence.cites if sentence.checked else []:
+            for part in cite.parts:
+                if (part.chunk_id, part.text) in seen:
+                    continue
+                seen.add((part.chunk_id, part.text))
+                citations.append(
+                    {
+                        "citation_id": uuid.uuid4(),
+                        "annotation_id": annotation_id,
+                        "chunk_id": part.chunk_id,
+                        "quote": scrub_nul(part.text),
+                        "verification_result": "pass",
+                        "created_at": created_at,
+                    }
+                )
+    if units:
+        conn.execute(addressable_unit.insert(), units)
+        conn.execute(annotation.insert(), annotations)
+    if citations:
+        conn.execute(citation.insert(), citations)
+    return block_id, len(citations)
+
+
+def _summary_detail(
+    heading: str, role: str, prose: str, sentences: Sequence[_Sentence]
+) -> dict[str, Any]:
+    annotations = []
+    for sentence in sentences:
+        payload = _payload(sentence)
+        annotations.append(
+            {
+                "text": sentence.text,
+                "annotation_type": "citation" if sentence.checked else "reasoning",
+                "verdict": payload.get("verdict"),
+                "flags": ["unsupported_mis_cited"] if payload.get("flagged") else [],
+                "gap": None,
+                "payload": payload,
+            }
+        )
+    return {"title": heading, "role": role, "prose": prose, "epistemic_annotations": annotations}
+
+
+def _judge_summaries(
+    summary_judge: SummaryJudge,
+    jobs: Sequence[tuple[int, str, dict[str, Any]]],
+    usage: UsageAccumulator,
+) -> dict[int, bool]:
+    """Each written summary through the built summary judge; a failed call fails it."""
+
+    def one(summary: str, detail: dict[str, Any]) -> UsageResult[SummaryJudgeWire] | None:
+        try:
+            return summary_judge.judge_summary(summary=summary, detail=detail)
+        except Exception as exc:  # noqa: BLE001 - one summary cannot fail the write
+            log.warning("written.summary_judge_failed", error=type(exc).__name__)
+            return None
+
+    if not jobs:
+        return {}
+    passed: dict[int, bool] = {}
+    with ThreadPoolExecutor(max_workers=JUDGE_WIDTH, thread_name_prefix="written-summary") as pool:
+        futures = {
+            index: tracing.submit_with_context(pool, one, summary, detail)
+            for index, summary, detail in jobs
+        }
+        for index, future in futures.items():
+            result = future.result()
+            if result is not None:
+                usage.add(result[1])
+            passed[index] = result is not None and result[0].verdict == "pass"
+    return passed
+
+
+def write_sections[W: BaseModel](
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID | None,
+    title: str,
+    intent: str,
+    sections: Sequence[tuple[str, str]],
+    messages: list[ChatCompletionMessageParam],
+    wire: type[W],
+    step: str,
+    repair_step: str,
+    prompt_version: str,
+    max_output_tokens: int,
+    backend: ReadsBackend,
+    judge: GroundingJudgeBackend,
+    summary_judge: SummaryJudge,
+    held: Collection[uuid.UUID] | None = None,
+) -> WriteResult[W]:
+    """Write, check, repair once and store one artefact of sections.
+
+    Args:
+        conn: The step's connection; every write happens on it.
+        task_id: The task.
+        capability_run_id: The walk, stored on the artefact.
+        title: The artefact's title.
+        intent: The question, given to the grounding judge as context.
+        sections: The expected sections, in order, as ``(key, heading)``. A
+            section keyed ``key_findings`` takes that role in the report.
+        messages: The writer's assembled messages.
+        wire: The writer's reply model; it has ``sections: list[Section]``.
+        step: The writer's route step.
+        repair_step: The repair call's route step.
+        prompt_version: The writer's prompt version.
+        max_output_tokens: The writer's token ceiling.
+        backend: The reads model seam (writer and repair).
+        judge: The built grounding judge.
+        summary_judge: The built summary judge.
+        held: The documents a citation may name; ``None`` for every document
+            of the task.
+
+    Returns:
+        The stored artefact, its sections and its counts.
+
+    Raises:
+        WriteFailed: If no reply had the expected sections in order.
+    """
+    expected = [key for key, _ in sections]
+    usage = UsageAccumulator()
+
+    def check(reply: W) -> W | None:
+        keys = [section.key for section in _sections_of(reply)]
+        return reply if keys == expected else None
+
+    outcome = call_with_retry(
+        step,
+        lambda: backend.structured(
+            step=step,
+            messages=messages,
+            wire=wire,
+            max_output_tokens=max_output_tokens,
+            prompt_version=prompt_version,
+        ),
+        check,
+        event="written",
+    )
+    for call_usage in outcome.usages:
+        usage.add(call_usage)
+    if outcome.value is None:
+        raise WriteFailed(f"the {step} reply did not hold the sections {expected} in order")
+    emission = outcome.value
+
+    writer = _Writer(conn, task_id=task_id, held=held)
+    counter = [0]
+    laid_out = [
+        (heading, _layout(section, index, counter))
+        for index, ((_, heading), section) in enumerate(
+            zip(sections, _sections_of(emission), strict=True)
+        )
+    ]
+    everyone = [s for _, items in laid_out for s in _sentences(items)]
+    for sentence in everyone:
+        writer.check_citations(sentence)
+    judge_calls = _judge(writer, judge, laid_out, only=None, intent=intent, usage=usage)
+
+    failed = [s for s in everyone if s.checked and s.flags]
+    repaired: set[str] = set()
+    if failed:
+        repaired = _repair(writer, failed, backend=backend, step=repair_step, usage=usage)
+        if repaired:
+            judge_calls += _judge(
+                writer, judge, laid_out, only=repaired, intent=intent, usage=usage
+            )
+
+    created_at = datetime.now(UTC)
+    artefact_id = uuid.uuid4()
+    conn.execute(
+        artefact.insert().values(
+            artefact_id=artefact_id,
+            task_id=task_id,
+            capability_run_id=capability_run_id,
+            title=title,
+            created_at=created_at,
+        )
+    )
+    stored: list[tuple[str, str, str, uuid.UUID, str]] = []
+    quotes = 0
+    summary_jobs: list[tuple[int, str, dict[str, Any]]] = []
+    written = _sections_of(emission)
+    for index, ((key, heading), (_, items)) in enumerate(zip(sections, laid_out, strict=True)):
+        prose = _prose(items)
+        section_sentences = _sentences(items)
+        block_id, count = _store_block(
+            conn,
+            artefact_id=artefact_id,
+            prose=prose,
+            sentences=section_sentences,
+            created_at=created_at,
+        )
+        quotes += count
+        role = "key_findings" if key == "key_findings" else "standard"
+        stored.append((key, heading, role, block_id, prose))
+        summary = _clean(written[index].summary or "")
+        if summary:
+            summary_jobs.append(
+                (index, summary, _summary_detail(heading, role, prose, section_sentences))
+            )
+    passed = _judge_summaries(summary_judge, summary_jobs, usage)
+    summaries = {index: summary for index, summary, _ in summary_jobs}
+    result_sections: list[WrittenSection] = []
+    for index, (key, heading, role, block_id, _) in enumerate(stored):
+        status = None if index not in summaries else ("verified" if passed[index] else "failed")
+        verified = summaries[index] if status == "verified" else None
+        if status is not None:
+            conn.execute(
+                block.update()
+                .where(block.c.block_id == block_id)
+                .values(summary=verified, summary_status=status)
+            )
+        result_sections.append(WrittenSection(key, heading, role, block_id, verified, status))
+
+    by_kind = {
+        kind: sum(1 for s in everyone if s.kind == kind) for kind in ("sourced", "counted", "own")
+    }
+    counts: dict[str, Any] = {
+        "sentences": by_kind,
+        "quotes": quotes,
+        "flagged": sum(1 for s in everyone if s.checked and s.flags),
+        "repaired": len(repaired),
+        "repair_asked": len(failed),
+        "cites_dropped": sum(s.dropped for s in everyone),
+        "numbers_not_found": sum(len(s.numbers_missing) for s in everyone),
+        "judge_calls": judge_calls,
+        "summaries": {
+            "verified": sum(1 for s in result_sections if s.summary_status == "verified"),
+            "failed": sum(1 for s in result_sections if s.summary_status == "failed"),
+        },
+    }
+    log.info("written.stored", step=step, artefact_id=str(artefact_id), **counts)
+    return WriteResult(
+        artefact_id=artefact_id,
+        emission=emission,
+        sections=result_sections,
+        counts=counts,
+        usage_totals=usage.payload(),
+    )

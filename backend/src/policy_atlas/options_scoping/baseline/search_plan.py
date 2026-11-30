@@ -1,0 +1,129 @@
+"""The ``baseline_search_plan`` step: one call plans the baseline's searches.
+
+The plan's groups (one for each department, nation or tier, and need) are
+stored on the scope's intent record under
+:data:`~policy_atlas.evidence_search.sourcing.search_loop.SEARCH_PLAN_KEY`. The
+baseline's acquire directive carries ``planned_queries: true``, so the built
+search runner runs these queries as written in place of generated ones. A
+scope that already holds a plan makes no call.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from typing import Any
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.engine import Connection
+
+from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.schema import evidence_scope
+from policy_atlas.core.usage import UsageAccumulator
+from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
+from policy_atlas.options_scoping.baseline.search_plan_prompt import (
+    BASELINE_SEARCH_PLAN_MAX_OUTPUT_TOKENS,
+    BASELINE_SEARCH_PLAN_PROMPT_VERSION,
+    BaselineSearchPlanWire,
+    build_baseline_search_plan_messages,
+)
+from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.model_calls import call_with_retry
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
+
+log = structlog.get_logger()
+
+#: The route step of the search plan call.
+BASELINE_SEARCH_PLAN_STEP = "baseline_search_plan"
+
+
+def _summary(stored: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    groups = stored.get("groups", [])
+    return {
+        "groups": len(groups),
+        "queries": sum(len(group.get("queries", [])) for group in groups),
+        "covers": [group.get("covers") for group in groups],
+        **extra,
+    }
+
+
+def baseline_search_plan_scope(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    context: ScopeContext,
+    backend: ReadsBackend,
+) -> dict[str, Any]:
+    """Plan the baseline's searches and store the plan on the scope.
+
+    Args:
+        conn: The component's connection; every write happens on it.
+        task_id: The scoping task.
+        run_id: This component run.
+        context: The walk's intent record (the scope).
+        backend: The reads model seam.
+
+    Returns:
+        ``groups``, ``queries``, ``covers`` (what each group covers) and
+        ``usage_totals``; ``already_planned`` when a stored plan was found.
+
+    Raises:
+        RuntimeError: If the call fails, or plans no query, after its retry.
+    """
+    scope_context = dict(
+        conn.execute(
+            select(evidence_scope.c.context)
+            .where(evidence_scope.c.evidence_scope_id == context.scope_id)
+            .where(evidence_scope.c.task_id == task_id)
+        ).scalar_one()
+    )
+    if isinstance(scope_context.get(SEARCH_PLAN_KEY), dict):
+        return _summary(scope_context[SEARCH_PLAN_KEY], already_planned=True)
+    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    messages = build_baseline_search_plan_messages(
+        question=plan.question,
+        where=plan.where.text,
+        outcomes=[outcome.text for outcome in plan.outcomes],
+        today=date.today().isoformat(),
+    )
+    outcome = call_with_retry(
+        BASELINE_SEARCH_PLAN_STEP,
+        lambda: backend.structured(
+            step=BASELINE_SEARCH_PLAN_STEP,
+            messages=messages,
+            wire=BaselineSearchPlanWire,
+            max_output_tokens=BASELINE_SEARCH_PLAN_MAX_OUTPUT_TOKENS,
+            prompt_version=BASELINE_SEARCH_PLAN_PROMPT_VERSION,
+        ),
+        lambda wire: wire if any(group.queries for group in wire.groups) else None,
+        event="baseline_search_plan",
+    )
+    usage = UsageAccumulator()
+    for call_usage in outcome.usages:
+        usage.add(call_usage)
+    if outcome.value is None:
+        raise RuntimeError("the baseline search plan call failed after its retry")
+    groups = [
+        {
+            "covers": scrub_nul(group.covers),
+            "need": group.need,
+            "queries": [
+                {**query.model_dump(mode="json"), "query": scrub_nul(query.query)}
+                for query in group.queries
+            ],
+        }
+        for group in outcome.value.groups
+    ]
+    stored = {"prompt_version": BASELINE_SEARCH_PLAN_PROMPT_VERSION, "groups": groups}
+    conn.execute(
+        evidence_scope.update()
+        .where(evidence_scope.c.evidence_scope_id == context.scope_id)
+        .where(evidence_scope.c.task_id == task_id)
+        .values(context={**scope_context, SEARCH_PLAN_KEY: stored})
+    )
+    summary = _summary(stored, usage_totals=usage.payload())
+    log.info("baseline_search_plan.stored", groups=summary["groups"], queries=summary["queries"])
+    return summary

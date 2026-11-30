@@ -68,6 +68,7 @@ QueryOrigin = Literal[
     "suggestion_doi",
     "suggestion_title",
     "seminal",  # a work the theory-of-change check's documents cite most
+    "planned",  # a query from a search plan stored on the scope, run as written
 ]
 CallVerb = Literal[
     "search",
@@ -545,7 +546,15 @@ def parse_search_directive(
         return "rapid", None, None
     if not isinstance(raw, dict):
         raise SearchDirectiveError("search directive must be an object")
-    unknown = set(raw) - {"depth", "filters", "guidance", "record_cap", "link_scale", "reformulate"}
+    unknown = set(raw) - {
+        "depth",
+        "filters",
+        "guidance",
+        "record_cap",
+        "link_scale",
+        "reformulate",
+        "planned_queries",
+    }
     if unknown:
         raise SearchDirectiveError("search directive contains unknown keys")
     # Validated here (this is the fail-closed gate for the whole directive) and
@@ -554,6 +563,10 @@ def parse_search_directive(
     parse_record_cap(context)
     parse_link_scale(context)
     parse_reformulate(context)
+    # The queries themselves are stored on the scope by a step of the walk, so
+    # only the flag is checked here; ``parse_planned_queries`` reads them.
+    if raw.get("planned_queries", True) is not True:
+        raise SearchDirectiveError("search directive planned_queries must be true")
     depth: SearchDepth = "rapid"
     if "depth" in raw:
         raw_depth = raw["depth"]
@@ -570,6 +583,104 @@ def parse_search_directive(
             raw["guidance"], error=SearchDirectiveError, max_chars=DIRECTIVE_STRING_MAX
         )
     return depth, raw.get("filters"), guidance
+
+
+#: The intent-record context key that holds a stored search plan: ``{"groups":
+#: [{"queries": [{"source", "query", "government_sources_only", "from_year"}]}]}``.
+SEARCH_PLAN_KEY = "search_plan"
+
+
+@dataclass(frozen=True)
+class PlannedQuery:
+    """One query of a stored search plan, run as written on its source.
+
+    Attributes:
+        source: ``"overton"`` or ``"openalex"``.
+        query: The query text.
+        government_sources_only: Overton only: limit to government sources
+            (``publisher_type`` government), unless the scope sets a publisher type.
+        from_year: Search from the start of this year (``published_after``),
+            unless the scope's own start date is later.
+    """
+
+    source: str
+    query: str
+    government_sources_only: bool
+    from_year: int | None
+
+
+def parse_planned_queries(context: dict[str, Any]) -> list[PlannedQuery] | None:
+    """Read the planned queries a directive asks for, fail-closed.
+
+    A directive with ``planned_queries: true`` runs the queries of the search
+    plan stored on the scope (:data:`SEARCH_PLAN_KEY`) in place of generated
+    ones. Only scopes whose plan step stored a plan set it.
+
+    Args:
+        context: Evidence-scope context JSON object.
+
+    Returns:
+        The queries, each once, in plan order; ``None`` when the directive
+        asks for none.
+
+    Raises:
+        SearchDirectiveError: If ``planned_queries`` is not ``true``, or the
+            stored plan is missing, malformed or holds no query.
+    """
+    raw = context.get("search")
+    if not isinstance(raw, dict) or "planned_queries" not in raw:
+        return None
+    if raw["planned_queries"] is not True:
+        raise SearchDirectiveError("search directive planned_queries must be true")
+    plan = context.get(SEARCH_PLAN_KEY)
+    groups = plan.get("groups") if isinstance(plan, dict) else None
+    if not isinstance(groups, list):
+        raise SearchDirectiveError("planned queries asked for, but the scope holds no search plan")
+    latest_year = date.today().year
+    planned: list[PlannedQuery] = []
+    for group in groups:
+        queries = group.get("queries") if isinstance(group, dict) else None
+        if not isinstance(queries, list):
+            raise SearchDirectiveError("a search plan group must hold a list of queries")
+        for item in queries:
+            if not isinstance(item, dict):
+                raise SearchDirectiveError("a planned query must be an object")
+            source, query = item.get("source"), item.get("query")
+            government, from_year = item.get("government_sources_only"), item.get("from_year")
+            if source not in _BACKEND_NAMES:
+                raise SearchDirectiveError("a planned query names an unknown source")
+            if not isinstance(query, str) or not query.strip():
+                raise SearchDirectiveError("a planned query must be a non-empty string")
+            if len(query) > DIRECTIVE_STRING_MAX:
+                raise SearchDirectiveError("a planned query is too long")
+            if not isinstance(government, bool):
+                raise SearchDirectiveError("government_sources_only must be a boolean")
+            if from_year is not None and (
+                not isinstance(from_year, int)
+                or isinstance(from_year, bool)
+                or not 1800 <= from_year <= latest_year
+            ):
+                raise SearchDirectiveError(f"from_year must be a year up to {latest_year}")
+            entry = PlannedQuery(source, query.strip(), government, from_year)
+            if entry not in planned:
+                planned.append(entry)
+    if not planned:
+        raise SearchDirectiveError("the stored search plan holds no query")
+    return planned
+
+
+def _planned_wires(
+    backend_name: str, validated: dict[str, Any], query: PlannedQuery
+) -> list[dict[str, str]]:
+    """One planned query's wire params: the scope's filters with the query's own."""
+    merged = dict(validated)
+    if query.from_year is not None:
+        start = f"{query.from_year}-01-01"
+        if str(merged.get("published_after", "")) < start:
+            merged["published_after"] = start
+    if backend_name == "overton" and query.government_sources_only:
+        merged.setdefault("publisher_type", "government")
+    return [to_wire_params(backend_name, item) for item in _filter_variants(backend_name, merged)]
 
 
 def parse_reformulate(context: dict[str, Any]) -> bool:
@@ -1525,8 +1636,13 @@ def _openalex_leg(
     paraphrases: list[str],
     variants: list[dict[str, Any]],
     wires: list[dict[str, str]],
+    planned: list[tuple[str, list[dict[str, str]]]] | None = None,
 ) -> tuple[list[PoolEntry], _LegSummary, list[str]]:
     """Seeds, backward snowball, forward chase, ranking: the paper pool.
+
+    With ``planned`` (each query with its own wire params) the keyword seeds
+    are those queries as written, in place of the generated queries and their
+    review and trial variants.
 
     Returns the pool entries, the leg's counts, and the semantic filters applied locally.
     """
@@ -1539,13 +1655,21 @@ def _openalex_leg(
     #    the embedding search (semantic). Filters the semantic endpoint rejects
     #    are applied locally (the country filter included), so one set of
     #    semantic calls serves every variant.
-    keyword_plans: list[tuple[_PlannedCall, dict[str, str]]] = [
-        (plan, wire)
-        for wire in wires
-        for plan in _rapid_plans(
-            backend_name="openalex", intent=intent, queries=queries, overton_paraphrases=[]
-        )
-    ]
+    keyword_plans: list[tuple[_PlannedCall, dict[str, str]]] = (
+        [
+            (_PlannedCall("openalex", query, "planned", group_key=query), wire)
+            for query, query_wires in planned
+            for wire in query_wires
+        ]
+        if planned is not None
+        else [
+            (plan, wire)
+            for wire in wires
+            for plan in _rapid_plans(
+                backend_name="openalex", intent=intent, queries=queries, overton_paraphrases=[]
+            )
+        ]
+    )
     keyword_specs = [
         _CallSpec(
             verb="search",
@@ -1862,27 +1986,41 @@ def _overton_leg(
     paraphrases: list[str],
     validated: dict[str, Any],
     wire: dict[str, str],
+    planned: list[tuple[str, dict[str, str]]] | None = None,
 ) -> tuple[list[PoolEntry], _LegSummary]:
-    """Relevance results, title dedup, landmarks, ranking: the policy pool."""
+    """Relevance results, title dedup, landmarks, ranking: the policy pool.
+
+    With ``planned`` (each query with its own wire params) the searches are
+    those queries as written, sharing the same document budget, in place of
+    the intent and its paraphrases.
+    """
     summary = _LegSummary()
     post_filter = validated.get("source_country_post_filter")
-    fetch_for = _overton_fetch(backend, validated, wire)
 
-    # 1. Three relevance-ordered searches sharing OVERTON_DOCS documents.
-    per_text = -(-pool.OVERTON_DOCS // 3)
+    # 1. Relevance-ordered searches sharing OVERTON_DOCS documents: the intent
+    #    and two paraphrases, or the planned queries.
+    texts: list[tuple[str, QueryOrigin, dict[str, str]]] = (
+        [(query, "planned", query_wire) for query, query_wire in planned]
+        if planned is not None
+        else [
+            (plan.query, plan.query_origin, wire)
+            for plan in _rapid_plans(
+                backend_name="overton", intent=intent, queries=[], overton_paraphrases=paraphrases
+            )
+        ]
+    )
+    per_text = -(-pool.OVERTON_DOCS // max(1, len(texts) if planned is not None else 3))
     searches: list[ExecutedCall] = []
-    for plan in _rapid_plans(
-        backend_name="overton", intent=intent, queries=[], overton_paraphrases=paraphrases
-    ):
+    for text, origin, text_wire in texts:
         call = search.execute(
             backend,
             _CallSpec(
                 verb="search",
-                query=plan.query,
-                origin=plan.query_origin,
-                wire_params=wire,
+                query=text,
+                origin=origin,
+                wire_params=text_wire,
                 max_records=per_text,
-                fetch=fetch_for(plan.query),
+                fetch=_overton_fetch(backend, validated, text_wire)(text),
             ),
         )
         if call is not None:
@@ -1890,7 +2028,9 @@ def _overton_leg(
     summary.zero_result_queries = sum(
         1
         for call in searches
-        if call.query_origin == "paraphrase" and call.status == "ok" and not call.records
+        if call.query_origin in ("paraphrase", "planned")
+        and call.status == "ok"
+        and not call.records
     )
 
     # 2. Interleave by rank, drop title duplicates (best-ranked copy kept).
@@ -2064,19 +2204,31 @@ def run_search(
     queries: list[str] = []
     paraphrases: list[str] = []
     queries_dropped = 0
-    try:
-        wire, usage = generation_backend.generate_queries(
-            QueriesPayload(intent=context.intent, guidance=guidance)
-        )
-    except Exception:
-        if depth != "link":
-            raise
-        # The link search still runs its searches by meaning.
-        log.warning("search.link_keyword_generation_failed", scope_id=str(context.scope_id))
+    # A scope that stored a search plan runs its queries as written, in place
+    # of generated ones, each with its own year and source limits.
+    planned = parse_planned_queries(context.context)
+    planned_by_backend: dict[str, list[tuple[str, list[dict[str, str]]]]] = {}
+    if planned is not None:
+        for item in planned:
+            if item.source in names:
+                planned_by_backend.setdefault(item.source, []).append(
+                    (item.query, _planned_wires(item.source, validated[item.source], item))
+                )
+        queries = [query for query, _ in planned_by_backend.get("openalex", [])]
     else:
-        usage_totals.add(usage)
-        queries, paraphrases = validated_queries(wire)
-        queries_dropped = len(wire.queries) - len(queries)
+        try:
+            wire, usage = generation_backend.generate_queries(
+                QueriesPayload(intent=context.intent, guidance=guidance)
+            )
+        except Exception:
+            if depth != "link":
+                raise
+            # The link search still runs its searches by meaning.
+            log.warning("search.link_keyword_generation_failed", scope_id=str(context.scope_id))
+        else:
+            usage_totals.add(usage)
+            queries, paraphrases = validated_queries(wire)
+            queries_dropped = len(wire.queries) - len(queries)
     live.started()
 
     # The two legs run side by side: one pass state per backend, so
@@ -2097,6 +2249,7 @@ def run_search(
                 paraphrases=paraphrases,
                 variants=variants[backend.name],
                 wires=wires[backend.name],
+                planned=planned_by_backend.get("openalex", []) if planned is not None else None,
             )
         elif backend.name == "overton":
             leg_jobs[backend.name] = partial(
@@ -2107,6 +2260,11 @@ def run_search(
                 paraphrases=paraphrases,
                 validated=validated[backend.name],
                 wire=wires[backend.name][0],
+                planned=(
+                    [(query, wires_[0]) for query, wires_ in planned_by_backend.get("overton", [])]
+                    if planned is not None
+                    else None
+                ),
             )
     pools: dict[str, list[PoolEntry]] = {}
     summaries: dict[str, _LegSummary] = {}
@@ -2176,7 +2334,8 @@ def run_search(
         "fallback_to_verbatim": {name: legs[name].fallback_to_verbatim for name in names},
         "reformulated": depth == "link" and reformulate and bool(paraphrases),
         "wall_clock_s": time.monotonic() - started,
-        "generation_calls": 1,
+        "generation_calls": 0 if planned is not None else 1,
+        "planned_queries": len(planned) if planned is not None else 0,
         "semantic_local_filters": local_filters,
         "seeds": legs["openalex"].seeds if "openalex" in legs else 0,
         "backward_targets": legs["openalex"].backward_targets if "openalex" in legs else 0,

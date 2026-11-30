@@ -14,8 +14,9 @@ a fine plan; a guess shown as a fact is not).
 The chain it compiles to is chosen by the intent record's ``purpose`` (task
 045, ADR 0039 decision 2) and is otherwise fixed:
 
-- ``baseline`` (or no purpose): ``acquire → screen_abstract → classify →
-  appraise → ingest_full_text → synthesise``, with synthesise in baseline mode;
+- ``baseline`` (or no purpose): :data:`BASELINE_CHAIN`, from the search plan
+  through the first read of every document, the measures ledger and the five
+  working papers to the one writer;
 - ``longlist``: ``inherit → suggest → acquire → screen_abstract → classify →
   appraise → extract_interventions → longlist → option_profile → constrain →
   theme`` — the
@@ -74,6 +75,7 @@ from policy_atlas.options_scoping.longlist_intent import (
     compile_longlist_intent,
     longlist_screening_criteria,
 )
+from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.suggest.suggest_prompt import (
     SUGGEST_BOUND as _PROMPT_SUGGEST_BOUND,
 )
@@ -163,11 +165,8 @@ SCOPING_STEER_POINTS: frozenset[str] = frozenset({"baseline_confirm"})
 #: The one steer point this slice's chain carries.
 BASELINE_CONFIRM = "baseline_confirm"
 
-#: The baseline's per-backend acquisition target by depth (execution-bearing,
-#: not a plan field). A narrow question about the status quo, not a broad
-#: search. One target of 25 measured baselines of 4.3 to 7.5 minutes, so the
-#: target is keyed on depth.
-BASELINE_ACQUISITION_TARGETS: dict[str, int] = {"standard": 20, "rapid": 10}
+#: The baseline step the check-in pauses after: the writer.
+BASELINE_GATE_STEP = "baseline_write"
 
 #: The broad search's per-backend acquisition target by depth (a compile
 #: constant). The numbers were chosen after measurement.
@@ -224,14 +223,20 @@ TARGETED_PURPOSE = "targeted"
 #: change or by Suggest more.
 SHORTLIST_PURPOSE = "shortlist"
 
-#: The six components a scoping baseline walk runs.
-SCOPING_SPINE: tuple[str, ...] = (
+#: The baseline walk's chain. Every step is spine: a failure fails the walk.
+#: The search runs the planned queries; ``first_read`` reads every document that
+#: passed the screen, up to ``BASELINE_READ_LIMIT``.
+BASELINE_CHAIN: tuple[str, ...] = (
+    "baseline_search_plan",
     "acquire",
     "screen_abstract",
     "classify",
     "appraise",
     "ingest_full_text",
-    "synthesise",
+    "first_read",
+    "measures_ledger",
+    "baseline_analysts",
+    "baseline_write",
 )
 
 #: The longlist walk's chain, with each step's spine flag. ``inherit``,
@@ -296,7 +301,7 @@ SCOPING_STEPS: tuple[PlanStep, ...] = (
             "contested, from Overton and OpenAlex. The run pauses for you to "
             "question it and confirm the plan."
         ),
-        stage="synthesise",
+        stage="baseline_write",
     ),
     PlanStep(
         label="Longlist",
@@ -1445,7 +1450,11 @@ def _screening_criteria(plan: ScopingPlan) -> list[str]:
 
 def _scoping_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any]:
     if component == "acquire":
-        return {"search": _search_directive(plan, BASELINE_ACQUISITION_TARGETS[plan.depth])}
+        # Each source is asked for as many documents as the first read covers;
+        # the queries are the ones the search plan step stored on the scope.
+        return {
+            "search": {**_search_directive(plan, BASELINE_READ_LIMIT), "planned_queries": True}
+        }
     if component == "screen_abstract":
         return {"screening": {"criteria": _screening_criteria(plan)}}
     if component == "synthesise":
@@ -1542,13 +1551,10 @@ def compose_scoping(
             every other purpose.
 
     Returns:
-        The composed chain. The baseline is the six-step chain ``acquire →
-        screen_abstract → classify → appraise → ingest_full_text →
-        synthesise``, unchanged, with no spine flags (the Evidence search
-        spine set applies). The longlist and targeted chains set ``spine`` on
-        every step. There are no discretionary components. Depth changes the
-        acquire targets and the proposed-section allowance inside the
-        directives, never a chain.
+        The composed chain. The baseline is :data:`BASELINE_CHAIN`, every step
+        spine. The longlist and targeted chains set ``spine`` on every step.
+        There are no discretionary components. Depth changes the longlist's
+        acquire target inside the directives, never a chain.
 
     Raises:
         ValueError: If the purpose names no chain this build composes.
@@ -1559,11 +1565,9 @@ def compose_scoping(
                 ComponentStep(
                     component=component,
                     directive_delta=_scoping_directive_delta(component, plan),
-                    reference_rule=(
-                        "deepest_successful_reference" if component == "synthesise" else None
-                    ),
+                    spine=True,
                 )
-                for component in SCOPING_SPINE
+                for component in BASELINE_CHAIN
             ]
         )
     if purpose == LONGLIST_PURPOSE:

@@ -44,10 +44,10 @@ from policy_atlas.runtime.runner import (
     run_plan,
 )
 from policy_atlas.runtime.scoping_plan import (
+    BASELINE_CHAIN,
     LONGLIST_ACQUISITION_TARGETS,
     LONGLIST_CHAIN,
     OPTION_SEARCH_TARGET,
-    SCOPING_SPINE,
     TARGETED_CHAIN,
     ScopingPlan,
     compose_scoping,
@@ -93,13 +93,12 @@ def _acquire(chain: ComposedChain) -> dict[str, Any]:
 # --- the three chains --------------------------------------------------------
 
 
-def test_no_purpose_and_baseline_compose_today_s_six_steps_unchanged() -> None:
+def test_no_purpose_and_baseline_compose_the_baseline_chain_every_step_spine() -> None:
     plan = scoping_plan()
     bare = compose_scoping(plan)
     assert compose_scoping(plan, "baseline") == bare
-    assert bare.components == list(SCOPING_SPINE)
-    # The baseline declares no spine of its own: the ES spine set applies.
-    assert all(step.spine is None for step in bare.steps)
+    assert bare.components == list(BASELINE_CHAIN)
+    assert all(step.spine is True for step in bare.steps)
 
 
 def test_the_longlist_chain_and_its_spine() -> None:
@@ -354,7 +353,7 @@ def test_a_baseline_walk_still_runs_the_baseline_chain(engine: Engine) -> None:
             backends=_runner_backends(),
             io=NullIO(),
         )
-        assert [step.component for step in outcome.steps] == list(SCOPING_SPINE)
+        assert [step.component for step in outcome.steps] == list(BASELINE_CHAIN)
         assert outcome.status == "succeeded"
     finally:
         _cleanup(engine, task_id)
@@ -393,7 +392,7 @@ def test_the_park_resume_path_recomposes_the_walk_s_own_purpose(engine: Engine) 
     try:
         task_id, scope_id, walk_id = _parked_scoping_walk(engine)
         assert build(engine, task_id=task_id, capability_run_id=walk_id).chain.components == (
-            list(SCOPING_SPINE)
+            list(BASELINE_CHAIN)
         )
         _set_purpose(engine, scope_id, "longlist")
         state = build(engine, task_id=task_id, capability_run_id=walk_id)
@@ -461,7 +460,7 @@ def test_the_api_resume_path_recomposes_the_walk_s_own_purpose(engine: Engine) -
         unchanged = _with_plan(
             state, built.plan, built.plan_id, built.plan_version, OPTIONS_SCOPING
         )
-        assert unchanged.chain.components == list(SCOPING_SPINE)
+        assert unchanged.chain.components == list(BASELINE_CHAIN)
     finally:
         _cleanup(engine, task_id)
 

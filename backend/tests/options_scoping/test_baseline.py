@@ -1,0 +1,574 @@
+"""The baseline chain: search plan, measures ledger, five papers and the one writer."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from typing import Any
+
+from openai.types.chat import ChatCompletionMessageParam
+from sqlalchemy import select
+from sqlalchemy.engine import Connection
+
+from policy_atlas.api.read_models.repository import artefact_out
+from policy_atlas.core.schema import (
+    annotation,
+    baseline_measure,
+    chunk,
+    document_read,
+    evidence_scope,
+    scoping_paper,
+    source_snapshot,
+    task_source_snapshot,
+)
+from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
+from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
+from policy_atlas.options_scoping.baseline.analyst_prompt import InPlacePaperWire
+from policy_atlas.options_scoping.baseline.analysts import baseline_analysts_scope
+from policy_atlas.options_scoping.baseline.ledger import (
+    insert_measures,
+    measures_ledger_scope,
+)
+from policy_atlas.options_scoping.baseline.ledger_prompt import MeasureRow, MeasuresLedgerWire
+from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
+from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSearchPlanWire
+from policy_atlas.options_scoping.baseline.write import baseline_write_scope
+from policy_atlas.options_scoping.baseline.write_prompt import BASELINE_SECTIONS, BaselineWire
+from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.reads.analyst import ANALYST_LAST_TURN, run_analyst
+from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
+from policy_atlas.options_scoping.reads.handles import document_handle
+from policy_atlas.options_scoping.reads.reads_backend import AnalystTurn, StubReadsBackend
+from policy_atlas.options_scoping.reads.tools import DocumentTools
+from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
+from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
+from policy_atlas.runtime.steering import PausePoint
+from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
+from tests.runtime.test_baseline_gate import scoping_plan
+
+# --- seeding ------------------------------------------------------------------
+
+
+def _walk(conn: Connection) -> tuple[uuid.UUID, Any]:
+    task_id, _ = seed_task_and_run(conn)
+    walk = seed_walk(
+        conn,
+        task_id,
+        purpose="baseline",
+        plan_payload=scoping_plan().model_dump(mode="json"),
+        with_run=True,
+    )
+    return task_id, walk
+
+
+def _context(walk: Any) -> ScopeContext:
+    return ScopeContext(scope_id=walk.scope_id, intent="baseline", context={})
+
+
+def _document(conn: Connection, task_id: uuid.UUID, walk: Any, lines: list[str]) -> uuid.UUID:
+    """One screened-in document whose abstract chunk holds ``lines``, one per line."""
+    snapshot_id, tss_id = uuid.uuid4(), uuid.uuid4()
+    conn.execute(
+        source_snapshot.insert().values(
+            source_snapshot_id=snapshot_id,
+            content_hash=str(uuid.uuid4()),
+            text_basis="abstract_only",
+            source_locator=f"https://example.org/{snapshot_id}",
+            metadata={"title": "A council report", "year": 2024},
+            created_at=now(),
+        )
+    )
+    conn.execute(
+        chunk.insert().values(
+            chunk_id=uuid.uuid4(),
+            source_snapshot_id=snapshot_id,
+            sequence=1,
+            content="\n".join(lines),
+            content_hash=str(uuid.uuid4()),
+            locator={"sequence": 1},
+            segmentation_policy="metadata_envelope_v1",
+            created_at=now(),
+        )
+    )
+    conn.execute(
+        task_source_snapshot.insert().values(
+            task_source_snapshot_id=tss_id,
+            task_id=task_id,
+            source_snapshot_id=snapshot_id,
+            origin="acquired",
+            run_id=walk.run_id,
+            ingested_at=now(),
+        )
+    )
+    seed_screening_result(conn, task_id, walk.run_id, walk.scope_id, tss_id)
+    return tss_id
+
+
+def _papers(conn: Connection, task_id: uuid.UUID, walk: Any) -> None:
+    for kind in ("now", "drivers", "in_place", "outlook", "contested"):
+        conn.execute(
+            scoping_paper.insert().values(
+                scoping_paper_id=uuid.uuid4(),
+                task_id=task_id,
+                capability_run_id=walk.walk_id,
+                kind=kind,
+                content=f"The {kind} paper.",
+                meta={},
+                created_at=now(),
+            )
+        )
+
+
+def _sentence(text: str, kind: str, cites: list[str]) -> dict[str, Any]:
+    return {"text": text, "kind": kind, "cites": cites}
+
+
+def _baseline(body: list[dict[str, Any]]) -> BaselineWire:
+    """A baseline whose second section holds ``body``; every other section one own sentence."""
+    sections = []
+    for index, (key, heading) in enumerate(BASELINE_SECTIONS):
+        sentences = body if index == 1 else [_sentence(f"About {heading}.", "own", [])]
+        sections.append(
+            {
+                "key": key,
+                "summary": None if index == 0 else f"The {heading} in brief.",
+                "paragraphs": [
+                    {"form": "paragraph", "sentences": sentences, "bullets": [], "step": None}
+                ],
+            }
+        )
+    return BaselineWire.model_validate({"sections": sections, "driver_links": []})
+
+
+class _RecordingJudge(StubGroundingJudgeBackend):
+    def __init__(self) -> None:
+        super().__init__()
+        self.claims: list[str] = []
+
+    def judge_block(self, envelope: dict[str, Any]) -> Any:
+        self.claims.extend(claim["text"] for claim in envelope["claims"])
+        return super().judge_block(envelope)
+
+
+def _write(
+    conn: Connection,
+    task_id: uuid.UUID,
+    walk: Any,
+    backend: StubReadsBackend,
+    judge: StubGroundingJudgeBackend | None = None,
+) -> dict[str, Any]:
+    return baseline_write_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
+        judge=judge or StubGroundingJudgeBackend(),
+        summary_judge=StubSynthesisBackend(),
+    )
+
+
+def _payloads(conn: Connection) -> dict[str, tuple[str, dict[str, Any]]]:
+    rows = conn.execute(
+        select(annotation.c.annotation_type, annotation.c.payload, annotation.c.unit_id)
+    ).all()
+    from policy_atlas.core.schema import addressable_unit
+
+    texts: dict[Any, str] = {
+        row.unit_id: row.content
+        for row in conn.execute(select(addressable_unit.c.unit_id, addressable_unit.c.content))
+    }
+    return {texts[row.unit_id]: (row.annotation_type, row.payload) for row in rows}
+
+
+# --- the written baseline -----------------------------------------------------
+
+
+def test_the_stored_baseline_has_the_eleven_sections_in_order_and_no_key_assumption(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+
+    _write(conn, task_id, walk, StubReadsBackend())
+
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    assert [section.title for section in stored.sections] == [h for _, h in BASELINE_SECTIONS]
+    assert "Key assumption" not in [section.title for section in stored.sections]
+    assert stored.template == "baseline"
+    assert stored.sections[1].summary_status == "verified"
+
+
+def test_every_sentence_is_stored_with_its_kind(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023.", "Second line."])
+    cite = f"{document_handle(doc)} L1-1"
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [
+                    _sentence("Fares rose by 12 percent in 2023.", "sourced", [cite]),
+                    _sentence("One document reports the rise.", "counted", [cite]),
+                    _sentence("The rise is likely to continue.", "own", []),
+                ]
+            )
+        }
+    )
+
+    _write(conn, task_id, walk, backend)
+
+    payloads = _payloads(conn)
+    assert payloads["Fares rose by 12 percent in 2023."][0] == "citation"
+    assert payloads["Fares rose by 12 percent in 2023."][1]["kind"] == "sourced"
+    assert payloads["One document reports the rise."][1]["kind"] == "counted"
+    assert payloads["The rise is likely to continue."][0] == "reasoning"
+    assert payloads["The rise is likely to continue."][1]["kind"] == "own"
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    (sourced,) = [c for c in stored.sections[1].blocks[0].claims if c.text.startswith("Fares")]
+    assert [citation.quote for citation in sourced.citations] == [
+        "Fares rose by 12 percent in 2023."
+    ]
+
+
+def test_a_failed_sentence_gets_one_repair_and_failing_again_stays_visible_and_flagged(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    text = "Fares stubunsupported tripled."
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence(text, "sourced", [f"{document_handle(doc)} L1-1"])]
+            )
+        }
+    )
+
+    summary = _write(conn, task_id, walk, backend)
+
+    repairs = [step for step, _ in backend.structured_calls if step == "baseline_write_repair"]
+    assert len(repairs) == 1
+    kind, payload = _payloads(conn)[text]
+    assert kind == "citation"
+    assert (payload["flagged"], payload["repaired"], payload["flags"]) == (True, True, ["judge"])
+    assert payload["verdict"] == "unsupported_mis_cited"
+    assert summary["flagged"] == 1
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    assert text in stored.sections[1].blocks[0].prose
+    (claim,) = [c for c in stored.sections[1].blocks[0].claims if c.text == text]
+    assert claim.grounding_tier == "unsupported_mis_cited"
+
+
+def test_a_number_not_in_the_cited_lines_is_flagged(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    text = "Fares rose by 15 percent in 2023."
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence(text, "sourced", [f"{document_handle(doc)} L1-1"])]
+            )
+        }
+    )
+
+    _write(conn, task_id, walk, backend)
+
+    _, payload = _payloads(conn)[text]
+    assert payload["flagged"] is True
+    assert payload["flags"] == ["numbers"]
+    assert payload["numbers_not_found"] == ["15"]
+
+
+def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    own = "Fares rose by 99 percent stubunsupported."
+    handle = document_handle(doc)
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [
+                    _sentence("Fares rose by 12 percent.", "sourced", [f"{handle} L1"]),
+                    _sentence(own, "own", []),
+                ]
+            )
+        }
+    )
+    judge = _RecordingJudge()
+
+    _write(conn, task_id, walk, backend, judge)
+
+    assert judge.claims == ["Fares rose by 12 percent."]
+    kind, payload = _payloads(conn)[own]
+    assert (kind, payload["kind"], "flagged" in payload) == ("reasoning", "own", False)
+
+
+# --- the search plan ----------------------------------------------------------
+
+
+def test_the_stored_search_plan_names_its_departments_and_tiers(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+
+    def plan(_messages: list[ChatCompletionMessageParam]) -> BaselineSearchPlanWire:
+        query = {
+            "source": "overton",
+            "query": "youth guarantee",
+            "government_sources_only": True,
+            "from_year": 2020,
+        }
+        return BaselineSearchPlanWire.model_validate(
+            {
+                "groups": [
+                    {"covers": "Lead department: employment", "need": "policy", "queries": [query]},
+                    {"covers": "Scotland", "need": "policy", "queries": [query]},
+                    {"covers": "Local authorities", "need": "figures", "queries": [query]},
+                ]
+            }
+        )
+
+    baseline_search_plan_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=StubReadsBackend(answers={"baseline_search_plan": plan}),
+    )
+
+    context = conn.execute(
+        select(evidence_scope.c.context).where(evidence_scope.c.evidence_scope_id == walk.scope_id)
+    ).scalar_one()
+    assert [group["covers"] for group in context["search_plan"]["groups"]] == [
+        "Lead department: employment",
+        "Scotland",
+        "Local authorities",
+    ]
+
+
+# --- the measures ledger ------------------------------------------------------
+
+
+def _row(name: str, events: list[dict[str, Any]], documents: list[str]) -> MeasureRow:
+    return MeasureRow.model_validate(
+        {
+            "name": name,
+            "what_it_does": "Pays for places.",
+            "responsible_body": "Department for Work and Pensions",
+            "tier": "national",
+            "applies_in": "England",
+            "state": "in_force",
+            "events": events,
+            "newest_support": "2025",
+            "documents": documents,
+            "unsure": None,
+        }
+    )
+
+
+def test_a_measures_dates_are_stored_as_dated_events_and_a_malformed_date_is_not(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    doc = _document(conn, task_id, walk, ["The Youth Guarantee started in April 2024."])
+    conn.execute(
+        document_read.insert().values(
+            document_read_id=uuid.uuid4(),
+            task_id=task_id,
+            task_source_snapshot_id=doc,
+            purpose="first_read",
+            step="first_read",
+            prompt_version="first_read_v1",
+            line_policy="lines_v1",
+            line_from=1,
+            line_to=1,
+            content={
+                "notes": [
+                    {
+                        "topic": "measures",
+                        "note": "The Youth Guarantee started in April 2024.",
+                        "basis": "set_in_law_or_guidance",
+                        "quote": "The Youth Guarantee started in April 2024.",
+                        "line_from": 1,
+                        "line_to": 1,
+                    }
+                ],
+                "schemes": [],
+                "publisher_kind": "government",
+            },
+            capability_run_id=walk.walk_id,
+            created_at=now(),
+        )
+    )
+    events = [
+        {"date": "2024-04", "marks": "started", "confirmed": True},
+        {"date": "April 2025", "marks": "ended", "confirmed": False},
+    ]
+    backend = StubReadsBackend(
+        answers={
+            "measures_ledger_part": lambda _m: MeasuresLedgerWire(
+                measures=[_row("Youth Guarantee", events, [document_handle(doc)])]
+            )
+        }
+    )
+
+    summary = measures_ledger_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+    )
+
+    (row,) = conn.execute(select(baseline_measure)).all()
+    assert row.events == [{"date": "2024-04", "marks": "started", "confirmed": True}]
+    assert row.newest_support == date(2025, 1, 1)
+    assert row.sources == [str(doc)]
+    assert row.origin == "model"
+    assert summary["events_dropped"] == 1
+
+
+# --- the papers ---------------------------------------------------------------
+
+
+def test_the_analysts_store_five_papers(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+
+    baseline_analysts_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=StubReadsBackend(),
+    )
+
+    kinds = conn.execute(select(scoping_paper.c.kind)).scalars().all()
+    assert sorted(kinds) == ["contested", "drivers", "in_place", "now", "outlook"]
+
+
+def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    doc = _document(conn, task_id, walk, ["A line."])
+    handle = document_handle(doc)
+    insert_measures(
+        conn,
+        [
+            _row("Fare cap", [{"date": "2023", "marks": "started", "confirmed": True}], []),
+            _row("Bus fare cap", [{"date": "2024", "marks": "ended", "confirmed": True}], [handle]),
+            _row("Not a measure", [], []),
+            _row("Levy", [], []),
+        ],
+        task_id=task_id,
+        capability_run_id=walk.walk_id,
+        held=None,
+    )
+    paper = {
+        "paper_markdown": "What is in place.",
+        "how_sure": "Fairly.",
+        "looked_for_not_found": [],
+        "read_closely": [],
+        "used_from_notes": [],
+        "reading_cut_short": "no",
+        "changes": [
+            {"row": "M004", "state": "announced", "replace_with": None, "reason": "Not yet."}
+        ],
+        "joins": [{"rows": ["M001", "M002"], "reason": "One measure."}],
+        "removals": [{"row": "M003", "reason": "Not a measure."}],
+        "additions": [_row("Youth Guarantee", [], [handle]).model_dump()],
+        "powers": [],
+    }
+
+    def analyst(step: str, wire: type[AnalystPaperWire], _t: Any, _f: str | None) -> AnalystTurn:
+        values = paper if wire is InPlacePaperWire else {
+            key: value for key, value in paper.items() if key in AnalystPaperWire.model_fields
+        }
+        if "drivers" in wire.model_fields:
+            values = {**values, "drivers": []}
+        return {"paper": wire.model_validate(values), "tool_calls": []}
+
+    baseline_analysts_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=StubReadsBackend(analyst=analyst),
+    )
+
+    rows = {
+        row.name: row
+        for row in conn.execute(
+            select(baseline_measure).order_by(baseline_measure.c.created_at)
+        )
+    }
+    assert rows["Fare cap"].removed is False
+    assert rows["Fare cap"].sources == [str(doc)]
+    assert [event["date"] for event in rows["Fare cap"].events] == ["2023", "2024"]
+    assert rows["Bus fare cap"].removed is True
+    assert rows["Not a measure"].removed is True
+    assert rows["Levy"].state == "announced"
+    assert rows["Youth Guarantee"].removed is False
+
+
+def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marked_cut_short(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    doc = _document(conn, task_id, walk, ["A line."])
+    finals: list[str | None] = []
+
+    def analyst(_s: str, wire: type[AnalystPaperWire], _t: Any, final: str | None) -> AnalystTurn:
+        finals.append(final)
+        if final is None:
+            return {"paper": None, "tool_calls": [{"tool": "catalogue", "arguments": {}}]}
+        return {
+            "paper": wire.model_validate(
+                {
+                    "paper_markdown": "From what was read.",
+                    "how_sure": "Not very.",
+                    "looked_for_not_found": [],
+                    "read_closely": [],
+                    "used_from_notes": [],
+                    "reading_cut_short": "yes",
+                }
+            ),
+            "tool_calls": [],
+        }
+
+    result = run_analyst(
+        step="baseline_analyst",
+        brief="YOUR QUESTION: Where does it stand?",
+        wire=AnalystPaperWire,
+        tools=DocumentTools(
+            db=conn,
+            task_id=task_id,
+            held=frozenset({doc}),
+            purpose="analyst",
+            step="baseline_analyst",
+            prompt_version="analyst_v1",
+        ),
+        backend=StubReadsBackend(analyst=analyst),
+        prompt_version="baseline_analyst_v1",
+        tool_call_limit=3,
+    )
+
+    assert result.paper.paper_markdown == "From what was read."
+    assert result.tool_calls_ran_out is True
+    assert result.meta()["tool_calls_ran_out"] is True
+    assert finals == [None, None, None, ANALYST_LAST_TURN]
+
+
+# --- the chain ----------------------------------------------------------------
+
+
+def test_the_baseline_chain_pauses_for_the_check_in_after_the_writer() -> None:
+    chain = compose_scoping(scoping_plan(), "baseline")
+
+    assert chain.components[-1] == "baseline_write"
+    assert chain.components[0] == "baseline_search_plan"
+    assert spec_for(OPTIONS_SCOPING).lattice[BASELINE_CONFIRM] == PausePoint(
+        "after_component", "baseline_write"
+    )

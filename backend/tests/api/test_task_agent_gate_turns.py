@@ -198,7 +198,7 @@ def _decision_events(engine: Engine, task_id: uuid.UUID) -> list[dict[str, Any]]
             entry["payload"]
             for entry in events.read(conn, task_id)
             if entry["event_type"] == "steering.decision"
-            and entry["payload"].get("component") == "synthesise"
+            and entry["payload"].get("component") == "baseline_write"
         ]
 
 

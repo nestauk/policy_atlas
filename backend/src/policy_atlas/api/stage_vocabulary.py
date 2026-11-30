@@ -51,6 +51,21 @@ STAGE_PRESENTATION: dict[StageKey, tuple[str, str]] = {
     # Its own key, so the Evidence search's "select" blurb (a
     # ranking claim) never describes the shortlist proposal.
     "shortlist": ("Shortlisting", "Proposing options for close reading."),
+    # The baseline chain.
+    "baseline_search_plan": (
+        "Planning the searches",
+        "Searches for each department, nation and tier of government.",
+    ),
+    "first_read": ("Reading the documents", "Notes on every document that passed the screen."),
+    "measures_ledger": (
+        "Listing the measures",
+        "What governments have done, decided or announced, with dates.",
+    ),
+    "baseline_analysts": (
+        "Analysing",
+        "The problem, its causes, what is in place and what is contested.",
+    ),
+    "baseline_write": ("Writing the baseline", "Each sentence checked against its source."),
     # The theory of change. A fan-out of
     # item searches has its own key and its step's label, so the two read as
     # one row.
@@ -118,6 +133,11 @@ STAGE_ROW: dict[StageKey, str] = {
     "constrain": "constrain",
     "theme": "theme",
     "shortlist": "shortlist",
+    "baseline_search_plan": "baseline_search_plan",
+    "first_read": "first_read",
+    "measures_ledger": "measures_ledger",
+    "baseline_analysts": "baseline_analysts",
+    "baseline_write": "baseline_write",
     "toc_draft": "toc_draft",
     "toc_read": "toc_read",
     "toc_item_searches": "toc_item_searches",
@@ -159,6 +179,11 @@ STAGE_COUNTS: dict[StageKey, tuple[tuple[str, str], ...]] = {
     "constrain": (("excluded", "excluded"),),
     "theme": (("themes", "themes"),),
     "shortlist": (("shortlisted", "shortlisted"),),
+    "baseline_search_plan": (("queries", "searches"),),
+    "first_read": (("read", "read"),),
+    "measures_ledger": (("measures", "measures"),),
+    "baseline_analysts": (("papers", "papers"),),
+    "baseline_write": (("section_count", "sections"),),
     # The counts the theory-of-change trace once worked out in
     # the browser ("test them", "kept") are summary keys of their own.
     "toc_draft": (("boxes", "boxes"), ("links", "connections"), ("pathways", "pathways")),
@@ -245,6 +270,12 @@ STEP_VERBS: dict[str, str] = {
     "option_profile_fold": "Folding duplicate options",
     "option_profile_place_sentences": "Describing the places",
     "first_read": "Reading the documents",
+    "baseline_search_plan": "Planning the searches",
+    "measures_ledger_part": "Listing the measures",
+    "measures_ledger_merge": "Merging the list of measures",
+    "baseline_analyst": "Writing a working paper",
+    "baseline_write": "Writing the baseline",
+    "baseline_write_repair": "Correcting sentences that failed a check",
     # The theory of change: the trace's own words where it has them
     # (``TocTrace.tsx``), else one plain line per call.
     "task_agent_toc": "Drafting the plan",
@@ -378,6 +409,11 @@ STAGE_BY_REGISTRY: dict[str, StageKey] = {
     "constrain": "constrain",
     "theme": "theme",
     "shortlist": "shortlist",
+    "baseline_search_plan": "baseline_search_plan",
+    "first_read": "first_read",
+    "measures_ledger": "measures_ledger",
+    "baseline_analysts": "baseline_analysts",
+    "baseline_write": "baseline_write",
     # Every theory-of-change step and fan-out by its own name. The
     # upload's read (``toc_read``) is the ``toc_draft`` component: the runner
     # stamps it on the payload (:func:`stage_for_payload`).
@@ -421,7 +457,7 @@ def stage_for_payload(payload: dict[str, Any]) -> StageKey | None:
     # The baseline gate's card is about the baseline, so its stage word is
     # stated here rather than inherited from the component name (P11).
     if canonical_steer_point(payload.get("steer_point")) == BASELINE_CONFIRM:
-        return "synthesise"
+        return "baseline_write"
     component = payload.get("component")
     if not isinstance(component, str):
         return None

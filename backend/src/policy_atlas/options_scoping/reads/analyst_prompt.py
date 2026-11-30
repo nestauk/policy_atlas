@@ -42,6 +42,12 @@ ANALYST_TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
 }
 
+#: The user message of the turn after the last tool call. The system prompt
+#: tells the model what to do when it reads this.
+ANALYST_LAST_TURN = (
+    "No more tool calls are available. Write the paper now from what you have read."
+)
+
 
 class AnalystPaperWire(BaseModel):
     """The analyst's finished paper."""

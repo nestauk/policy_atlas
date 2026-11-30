@@ -654,7 +654,7 @@ def test_the_confirm_branch_ends_the_walk_and_closes_the_conversation(engine: En
             e["payload"]
             for e in reversed(log)
             if e["event_type"] == "steering.decision"
-            and e["payload"].get("component") == "synthesise"
+            and e["payload"].get("component") == "baseline_write"
         )
         assert decision["response"] == "continue"
         assert decision["action"] == "confirm_plan"
@@ -869,7 +869,7 @@ def test_unattended_records_the_standing_default_and_opens_the_second_walk(
             e["payload"]
             for e in log
             if e["event_type"] == "steering.decision"
-            and e["payload"].get("component") == "synthesise"
+            and e["payload"].get("component") == "baseline_write"
         ]
         assert len(standing) == 1
         assert standing[0]["decided_by"] == "standing_default"

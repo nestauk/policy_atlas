@@ -1347,3 +1347,60 @@ def test_a_long_query_is_cut_on_a_word_for_the_line() -> None:
     assert cut == "school breakfast provision and attainment in primary schools…"
     assert len(cut) <= search_loop_module.QUERY_LINE_CHARS + 1
     assert search_loop_module._short_query("short query") == "short query"
+
+
+def test_a_stored_search_plan_runs_its_queries_as_written_with_their_own_limits(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(search_loop_module, "SEARCH_CONCURRENCY", 1)
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    openalex = ScriptedBackend(name="openalex")
+    overton = ScriptedBackend(name="overton")
+    generation = _generation()
+    plan = {
+        "groups": [
+            {
+                "covers": "Lead department: transport",
+                "need": "policy",
+                "queries": [
+                    {
+                        "source": "overton",
+                        "query": "bus fare cap evaluation",
+                        "government_sources_only": True,
+                        "from_year": 2020,
+                    },
+                    {
+                        "source": "openalex",
+                        "query": "bus fares",
+                        "government_sources_only": False,
+                        "from_year": None,
+                    },
+                ],
+            }
+        ]
+    }
+
+    counts = run_search(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=AcquireContext(
+            scope_id=scope_id,
+            intent="Test intent",
+            context={"search": {"planned_queries": True}, "search_plan": plan},
+        ),
+        backends=[openalex, overton],
+        generation_backend=generation,
+    )
+
+    assert generation.query_payloads == []
+    assert [call.query for call in openalex.calls if call.verb == "search"][:1] == ["bus fares"]
+    overton_searches = [call for call in overton.calls if call.verb == "search"]
+    assert [call.query for call in overton_searches] == ["bus fare cap evaluation"]
+    assert overton_searches[0].wire_params == {
+        "published_after": "2020-01-01",
+        "source_type": "government",
+    }
+    assert counts["search"]["generation_calls"] == 0
+    assert counts["search"]["planned_queries"] == 2

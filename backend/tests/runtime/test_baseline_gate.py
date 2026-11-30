@@ -1,7 +1,7 @@
 """The options-scoping baseline gate at the runner boundary (task 044, S4).
 
 The gate is the whole point of the baseline: a scoping walk stops after
-synthesise so the user can question the plan *before* any option is generated.
+the baseline writer so the user can question the plan *before* any option is generated.
 Four properties carry that:
 
 - it pauses in every attended mode, because it is structural and not a floor
@@ -173,7 +173,7 @@ def test_a_scoping_walk_pauses_at_the_gate_in_every_attended_mode(
         gates = _gate_pauses(io)
         assert len(gates) == 1
         point, render = gates[0]
-        assert (point["boundary"], point["component"]) == ("after_component", "synthesise")
+        assert (point["boundary"], point["component"]) == ("after_component", "baseline_write")
         assert [option["id"] for option in point["options"]] == ["confirm_plan", "change_plan"]
         assert point["bundle"]["settings"] == {
             "target_unit": "16 to 24 year olds",
@@ -240,7 +240,7 @@ def test_unattended_records_the_gate_instead_of_pausing(engine: Engine) -> None:
         payload = decisions[0]["payload"]
         assert payload["decided_by"] == "standing_default"
         assert payload["response"] == "continue"
-        assert payload["component"] == "synthesise"
+        assert payload["component"] == "baseline_write"
         assert payload["standing_rule"] == {
             "steer_point": BASELINE_CONFIRM,
             "action": "proceed_flag",
@@ -252,7 +252,7 @@ def test_unattended_records_the_gate_instead_of_pausing(engine: Engine) -> None:
         ]
         assert flags == [
             {
-                "component": "synthesise",
+                "component": "baseline_write",
                 "status": "auto_resolved",
                 "steer_point": BASELINE_CONFIRM,
                 "rule": BASELINE_CONFIRM,
@@ -301,19 +301,19 @@ def test_a_non_pausing_io_records_the_gate_instead_of_auto_confirming(
         ]
         assert len(gate_decisions) == 1
         assert gate_decisions[0]["decided_by"] == "standing_default"
-        assert gate_decisions[0]["component"] == "synthesise"
+        assert gate_decisions[0]["component"] == "baseline_write"
         # No decision at the gate claims a user took it.
         assert not [
             payload
             for payload in decisions
-            if payload.get("component") == "synthesise"
+            if payload.get("component") == "baseline_write"
             and payload.get("decided_by") != "standing_default"
         ]
         assert [
             flag for flag in outcome.flagged_events if flag.get("steer_point") == BASELINE_CONFIRM
         ] == [
             {
-                "component": "synthesise",
+                "component": "baseline_write",
                 "status": "auto_resolved",
                 "steer_point": BASELINE_CONFIRM,
                 "rule": BASELINE_CONFIRM,
@@ -324,24 +324,26 @@ def test_a_non_pausing_io_records_the_gate_instead_of_auto_confirming(
         _cleanup(engine, task_id)
 
 
-# --- a failed synthesise ----------------------------------------------------
+# --- a failed writer --------------------------------------------------------
 
 
-def test_the_gate_does_not_pause_over_a_failed_synthesise(
+def test_the_gate_does_not_pause_over_a_failed_baseline_writer(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """C1: a baseline that was never written is nothing to confirm against.
 
-    A failed synthesise reaches the after-component boundary handler (as an
+    A failed writer reaches the after-component boundary handler (as an
     anomalous boundary) before the spine check ends the walk, so the gate would
     otherwise render its card over an artefact with no sections.
     """
 
-    def failing_synthesise_scope(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    def failing_write_scope(*args: Any, **kwargs: Any) -> dict[str, Any]:
         del args, kwargs
-        raise RuntimeError("forced persistent synthesise failure")
+        raise RuntimeError("forced persistent baseline writer failure")
 
-    monkeypatch.setattr(harness, "synthesise_scope", failing_synthesise_scope)
+    monkeypatch.setitem(
+        harness._SCOPING_STEPS, "baseline_write", (failing_write_scope, "reads_backend")
+    )
     task_id: uuid.UUID | None = None
     try:
         task_id, scope_id = seed_scoping_task(engine)

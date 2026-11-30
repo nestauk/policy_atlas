@@ -12,8 +12,9 @@ FIRST_READ_WIDTH = 12
 #: First-read calls in flight across every walk in the process, so several walks
 #: share one budget (like the classify slots).
 READ_SLOTS = threading.BoundedSemaphore(FIRST_READ_WIDTH)
-#: Documents one first-read step reads when its caller gives no limit.
-FIRST_READ_LIMIT = 400
+#: Documents the baseline's first read covers: those that passed the screen, best
+#: screen result first. The baseline's acquire asks each source for this many too.
+BASELINE_READ_LIMIT = 400
 #: The most lines of one document a first read is sent; a longer text is cut here
 #: and the model is told where.
 FIRST_READ_MAX_LINES = 3_000
@@ -24,3 +25,6 @@ SEARCH_HIT_LIMIT = 40
 SEARCH_CONTEXT_LINES = 2
 #: The most lines one ``read_lines`` call returns.
 READ_LINES_MAX = 300
+
+#: Tool calls one analyst may make; the turn after the last asks for the paper.
+ANALYST_TOOL_CALLS = 120

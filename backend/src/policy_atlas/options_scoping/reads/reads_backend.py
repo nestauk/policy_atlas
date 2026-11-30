@@ -1,27 +1,58 @@
 """The reads package's model seam.
 
-One call today: the first read of one document
-(:mod:`~policy_atlas.options_scoping.reads.first_read_prompt`), on the
-``first_read`` route step. The backend takes the assembled messages, so the
-step owns the prompt assembly and the stub can record exactly what was sent.
+Three kinds of call:
+
+- the first read of one document
+  (:mod:`~policy_atlas.options_scoping.reads.first_read_prompt`), on the
+  ``first_read`` route step;
+- one structured answer on a route step the caller names (a search plan, a
+  ledger part or merge, a writer, a repair): :meth:`ReadsBackend.structured`;
+- one turn of an analyst's tool loop on a route step the caller names:
+  :meth:`ReadsBackend.analyst_turn`.
+
+The backend takes the assembled messages, so each step owns its prompt
+assembly and the stub can record exactly what was sent.
 :class:`StubReadsBackend` is deterministic and makes no call.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import uuid
-from collections.abc import Callable
-from typing import Any, Protocol
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
+from typing import Any, NotRequired, Protocol, TypedDict
 
 from langfuse import Langfuse
+from openai.lib._parsing._completions import type_to_response_format_param
 from openai.types.chat import ChatCompletionMessageParam
+from pydantic import BaseModel, ValidationError
 
+from policy_atlas.core import tracing
 from policy_atlas.core.model_routes import route
-from policy_atlas.core.openai_client import resolve_openai_client, traced_parse
-from policy_atlas.core.usage import UsageResult
+from policy_atlas.core.openai_client import (
+    AnswerCutOff,
+    openai_kwargs,
+    resolve_openai_client,
+    send_turn,
+    traced_parse,
+    with_system_breakpoint,
+)
+from policy_atlas.core.usage import UsageResult, usage_details, usage_metadata
 from policy_atlas.evidence_search.synthesis.cache_modes import cache_mode_for
+from policy_atlas.evidence_search.synthesis.section_prompt import tool_history_messages
+from policy_atlas.evidence_search.synthesis.synthesis_tools import (
+    CarriedCall,
+    MalformedEmissionError,
+    ToolExchange,
+)
+from policy_atlas.options_scoping.reads.analyst_prompt import (
+    ANALYST_MAX_OUTPUT_TOKENS,
+    ANALYST_TOOL_DESCRIPTIONS,
+    AnalystPaperWire,
+)
 from policy_atlas.options_scoping.reads.first_read_prompt import (
     FIRST_READ_MAX_OUTPUT_TOKENS,
     FIRST_READ_PROMPT_VERSION,
@@ -33,9 +64,151 @@ from policy_atlas.options_scoping.reads.first_read_prompt import (
 #: The route step of the first-read call.
 FIRST_READ_STEP = "first_read"
 
+#: The analyst's tools as the model sees them; the descriptions are the prompt's.
+_TOOL_PARAMETERS: dict[str, dict[str, Any]] = {
+    "catalogue": {"type": "object", "properties": {}, "additionalProperties": False},
+    "document_notes": {
+        "type": "object",
+        "properties": {"document": {"type": "string"}},
+        "required": ["document"],
+        "additionalProperties": False,
+    },
+    "search_text": {
+        "type": "object",
+        "properties": {"words": {"type": "string"}},
+        "required": ["words"],
+        "additionalProperties": False,
+    },
+    "read_lines": {
+        "type": "object",
+        "properties": {
+            "document": {"type": "string"},
+            "line_from": {"type": "integer"},
+            "line_to": {"type": "integer"},
+        },
+        "required": ["document", "line_from", "line_to"],
+        "additionalProperties": False,
+    },
+}
+ANALYST_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": ANALYST_TOOL_DESCRIPTIONS[name],
+            "parameters": parameters,
+        },
+    }
+    for name, parameters in _TOOL_PARAMETERS.items()
+]
+
+
+class AnalystTurn(TypedDict):
+    """One analyst turn: the paper, or the tool calls to run.
+
+    Attributes:
+        paper: The emitted paper, checked against the caller's wire, or ``None``.
+        tool_calls: ``{"tool": name, "arguments": {...}}`` for each call.
+        carried: One entry per tool call: the model turn to send back next time.
+    """
+
+    paper: AnalystPaperWire | None
+    tool_calls: list[dict[str, Any]]
+    carried: NotRequired[list[CarriedCall | None]]
+
+
+def analyst_request_messages(
+    messages: Sequence[ChatCompletionMessageParam],
+    transcript: Sequence[ToolExchange],
+    *,
+    final_message: str | None,
+    carried: Sequence[CarriedCall | None] | None = None,
+) -> list[Any]:
+    """The analyst's request: its opening messages, the tool exchanges, a final word.
+
+    Args:
+        messages: The analyst's opening messages.
+        transcript: The tool exchanges so far.
+        final_message: Appended as a user message on the turn that must emit.
+        carried: One entry per exchange (the model turn it came from), or ``None``.
+
+    Returns:
+        The request messages.
+    """
+    rendered: list[Any] = [dict(message) for message in messages]
+    rendered.extend(tool_history_messages(transcript, carried))
+    if final_message is not None:
+        rendered.append({"role": "user", "content": final_message})
+    return rendered
+
+
+def _tool_arguments(value: str) -> dict[str, Any]:
+    try:
+        decoded = json.loads(value)
+    except (TypeError, ValueError):
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
 
 class ReadsBackend(Protocol):
     """The reads package's model seam."""
+
+    def structured[T: BaseModel](
+        self,
+        *,
+        step: str,
+        messages: list[ChatCompletionMessageParam],
+        wire: type[T],
+        max_output_tokens: int,
+        prompt_version: str,
+    ) -> UsageResult[T]:
+        """Make one call whose answer must fit ``wire``, on the caller's route step.
+
+        Args:
+            step: The route step (one for each call site).
+            messages: The assembled messages.
+            wire: The answer's model.
+            max_output_tokens: The answer's token ceiling.
+            prompt_version: Recorded on the trace.
+
+        Returns:
+            The parsed answer and token usage.
+        """
+        ...
+
+    def analyst_turn(
+        self,
+        *,
+        step: str,
+        opening: list[ChatCompletionMessageParam],
+        transcript: list[ToolExchange],
+        wire: type[AnalystPaperWire],
+        final_message: str | None,
+        prompt_version: str,
+        carried: Sequence[CarriedCall | None] | None = None,
+    ) -> UsageResult[AnalystTurn]:
+        """Make one turn of an analyst's tool loop.
+
+        On an open turn the model may call the analyst's tools or emit its
+        paper. A turn given ``final_message`` offers no tools: the message is
+        added after the exchanges and the paper must come.
+
+        Args:
+            step: The route step (one for each call site).
+            opening: The analyst's opening messages.
+            transcript: The tool exchanges so far.
+            wire: The paper's model (``AnalystPaperWire`` or a subclass).
+            final_message: The last word on a forced turn; ``None`` on an open one.
+            prompt_version: Recorded on the trace.
+            carried: One entry per exchange: the model turn it came from.
+
+        Returns:
+            The turn and its token usage.
+
+        Raises:
+            MalformedEmissionError: If an open turn's paper does not fit ``wire``.
+        """
+        ...
 
     @property
     def mode(self) -> str:
@@ -104,6 +277,134 @@ class OpenAIReadsBackend:
             session_id=self._session_id,
         )
 
+    def structured[T: BaseModel](
+        self,
+        *,
+        step: str,
+        messages: list[ChatCompletionMessageParam],
+        wire: type[T],
+        max_output_tokens: int,
+        prompt_version: str,
+    ) -> UsageResult[T]:
+        """One structured call on the caller's route step (see :class:`ReadsBackend`)."""
+        return traced_parse(
+            self._client,
+            self._langfuse_client,
+            messages=messages,
+            response_format=wire,
+            model=route().model_for(step),
+            step=step,
+            reasoning_effort=route().effort_for(step),
+            timeout_s=route().timeout_for(step),
+            prompt_cache=cache_mode_for(step),
+            max_output_tokens=max_output_tokens,
+            usage_event=f"{step}.usage",
+            label=step,
+            name=step,
+            prompt_version=prompt_version,
+            session_id=self._session_id,
+        )
+
+    def analyst_turn(
+        self,
+        *,
+        step: str,
+        opening: list[ChatCompletionMessageParam],
+        transcript: list[ToolExchange],
+        wire: type[AnalystPaperWire],
+        final_message: str | None,
+        prompt_version: str,
+        carried: Sequence[CarriedCall | None] | None = None,
+    ) -> UsageResult[AnalystTurn]:
+        """One analyst turn on the Responses endpoint (see :class:`ReadsBackend`).
+
+        The paper's schema rides every turn as the structured-output format,
+        so the model either calls tools or writes the paper. A turn cut off at
+        the output limit while calling tools keeps its calls and is not carried.
+        The trace records the rebuilt messages, never the carried items.
+        """
+        force_emit = final_message is not None
+        traced = analyst_request_messages(opening, transcript, final_message=final_message)
+        messages = (
+            analyst_request_messages(
+                opening, transcript, final_message=final_message, carried=carried
+            )
+            if carried is not None
+            else traced
+        )
+        request = openai_kwargs(
+            route().model_for(step),
+            reasoning_effort=route().effort_for(step),
+            prompt_cache=cache_mode_for(step),
+            timeout_s=route().timeout_for(step),
+        )
+        sent = (
+            with_system_breakpoint(messages) if cache_mode_for(step) == "breakpoint" else messages
+        )
+        tools: dict[str, Any] = (
+            {}
+            if force_emit
+            else {"tools": ANALYST_TOOL_SCHEMAS, "tool_choice": "auto", "parallel_tool_calls": True}
+        )
+
+        def once() -> UsageResult[AnalystTurn]:
+            try:
+                turn = send_turn(
+                    self._client,
+                    label=step,
+                    **request,
+                    messages=sent,
+                    response_format=type_to_response_format_param(wire),
+                    max_completion_tokens=ANALYST_MAX_OUTPUT_TOKENS,
+                    **tools,
+                )
+            except AnswerCutOff as exc:
+                if force_emit or exc.turn is None or not exc.turn.tool_calls:
+                    raise
+                turn = replace(exc.turn, carried=None)
+            if turn.tool_calls and not force_emit:
+                result: AnalystTurn = {
+                    "paper": None,
+                    "tool_calls": [
+                        {"tool": call.name, "arguments": _tool_arguments(call.arguments)}
+                        for call in turn.tool_calls
+                    ],
+                }
+                if turn.carried is not None:
+                    result["carried"] = [
+                        CarriedCall(turn.carried, call.call_id) for call in turn.tool_calls
+                    ]
+                return result, turn.usage
+            try:
+                paper = wire.model_validate_json(turn.text)
+            except ValidationError as exc:
+                if force_emit:
+                    raise
+                raise MalformedEmissionError(str(exc)) from exc
+            return {"paper": paper, "tool_calls": []}, turn.usage
+
+        def update(span: Any, result: UsageResult[AnalystTurn]) -> None:
+            turn, usage = result
+            span.update(
+                usage_details=usage_details(usage),
+                input={"messages": traced},
+                output=(
+                    turn["paper"].model_dump()
+                    if turn["paper"] is not None
+                    else {"tool_calls": turn["tool_calls"]}
+                ),
+                model=route().model_for(step),
+                metadata={
+                    "prompt_version": prompt_version,
+                    "force_emit": force_emit,
+                    **usage_metadata(usage),
+                },
+            )
+
+        return tracing.traced_attempts(
+            self._langfuse_client, name=step, step=step, call=once, update=update
+        )
+
 
 _FIRST_LINE = re.compile(r"^(\d+)\| (.+)$", re.MULTILINE)
 
@@ -139,26 +440,154 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
     )
 
 
+def _stub_paper[P: AnalystPaperWire](wire: type[P]) -> P:
+    """A paper that fits ``wire``: the shared fields filled, every added list empty."""
+    values: dict[str, Any] = {
+        "paper_markdown": "Stub paper.",
+        "how_sure": "Stub.",
+        "looked_for_not_found": [],
+        "read_closely": [],
+        "used_from_notes": [],
+        "reading_cut_short": "no",
+    }
+    for name in wire.model_fields:
+        values.setdefault(name, [])
+    return wire.model_validate(values)
+
+
+def _data_after(messages: list[ChatCompletionMessageParam], marker: str) -> Any:
+    content = str(messages[-1].get("content", ""))
+    return json.loads(content.split(marker, 1)[1].strip())
+
+
+def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    """The stub's answer for each structured step of the baseline chain."""
+    # Imported here: the baseline package builds on this one.
+    from policy_atlas.options_scoping.baseline.ledger_prompt import MeasuresLedgerWire
+    from policy_atlas.options_scoping.baseline.search_plan_prompt import (
+        BaselineSearchPlanWire,
+    )
+    from policy_atlas.options_scoping.baseline.write_prompt import (
+        BASELINE_SECTIONS,
+        BaselineWire,
+    )
+    from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
+
+    if step == "baseline_search_plan":
+        return BaselineSearchPlanWire.model_validate(
+            {
+                "groups": [
+                    {
+                        "covers": "Lead department",
+                        "need": "policy",
+                        "queries": [
+                            {
+                                "source": source,
+                                "query": "stub query",
+                                "government_sources_only": source == "overton",
+                                "from_year": None,
+                            }
+                            for source in ("overton", "openalex")
+                        ],
+                    }
+                ]
+            }
+        )
+    if step == "measures_ledger_part":
+        return MeasuresLedgerWire(measures=[])
+    if step == "measures_ledger_merge":
+        parts = _data_after(messages, "THE PARTS (data):")
+        return MeasuresLedgerWire.model_validate(
+            {"measures": [row for part in parts for row in part]}
+        )
+    if step == "baseline_write":
+        return BaselineWire.model_validate(
+            {
+                "sections": [
+                    {
+                        "key": key,
+                        "summary": None if index == 0 else "Stub summary.",
+                        "paragraphs": [
+                            {
+                                "form": "paragraph",
+                                "sentences": [
+                                    {"text": f"Stub {heading}.", "kind": "own", "cites": []}
+                                ],
+                                "bullets": [],
+                                "step": None,
+                            }
+                        ],
+                    }
+                    for index, (key, heading) in enumerate(BASELINE_SECTIONS)
+                ],
+                "driver_links": [],
+            }
+        )
+    if step == "baseline_write_repair":
+        sentences = _data_after(messages, "the cited lines):")
+        return WrittenRepairWire.model_validate(
+            {
+                "repaired": [
+                    {
+                        "id": item["id"],
+                        "sentence": {
+                            "text": item["text"],
+                            "kind": item["kind"],
+                            "cites": item["cites"],
+                        },
+                    }
+                    for item in sentences
+                ]
+            }
+        )
+    raise RuntimeError(f"no stub answer for step {step!r}")
+
+
+#: A stub answer for one structured call: given the messages, the parsed answer.
+StructuredResponder = Callable[[list[ChatCompletionMessageParam]], BaseModel]
+#: A stub analyst: given the step, the wire, the tool exchanges so far and the
+#: final message (``None`` on an open turn), the turn.
+AnalystResponder = Callable[
+    [str, type[AnalystPaperWire], list[ToolExchange], str | None], AnalystTurn
+]
+
+
 class StubReadsBackend:
     """Deterministic zero-egress reads backend for tests and local runs.
 
     ``first_read`` answers with ``responder(messages)`` when one is given (a
     raised exception fails the call), else with one note quoting the first
     numbered line it was sent, the card ``"Stub card."`` and one outline part.
-    Every call's messages are recorded in :attr:`calls` under a lock.
+    ``structured`` answers with ``answers[step](messages)`` when given, else
+    with a small valid answer for each step of the baseline chain.
+    ``analyst_turn`` answers with ``analyst(...)`` when given, else emits a
+    paper at once. Every call is recorded under a lock: first reads in
+    :attr:`calls`, structured calls as ``(step, messages)`` in
+    :attr:`structured_calls`, analyst turns as ``(step, opening, final_message)`` in
+    :attr:`analyst_calls`.
 
     Args:
-        responder: Optional answer for each call.
+        responder: Optional answer for each first read.
+        answers: Optional answer for each structured call, by route step.
+        analyst: Optional answer for each analyst turn.
     """
 
     mode = "stub"
 
     def __init__(
-        self, responder: Callable[[list[ChatCompletionMessageParam]], FirstReadWire] | None = None
+        self,
+        responder: Callable[[list[ChatCompletionMessageParam]], FirstReadWire] | None = None,
+        *,
+        answers: Mapping[str, StructuredResponder] | None = None,
+        analyst: AnalystResponder | None = None,
     ) -> None:
         self._responder = responder or _stub_first_read
+        self._answers = dict(answers or {})
+        self._analyst = analyst
         self._lock = threading.Lock()
         self.calls: list[list[Any]] = []
+        self.structured_calls: list[tuple[str, list[Any]]] = []
+        self.analyst_calls: list[tuple[str, list[Any], str | None]] = []
 
     def first_read(
         self, messages: list[ChatCompletionMessageParam]
@@ -167,3 +596,39 @@ class StubReadsBackend:
         with self._lock:
             self.calls.append(list(messages))
         return self._responder(messages), None
+
+    def structured[T: BaseModel](
+        self,
+        *,
+        step: str,
+        messages: list[ChatCompletionMessageParam],
+        wire: type[T],
+        max_output_tokens: int,
+        prompt_version: str,
+    ) -> UsageResult[T]:
+        """Answer one structured call (see the class docstring)."""
+        del max_output_tokens, prompt_version
+        with self._lock:
+            self.structured_calls.append((step, list(messages)))
+        responder = self._answers.get(step)
+        answer = responder(messages) if responder is not None else _stub_structured(step, messages)
+        return wire.model_validate(answer.model_dump()), None
+
+    def analyst_turn(
+        self,
+        *,
+        step: str,
+        opening: list[ChatCompletionMessageParam],
+        transcript: list[ToolExchange],
+        wire: type[AnalystPaperWire],
+        final_message: str | None,
+        prompt_version: str,
+        carried: Sequence[CarriedCall | None] | None = None,
+    ) -> UsageResult[AnalystTurn]:
+        """Answer one analyst turn (see the class docstring)."""
+        del prompt_version, carried
+        with self._lock:
+            self.analyst_calls.append((step, list(opening), final_message))
+        if self._analyst is not None:
+            return self._analyst(step, wire, list(transcript), final_message), None
+        return {"paper": _stub_paper(wire), "tool_calls": []}, None

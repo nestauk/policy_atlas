@@ -88,8 +88,27 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
     OpenAIGroundingJudgeBackend,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
+from policy_atlas.options_scoping.baseline.analyst_prompt import InPlacePaperWire
+from policy_atlas.options_scoping.baseline.ledger_prompt import (
+    MeasuresLedgerWire,
+    build_ledger_merge_messages,
+    build_ledger_part_messages,
+)
+from policy_atlas.options_scoping.baseline.search_plan_prompt import (
+    BaselineSearchPlanWire,
+    build_baseline_search_plan_messages,
+)
+from policy_atlas.options_scoping.baseline.write_prompt import (
+    BaselineWire,
+    build_baseline_write_messages,
+)
+from policy_atlas.options_scoping.reads.analyst_prompt import build_analyst_messages
 from policy_atlas.options_scoping.reads.first_read_prompt import build_first_read_messages
 from policy_atlas.options_scoping.reads.reads_backend import OpenAIReadsBackend
+from policy_atlas.options_scoping.reads.repair_prompt import (
+    WrittenRepairWire,
+    build_written_repair_messages,
+)
 from policy_atlas.options_scoping.scoping_backend import OpenAILonglistBackend
 from policy_atlas.options_scoping.suggest.suggest_prompt import SuggestPlanContext
 from policy_atlas.runtime.agent_backend import OpenAIAgentBackend
@@ -697,6 +716,62 @@ ENTRIES: tuple[Entry, ...] = (
         text_kind="abstract only",
         numbered_text="1| Housing First evaluation\n2| An RCT.",
     ))),
+    # The options-scoping baseline chain
+    Entry("baseline_search_plan", "", lambda: _reads().structured(
+        step="baseline_search_plan",
+        messages=build_baseline_search_plan_messages(
+            question="What reduces rough sleeping?", where="England",
+            outcomes=["Fewer people sleeping rough"], today="2026-11-30",
+        ),
+        wire=BaselineSearchPlanWire, max_output_tokens=6_000, prompt_version="v1",
+    )),
+    Entry("measures_ledger_part", "", lambda: _reads().structured(
+        step="measures_ledger_part",
+        messages=build_ledger_part_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            notes_json="[]",
+        ),
+        wire=MeasuresLedgerWire, max_output_tokens=16_000, prompt_version="v1",
+    )),
+    Entry("measures_ledger_merge", "", lambda: _reads().structured(
+        step="measures_ledger_merge",
+        messages=build_ledger_merge_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            parts_json="[[], []]",
+        ),
+        wire=MeasuresLedgerWire, max_output_tokens=16_000, prompt_version="v1",
+    )),
+    Entry("baseline_analyst", "", lambda: _reads().analyst_turn(
+        step="baseline_analyst",
+        opening=build_analyst_messages(brief="YOUR QUESTION: What is in place?"),
+        transcript=[],
+        wire=InPlacePaperWire,
+        final_message=None,
+        prompt_version="v1",
+    )),
+    Entry("baseline_analyst", "final", lambda: _reads().analyst_turn(
+        step="baseline_analyst",
+        opening=build_analyst_messages(brief="YOUR QUESTION: What is in place?"),
+        transcript=[
+            {"tool": "catalogue", "arguments": {}, "result": {"documents": []}},
+        ],
+        wire=InPlacePaperWire,
+        final_message="No more tool calls are available.",
+        prompt_version="v1",
+    )),
+    Entry("baseline_write", "", lambda: _reads().structured(
+        step="baseline_write",
+        messages=build_baseline_write_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            papers="QUESTION: Now?\n\nA paper.", drivers_json="[]", ledger_json="[]",
+        ),
+        wire=BaselineWire, max_output_tokens=32_000, prompt_version="v1",
+    )),
+    Entry("baseline_write_repair", "", lambda: _reads().structured(
+        step="baseline_write_repair",
+        messages=build_written_repair_messages(sentences_json="[]"),
+        wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
     # Theory of change
     Entry("toc_draft", "", lambda: _toc().draft(plan=_PLAN, existing_theory=None)),
     Entry("toc_draft", "stream", lambda: _toc().draft_stream(

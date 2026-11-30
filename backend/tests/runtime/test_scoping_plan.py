@@ -395,7 +395,7 @@ def test_an_evidence_search_steer_point_is_not_a_scoping_one() -> None:
 def test_the_scoping_lattice_holds_only_the_gate() -> None:
     lattice = spec_for(OPTIONS_SCOPING).lattice
     assert set(lattice) == {BASELINE_CONFIRM}
-    assert lattice[BASELINE_CONFIRM].component == "synthesise"
+    assert lattice[BASELINE_CONFIRM].component == "baseline_write"
     assert lattice[BASELINE_CONFIRM].boundary == "after_component"
 
 

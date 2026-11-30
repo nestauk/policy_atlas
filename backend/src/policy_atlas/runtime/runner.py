@@ -101,7 +101,12 @@ from policy_atlas.runtime.conversation_lifecycle import close_task_agent_convers
 from policy_atlas.runtime.harness import run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
-from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE, TARGETED_PURPOSE, ScopingPlan
+from policy_atlas.runtime.scoping_plan import (
+    BASELINE_GATE_STEP,
+    LONGLIST_PURPOSE,
+    TARGETED_PURPOSE,
+    ScopingPlan,
+)
 from policy_atlas.runtime.steering import (
     BASELINE_CONFIRM,
     DEEPENING_SELECTION,
@@ -217,6 +222,11 @@ LLM_BEARING_COMPONENTS = frozenset(
         "shortlist",
         # One first-read call for each document.
         "first_read",
+        # The baseline chain: the search plan, the ledger, the five papers and the writer.
+        "baseline_search_plan",
+        "measures_ledger",
+        "baseline_analysts",
+        "baseline_write",
     }
 )
 SPINE_COMPONENTS = frozenset(SPINE)
@@ -2070,7 +2080,7 @@ def _handle_after_component_boundary(
     # a failed synthesise reaches this handler (anomalous) before the spine
     # check ends the walk, and a gate card over a baseline that was never
     # written would invite a user to confirm a plan against no evidence.
-    if steer_point_name == BASELINE_CONFIRM and successful_runs.get("synthesise") is None:
+    if steer_point_name == BASELINE_CONFIRM and successful_runs.get(BASELINE_GATE_STEP) is None:
         steer_point_name = None
         triggers = None
     # Run-id attachment (plan pin, review M2): an after_component event attaches
@@ -2568,7 +2578,7 @@ def _pause_options_and_bundle(
                 synthesise_run_id=(
                     boundary_run_id
                     if boundary_run_id is not None
-                    else successful_runs.get("synthesise")
+                    else successful_runs.get(BASELINE_GATE_STEP)
                 ),
             ),
         )

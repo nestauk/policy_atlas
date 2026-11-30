@@ -211,6 +211,13 @@ SITES: tuple[Site, ...] = (
     Site("option_profile:place_sentences", "option_profile_place_sentences", 60, SCOPING),
     # The first read of one document (reads_backend.py first_read)
     Site("first_read", "first_read", 120, READS),
+    # The baseline chain (reads_backend.py structured and analyst_turn)
+    Site("baseline_search_plan", "baseline_search_plan", 300, READS),
+    Site("measures_ledger_part", "measures_ledger_part", 600, READS),
+    Site("measures_ledger_merge", "measures_ledger_merge", 900, READS),
+    Site("baseline_analyst", "baseline_analyst", 900, READS),
+    Site("baseline_write", "baseline_write", 1500, READS),
+    Site("baseline_write_repair", "baseline_write_repair", 600, READS),
     # --- Theory of change: one client, the timeout read from the route file;
     # the observation is built as f"toc:{step without toc_}" in backend.py ---
     Site("toc:draft", "toc_draft", 300, TOC),
