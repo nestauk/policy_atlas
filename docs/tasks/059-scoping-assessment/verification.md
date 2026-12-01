@@ -26,6 +26,13 @@ Evidence for the build of both pull requests. Filled as the build goes; sections
 | Pull request 2, fixes from live check 1, `8c23bae4` | `make verify` | pass | |
 | Pull request 2, simplification, `2db0496a` | `make verify-fast`, `make frontend-verify-fast` | pass | 5,067 backend, 2,069 frontend tests |
 | Pull request 2, merge of the summary repair, `12c03922` | type check, lint, `tests/options_scoping` and `tests/core` | pass | 1,093 tests; the full gate follows with the next fixes |
+| Review fixes, `934d0c55` | `make verify-fast` | 2 runs failed, then pass | Two runs failed on timing tests while a second gate shared the machine (`test_sse_backlog_to_tail...`, `test_option_searches_run_at_the_configured_width`, one embedding pool test); each passes alone; the third run, alone on the machine, passed (5,010 tests), then the commit |
+| Final commit of pull request 1, `52f7e089` | `make verify` | 1 run failed, then pass | The first run failed three tests that pass alone (the machine's load average was above 40); the rerun passed: 5,048 backend tests, type check, prompt guard, drift check, 2,037 frontend tests, build |
+| Pull request 2, review fixes, `f8a21227` and `bd44588b` | `make verify` | pass | 5,109 and 5,119 backend tests, 2,070 frontend tests |
+| Final commit of pull request 2, `f69c4d59` | `make verify` | pass | 5,119 backend tests, type check, prompt guard (77 files), drift check, 2,070 frontend tests, build |
+
+Two timing tests fail when two test runs share the machine and pass alone. A gate was
+counted only from a run with no failure.
 
 Pull request 2's gates run from its own worktree as `COMPOSE_PROJECT_NAME=policy_atlas
 TEST_DATABASE_URL=...policy_atlas_w2_test make verify`, so that the two branches do not
