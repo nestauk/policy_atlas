@@ -12,6 +12,9 @@ Evidence for the build of both pull requests. Filled as the build goes; sections
 | Phase 1 (schema revision 1), `7508b768` | `make verify` | pass | 4,996 backend tests, 2,025 frontend tests |
 | Phase 2 (reads), `19aa8e81` | `make verify` | pass | 5,012 backend tests |
 | Phase 3, first half (baseline chain), `adb402cb` | `make verify` | pass, then one red commit | The agent's tree passed (5,018 backend tests). The lead then moved one line of prompt text and committed before reading the type check, which failed on a test import. Fixed in the next commit, `803adb24` (type check and lint pass). A lead error: the commit command did not stop on the failed check |
+| Phase 3, second half (old path deleted, chat tools, no vectors), `82ff638a` | `make verify` | pass | 4,999 backend tests, 2,024 frontend tests |
+| Phase 4 (short form, status, routes, no depth), `a7d6ad0a` | `make verify` | pass | 5,008 backend tests |
+| Basis counts on the baseline read, `439a7f6f` | `make verify-fast`, `make frontend-verify-fast` | one red commit | One assertion the lead wrote expected no documents read; the test's walk reads two. Fixed in `3d700e9b`. The same lead error as above (a piped check before the commit); the lead now runs the check and the commit as separate commands |
 
 ## Phase 0: facts proved at build open
 
@@ -54,6 +57,22 @@ To fill. Deviations flagged so far:
   returns only the text and which measures act on which driver. The feasibility writer
   returned all of them; a text of several thousand words plus fifty measure rows in one
   structured answer was judged too fragile.
+- `option.status_basis` (JSON: where, date, phrase, home government, matched measures) is
+  a column beyond plan P10's list. The design annex's status lines ("In place in England
+  since 2022") need it. It was added to the same schema revision, which is not merged.
+- `GET /baseline` also returns `correctable` and the basis counts, for the screens.
+- The "add an option" verb waits for the status call on its one option (one more model
+  call inside the request).
+- Stage keys were added for the new baseline steps and `longlist_status`, so progress
+  shows during a long baseline. This widens a public list in the API.
+- The Evidence search section roll-up lost the key `reasoning_label_missing`, which was
+  always false outside the deleted baseline branch and has no reader. For the review to
+  confirm against "Evidence search outputs do not change".
+- `tests/runtime/test_capability_branch_sites.py` gained one entry: the chat answer's new
+  scoping branch, recorded as "a Theory of change task's chat keeps passage search". No
+  Theory of change behaviour or test assertion changed. For the review to confirm.
+- The baseline acquires up to 400 documents for each source (the read limit); the two
+  depth-keyed targets are gone.
 - A writer's citation is a document and a line range; the stored quote is the text of the
   cited lines, cut by code, so a writer's quote cannot be wrong. The quote matcher (Q1)
   checks the quotes that models write: first-read notes and placements.
@@ -85,6 +104,9 @@ To fill.
 | Facts F1 to F3 | builder |
 | The reads module (`options_scoping/reads/` except prompts), the embedding switch | deep-reasoner |
 | The baseline chain (`options_scoping/baseline/` except prompts), `reads/analyst.py`, `reads/write.py`, planned queries in `search_loop.py` | deep-reasoner |
+| Deletion of the old baseline path, chat's document tools, the no-embedding switch on every scoping scope, durable papers | deep-reasoner |
+| Short form and its five readers, longlist status step, baseline routes, removal of depth in code and screens | deep-reasoner |
+| The Task Agent prompt edit (version 8, no depth), the status prompt, the chat tools note, basis counts on the baseline read | lead |
 | Stage wording for the new baseline stages (`api/stage_vocabulary.py`) | deep-reasoner, one blurb reworded by the lead |
 
 **Knowledge candidates**
@@ -103,6 +125,14 @@ To fill.
 - A new route step must be added in six places beside `model_routes.toml` (cache modes,
   stage vocabulary, two test registries, the request capture and `scripts/step_timeouts.py`).
 - The ledger wire's `unsure` clause is not stored (no column).
+- A paper stored before its code part (ledger corrections, drivers, powers) is applied is
+  marked by `meta.applied`; a rerun applies it once. No focused test covers that branch.
+- A security warning from the harness on the Phase 4 agent ("test removal") was checked:
+  the removed tests are the depth tests and the "baseline is cut at N characters" tests,
+  each replaced or made void by the contract; no access, tenancy or injection test went.
+- The contract package imports the ledger's state and mark values from an options-scoping
+  prompt module, against that package's "no runtime imports" note (Theory of change's
+  contract already does the same).
 - A year or a month as a measure's newest support is stored as its first day.
 
 **Deferred candidates**
