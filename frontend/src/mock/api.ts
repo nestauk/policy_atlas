@@ -85,6 +85,8 @@ import {
   resetMockShortlist,
   mockTocSketchFrames,
 } from "./fixtures";
+import { MOCK_BOILER_ASSESSMENT, MOCK_LICENSING_ASSESSMENT, mockScopingReport } from "./assessmentFixtures";
+import { MOCK_OPTION_ID_ADDED_BY_YOU, MOCK_OPTION_ID_PACKAGE } from "./fixtures";
 
 type MeOut = components["schemas"]["MeOut"];
 type ProjectOut = components["schemas"]["ProjectOut"];
@@ -382,6 +384,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const url = new URL(request?.url ?? input.toString(), globalThis.location?.origin ?? "http://localhost");
   const method = init?.method ?? request?.method ?? "GET";
   const path = url.pathname;
+  applyMockAssessedScene();
 
   if (method === "POST" && path.endsWith("/api/v1/waitlist")) {
     const body = await requestBody(request, init);
@@ -1171,6 +1174,10 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     const assessment = card?.assessment ?? null;
     if (card === undefined || assessment === null) return json({ detail: "resource not found" }, 404);
     const held = mockAssessHeld.get(card.option_id) ?? 0;
+    if (assessment.state === "assessed") {
+      const page = card.option_id === MOCK_OPTION_ID_PACKAGE ? MOCK_LICENSING_ASSESSMENT : MOCK_BOILER_ASSESSMENT;
+      return json({ ...page, option_id: card.option_id, current: assessment.current });
+    }
     return json({
       option_assessment_id: card.option_id,
       option_id: card.option_id,
@@ -1187,12 +1194,25 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/report`)) {
     const places = mockPlacedCards();
     const assessed = places.filter((card) => card.assessment?.state === "assessed" && card.assessment.current);
+    const toAssess = places.length - assessed.length;
+    if (assessed.length >= 2 && mockReport.written) {
+      const report = mockScopingReport(MOCK_OPTION_ID_ADDED_BY_YOU, mockReport.rows);
+      return json({ report: { ...report, out_of_date: mockReport.outOfDate }, reason: null, option: null, to_assess: toAssess });
+    }
     const reason = assessed.length === 0 ? "none_assessed" : assessed.length === 1 ? "one_assessed" : "not_written";
     const option = assessed.length === 1 ? { option_id: assessed[0].option_id, name: assessed[0].name } : null;
-    return json({ report: null, reason, option, to_assess: places.length - assessed.length });
+    return json({ report: null, reason, option, to_assess: toAssess });
   }
   if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/report/rewrite`)) {
-    return mockConflict("nothing_to_rewrite", "A report needs two assessed options.");
+    if (mockTask.active_run != null) return mockConflict("run_active", "A walk is already running.");
+    const places = mockPlacedCards();
+    if (places.length < 2) return mockConflict("nothing_to_rewrite", "A report needs two assessed options.");
+    if (places.some((card) => !(card.assessment?.state === "assessed" && card.assessment.current))) {
+      return mockConflict("options_not_assessed", "Assess the shortlisted options first.");
+    }
+    // The rewrite lands at once in the mock: the report is current again.
+    mockReport = { ...mockReport, written: true, outOfDate: false };
+    return json({ capability_run_id: crypto.randomUUID() }, 202);
   }
   // The shortlist: the two option verbs and Suggest more, over
   // the same in-memory cards. The 409s are the API's: `run_active` while a
@@ -2264,6 +2284,7 @@ function resetMockLonglistWalks() {
   mockLonglistWalks = [];
   mockLonglistPending = [];
   mockAssessPending = [];
+  mockReport = { written: false, outOfDate: false, rows: 4 };
   mockAssessRuns.clear();
   mockAssessHeld.clear();
   mockLonglistWake = createDeferred();
@@ -2572,6 +2593,75 @@ async function mockLonglistWalk(
 
 // --- The assessment run ---
 
+/** The report the mock serves once two options are assessed. */
+let mockReport = { written: false, outOfDate: false, rows: 4 };
+
+/**
+ * The page address's `?mockAssessed=` scene, set up once on the first request
+ * so a scene opens without walking the whole flow: a scoping task whose two
+ * shortlisted options are assessed (the boiler ban and the untried AI
+ * licence) with the report written. `ten` writes ten rows, `out-of-date`
+ * adds a third shortlisted option with no assessment, `rewrite` marks the
+ * report out of date with every option assessed, `not-written` leaves the
+ * report unwritten, `failed` fails the licence, `running` holds the run with
+ * one page ready, `not-current` dates the boiler ban's page to an earlier
+ * design, and `over` puts eleven options on the shortlist.
+ */
+let mockAssessedSceneApplied = false;
+function applyMockAssessedScene() {
+  if (mockAssessedSceneApplied || typeof window === "undefined") return;
+  mockAssessedSceneApplied = true;
+  const scene = new URLSearchParams(window.location.search).get("mockAssessed");
+  if (scene === null) return;
+  mockTask.capability = "options_scoping";
+  const boiler = mockLonglistOptionCards[MOCK_OPTION_ID_ADDED_BY_YOU];
+  const licence = mockLonglistOptionCards[MOCK_OPTION_ID_PACKAGE];
+  boiler.name = "Ban on fossil-fuel boilers in new and replacement installations";
+  licence.name = "Licensing regime for developers of the most advanced AI models";
+  const runId = "e5000000-0000-4000-8000-000000000001";
+  const running = scene === "running";
+  const assessed = (current = true) => ({ state: "assessed" as const, failure_reason: null, current, capability_run_id: runId });
+  boiler.assessment = assessed(scene !== "not-current");
+  licence.assessment =
+    scene === "failed"
+      ? { state: "failed", failure_reason: "the page was too long to write in one go", current: true, capability_run_id: runId }
+      : running
+        ? { state: "analysing", failure_reason: null, current: true, capability_run_id: runId }
+        : assessed();
+  mockReport = { written: scene !== "not-written" && scene !== "failed" && !running, outOfDate: scene === "out-of-date" || scene === "rewrite", rows: scene === "ten" ? 10 : 4 };
+  const extraOf = (n: number) => {
+    const template = mockLonglistOptionCards[MOCK_OPTION_ID_ADDED_BY_YOU];
+    for (let index = 0; index < n; index += 1) {
+      const optionId = `e6000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+      mockLonglistOptionCards[optionId] = {
+        ...template,
+        option_id: optionId,
+        name: `Heating option ${index + 1}`,
+        assessment: null,
+        shortlist: { state: "added_by_you", reason: null },
+      };
+      mockLonglistExtraOptionIds.push(optionId);
+    }
+  };
+  if (scene === "out-of-date") extraOf(1);
+  if (scene === "over") extraOf(9);
+  const walk: RunOut = {
+    capability_run_id: runId,
+    task_id: MOCK_TASK_ID,
+    plan_id: MOCK_PLAN_ID,
+    plan_version: mockScopingPlanVersion,
+    status: running ? "running" : scene === "failed" ? "degraded" : "succeeded",
+    started_at: "2026-11-30T12:00:00Z",
+    ended_at: running ? null : "2026-11-30T12:40:00Z",
+    artefact_id: null,
+    parent_capability_run_id: null,
+    purpose: "assessment",
+  };
+  mockLonglistWalks = [walk, ...mockLonglistWalks];
+  mockTask.latest_run = latestRunOf(walk);
+  mockTask.active_run = running ? latestRunOf(walk) : null;
+}
+
 /** Assessment walks opened but not yet streamed, and each one's options. */
 let mockAssessPending: string[] = [];
 const mockAssessRuns = new Map<string, string[]>();
@@ -2690,6 +2780,7 @@ async function mockAssessWalk(walkId: string, emit: (frame: SseFrame) => void, n
   emit(stageStarted("assess_options", nextSequence(), walkId));
   emit(stageCompleted("assess_options", { assessed, failed }, nextSequence(), walkId));
   if (assessed >= 2) {
+    mockReport = { ...mockReport, written: true, outOfDate: false };
     emit(stageStarted("scoping_report", nextSequence(), walkId));
     await pace(2500);
     emit(stageCompleted("scoping_report", { written: 1 }, nextSequence(), walkId));

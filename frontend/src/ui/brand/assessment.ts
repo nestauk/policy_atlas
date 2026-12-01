@@ -91,3 +91,118 @@ export const REPORT_NEEDS_TWO = "A report compares two or more assessed options.
 export function readAssessmentOf(name: string): string {
   return `Read the assessment of ${name}`;
 }
+
+// --- The assessment page ---
+
+type AssessmentOut = components["schemas"]["OptionAssessmentOut"];
+type RatingKey = keyof components["schemas"]["OptionRatingsOut"];
+
+/** The ratings line's six entries, in order; "In {where} now" names the place. */
+export const RATING_KEYS: readonly RatingKey[] = ["potential_impact", "how_sure", "tried", "in_place_now", "cost", "main_condition"];
+export function ratingLabel(key: RatingKey, where: string | null): string {
+  const labels: Record<RatingKey, string> = {
+    potential_impact: "Potential impact",
+    how_sure: "How sure",
+    tried: "Tried",
+    in_place_now: `In ${where ?? "the place"} now`,
+    cost: "Cost",
+    main_condition: "Main condition",
+  };
+  return labels[key];
+}
+
+/** A condition's state in the place, in words. */
+export const STATE_HERE_WORD: Record<components["schemas"]["ConditionRowOut"]["state_here"], string> = {
+  in_place: "In place",
+  could_be_arranged: "Could be arranged",
+  absent: "Absent",
+  not_known: "Not known",
+};
+
+/** A preference's result, in words. */
+export const PREFERENCE_WORD: Record<components["schemas"]["PreferenceCheckOut"]["result"], string> = {
+  met: "Met",
+  not_met: "Not met",
+  cannot_check: "Cannot be checked",
+};
+
+/** The search plan's lanes, in order, by name; "In {where}" names the place. */
+export const LANE_KEYS = ["effects", "schemes", "here", "delivery", "against", "relatives"] as const;
+export function laneWord(lane: string, where: string | null): string {
+  const words: Record<string, string> = {
+    effects: "Effects",
+    schemes: "Schemes",
+    here: `In ${where ?? "the place"}`,
+    delivery: "Delivery",
+    against: "The case against",
+    relatives: "Related schemes",
+  };
+  return words[lane] ?? lane;
+}
+
+/** "What it would take": its eight lines, in order, with their labels. */
+export const TAKES_LABEL: Record<string, string> = {
+  cost: "Cost",
+  time_to_set_up: "Time to set up",
+  time_to_effect: "Time to effect",
+  workforce: "Workforce",
+  who_decides: "Who decides",
+  dependencies: "Dependencies",
+  coordination: "Coordination",
+  delivery_complexity: "Delivery complexity",
+};
+
+/** The section of schemes: "Where it has been tried" unless only relatives were. */
+export const TRIED_HEADING = "Where it has been tried";
+export const RELATIVES_HEADING = "Comparable policies";
+
+/** The chain's link to a step's paragraph, the conditions' heading, the preferences' heading. */
+export const EVIDENCE_FOR_STEP = "Evidence for this step";
+export const CONDITIONS_HEADING = "Conditions";
+export const PREFERENCES_HEADING = "Your preferences";
+
+/** A step's documents counted by scheme, in words: "3 schemes support it, 1 is mixed". Null with no scheme. */
+export function schemeCountWords(counts: components["schemas"]["SchemeCountOut"]): string | null {
+  const parts: string[] = [];
+  const add = (n: number, one: string, many: string) => {
+    if (n === 0) return;
+    const noun = parts.length === 0 ? (n === 1 ? " scheme" : " schemes") : "";
+    parts.push(`${formatCount(n)}${noun} ${n === 1 ? one : many}`);
+  };
+  add(counts.supporting, "supports it", "support it");
+  add(counts.mixed, "is mixed", "are mixed");
+  add(counts.refuting, "refutes it", "refute it");
+  return parts.length === 0 ? null : parts.join(", ");
+}
+
+/** The page's basis at its foot, and the way into its search plan. */
+export function assessmentBasisLine(basis: NonNullable<AssessmentOut["basis"]>): string {
+  return `${countOf(basis.held, "document", "documents")}: ${formatCount(basis.read_in_full)} read in full, ${formatCount(basis.abstract_only)} as abstract only. ${countOf(basis.searches_run, "search", "searches")}.`;
+}
+export const SEARCH_PLAN_WORDS = "What we searched for";
+
+/** An assessment made before the option's design last changed. */
+export const NOT_CURRENT_LINE = "This assessment was made before the option's design last changed.";
+
+// --- The report ---
+
+/** The comparison table's first row, and its five columns in order. */
+export const CURRENT_POLICY_ROW = "Current policy continues";
+export const COMPARISON_COLUMNS = [
+  ["potential_impact", "Potential impact"],
+  ["strength_of_evidence", "Strength of evidence"],
+  ["cost", "Cost"],
+  ["deliverability_and_timescale", "Deliverability and timescale"],
+  ["main_risk", "Main risk"],
+] as const;
+
+/** The line over an out-of-date report. */
+export function outOfDateLine(names: string[]): string {
+  return `This report covers ${joinNames(names)}. Your shortlist has changed since.`;
+}
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+export const REWRITE_REPORT = "Rewrite the report";
+export const REPORT_NOT_WRITTEN = "The report was not written.";
+export const READ_BASELINE = "Read the full baseline";

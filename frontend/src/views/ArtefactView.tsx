@@ -874,7 +874,7 @@ export function ProvenanceSheet({
 /** The provenance panel a claim span opens (demo ClaimPanel): the claim, its
  *  type explainer, and every citation's highlighted source passage — over
  *  the shared ProvenanceSheet shell. */
-function ClaimPanel({
+export function ClaimPanel({
   taskId,
   claim,
   onClose,

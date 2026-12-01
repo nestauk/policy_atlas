@@ -1022,9 +1022,9 @@ const MOCK_BASELINE_SOURCES = [
 
 /** One sentence of the mock baseline: cited by these references, or the
  *  model's own when it cites none; `flagged` when its check failed. */
-type MockSentence = { text: string; cites?: number[]; flagged?: "judge" | "numbers" };
+export type MockSentence = { text: string; cites?: number[]; flagged?: "judge" | "numbers" };
 /** A paragraph, a bullet list, or a sub-heading, as the writer lays a section out. */
-type MockParagraph = MockSentence[] | { bullets: MockSentence[][] } | { subheading: string };
+export type MockParagraph = MockSentence[] | { bullets: MockSentence[][] } | { subheading: string };
 
 /**
  * A written section's one block, laid out as the backend's writer lays it
@@ -1032,7 +1032,11 @@ type MockParagraph = MockSentence[] | { bullets: MockSentence[][] } | { subheadi
  * list one "- " line per bullet, each sentence a span carrying a citation (or
  * a reasoning annotation when it cites nothing).
  */
-function mockWrittenBlock(blockId: string, items: MockParagraph[]): components["schemas"]["BlockOut"] {
+export function mockWrittenBlock(
+  blockId: string,
+  items: MockParagraph[],
+  sources: readonly { source_id: string; title: string }[] = MOCK_BASELINE_SOURCES,
+): components["schemas"]["BlockOut"] {
   let prose = "";
   const claims: components["schemas"]["ClaimOut"][] = [];
   const at = () => Array.from(prose).length;
@@ -1059,8 +1063,8 @@ function mockWrittenBlock(blockId: string, items: MockParagraph[]): components["
                 citations: cites.map((n) => ({
                   citation_id: `${claimId.slice(0, -2)}${String(n).padStart(2, "0")}`,
                   n,
-                  source_id: MOCK_BASELINE_SOURCES[n - 1].source_id,
-                  source_title: MOCK_BASELINE_SOURCES[n - 1].title,
+                  source_id: sources[n - 1].source_id,
+                  source_title: sources[n - 1].title,
                   quote: sentence.text,
                 })),
                 grounding_tier: sentence.flagged ? "unsupported_mis_cited" : "tier_2",
