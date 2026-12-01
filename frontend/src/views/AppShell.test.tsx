@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppShell } from "./AppShell";
-import { SITE_DISCLAIMER } from "./AppFooter";
+import { NESTA_TAGLINE, SITE_DISCLAIMER } from "./AppFooter";
 import { PrivacyView } from "./legal/PrivacyView";
 import { TermsView } from "./legal/TermsView";
 import { useDocumentTitle } from "../lib/title";
@@ -695,6 +695,8 @@ describe("AppShell — global chrome", () => {
   it("shows the site footer with privacy and terms links on workspace-level pages", () => {
     renderShell("/new");
     expect(screen.getByRole("contentinfo")).toHaveTextContent(SITE_DISCLAIMER);
+    expect(screen.getByRole("contentinfo")).toHaveTextContent(NESTA_TAGLINE);
+    expect(screen.getByRole("img", { name: "Nesta" })).toHaveAttribute("src", "/brand/nesta-logo-white.svg");
     expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
     expect(screen.getByRole("link", { name: "Terms of use" })).toHaveAttribute("href", "/terms");
   });
