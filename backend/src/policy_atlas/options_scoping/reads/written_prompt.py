@@ -72,7 +72,10 @@ class Section(BaseModel):
             "sentences say: no ranking ('the strongest'), comparison ('more "
             "than'), explanation or consequence that the section does not "
             "itself state, and keep every 'not known' or 'not confirmed' it "
-            "gives. Null for the first section (the key findings)."
+            "gives. No count and no 'only' that the sentences do not give, "
+            "and no stronger word than theirs: where they say 'would risk', "
+            "do not write 'cannot'. Null for the first section (the key "
+            "findings)."
         )
     )
     paragraphs: list[Paragraph]

@@ -1,4 +1,4 @@
-"""The one repair of sentences that failed a check (``written_repair_v1``).
+"""The one repair of sentences that failed a check (``written_repair_v3``).
 
 After a writer's text is checked, the sentences that failed (the cited lines
 do not support the claim, or a number is not in the cited lines) go back once,
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import Sentence
 
-WRITTEN_REPAIR_PROMPT_VERSION = "written_repair_v2"
+WRITTEN_REPAIR_PROMPT_VERSION = "written_repair_v3"
 WRITTEN_REPAIR_MAX_OUTPUT_TOKENS = 8_000
 
 
@@ -54,6 +54,9 @@ Guidelines.
 - You are shown the sentences before and after each one. Do not repeat what
   they already say; if the corrected sentence would only repeat its
   neighbour, return it with empty text.
+- Write about the world, not about the source: never "the cited passage",
+  "the cited analysis", "in the cited comparison" or "the lines". Name the
+  study, the body or the place instead.
 - A number must appear in the cited lines exactly as you write it. If the
   lines give a different figure, use theirs. If they give none, write the
   sentence without the figure.

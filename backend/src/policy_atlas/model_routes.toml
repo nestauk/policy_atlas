@@ -132,7 +132,7 @@ longlist_status = { tier = "standard", reasoning_effort = "medium", timeout_s = 
 baseline_search_plan = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }
 measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 240 }
 measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
-baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 240 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
+baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
 baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed: timeout_s is the longest wait between pieces; probes saw one pause of about 225 s mid-answer
 baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 # --- Theory of change (task 054) ---------------------------------------------
