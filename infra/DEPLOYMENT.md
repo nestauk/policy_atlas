@@ -1274,7 +1274,8 @@ receives email: a reply goes to `reply_to`.
    ```
    - `ProductionAccessEnabled` is true.
    - `SuppressionAttributes.SuppressedReasons` holds `BOUNCE` and `COMPLAINT`.
-   - `SendQuota.MaxSendRate` is at least 5 (the sender sends at most 5 emails a second).
+   - `SendQuota.MaxSendRate` is above 10 (the sender sends at most 10 emails a second, and
+     sign-in email from Cognito uses the same rate).
    - The identity shows `DkimAttributes.Status` as `SUCCESS`. DKIM is the signature that
      lets a mail server check that an email really comes from our domain.
    - Look up the parent domain's DMARC record (DMARC is explained in the table above):

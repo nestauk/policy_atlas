@@ -19,8 +19,8 @@ The result page of an announcement reads the counts every 3 seconds while people
 must also say when the sender has stopped, so the operator can continue the send.
 
 - **Do not measure from the start.** A window of two minutes from `created_at` calls a send
-  to a long list "stopped" while it still runs (at 5 emails a second, 1,000 people take over
-  three minutes).
+  to a long list "stopped" while it still runs (the sender is rate-limited, so a list of a few
+  thousand people takes longer than that).
 - **Measure from the latest sign of progress:** the later of the creation time, the page's
   own retry and the moment the counts last changed. The send counts as stopped only after
   two minutes (`LIVE_MS`) without change.

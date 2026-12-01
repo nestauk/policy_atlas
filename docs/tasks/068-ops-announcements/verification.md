@@ -258,7 +258,8 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 - "Sent" means SES accepted the email. Nothing tracks delivery or opening.
 - A row is `sending` before SES is called. A server that stops in between leaves the row
   `sending` for ever ("Not confirmed"); no code sends it again (invariant I1).
-- The sender sends at most 5 emails a second, one thread for each announcement. The
+- The sender sends at most 10 emails a second (5 until the owner's ruling in the review),
+  one thread for each announcement. The
   ceiling is about 1,000 recipients (`# ponytail:` comment at `_SEND_SLOT`).
 - The suppression list is read in full on every preview and send (`# ponytail:` comment
   in `SesMailer.suppressed`).

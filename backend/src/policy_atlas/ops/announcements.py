@@ -60,7 +60,8 @@ from policy_atlas.ops.mail import (
 log = structlog.get_logger()
 
 # ponytail: one send slot for the whole process, held for "send one email, then
-# pause", so every sender thread together stays at about 5 emails a second.
+# pause", so every sender thread together stays at about 10 emails a second.
+# Sign-in email shares the SES account's send rate, so this stays below it.
 # The ceiling is one ops process: two ops tasks would each have their own slot
 # (the service runs one task), and one sender thread per announcement is fine up
 # to about 1,000 recipients. Beyond either, a queue and a separate worker.
@@ -351,7 +352,7 @@ def send_pending(
     settings: MailSettings,
     announcement_id: uuid.UUID,
     *,
-    pause: float = 0.2,
+    pause: float = 0.1,
 ) -> None:
     """Send the announcement to each of its ``pending`` rows, until none is left.
 

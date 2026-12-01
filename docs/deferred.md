@@ -1339,14 +1339,14 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   reloads every ops list. Condition: operators handle tens of requests at a time; then a
   server-side bulk route (like `people/*`), or one reload after the loop.
 - `ops/announcements.py`: the sender is one background thread for each announcement, inside the
-  one ops process. One lock keeps all of them together at about 5 emails a second. There is no
+  one ops process. One lock keeps all of them together at about 10 emails a second. There is no
   supervisor and no shutdown hook. A database error ends the thread, and the rows still waiting
   stay until the operator clicks "Send to the N still waiting" or the server restarts (start-up
   resumes them). A stop during a send can leave one row "Not confirmed". The ceiling is about
   1,000 recipients and one ops task. Condition: larger lists or a second ops task; then a queue
   and a separate worker.
 - `ops/announcements.py`, `api/routers/ops_announcements.py`: the test send does not take the
-  5-a-second lock. It sends one email for each click of a trusted operator. Condition: the test
+  10-a-second lock. It sends one email for each click of a trusted operator. Condition: the test
   send is ever automated.
 - `ops/mail.py` (`SesMailer.suppressed`): the whole SES suppression list is read on every
   recipient preview, every send and every result page. AWS allows that call once a second for the

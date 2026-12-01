@@ -197,7 +197,7 @@ an email address or the message text.
 - **B5. The sender.** A background thread in the ops server. For each `pending` row it
   claims the row (`pending` → `sending`, one statement, so two senders or two ops tasks
   cannot take the same row), calls the mailer, then writes `sent`, or `failed` with a short
-  reason. It sends at most 5 emails a second.
+  reason. It sends at most 10 emails a second (owner ruling, 2026-12-01; first 5).
   - **Check at the send.** In the claim the sender reads the person's account again. If
     the person is now deactivated, or (product update) now unsubscribed, the row becomes
     `left_out` with that reason and no email goes.
@@ -554,6 +554,8 @@ the other fixes are in [verification.md](verification.md) § Review findings.
 - **A save that finds its draft gone shows a dialog**, not "Try again": "This draft is
   gone" · "Someone sent or deleted it. Your latest changes are not saved." · "Save as a
   new draft" · "Back to Emails". An opened draft's page title is "Draft".
+- **The sender's rate is 10 emails a second**, up from 5. The SES account allows 14; the
+  rest stays free for sign-in email, which uses the same rate.
 - **Three build choices accepted** (verification.md, flagged deviations 5, 6 and 7):
   - A local ops server has no stand-in mailer; its sending routes answer 503, and the
     pages are tried against the frontend mock. This replaces "serves local work" in A3.
