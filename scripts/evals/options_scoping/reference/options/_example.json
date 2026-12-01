@@ -1,0 +1,20 @@
+{
+  "_note": "EXAMPLE ONLY: made-up content that shows the shape of an answer key. It is not a real briefing and is never used as a key.",
+  "option": "Example: a levy on sugary breakfast cereals",
+  "question": "Example: would a levy on sugary breakfast cereals reduce childhood obesity?",
+  "source": {
+    "title": "Example briefing title",
+    "publisher": "Example publisher",
+    "year": 2026,
+    "url": "https://example.org/briefing",
+    "licence_note": "Example: the briefing is under the Open Parliament Licence; the key points below are our own words."
+  },
+  "key_points": [
+    {"id": "p1", "point": "Example: a levy that makes producers cut sugar can work without changing what shoppers pay."},
+    {"id": "p2", "point": "Example: no study has measured the effect of a cereal levy on children's weight."}
+  ],
+  "references": [
+    {"title": "Example study of a sugar levy", "doi": "10.0000/example.0001", "url": null},
+    {"title": "Example government impact assessment", "doi": null, "url": "https://example.org/impact-assessment"}
+  ]
+}
