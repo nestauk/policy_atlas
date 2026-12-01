@@ -22,6 +22,7 @@ built retries fails the step.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import uuid
 from collections.abc import Collection, Mapping, Sequence
@@ -125,15 +126,80 @@ def papers_text(papers: Mapping[str, str], kinds: Sequence[str]) -> str:
     )
 
 
+#: The end of a card's first sentence: a stop followed by a space and a capital,
+#: a digit or an opening quote or bracket.
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+
+
+def first_sentence(card: str | None) -> str | None:
+    """A document's card cut to its first sentence.
+
+    Args:
+        card: The card from the document's first read, or ``None``.
+
+    Returns:
+        The first sentence, or the whole card when no sentence end is found.
+    """
+    if card is None:
+        return None
+    # shortcut: an abbreviation such as "e.g. UK" ends the sentence early; fine for a map line.
+    return _SENTENCE_END.split(card.strip(), maxsplit=1)[0]
+
+
 def _catalogue_lines(tools: DocumentTools) -> tuple[str, str]:
+    """The counts line and one compact line for each held document, in handle order."""
     documents = tools.catalogue()["documents"]
     full = sum(1 for document in documents if document["text"] == "full text")
     counts = (
         f"{len(documents)} documents held: {full} full text, "
         f"{len(documents) - full} abstract only."
     )
-    lines = "\n".join(json.dumps(document, ensure_ascii=False) for document in documents)
+    lines = "\n".join(
+        json.dumps(
+            {
+                "document": document["document"],
+                "year": document["year"],
+                "publisher_kind": document["publisher_kind"],
+                "text": document["text"],
+                "card": first_sentence(document["card"]),
+            },
+            ensure_ascii=False,
+        )
+        for document in documents
+    )
     return counts, lines
+
+
+def brief_ledger(entries: Sequence[LedgerEntry], kind: BaselinePaperKind) -> str:
+    """The ledger an analyst's brief carries.
+
+    The ``in_place`` analyst corrects the ledger, so it gets every field; the
+    others get one line per row: id, name, tier, state and newest support.
+
+    Args:
+        entries: The walk's ledger.
+        kind: Which paper.
+
+    Returns:
+        JSON text.
+    """
+    if kind == "in_place":
+        return ledger_json(entries)
+    return "\n".join(
+        json.dumps(
+            {
+                "id": entry.label,
+                "name": entry.row.name,
+                "tier": entry.row.tier,
+                "state": entry.row.state,
+                "newest_support": (
+                    entry.row.newest_support.isoformat() if entry.row.newest_support else None
+                ),
+            },
+            ensure_ascii=False,
+        )
+        for entry in entries
+    )
 
 
 def _store_paper(
@@ -452,7 +518,7 @@ def baseline_analysts_scope(
             where=plan.where.text,
             today=today,
             counts=counts_line,
-            ledger_json=ledger_json(entries),
+            ledger_json=brief_ledger(entries, kind),
             catalogue=catalogue,
             other_papers=other_papers,
         )

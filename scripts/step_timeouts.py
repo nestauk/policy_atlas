@@ -215,7 +215,7 @@ SITES: tuple[Site, ...] = (
     Site("baseline_search_plan", "baseline_search_plan", 300, READS),
     Site("measures_ledger_part", "measures_ledger_part", 600, READS),
     Site("measures_ledger_merge", "measures_ledger_merge", 900, READS),
-    Site("baseline_analyst", "baseline_analyst", 900, READS),
+    Site("baseline_analyst", "baseline_analyst", 240, READS),
     Site("baseline_write", "baseline_write", 1500, READS),
     Site("baseline_write_repair", "baseline_write_repair", 600, READS),
     # One option's assessment (reads_backend.py structured and analyst_turn)
@@ -223,7 +223,7 @@ SITES: tuple[Site, ...] = (
     Site("option_screen", "option_screen", 120, READS),
     Site("scheme_ledger", "scheme_ledger", 600, READS),
     Site("option_map", "option_map", 600, READS),
-    Site("option_analyst", "option_analyst", 900, READS),
+    Site("option_analyst", "option_analyst", 240, READS),
     Site("option_chain_repair", "option_chain_repair", 300, READS),
     Site("option_placement", "option_placement", 300, READS),
     Site("page_write", "page_write", 1500, READS),

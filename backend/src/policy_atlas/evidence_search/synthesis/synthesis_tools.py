@@ -3517,6 +3517,7 @@ def run_tool_loop(
     on_tool_start: Callable[[str, dict[str, Any]], None] | None = None,
     langfuse_client: Any | None = None,
     on_tool_result: Callable[[str, dict[str, Any]], None] | None = None,
+    calls_per_turn: int = READ_CALLS_PER_TURN_CAP,
 ) -> ToolLoopResult:
     """Run the shared bounded read-tool loop with an adapter-owned terminal emission.
 
@@ -3531,6 +3532,8 @@ def run_tool_loop(
             traces as a ``tool:{name}`` observation beside the turn's generation.
         on_tool_result: Optional hook invoked with the tool's name and result
             after a tool call has run and been added to the transcript.
+        calls_per_turn: Tool calls run from one turn; the rest come back to
+            the model as errors to re-request.
 
     Returns:
         Terminal emission, transcript, and bounded-loop accounting.
@@ -3597,13 +3600,13 @@ def run_tool_loop(
                 tool_name = "invalid"
             if not isinstance(arguments, dict):
                 arguments = {}
-            if executed_this_turn >= READ_CALLS_PER_TURN_CAP:
+            if executed_this_turn >= calls_per_turn:
                 transcript.append({
                     "tool": tool_name,
                     "arguments": cast("dict[str, Any]", arguments),
                     "result": {
                         "error": (
-                            f"read batch limit ({READ_CALLS_PER_TURN_CAP} per turn) "
+                            f"read batch limit ({calls_per_turn} per turn) "
                             "exceeded; call not executed — re-request next turn"
                         )
                     },

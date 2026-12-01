@@ -173,15 +173,12 @@
     "reasoning.encrypted_content"
    ],
    "input": [
-    "system:9de38026a09a3a73",
+    "system:1f71af9315ccb3d9",
     "user:e6b7c4c9aeec058f"
    ],
    "max_output_tokens": 16000,
    "model": "global.openai.gpt-6.1-terra",
    "parallel_tool_calls": true,
-   "prompt_cache_options": {
-    "mode": "explicit"
-   },
    "reasoning": {
     "effort": "high"
    },
@@ -198,17 +195,17 @@
   "path": "/openai/v1/responses",
   "step": "baseline_analyst",
   "timeout": {
-   "connect": 900.0,
-   "pool": 900.0,
-   "read": 900.0,
-   "write": 900.0
+   "connect": 240.0,
+   "pool": 240.0,
+   "read": 240.0,
+   "write": 240.0
   },
   "variant": ""
  },
  {
   "body": {
    "input": [
-    "system:9de38026a09a3a73",
+    "system:1f71af9315ccb3d9",
     "user:e6b7c4c9aeec058f",
     "function_call:e472aeadcedbdabf",
     "function_call_output:1b71a131d02be676",
@@ -216,9 +213,6 @@
    ],
    "max_output_tokens": 16000,
    "model": "global.openai.gpt-6.1-terra",
-   "prompt_cache_options": {
-    "mode": "explicit"
-   },
    "reasoning": {
     "effort": "high"
    },
@@ -228,10 +222,10 @@
   "path": "/openai/v1/responses",
   "step": "baseline_analyst",
   "timeout": {
-   "connect": 900.0,
-   "pool": 900.0,
-   "read": 900.0,
-   "write": 900.0
+   "connect": 240.0,
+   "pool": 240.0,
+   "read": 240.0,
+   "write": 240.0
   },
   "variant": "final"
  },
@@ -694,7 +688,7 @@
     "system:5e2e6cf3591466ed",
     "user:6d1d2fba8aa5eb9f"
    ],
-   "max_output_tokens": 12000,
+   "max_output_tokens": 24000,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1066,7 +1060,7 @@
  {
   "body": {
    "input": [
-    "system:a01b5123d63acc4e",
+    "system:be9cce508179d1be",
     "user:37e2f8a7d6386f31"
    ],
    "max_output_tokens": 16000,
@@ -1093,7 +1087,7 @@
  {
   "body": {
    "input": [
-    "system:772a861fef5f2990",
+    "system:97e53d4a7eb0e89e",
     "user:49ad9f85dbb487ba"
    ],
    "max_output_tokens": 16000,
@@ -1123,15 +1117,12 @@
     "reasoning.encrypted_content"
    ],
    "input": [
-    "system:9de38026a09a3a73",
+    "system:1f71af9315ccb3d9",
     "user:f8a0f340a27e54dc"
    ],
    "max_output_tokens": 16000,
    "model": "global.openai.gpt-6.1-terra",
    "parallel_tool_calls": true,
-   "prompt_cache_options": {
-    "mode": "explicit"
-   },
    "reasoning": {
     "effort": "high"
    },
@@ -1148,10 +1139,10 @@
   "path": "/openai/v1/responses",
   "step": "option_analyst",
   "timeout": {
-   "connect": 900.0,
-   "pool": 900.0,
-   "read": 900.0,
-   "write": 900.0
+   "connect": 240.0,
+   "pool": 240.0,
+   "read": 240.0,
+   "write": 240.0
   },
   "variant": ""
  },

@@ -18,7 +18,7 @@ from typing import Literal
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
-MEASURES_LEDGER_PROMPT_VERSION = "measures_ledger_v2"
+MEASURES_LEDGER_PROMPT_VERSION = "measures_ledger_v3"
 MEASURES_LEDGER_MAX_OUTPUT_TOKENS = 16_000
 
 MeasureState = Literal[
@@ -154,9 +154,16 @@ Guidelines.
   document is mainly about something else.
 - Keep a measure that only one document supports.
 - The state agrees with the events and with today's date. A measure with a
-  confirmed start and no later pause or end is "in_force". A measure whose
-  only support says it will start is "announced", also when that date has
-  passed: the start is then not confirmed.
+  confirmed start and no later pause or end is "in_force". A document written
+  after the planned start that treats the measure as operating confirms the
+  start. A measure whose only support says it will start is "announced", also
+  when that date has passed: the start is then not confirmed.
+- A measure whose newest support is more than about five years old is
+  "not_clear", unless it is a law or a tax, which stays in force until it is
+  repealed.
+- A scheme of a single council or local area is a measure only when it is a
+  formal rule (a planning policy, a licensing condition, a by-law, a local
+  tax or charge). A local project, service or campaign is not listed.
 - A row is a measure itself, not news about one. A delay, a review or a
   report about a measure is an event or a note on that measure's row. A
   strategy counts only for the commitments it makes; a strategy long since
@@ -189,7 +196,12 @@ Guidelines.
   with the events and with today's date: a measure with a confirmed start and
   no later pause or end is "in_force"; a measure whose only support says it
   will start is "announced", also when that date has passed. Where the rows
-  disagree, say so in "unsure".
+  disagree, say so in "unsure". When one row, from a document written after
+  the planned start, treats the measure as operating, it is "in_force": a
+  newer document that says it is running outweighs older ones that say it
+  will.
+- Use "state_fixes" for a single row with the same fault: a confirmed start
+  and a state of "announced" or "paused_or_delayed" with no later event.
 - Drop a row that is not a measure of the place: news about a measure (a
   delay, a review, a report), a research study or trial, another country's
   policy, or a strategy long since replaced. Do not drop a row because only

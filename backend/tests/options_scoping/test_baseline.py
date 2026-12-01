@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import date
 from typing import Any
 
+import httpx
+import openai
 import pytest
 from openai.types.chat import ChatCompletionMessageParam
 from sqlalchemy import select
@@ -46,12 +49,23 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import run_analyst
 from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
 from policy_atlas.options_scoping.reads.handles import document_handle
-from policy_atlas.options_scoping.reads.reads_backend import AnalystTurn, StubReadsBackend
+from policy_atlas.options_scoping.reads.reads_backend import (
+    AnalystTurn,
+    OpenAIReadsBackend,
+    StubReadsBackend,
+)
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
 from policy_atlas.runtime.steering import PausePoint
-from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
+from tests.helpers import (
+    now,
+    seed_screening_result,
+    seed_task_and_run,
+    seed_walk,
+    structured_response,
+    tool_call_response,
+)
 from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_runner import _cleanup
 
@@ -743,6 +757,43 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
     assert rows["Youth Guarantee"].removed is False
 
 
+def test_only_the_in_place_analyst_gets_the_whole_ledger_and_each_card_is_one_sentence(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    doc = _document(conn, task_id, walk, ["A line."])
+    conn.execute(
+        task_source_snapshot.update()
+        .where(task_source_snapshot.c.task_source_snapshot_id == doc)
+        .values(card="Fares rose by 12 percent. Bus use fell in every region.")
+    )
+    insert_measures(
+        conn,
+        [_row("Fare cap", [], [document_handle(doc)])],
+        task_id=task_id,
+        capability_run_id=walk.walk_id,
+        held=None,
+    )
+    backend = StubReadsBackend()
+
+    baseline_analysts_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+    )
+
+    briefs = {
+        kind: str(opening[-1]["content"])
+        for _, opening, _ in backend.analyst_calls
+        for kind, question in BASELINE_PAPER_QUESTIONS.items()
+        if f"YOUR QUESTION: {question}" in str(opening[-1]["content"])
+    }
+    assert sorted(briefs) == ["contested", "drivers", "in_place", "now", "outlook"]
+    for kind, brief in briefs.items():
+        assert "M001" in brief and "Fare cap" in brief and "in_force" in brief
+        assert ("Pays for places." in brief) is (kind == "in_place")
+        assert "Fares rose by 12 percent." in brief
+        assert "Bus use fell" not in brief
+
+
 class _FailingOnce(StubReadsBackend):
     """Stub analysts that name their paper by its question; one kind can be made to fail."""
 
@@ -886,6 +937,110 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
     assert result.tool_calls_ran_out is True
     assert result.meta()["tool_calls_ran_out"] is True
     assert finals == [None, None, None, ANALYST_LAST_TURN]
+
+
+def _paper_or_calls(calls: int, finals: list[str | None]) -> Any:
+    """A stub analyst that asks for ``calls`` catalogue calls each open turn."""
+
+    def analyst(_s: str, wire: type[AnalystPaperWire], _t: Any, final: str | None) -> AnalystTurn:
+        finals.append(final)
+        if final is None:
+            return {"paper": None, "tool_calls": [{"tool": "catalogue", "arguments": {}}] * calls}
+        return {"paper": wire.model_validate(_stub_paper_fields()), "tool_calls": []}
+
+    return analyst
+
+
+def _analyst_tools(conn: Connection) -> DocumentTools:
+    task_id, walk = _walk(conn)
+    doc = _document(conn, task_id, walk, ["A line."])
+    return DocumentTools(
+        db=conn,
+        task_id=task_id,
+        held=frozenset({doc}),
+        purpose="analyst",
+        step="baseline_analyst",
+        prompt_version="analyst_v1",
+    )
+
+
+def test_every_tool_call_of_one_turn_runs_and_counts_against_the_call_limit(
+    conn: Connection,
+) -> None:
+    finals: list[str | None] = []
+
+    result = run_analyst(
+        step="baseline_analyst",
+        brief="YOUR QUESTION: Where does it stand?",
+        wire=AnalystPaperWire,
+        tools=_analyst_tools(conn),
+        backend=StubReadsBackend(analyst=_paper_or_calls(10, finals)),
+        prompt_version="baseline_analyst_v1",
+        tool_call_limit=10,
+    )
+
+    assert result.tool_call_counts == {"catalogue": 10}
+    assert result.rejected_tool_calls == 0
+    assert result.tool_calls_ran_out is True
+    assert finals == [None, ANALYST_LAST_TURN]
+
+
+def test_each_analyst_request_starts_with_the_whole_previous_request_and_leaves_storing_on(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The provider reads a cached prompt only for a request that starts with a
+    # whole earlier request it stored; explicit cache options store only at
+    # breakpoints, so the turns before would never be stored.
+    answers = [
+        tool_call_response(("catalogue", {}), ("catalogue", {})),
+        structured_response(_stub_paper_fields()),
+    ]
+    sent: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=answers[len(sent) - 1].to_dict())
+
+    monkeypatch.setattr(
+        "policy_atlas.core.openai_client.OpenAI",
+        lambda **kwargs: openai.OpenAI(
+            **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handle))
+        ),
+    )
+
+    run_analyst(
+        step="baseline_analyst",
+        brief="YOUR QUESTION: Where does it stand?",
+        wire=AnalystPaperWire,
+        tools=_analyst_tools(conn),
+        backend=OpenAIReadsBackend(api_key="throwaway"),
+        prompt_version="baseline_analyst_v1",
+    )
+
+    first, second = sent
+    assert second["input"][: len(first["input"])] == first["input"]
+    assert len(second["input"]) > len(first["input"])
+    assert "prompt_cache_options" not in first and "prompt_cache_options" not in second
+
+
+def test_an_analyst_that_reaches_the_turn_limit_is_asked_for_its_paper(
+    conn: Connection,
+) -> None:
+    finals: list[str | None] = []
+
+    result = run_analyst(
+        step="baseline_analyst",
+        brief="YOUR QUESTION: Where does it stand?",
+        wire=AnalystPaperWire,
+        tools=_analyst_tools(conn),
+        backend=StubReadsBackend(analyst=_paper_or_calls(1, finals)),
+        prompt_version="baseline_analyst_v1",
+        turn_limit=3,
+    )
+
+    assert result.tool_calls == 2
+    assert result.tool_calls_ran_out is True
+    assert finals == [None, None, ANALYST_LAST_TURN]
 
 
 # --- the chain ----------------------------------------------------------------

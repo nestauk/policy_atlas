@@ -29,4 +29,8 @@ SEARCH_CONTEXT_LINES = 2
 READ_LINES_MAX = 300
 
 #: Tool calls one analyst may make; the turn after the last asks for the paper.
+#: Every call a turn asks for runs, so the last turn may pass this by a few.
 ANALYST_TOOL_CALLS = 120
+#: Model turns one analyst may take (each resends the whole history); the last
+#: asks for the paper.
+ANALYST_TURNS = 40

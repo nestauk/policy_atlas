@@ -126,7 +126,7 @@ longlist_status = { tier = "standard", reasoning_effort = "medium", timeout_s = 
 baseline_search_plan = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }
 measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 240 }
 measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
-baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 900 }
+baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 240 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
 baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 1500 }
 baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 # One option's assessment. Starting timeouts, to be set from staging timings:
@@ -135,7 +135,7 @@ option_search_plan = { tier = "standard", reasoning_effort = "low", timeout_s = 
 option_screen = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }
 scheme_ledger = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 option_map = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
-option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 900 }
+option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 240 }
 option_chain_repair = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 option_placement = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 page_write = { tier = "standard", reasoning_effort = "medium", timeout_s = 1500 }
