@@ -3,6 +3,7 @@
 > **Status:** audited 2026-11-23 from the code on `dev` at `08c4fe50`; then worked on
 > branch `task/067-accessibility`. The last section, "Status after the work", says what is
 > done and what is open. `verification.md` has the evidence and the manual test list.
+> A browser check on 2026-12-01 added findings; they are at the end of that section.
 > Source: the external review of the landing page and stylesheet
 > (`accessibility_improvements.md`, parts 1 to 3), plus a code audit of the signed-in views.
 > This file is the map for the work. It follows the layout of
@@ -14,7 +15,7 @@
   `frontend/src/index.css`), the GOV.UK Design System is the reference.
 - **Method:** every finding comes from reading the code. No finding comes from a browser, a
   screen reader or an automated tool. The section "Not verified from code" lists what that
-  leaves open.
+  leaves open. The one exception is "Found by a browser check on 2026-12-01", at the end.
 - **Limit of automated tools:** axe and `eslint-plugin-jsx-a11y` (part 3) find only a
   minority of accessibility problems, about a third by most estimates. They do not test
   keyboard order, screen reader output, zoom or forced colours. The manual test list at the
@@ -30,8 +31,8 @@
 
 ## Decisions for the owner
 
-These findings change the visual design beyond focus states. The owner decided each one on
-2026-11-23.
+These findings change the visual design beyond focus states. The owner decided D1 to D5 on
+2026-11-23 and D6 on 2026-12-01.
 
 | Id | Decision | Outcome |
 |---|---|---|
@@ -40,6 +41,7 @@ These findings change the visual design beyond focus states. The owner decided e
 | D3 | Splash animation | **Stop after 5 seconds** and hold the last frame. No new control. |
 | D4 | Start button: white label on Green is 3.12:1 | **Approved:** Green Pressed (`#147a6c`, 5.21:1) as the fill and Green Deep (`#0c6b5a`, 6.43:1) on hover. |
 | D5 | Other colour changes: a darker red for small red text (K3, K4), darker placeholders (K6, K7), and a different dash for two verdict lines on the theory of change (V1) | **All three approved.** |
+| D6 | Reasons shown on hover only (C2, C3): make each hint a focusable button, or put the same words in the dossier | **The dossier.** The hover-only hint stays (`DESIGN.md` § "A value with a reason"). The dossier carries each reason in the hover's own words, and it opens from the keyboard and on a touch screen. |
 
 ## Part 1: the confirmed issues
 
@@ -480,12 +482,14 @@ The findings above describe `dev` before the work. This table says where each on
 | T1; T2 (three of five tables); V2, V3, V5 | Table names and scopes; map data table; canvas names; "(excluded)". |
 | S1 | **Measured in a browser:** at 320 by 256 the content pane was 0px tall. The viewport lock now applies from 30rem of height. |
 | G1 to G4 | Lint rules, axe spec (both pages: no violations), cut-corner test. No CI workflow change was necessary. |
+| C3; C2 in part | Decision D6. The dossier had the type reason ("Why this type") and the screening reason ("Reasoning") but not the other two. It now has "Why this strength" and "Why this status", from the functions the table's hovers call (`views/SourcesView.tsx:1457`, `:1465`), so the words cannot differ. Each hover-only reason in the Sources table now has a keyboard and touch path. The same is true of the citation sheet and the source cards, whose titles open the dossier, and of the Findings direction chip, whose words are in the expanded row. |
+| `DESIGN.md` | The front matter's Start button and red chip tokens now match the built colours (K1, K3); they still had the failing values. Four rules added: when a hover-only reason is allowed (2.1.1); the unchecked citation's glyph and name (1.4.1); the Clear Focus Rule (2.4.11); only live work loops (2.2.2, decision D3). The run trace's line corrected: a live run's card is a named region with a status line. |
 
 ### Open: needs an owner decision
 
 | Finding | Why it waits |
 |---|---|
-| C2, C3 | `DESIGN.md` § "A value with a reason" says these reasons show "on hover only … out of the tab order; the dossier carries the same words". That is a recorded design decision, so the audit does not change it. The dossier is reachable by keyboard, which is an equivalent path. Recommendation: make the hint a focusable button, as `InfoHint` is. |
+| C2 (what remains) | A case study card's title is not a link (`views/ArtefactView.tsx:3236`), so the type and strength reasons on its marks line have no direct path to the dossier. Two ways: the title opens the cited source's dossier, as a source card's title does; or these two hints become focusable buttons, as `InfoHint` is. |
 | K2 | "✓ verified" in Green on Paper 2 is 2.99:1. A colour change: `text-green-deep`. |
 | K5 | Ops console: Orange on its tint is 2.50:1. A colour change. |
 | K8 | Text under revision at opacity 0.55 is 3.84:1 for a short time. |
@@ -503,3 +507,40 @@ The findings above describe `dev` before the work. This table says where each on
 | V4 | medium | Moving a canvas box from the keyboard. |
 | S6 (measured) | low | Task pages are 328px wide in a 320px viewport: 8px of horizontal overflow. |
 | H2 to H8, C6, C7, T2 (two tables), T3 to T5, V6, V7, F5, R5 to R12, S5 | low | As listed above. |
+
+### Found by a browser check on 2026-12-01
+
+These are the first findings in this file that come from a browser. Chromium, driven by
+Playwright against the mock API, at 1280 and 320 CSS pixels wide. Pages: the task list, New
+task, Projects, the Agent tab, Share, the report, each Sources view and History. The scripts
+were temporary and are not in the repository. Every finding in the table is open.
+
+**What the check confirmed**
+
+- **2.5.8 Target Size:** the axe `target-size` rule found no violation on any page. R11 is
+  unchanged: those targets pass because of the space around them.
+- **2.4.11 Focus Not Obscured:** with real Tab and Shift+Tab presses through each page at
+  1280 wide, no tab stop was fully covered. The navs, the run status bar and the composer are
+  outside the pane that scrolls. Not tested at 320 wide. F6 is a case that key presses in
+  Chromium do not reach.
+- **1.4.12 Text Spacing** (line height 1.5, letter spacing 0.12em, word spacing 0.16em,
+  paragraph spacing 2em): no text was cut off vertically, and no fixed-height control clipped
+  its label. S7 is the one exception found.
+- **1.4.10 Reflow:** after a run, the report, Sources and History are no wider than a 320px
+  viewport.
+- **The report page:** no axe violation at either width.
+
+**New findings**
+
+| Id | Where | Problem | Sev | Proposed fix |
+|---|---|---|---|---|
+| F6 | `views/HistoryView.tsx:144`; the row controls at `:234`, `:274` | **The sticky day heading can cover the focused row (2.4.11).** The heading is 37px tall. With each tab stop brought to the top edge of the pane, 6 of 9 were fully under it (1280 by 520, every run opened). Chromium centres a focused control, so real key presses passed there. Firefox and Safari scroll to the nearest edge on Shift+Tab; that case was simulated with `scrollIntoView` and not seen in those browsers. | medium | A scroll margin on the row controls equal to the heading's height, or scroll padding on the pane. `DESIGN.md` § the Clear Focus Rule. |
+| R2 (confirmed) | `views/TaskListRow.tsx:127`; `views/ProjectsView.tsx:284` | axe `label-content-name-mismatch` (2.5.3 Label in Name, level A) on all 20 task rows and on the project row. The project row is a new location. The axe spec opens neither list, so nothing guards this. | medium | As R2. Add the task list to `e2e/a11y.spec.ts`. |
+| R13 | `views/SearchQueries.tsx:314` | axe reports the same rule on the "Search queries" disclosure. Its `aria-label` has every visible word in order, with punctuation added. Probably a false positive of the string comparison. Not tested with speech input. | low | Remove the `aria-label` and take the name from the content, if a screen reader then reads it well. |
+| S7 | `views/sources.css:70-78`, `:160-166` | Under WCAG text spacing the Sources table cuts "Moderate confidence" and "Abstract only" with an ellipsis, and clamps a long evidence type at two lines (1.4.12). The full words are in each control's name and in the dossier. | low | Let these cells wrap. |
+| S6 (more) | the Agent and Share tabs | Before a run, the Agent tab is 8px wider than a 320px viewport and the Share tab is 20px wider. The element that causes it was not found. | low | As S6. |
+| F7 | `views/AppShell.tsx:122` | The project link under the task name shows its focus ring only at the left and right. The line's `truncate` (`overflow: hidden`) clips the top and bottom of a ring that has a positive offset. 2.4.7 passes, because part of the ring is visible. | low | Inset the ring, as `DESIGN.md` § the Focus Rule says for a control flush against its frame. |
+| V8 | `views/LandscapeViewCharts.tsx:484-506` | From the code, not the browser: with a pointer, a range of years can be chosen only by a drag (2.5.7 Dragging Movements). A click opens one year. The keyboard has the listbox. The Sources filter's year fields give the same result without a drag, but on another page, which an assessor may not accept. | low | A second way on the chart, for example a click on the first year and a click on the last. |
+
+**Still not verified:** Firefox, Safari, a screen reader and Windows High Contrast, as in "Not
+verified from code".

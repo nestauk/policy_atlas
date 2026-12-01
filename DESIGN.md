@@ -106,13 +106,13 @@ components:
     rounded: "{rounded.none}"
     padding: "14px 24px"
   button-start-run:
-    backgroundColor: "{colors.green}"
+    backgroundColor: "#147a6c"
     textColor: "{colors.paper}"
     typography: "{typography.body}"
     rounded: "{rounded.none}"
     padding: "14px 24px"
   button-start-run-hover:
-    backgroundColor: "#147a6c"
+    backgroundColor: "#0c6b5a"
     textColor: "{colors.paper}"
   button-primary-disabled:
     backgroundColor: "{colors.line-2}"
@@ -157,7 +157,7 @@ components:
     padding: "4px 10px"
   chip-red:
     backgroundColor: "{colors.red-tint}"
-    textColor: "{colors.red}"
+    textColor: "#b8002e"
     rounded: "{rounded.none}"
     padding: "4px 10px"
   card:
@@ -364,6 +364,8 @@ Borders are 1px hairlines. Active and selected states are expressed as a 3px bot
 
 **The Focus Rule.** Focus is a 2px Electric Blue outline offset 2px, set once in `index.css` for every focusable element, so no control falls back to the browser's ring. A control that cannot show an outside ring draws it inside: the cut-corner buttons carry a 2px white ring inset 4px, because their clip-path clips anything outside the box; a row flush against its frame insets the blue ring 2px; the white splash button insets a Navy ring; controls on the navy splash hero ring in Aqua. Controls on the navy plan panel ring in white (blue on Navy is 1.7:1). A focus ring is never removed with `outline-none`, which draws nothing in Windows High Contrast: an element that takes focus from code and needs no ring uses `outline-hidden`. Every `hover:` style also applies on keyboard focus (one custom variant in `index.css`), so a control looks the same under the keyboard as under the mouse. A new cut-corner element must carry its own inset ring; `ui/brand/cutoutFocus.test.ts` fails without it.
 
+**The Clear Focus Rule.** Nothing that holds its place while the page scrolls may cover the control that has focus (WCAG 2.4.11). The navs, the run status bar, the phone tab bar and the composer sit outside the pane that scrolls, so they never can. A sticky element inside a scrolling pane can (History's day heading): its pane or its rows reserve the sticky element's height as scroll padding, so a control brought to the pane's edge stops clear of it.
+
 **The fold mark** is the one piece of geometry with personality: a 17px diamond, a square sheet whose four corners have folded to the centre. It sits before the wordmark in the nav, marks each chat in the conversation rail, and forms the animated constellation on the splash page. It is also the live mark: while a run is live it turns through 36 frames of folding and rotating in its own pastels, snapping shut to solid blue between sheets, in the trace's top line, the run status bar and the section being written (14px in text lines), and the working line (what the agent is doing now) carries it too. It turns only while the stream is open and the run is live, and holds still when the connection is down or motion is reduced. The nav wordmark's mark and the rail's mark never turn; a running task's list row takes the breathing blue square, so every row's mark is one size.
 
 ## Components
@@ -426,7 +428,7 @@ Precise and unadorned. Hard edges, hairline borders, no decoration. The cut corn
 - **Status mark:** a 6px square, always followed by a word. Still states: Green complete, Orange paused, Line 2 idle, Red failed. Work in progress is Blue and breathing; where the run itself is shown, the turning fold mark stands in its place.
 - **Tone square:** the 6px square before a value's word, in the palette's green, yellow and red, the word always beside it; a value outside its vocabulary has no square.
 - **Placeholder bar:** a short Line 2 bar, 10px tall, breathing, in the cell or row a running stage will fill. Only while that stage runs and only where the value is absent.
-- **A value with a reason** (a type, a strength, a verdict, a partial read depth) shows the reason on hover only, its word over a dotted Grey underline with the help cursor, out of the tab order; the dossier carries the same words.
+- **A value with a reason** (a type, a strength, a verdict, a partial read depth) shows the reason on hover only, its word over a dotted Grey underline with the help cursor, out of the tab order; the dossier carries the same words. Hover reaches neither the keyboard nor a touch screen, so this holds only where those words are a step away for both (WCAG 2.1.1): in the dossier, or in the row's own opened detail. A reason with no such home is a focusable button, as the info hint is.
 - **Callout:** a tinted surface for one verdict: Blue Wash checked, Red Tint unsupported, Ground unchecked. A failed turn is a 40% Red Tint surface with a Red Tint border and a Retry.
 
 ### Disclosure
@@ -494,10 +496,10 @@ The report is a paper sheet in the reading column, its prose at Lead (Body on a 
 
 **Print** drops the chrome, the colour and every disclosure word, prints markers as black numbers, and splits no entry across pages.
 
-**The live page is the report page:** the same components in the same order, the committed-only parts absent with no placeholder. A writer's citation shows as a muted chip until its section is checked; blue means checked. While claims are checked, the muted chips pulse blue one after another in reading order, a narrow pulse with a wide stagger so the order shows. A section being written names the sources the writer is drawing on. The committed report replaces the draft in place: scroll and open sections hold, the draft layer fades off, and the numbered markers never flash.
+**The live page is the report page:** the same components in the same order, the committed-only parts absent with no placeholder. A writer's citation shows as a muted chip until its section is checked; blue means checked. The colour is not the only sign: the muted chip reads `[·]` and is named "Cited, being checked", and a checked one carries its number. While claims are checked, the muted chips pulse blue one after another in reading order, a narrow pulse with a wide stagger so the order shows. A section being written names the sources the writer is drawing on. The committed report replaces the draft in place: scroll and open sections hold, the draft layer fades off, and the numbered markers never flash.
 
 ### The run trace and the run status bar
-**One card** in the Task Agent thread shows a run from start to end; the ended state, and any past run, is the same card. It reads as a table: words left, counts and times right-aligned in tabular figures, a link per row to the view that step filled, running and done. A scoping walk links like an Evidence search wherever it does the same work. The top line is the live mark and state word ("Running", "PAUSED · waiting on you", "REPORT READY", "FAILED") with the run's time and, when it ended well, its one destination. The step in progress breathes with its blue square while its label holds still; a step that lands keeps its place. Ended, the rows fold behind "Show steps". It is not a landmark and has no live region; a screen reader hears the current step from the card.
+**One card** in the Task Agent thread shows a run from start to end; the ended state, and any past run, is the same card. It reads as a table: words left, counts and times right-aligned in tabular figures, a link per row to the view that step filled, running and done. A scoping walk links like an Evidence search wherever it does the same work. The top line is the live mark and state word ("Running", "PAUSED · waiting on you", "REPORT READY", "FAILED") with the run's time and, when it ended well, its one destination. The step in progress breathes with its blue square while its label holds still; a step that lands keeps its place. Ended, the rows fold behind "Show steps". A live run's card is a region named "Analysis run" with one polite status line: a screen reader hears the top line's words as they change, never the ticking clock. A past run's card is neither.
 
 **The run status bar** says the same words on every tab but Agent, only while a run is live or paused, and steps aside while the sidebar shows the Task Agent. It is two controls: the words open the Task Agent, and a link goes to the running step's view when the reader is elsewhere. The time and link stay in view; the words truncate. While the stream reconnects, the bar's frame carries the reconnecting line on Yellow Tint instead. It eases open and shut when the run or the stream starts or stops, and is set at a cut on a tab switch. Its live region stays quiet while a trace is mounted, so a change is announced once.
 
@@ -562,6 +564,7 @@ Motion is evidence of data: it marks something arriving, a state changing or a r
 - **Settle on the reader's choice:** a card the reader answers settles at once, before the server replies.
 - **Leaving:** a sheet leaves along its own edge, faster than it came. The plan document arrives from the edge it docks to (or rises in place when centred), leaves the way it came, closes on Escape and on a press outside, and returns focus to its opener.
 - **Stays still:** ticking clocks and live counts, the activity words within a step, the rail's mark, the nav wordmark, the task list, tab switches and the sidebar, charts, keyboard actions and settled history.
+- **Only live work loops:** a motion that repeats is the status of work in progress (the breathing mark, the turning fold mark, a placeholder bar) and ends when the work ends. Motion that is decoration (the splash constellation and its header mark) stops within 5 seconds and holds its last frame, so nothing moves without end beside the words a reader is reading (WCAG 2.2.2).
 - **Reduced motion:** every move, fade and ease becomes a cut. Breathing marks and bars hold still. Paced text keeps its pace.
 
 ## Do's and Don'ts
