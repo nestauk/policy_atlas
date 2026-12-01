@@ -12,6 +12,8 @@ import { StatusMark } from "../ui/brand/Card";
 import { cn } from "../ui/brand/cn";
 import { LifecycleBar, LifecycleBottomBar } from "../ui/brand/LifecycleBar";
 import { NavBar, NavHomeLink, NavItem } from "../ui/brand/Nav";
+import { TASK_LOCK_ROOT_CLASS, TASK_LOCK_SHELL_CLASS } from "./taskLock";
+import { SkipLink, useFocusPaneOnNavigate } from "../ui/brand/SkipLink";
 import { COPY, PROJECT, TASK, TENANCY_COPY } from "../lib/vocabulary";
 import { lifecycleTabs, publicLifecycleTabs, sourcesLanding, tabOfPath, withChat, withSourcesLanding } from "./lifecycle";
 import { PlanPanelProvider, usePlanPanel } from "./planPanel";
@@ -211,6 +213,7 @@ function AccountMenu({ signOut }: { signOut: () => void }) {
         <div
           ref={menuRef}
           role="menu"
+          tabIndex={-1}
           aria-label="Account"
           aria-orientation="vertical"
           className="border-t border-line py-1"
@@ -377,13 +380,15 @@ export function AppShell() {
     if (tab === null || location.hash !== "" || scrollPane.current === null) return;
     scrollPane.current.scrollTop = 0;
   }, [tab, location.hash]);
+  useFocusPaneOnNavigate(scrollPane);
 
   // Task views lock to the viewport so the app/lifecycle chrome stays put
   // and only the panes below scroll. List pages keep normal document scroll.
+  // So does a task view in a short viewport (`TASK_LOCK`).
   useLayoutEffect(() => {
     if (base === null) return undefined;
-    document.documentElement.classList.add("overflow-hidden");
-    return () => document.documentElement.classList.remove("overflow-hidden");
+    document.documentElement.classList.add(TASK_LOCK_ROOT_CLASS);
+    return () => document.documentElement.classList.remove(TASK_LOCK_ROOT_CLASS);
   }, [base]);
 
   // One tab list, two placements: in the task NavBar from `md` up,
@@ -414,71 +419,76 @@ export function AppShell() {
     <div
       className={cn(
         "flex w-full min-w-0 max-w-full flex-col",
-        base === null ? "min-h-svh" : "h-svh overflow-hidden",
+        base === null ? "min-h-svh" : TASK_LOCK_SHELL_CLASS,
       )}
     >
-      {/* Its own View Transition layer, held still above the page, so a
-          longlist regroup never draws over it. */}
-      <NavBar aria-label="App" className="shrink-0 [view-transition-name:app-nav] [view-transition-class:shell-chrome]">
-        <NavHomeLink />
-        {/* Below md the link group wraps to its own second row (order-last +
-            w-full), left-justified, while the account icon stays on the logo
-            row; from md up the DOM order and right grouping are unchanged
-            (ml-auto pins the links against the account icon, mr-5 restores the
-            gap-5 the icon had inside this div on dev — only when it renders). */}
-        <div
-          className={cn(
-            "flex items-center gap-5 md:ml-auto max-md:order-last max-md:w-full",
-            auth.user !== null && "md:mr-5",
-          )}
-        >
-          <NavItem to="/new" end>
-            {COPY.navNew}
-          </NavItem>
-          <NavItem
-            to="/"
-            match={(path) => path === "/" || path.startsWith("/tasks/")}
-          >
-            {TASK.many}
-          </NavItem>
-          <NavItem to="/projects">{PROJECT.many}</NavItem>
-        </div>
-        {/* 026 live-check gap: the AuthApi always had signOut; nothing
-            rendered it — Cognito users had no way out of a session. */}
-        {auth.user !== null && <AccountMenu signOut={() => auth.signOut()} />}
-      </NavBar>
-      {base !== null && (
-        <NavBar
-          aria-label={TASK.one}
-          className="shrink-0 bg-ground [view-transition-name:task-nav] [view-transition-class:shell-chrome]"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {task.data !== undefined && (
-              <>
-                <TaskName
-                  taskId={task.data.task_id}
-                  name={task.data.name}
-                  capability={task.data.capability}
-                  isOwner={task.data.is_owner}
-                  projectIds={task.data.project_ids}
-                />
-              </>
+      {/* The banner landmark: what stands above the page on every page
+          (DESIGN.md, The Page Structure Rule). */}
+      <header className="shrink-0">
+        <SkipLink pane={scrollPane} />
+        {/* Its own View Transition layer, held still above the page, so a
+            longlist regroup never draws over it. */}
+        <NavBar aria-label="App" className="shrink-0 [view-transition-name:app-nav] [view-transition-class:shell-chrome]">
+          <NavHomeLink />
+          {/* Below md the link group wraps to its own second row (order-last +
+              w-full), left-justified, while the account icon stays on the logo
+              row; from md up the DOM order and right grouping are unchanged
+              (ml-auto pins the links against the account icon, mr-5 restores the
+              gap-5 the icon had inside this div on dev — only when it renders). */}
+          <div
+            className={cn(
+              "flex items-center gap-5 md:ml-auto max-md:order-last max-md:w-full",
+              auth.user !== null && "md:mr-5",
             )}
+          >
+            <NavItem to="/new" end>
+              {COPY.navNew}
+            </NavItem>
+            <NavItem
+              to="/"
+              match={(path) => path === "/" || path.startsWith("/tasks/")}
+            >
+              {TASK.many}
+            </NavItem>
+            <NavItem to="/projects">{PROJECT.many}</NavItem>
           </div>
-          {/* Never shrinks: a long task name truncates instead, and keeps a
-              gutter's width from the Plan control. */}
-          <div className="shrink-0 pl-6 max-md:hidden">
-            <TaskTabs
-              placement="nav"
-              items={lifecycleItems ?? []}
-              evidenceSearch={!isScoping(task.data)}
-              lead={undefined}
-            />
-          </div>
+          {/* 026 live-check gap: the AuthApi always had signOut; nothing
+              rendered it — Cognito users had no way out of a session. */}
+          {auth.user !== null && <AccountMenu signOut={() => auth.signOut()} />}
         </NavBar>
-      )}
-      <SensitiveInfoBanner />
-      <QuotaBanner />
+        {base !== null && (
+          <NavBar
+            aria-label={TASK.one}
+            className="shrink-0 bg-ground [view-transition-name:task-nav] [view-transition-class:shell-chrome]"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {task.data !== undefined && (
+                <>
+                  <TaskName
+                    taskId={task.data.task_id}
+                    name={task.data.name}
+                    capability={task.data.capability}
+                    isOwner={task.data.is_owner}
+                    projectIds={task.data.project_ids}
+                  />
+                </>
+              )}
+            </div>
+            {/* Never shrinks: a long task name truncates instead, and keeps a
+                gutter's width from the Plan control. */}
+            <div className="shrink-0 pl-6 max-md:hidden">
+              <TaskTabs
+                placement="nav"
+                items={lifecycleItems ?? []}
+                evidenceSearch={!isScoping(task.data)}
+                lead={undefined}
+              />
+            </div>
+          </NavBar>
+        )}
+        <SensitiveInfoBanner />
+        <QuotaBanner />
+      </header>
       {/* The Agent overlay beside every task view outside the Agent tab:
           the Agent tab hosts the conversation list
           and the conversation itself, so the panel mounts everywhere else. */}
@@ -493,7 +503,7 @@ export function AppShell() {
             boundary: a render error in the chat subtree must not take
             out the rest of the shell (nav, the routed view). */}
         {showChatPanel && (
-          <ErrorBoundary key={taskId}>
+          <ErrorBoundary key={taskId} as="aside">
             {/* The Agent tab has no overlay. */}
             <ChatSidePanel taskId={taskId ?? ""} isOwner={isOwner} />
           </ErrorBoundary>
@@ -510,9 +520,11 @@ export function AppShell() {
           {liveShell && <RunStatusBar />}
           <div
             ref={scrollPane}
+            // The skip link's target, and where focus goes after a route change.
+            tabIndex={-1}
             data-testid={footerInScrollPane ? "task-scroll-pane" : undefined}
             className={cn(
-              "min-h-0 min-w-0 flex-1",
+              "min-h-0 min-w-0 flex-1 outline-hidden",
               inWorkspace ? "overflow-hidden" : "overflow-y-auto [scrollbar-gutter:stable]",
               // The pane is a flex column only to pin the footer with
               // `mt-auto`; children must never flex-shrink, or a view

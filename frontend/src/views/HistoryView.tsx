@@ -130,7 +130,7 @@ export function HistoryView() {
       )}
 
       {editError !== null && (
-        <p role="alert" className="mb-2 text-body text-red">
+        <p role="alert" className="mb-2 text-body text-red-deep">
           {editError}
         </p>
       )}
@@ -145,7 +145,10 @@ export function HistoryView() {
           >
             {day.heading}
           </h2>
-          <ol aria-labelledby={`history-day-${day.key}`} className={FRAME_CLASS}>
+          {/* Where the heading is sticky, a control scrolled to the pane's top
+              edge would sit under it (WCAG 2.4.11). The scroll margin stops
+              each control 40px short of the edge; the heading is 37px tall. */}
+          <ol aria-labelledby={`history-day-${day.key}`} className={cn(FRAME_CLASS, "md:[&_:is(a,button)]:scroll-mt-10")}>
             {day.items.map((item) => (
               <li key={item.id} className="border-b border-line last:border-b-0">
                 {item.kind === "run" ? <RunRow run={item} /> : <EntryRow entry={item} editor={editor} />}
@@ -303,7 +306,7 @@ function RunRow({ run }: { run: HistoryRun }) {
  */
 function HistorySkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading the history">
+    <div role="status" aria-busy="true" aria-label="Loading the history">
       <div aria-hidden="true" className="flex h-[2.3125rem] items-center">
         <span className="placeholder-bar h-2.5 w-28" />
       </div>
