@@ -15,6 +15,21 @@ Evidence for the build of both pull requests. Filled as the build goes; sections
 | Phase 3, second half (old path deleted, chat tools, no vectors), `82ff638a` | `make verify` | pass | 4,999 backend tests, 2,024 frontend tests |
 | Phase 4 (short form, status, routes, no depth), `a7d6ad0a` | `make verify` | pass | 5,008 backend tests |
 | Basis counts on the baseline read, `439a7f6f` | `make verify-fast`, `make frontend-verify-fast` | one red commit | One assertion the lead wrote expected no documents read; the test's walk reads two. Fixed in `3d700e9b`. The same lead error as above (a piped check before the commit); the lead now runs the check and the commit as separate commands |
+| Baseline and longlist screens, `a6d70d48` | `make verify-fast`, `make frontend-verify-fast` | pass | Built by the frontend-designer |
+| Fixes from live baselines 1 to 3, `c04bc5d8`, `a852fd64`, `5917d4dc`, `dd5cf7c5` | `make verify-fast` on each | pass | Ledger merge by row ids, cache mode, streamed writer, number check and repair |
+| Evaluation set, `3e37b30b` | `make verify-fast`, `make eval-check` | pass | The eval scripts' own tests run in `make eval-check` |
+| Fixes from live check 1, `87821662` | `make verify-fast` | 2 failed, then pass | The first run failed two pins the lead's edits had moved (the analyst timeout pin and the request capture); both refreshed, the rerun passed (5,002 tests), then the commit |
+| Simplification, `39207e77` | `make verify-fast`, `make frontend-verify-fast` | pass | 5,002 backend, 2,037 frontend tests |
+| Summary repair, `35b269ff` | `make verify-fast` | pass | 5,005 backend tests |
+| NUL scrub fix, `51eab3ac` | `make verify-fast` | pass | 5,005 backend tests |
+| Pull request 2, phases 7 to 12 (`308d5ffd` to `f98dad20`) | `make verify` on a second test database | pass at `f98dad20` | 5,105 backend and 2,069 frontend tests. The agents reported a green gate before each feature commit; the lead read the full gate itself at `f98dad20` |
+| Pull request 2, fixes from live check 1, `8c23bae4` | `make verify` | pass | |
+| Pull request 2, simplification, `2db0496a` | `make verify-fast`, `make frontend-verify-fast` | pass | 5,067 backend, 2,069 frontend tests |
+| Pull request 2, merge of the summary repair, `12c03922` | type check, lint, `tests/options_scoping` and `tests/core` | pass | 1,093 tests; the full gate follows with the next fixes |
+
+Pull request 2's gates run from its own worktree as `COMPOSE_PROJECT_NAME=policy_atlas
+TEST_DATABASE_URL=...policy_atlas_w2_test make verify`, so that the two branches do not
+share a test database.
 
 ## Phase 0: facts proved at build open
 
@@ -286,6 +301,35 @@ the Blueprint's 21 references and the pages cite none of them: the option search
 other documents for the same points. This is one field, two options and one reference
 source; the contract asks for several fields, which is not done.
 
+### Live check 2 (2026-12-01): the prompt fixes on real models
+
+Files: `research/build/live-check-2/` (gitignored). The same task, pull request 2's branch
+at `8c23bae4`; 0.57 US dollars.
+
+- The report, rewritten from stored evidence (`POST /report/rewrite`, 138 s, 0.32 US
+  dollars): no short id is left anywhere (106 before); 2,005 words, 90 sentences, 4
+  repaired, none flagged. Summaries: 4 verified, 6 failed.
+- The sugar tax page, rewritten from its stored papers and placements (98 s, 0.18 US
+  dollars): no sentence speaks of the count, the balance or "our judgement"; the steps
+  where the evidence is thin say why in terms of the evidence. Summaries: 5 verified, 4
+  failed.
+- The 25 statuses again (one call, 38 s, 0.04 US dollars): two of the three wrong ones are
+  now right. Front-of-pack labelling is still "in place" on a voluntary scheme, and
+  "extend restrictions on less healthy food marketing" went from "in place in part" to
+  "none found" although two advertising measures are in force. The status prompt was
+  tightened again (`longlist_status_v3`: an option to extend or make mandatory what
+  exists is "in place in part"; each answer is checked against its own "would be new").
+  Not yet rerun.
+- The preference check (B13), with a real preference ("at least moderate evidence that
+  they reduce childhood obesity"), passed to the step in memory: procurement `not_met`,
+  sugar taxes `cannot_check`, each with one sentence of reason; the checks are stored and
+  both options stay `assessed`. 0.02 US dollars.
+
+The summaries are the open fault: the summary judge fails 40% to 60% of them for a small
+overstatement, and a failed summary is not shown. The writer now sends each failed
+summary back once with the judge's reason and its section's sentences, and judges it
+again (`summary_repair_v1`, commit `35b269ff`). Not yet run on live models.
+
 ## End-to-end command
 
 The flow was driven through the HTTP routes of a backend started from pull request 2's
@@ -299,7 +343,21 @@ The staging run (A5 on staging, Q8 timings, F7) needs deployment and is not done
 
 ## Diff summary
 
-To fill. Deviations flagged so far:
+Pull request 1 (`dev...task/059-scoping-assessment`): 248 files, about 22,900 lines added
+and 4,300 removed. It adds the document reads (`options_scoping/reads/`), the rebuilt
+baseline (`options_scoping/baseline/`), the longlist status (`options_scoping/status/`),
+the baseline routes and screens, one schema revision, streamed structured calls in
+`core/openai_client.py`, the no-embedding switch on scoping scopes and the evaluation
+scripts; it deletes the old baseline path (the Evidence search template branch) and the
+plan's depth.
+
+Pull request 2 (`task/059-scoping-assessment...task/059-2-assessment`): 126 files, about
+20,300 lines added and 360 removed. It adds the assessment walks and option steps
+(`options_scoping/assess/`), the chain built with Theory of change's graph types (two
+additive functions in `theory_of_change/graph.py`), the page, the preference check, the
+report, their routes and screens, and a second schema revision.
+
+Deviations from the contract and plan, for the review to confirm:
 
 - The analyst has a fourth tool, `catalogue` (the list of held documents with their cards).
   Plan P5 names three tools; contract B9 says the catalogue is "on request by tool".
@@ -324,6 +382,21 @@ To fill. Deviations flagged so far:
   Theory of change behaviour or test assertion changed. For the review to confirm.
 - The baseline acquires up to 400 documents for each source (the read limit); the two
   depth-keyed targets are gone.
+- The writer makes one more kind of call than the plan lists: the repair of failed
+  section summaries, on the existing repair step.
+- The analyst step's timeout is 480 s (plan: derived from measured calls; one paper turn
+  took 228 s).
+- Pull request 2: the option chain keeps `classify` and `appraise` before the first read,
+  because the screen and `link_verdict` need each document's study design.
+- Pull request 2: the option analysts have the same fourth tool, `catalogue`.
+- Pull request 2: a chain that fails Theory of change's check gets one repair call with
+  its own prompt (`chain_repair_prompt.py`); the plan says "one repair".
+- Pull request 2: the screens were built before the owner's A4 ruling and show the
+  evidence plot; hiding it is a one-line change if the ruling goes that way.
+- Pull request 2: the evaluation sample ran on the laptop, not on staging, and covers one
+  policy field (the contract asks for several).
+- The compact encoding of the writer's output (short keys to save output tokens) was
+  considered and declined; streaming removed the need. A deferred candidate.
 - A writer's citation is a document and a line range; the stored quote is the text of the
   cited lines, cut by code, so a writer's quote cannot be wrong. The quote matcher (Q1)
   checks the quotes that models write: first-read notes and placements.
@@ -356,19 +429,58 @@ Suspected, not changed: `scripts/feasibility_checks/options_scoping/run_check_7_
 imports the deleted `baseline_prompt` module, so that old check no longer runs; the
 measure edit form labels its date "Since" also for a change row whose column says "When".
 
-**Pull request 2.** To fill.
+**Pull request 2.** The `simplify` skill ran on `git diff task/059-scoping-assessment...HEAD`
+(a deep-reasoner with four read-only reviewers); 22 files, 211 lines added and 266
+removed; `make verify-fast` (5,067 tests) and `make frontend-verify-fast` (2,069 tests)
+pass. Changed: the assess modules reuse the baseline's helpers (the NUL scrub, the paper
+store, the document metadata read, handle resolution, the walk id read, `joinAnd`); two
+copies of the listed-ids parse and of the ledger-to-JSON block became one each; dead
+constants, a field and two parameters went; the screen writes its decisions in one
+insert. Left, with the reason: the assessment opener repeats the longlist opener's
+admission steps (a design change across three openers); the follow-on threaded as an
+executor parameter; the structured-call block repeated seven times; three copies of
+`papers_text` (their output feeds prompts, so a merge needs a byte check); several
+repeated cheap reads. The pass also raised five suspected faults; the two confirmed so far
+(the no-op NUL scrub, fixed in `51eab3ac`; reference numbers missing on table rows) and
+the others are handled in the fix commit that follows.
 
 ## Intent & assumptions
 
-To fill.
+The build follows contract revision 3.4 and the plan. Where the build had to choose, it
+chose the reading that keeps a model's judgement in a prompt and a count or a check in
+code. Assumptions that a reader should know:
+
+- Options scoping is not on staging with stored data, so no old stored baseline or plan
+  is converted (one validator ignores a stored `depth`).
+- The laptop's dev database stands in for staging in every live check.
+- Prices are list prices from Langfuse; a failed call that records no usage is not
+  counted.
 
 ## Known unverified items
 
-- F7 (above).
+- F7 (above), the staging live check (A5 on staging) and the staging timings (Q8): they
+  need deployment.
+- A3b (the longlist built on the old baseline against the new one): not run. The old
+  baseline path is deleted on this branch; the comparison would need a run from `dev`.
+- The migrations were not run on a copy of staging data (round trips pass in the tests).
+- The summary repair and `longlist_status_v3` have not run on live models.
+- A five-option assessment has not run; the cost and the pool width come from a
+  two-option run and the one-call measurement A3c.
+- The evaluation set covers one policy field and two options.
+- The owner's polish pass on the screens, the owner's hand check of the texts (Q6, A7)
+  and the A4 ruling are open.
+- No second-family (Codex) review of any part: unavailable in this build.
+- `/code-review` and `/security-review` at each pull request exit (plan Phases 6 and 13):
+  see the review handoff.
 
 ## Public safety
 
-To fill.
+No secret, account id or personal name is in the diff. The evaluation answer keys hold
+our own wording and links, no copied text (the Blueprint site states no licence). The
+live check outputs, the Langfuse exports and the research notes stay in gitignored
+folders. The runtime sends no project data to a new outside service: the same model
+provider and the same two search sources as before; the options-scoping scopes now send
+nothing to the embedding model.
 
 ## Review handoff (step-7/8 inputs)
 
@@ -385,6 +497,16 @@ To fill.
 | Short form and its five readers, longlist status step, baseline routes, removal of depth in code and screens | deep-reasoner |
 | The Task Agent prompt edit (version 8, no depth), the status prompt, the chat tools note, basis counts on the baseline read | lead |
 | Stage wording for the new baseline stages (`api/stage_vocabulary.py`) | deep-reasoner, one blurb reworded by the lead |
+| Baseline and longlist screens, both agent polish passes | frontend-designer |
+| Fixes after live baselines 1 to 3 (code) | deep-reasoner; prompts by the lead |
+| Evaluation scripts and their tests | deep-reasoner; the matching prompt, the briefing prompt and the answer keys by the lead (Blueprint facts collected by a researcher) |
+| Live baselines 1 to 4, live checks 1 and 2, A3c | builder |
+| Summary repair (code) | deep-reasoner; prompt by the lead |
+| Simplification passes | deep-reasoner with opus reviewers |
+| Timeout changes, the NUL scrub fix, merge resolutions | lead |
+| Pull request 2: every prompt module under `options_scoping/assess/` | lead |
+| Pull request 2: schema revision 2, the walks, the option steps, the chain, the page, preferences, the report, the routes | deep-reasoner |
+| Pull request 2: assessment and report screens, both agent polish passes | frontend-designer |
 
 **Knowledge candidates**
 
@@ -414,7 +536,24 @@ To fill.
 
 **Deferred candidates**
 
-- None yet.
+- Cost: a five-option task is estimated at about 18 US dollars against 10 to 13 accepted.
+  The largest parts are the option analysts (about 1.7 US dollars an option) and the
+  baseline analysts. Candidates: fewer analysts for an option, a cheaper model for tool
+  turns, a smaller document limit.
+- The count by scheme counts a document once for each scheme it names; A4 shows it
+  inflated. The fix belongs in the shared rule, with the owner's word (contract T3).
+- A compact encoding of the writer's output.
+- A cache for handle lookups and loaded documents in the tools; a one-row read after a
+  measure change; `mark_status` split so that no transaction is open through a model call.
+- One admission path for the three walk openers.
+- Considerations (cost, time, workforce) are not checked against an assessed option; only
+  preferences are (contract B13).
+- The evaluation set in more policy fields; a run on staging.
+- The old feasibility check script `run_check_7_writing_mode.py` imports a deleted module.
+- A walk fails when the analysts step fails after retries; the rerun reuses stored papers
+  but a person must start it.
+- Starting the backend marks running walks as interrupted, so a reload during `make dev`
+  ends a long walk.
 
 ## Deferred work
 
