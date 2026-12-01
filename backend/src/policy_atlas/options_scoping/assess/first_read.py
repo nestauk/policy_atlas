@@ -63,14 +63,15 @@ def chain_first_read_scope(
         run_id: This component run.
         context: The walk's intent record.
         backend: The reads model seam.
-        connect: Opens one short committed transaction (the state move).
+        connect: Opens one short committed transaction (the state move, and
+            each read with its card).
 
     Returns:
         The built step's counts.
     """
     if OPTION_ASSESSMENT_KEY not in context.context:
         return first_read_scope(
-            conn, task_id=task_id, run_id=run_id, context=context, backend=backend
+            conn, task_id=task_id, run_id=run_id, context=context, backend=backend, connect=connect
         )
     row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(
@@ -86,6 +87,7 @@ def chain_first_read_scope(
         backend=backend,
         limit=OPTION_DOCUMENT_LIMIT,
         focus=option_focus(option.name, option.description, mechanism),
+        connect=connect,
     )
     refresh_basis_counts(
         conn,

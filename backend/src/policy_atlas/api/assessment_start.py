@@ -24,7 +24,7 @@ from __future__ import annotations
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -50,6 +50,7 @@ from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_IDS_KEY,
     OPTION_ASSESSMENT_KEY,
     REPORT_ONLY_KEY,
+    STOPPED_RUN_REASON,
     fail_unfinished,
     shortlisted_options,
 )
@@ -73,6 +74,11 @@ log = structlog.get_logger()
 #: When this process started: an assessment record with no walk row yet is a
 #: run still queued only if it was minted after this moment.
 _PROCESS_STARTED = datetime.now(UTC)
+
+#: How long a minted record with no walk row still counts as a run on its way:
+#: well past the ten seconds a start waits for the walk row, so a dispatch that
+#: failed before writing the row does not hold the task until a restart.
+_MINTED_WINDOW = timedelta(minutes=1)
 
 
 class AssessmentRefused(Exception):
@@ -129,7 +135,7 @@ class OpenedAssessment:
 
 
 def _run_minted_not_opened(conn: Connection, task_id: uuid.UUID) -> bool:
-    """An assessment run minted by a live process whose walk row is not written yet."""
+    """An assessment run minted in the last minute whose walk row is not written yet."""
     walk_row = (
         select(capability_run.c.capability_run_id)
         .where(capability_run.c.task_id == evidence_scope.c.task_id)
@@ -141,7 +147,10 @@ def _run_minted_not_opened(conn: Connection, task_id: uuid.UUID) -> bool:
             .where(evidence_scope.c.task_id == task_id)
             .where(evidence_scope.c.purpose == ASSESSMENT_PURPOSE)
             .where(evidence_scope.c.context[OPTION_ASSESSMENT_KEY].is_(None))
-            .where(evidence_scope.c.created_at >= _PROCESS_STARTED)
+            .where(
+                evidence_scope.c.created_at
+                >= max(_PROCESS_STARTED, datetime.now(UTC) - _MINTED_WINDOW)
+            )
             .where(~walk_row.exists())
             .limit(1)
         ).first()
@@ -220,7 +229,7 @@ def _admit(
             conn,
             task_id=task_id,
             ids=None,
-            reason="The run that was assessing this option stopped before it finished.",
+            reason=STOPPED_RUN_REASON,
         )
         generations = {
             (option_id, design_version): generation

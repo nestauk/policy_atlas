@@ -128,6 +128,10 @@ def move_state(
         set_state(conn, task_id=task_id, option_assessment_id=option_assessment_id, state=state)
 
 
+#: Why a row is failed when the run assessing it stopped without ending it.
+STOPPED_RUN_REASON = "The run that was assessing this option stopped before it finished."
+
+
 def fail_unfinished(
     conn: Connection, *, task_id: uuid.UUID, ids: Iterable[uuid.UUID] | None, reason: str
 ) -> list[uuid.UUID]:

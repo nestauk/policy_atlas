@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api import assessment_start
 from policy_atlas.api.assessment_start import follow_on_assessment
 from policy_atlas.api.deps import get_executor, get_runner_backends
 from policy_atlas.core import events
@@ -28,6 +30,7 @@ from policy_atlas.core.schema import (
     chunk,
     chunk_embedding,
     event_log,
+    evidence_scope,
     option,
     option_assessment,
     runs,
@@ -45,7 +48,7 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
 )
 from tests.api.test_longlist_routes import _Built, _org_build
 from tests.api.test_longlist_start import RecordingExecutor
-from tests.helpers import now
+from tests.helpers import now, seed_scope
 from tests.runtime.test_runner import _runner_backends
 
 _ACTIVE = ("running", "paused")
@@ -278,6 +281,35 @@ def test_a_start_while_another_walk_runs_is_refused(engine: Engine, tmp_path: Pa
         assert again.status_code == 409, again.text
         assert again.json()["error"]["code"] == "run_active"
         assert len(executor.submitted) == 1
+        end_walks(engine, built.task_id)
+
+
+def test_a_run_minted_but_never_opened_holds_the_task_for_a_minute_only(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assessment_start, "_PROCESS_STARTED", now() - timedelta(hours=1))
+    executor = RecordingExecutor()
+    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Youth guarantee")
+        with engine.begin() as conn:
+            # A dispatch that failed before writing its walk row.
+            stuck = seed_scope(
+                conn, built.task_id, {}, intent="assessment", purpose="assessment"
+            )
+
+        fenced = _start(client, built, owner)
+        with engine.begin() as conn:
+            conn.execute(
+                evidence_scope.update()
+                .where(evidence_scope.c.evidence_scope_id == stuck)
+                .values(created_at=now() - timedelta(minutes=2))
+            )
+        started = _start(client, built, owner)
+
+        assert fenced.status_code == 409, fenced.text
+        assert fenced.json()["error"]["code"] == "run_active"
+        assert started.status_code == 202, started.text
         end_walks(engine, built.task_id)
 
 

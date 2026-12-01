@@ -178,6 +178,8 @@ def task_report_out(conn: Connection, *, task_id: uuid.UUID) -> TaskReportOut:
     """Read the task's latest report, or why it has none, as the report route returns it.
 
     Out of date is read here against the shortlist as it stands, never stored.
+    With fewer than two assessed shortlisted options there is no report, even
+    when one is stored.
 
     Args:
         conn: Open connection.
@@ -188,17 +190,18 @@ def task_report_out(conn: Connection, *, task_id: uuid.UUID) -> TaskReportOut:
         with the reason; and how many shortlisted options are still to assess.
     """
     scope = report_scope(conn, task_id)
+    # Fewer than two assessed options means no report, a stored one included.
+    if not scope.covered:
+        return TaskReportOut(reason="none_assessed", to_assess=scope.to_assess)
+    if len(scope.covered) < REPORT_MINIMUM:
+        place = scope.covered[0][0]
+        return TaskReportOut(
+            reason="one_assessed",
+            option=ReportOptionOut(option_id=place.option_id, name=place.name),
+            to_assess=scope.to_assess,
+        )
     row = latest_report(conn, task_id)
     if row is None:
-        if not scope.covered:
-            return TaskReportOut(reason="none_assessed", to_assess=scope.to_assess)
-        if len(scope.covered) < REPORT_MINIMUM:
-            place = scope.covered[0][0]
-            return TaskReportOut(
-                reason="one_assessed",
-                option=ReportOptionOut(option_id=place.option_id, name=place.name),
-                to_assess=scope.to_assess,
-            )
         return TaskReportOut(reason="not_written", to_assess=scope.to_assess)
     covers = row.covers or []
     comparison = row.comparison or []

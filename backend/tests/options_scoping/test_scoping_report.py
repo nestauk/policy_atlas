@@ -44,6 +44,7 @@ from tests.api.test_longlist_routes import _Built, _org_build
 from tests.helpers import seed_baseline
 from tests.options_scoping.test_assessment_walks import (
     _assess,
+    _extra_options,
     _failing_for,
     _shortlist,
     _wait_for_walk,
@@ -215,6 +216,26 @@ def test_with_one_assessed_option_there_is_no_report_and_the_read_names_that_opt
     }
 
 
+def test_a_stored_report_is_not_shown_once_fewer_than_two_shortlisted_options_are_assessed(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    reads = StubReadsBackend()
+    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        package, _, _ = _shortlist(engine, built, *_THREE)
+        assert _assess(client, engine, built, owner)["status"] == "succeeded"
+        _shortlist(engine, built, "Guarantee package")
+        body = _read(client, built, owner)
+
+    assert len(_reports(engine, built.task_id)) == 1
+    assert body == {
+        "report": None,
+        "reason": "one_assessed",
+        "option": {"option_id": str(package), "name": "Guarantee package"},
+        "to_assess": 0,
+    }
+
+
 def test_a_failed_option_is_sent_as_not_assessed_and_has_no_comparison_row(
     engine: Engine,
     tmp_path: Path,
@@ -250,17 +271,17 @@ def test_the_report_is_out_of_date_when_the_shortlist_or_a_design_changes(
     reads = StubReadsBackend()
     with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
-        package, mentoring = _shortlist(engine, built, "Guarantee package", "Mentoring")
+        package, mentoring, _ = _shortlist(engine, built, *_THREE)
         _assess(client, engine, built, owner)
 
         def stale() -> bool:
             return bool(_read(client, built, owner)["report"]["out_of_date"])
 
         assert stale() is False
-        _set(engine, built.options["Youth guarantee"], shortlist_state="added_by_you")
+        (extra,) = _extra_options(engine, built, 1)
         assert stale() is True
         assert _read(client, built, owner)["to_assess"] == 1
-        _set(engine, built.options["Youth guarantee"], shortlist_state=None)
+        _set(engine, extra, shortlist_state=None)
         assert stale() is False
         _set(engine, mentoring, shortlist_state=None)
         assert stale() is True

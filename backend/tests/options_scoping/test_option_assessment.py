@@ -37,9 +37,11 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
     OPTION_PAPER_QUESTIONS,
     HappenedPaperWire,
 )
+from policy_atlas.options_scoping.assess.limits import OPTION_LANE_SEARCH_LIMIT
 from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
 from policy_atlas.options_scoping.assess.scheme_ledger_prompt import SchemeLedgerWire
 from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
+from policy_atlas.options_scoping.assess.search_plan import planned_groups
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend, _data_after
 from policy_atlas.runtime.runner import RunnerBackends
@@ -350,6 +352,27 @@ def test_the_stored_search_plan_has_six_lanes_and_a_mechanism_and_acquire_runs_i
     assert run == {f"stub {lane}" for lane in LANES}
     assert row.basis["searches_planned"] == 6
     assert row.basis["searches_run"] == 6
+
+
+def test_each_lane_runs_at_most_its_limit_of_searches_and_the_rest_are_counted() -> None:
+    def lane(name: str, count: int) -> dict[str, Any]:
+        return {
+            "lane": name,
+            "searches": [
+                {"search": {"source": "openalex", "query": f"{name} {index}"}, "why": "x"}
+                for index in range(count)
+            ],
+        }
+
+    plan = {"lanes": [lane(LANES[0], OPTION_LANE_SEARCH_LIMIT + 3), lane(LANES[1], 2)]}
+
+    groups, cut = planned_groups(plan)
+
+    assert cut == 3
+    assert [query["query"] for query in groups[0]["queries"]] == [
+        f"{LANES[0]} {index}" for index in range(OPTION_LANE_SEARCH_LIMIT)
+    ]
+    assert len(groups[1]["queries"]) == 2
 
 
 def test_each_kept_document_keeps_the_lane_that_found_it(

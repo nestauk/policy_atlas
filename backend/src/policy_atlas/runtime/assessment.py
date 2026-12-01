@@ -171,6 +171,7 @@ def run_option_assessments(
             start=start,
             log_event="assessment.fan_out",
         )
+    # shortcut: timed from the join on a pool all tasks share; time each child from its open if cut.
     wait = assessment_wait(len(children))
     joined = join_option_searches(
         engine,

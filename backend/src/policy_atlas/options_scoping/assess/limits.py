@@ -19,6 +19,10 @@ ASSESS_LIMIT = 10
 #: The option's search asks each source for this many too.
 OPTION_DOCUMENT_LIMIT = 150
 
+#: The most searches one lane of an option's search plan runs, in the plan's
+#: order; the prompt asks for six to ten.
+OPTION_LANE_SEARCH_LIMIT = 12
+
 #: Seconds the parent walk waits for one round of option walks (one pool width).
 #: The whole wait is ``ceil(options / ASSESS_WIDTH)`` rounds.
 ASSESS_WAIT_PER_ROUND_S = 5400.0
