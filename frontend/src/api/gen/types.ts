@@ -2399,6 +2399,23 @@ export interface components {
             name: string;
         };
         /**
+         * BaselineBasisOut
+         * @description What the baseline rests on: the documents given a first read.
+         *
+         *     Args:
+         *         documents_read: Documents read for the baseline.
+         *         in_full: Of those, read from their full text.
+         *         abstract_only: Of those, read from the abstract only.
+         */
+        BaselineBasisOut: {
+            /** Abstract Only */
+            abstract_only: number;
+            /** Documents Read */
+            documents_read: number;
+            /** In Full */
+            in_full: number;
+        };
+        /**
          * BaselineConfirmedOut
          * @description The record that a plan version was confirmed against a baseline.
          *
@@ -2513,8 +2530,10 @@ export interface components {
          *         measures: Every measure, in the ledger's order.
          *         drivers: The drivers, in order.
          *         powers: The powers, in order.
+         *         basis: What the baseline rests on.
          */
         BaselineOut: {
+            basis: components["schemas"]["BaselineBasisOut"];
             /** Correctable */
             correctable: boolean;
             /** Drivers */

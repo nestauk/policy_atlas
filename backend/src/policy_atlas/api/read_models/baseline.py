@@ -6,10 +6,11 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import Table, select
+from sqlalchemy import Table, func, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.contract.baseline import (
+    BaselineBasisOut,
     BaselineDriverOut,
     BaselineMeasureOut,
     BaselineOut,
@@ -18,7 +19,12 @@ from policy_atlas.api.contract.baseline import (
 )
 from policy_atlas.api.contract.read_models import ThemeSourceOut
 from policy_atlas.api.read_models.repository import _theme_sources_for_task_source_snapshots
-from policy_atlas.core.schema import baseline_driver, baseline_measure, baseline_power
+from policy_atlas.core.schema import (
+    baseline_driver,
+    baseline_measure,
+    baseline_power,
+    document_read,
+)
 from policy_atlas.options_scoping.baseline.measures import check_in_open
 from policy_atlas.options_scoping.baseline.short_form import stored_baseline
 
@@ -72,8 +78,19 @@ def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
     def sources(values: Iterable[object]) -> list[ThemeSourceOut]:
         return [titles[source] for source in _ids(values) if source in titles]
 
+    full = document_read.c.content["text_kind"].astext == "full text"
+    read, in_full = conn.execute(
+        select(func.count(), func.count().filter(full))
+        .where(document_read.c.task_id == task_id)
+        .where(document_read.c.capability_run_id == baseline.walk_id)
+        .where(document_read.c.purpose == "first_read")
+    ).one()
+
     return BaselineOut(
         correctable=check_in_open(conn, task_id) is not None,
+        basis=BaselineBasisOut(
+            documents_read=read, in_full=in_full, abstract_only=read - in_full
+        ),
         measures=[
             BaselineMeasureOut(
                 measure_id=m.baseline_measure_id,

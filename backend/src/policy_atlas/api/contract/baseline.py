@@ -124,6 +124,20 @@ class BaselinePowerOut(BaseModel):
     sources: list[ThemeSourceOut] = Field(default_factory=list)
 
 
+class BaselineBasisOut(BaseModel):
+    """What the baseline rests on: the documents given a first read.
+
+    Args:
+        documents_read: Documents read for the baseline.
+        in_full: Of those, read from their full text.
+        abstract_only: Of those, read from the abstract only.
+    """
+
+    documents_read: int
+    in_full: int
+    abstract_only: int
+
+
 class BaselineOut(BaseModel):
     """The baseline's stored measures (removed ones included), drivers and powers.
 
@@ -133,9 +147,11 @@ class BaselineOut(BaseModel):
         measures: Every measure, in the ledger's order.
         drivers: The drivers, in order.
         powers: The powers, in order.
+        basis: What the baseline rests on.
     """
 
     correctable: bool
+    basis: BaselineBasisOut
     measures: list[BaselineMeasureOut]
     drivers: list[BaselineDriverOut]
     powers: list[BaselinePowerOut]

@@ -661,6 +661,30 @@
         "title": "AuthorshipOut",
         "type": "object"
       },
+      "BaselineBasisOut": {
+        "description": "What the baseline rests on: the documents given a first read.\n\nArgs:\n    documents_read: Documents read for the baseline.\n    in_full: Of those, read from their full text.\n    abstract_only: Of those, read from the abstract only.",
+        "properties": {
+          "abstract_only": {
+            "title": "Abstract Only",
+            "type": "integer"
+          },
+          "documents_read": {
+            "title": "Documents Read",
+            "type": "integer"
+          },
+          "in_full": {
+            "title": "In Full",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "documents_read",
+          "in_full",
+          "abstract_only"
+        ],
+        "title": "BaselineBasisOut",
+        "type": "object"
+      },
       "BaselineConfirmedOut": {
         "description": "The record that a plan version was confirmed against a baseline.\n\nArgs:\n    artefact_id: The baseline artefact the user read.\n    plan_version: The plan version they confirmed.",
         "properties": {
@@ -868,8 +892,11 @@
         "type": "object"
       },
       "BaselineOut": {
-        "description": "The baseline's stored measures (removed ones included), drivers and powers.\n\nArgs:\n    correctable: Whether the baseline check-in is open, so the measures\n        can be corrected now.\n    measures: Every measure, in the ledger's order.\n    drivers: The drivers, in order.\n    powers: The powers, in order.",
+        "description": "The baseline's stored measures (removed ones included), drivers and powers.\n\nArgs:\n    correctable: Whether the baseline check-in is open, so the measures\n        can be corrected now.\n    measures: Every measure, in the ledger's order.\n    drivers: The drivers, in order.\n    powers: The powers, in order.\n    basis: What the baseline rests on.",
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/BaselineBasisOut"
+          },
           "correctable": {
             "title": "Correctable",
             "type": "boolean"
@@ -898,6 +925,7 @@
         },
         "required": [
           "correctable",
+          "basis",
           "measures",
           "drivers",
           "powers"

@@ -101,6 +101,7 @@ def test_a_correction_is_stored_as_the_users_with_its_old_value_and_reaches_the_
             read = client.get(f"/api/v1/tasks/{task_id}/baseline", headers=owner)
             assert read.status_code == 200, read.text
             assert read.json()["correctable"] is True
+            assert read.json()["basis"] == {"documents_read": 0, "in_full": 0, "abstract_only": 0}
             [measure] = read.json()["measures"]
             assert measure["name"] == "The Youth Guarantee"
 

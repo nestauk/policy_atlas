@@ -2655,6 +2655,7 @@ export const MOCK_MEASURE_ID_KICKSTART = "b0000000-0000-4000-8000-000000000002";
 export function mockBaseline(): BaselineOut {
   return {
     correctable: true,
+    basis: { documents_read: 297, in_full: 118, abstract_only: 179 },
     measures: [
       {
         measure_id: MOCK_MEASURE_ID_GUARANTEE,
