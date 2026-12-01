@@ -4,9 +4,11 @@ An analyst opens with the shared analyst prompt and the caller's brief, then
 works as a tool loop (the shared ``run_tool_loop``) over the documents the
 caller holds: a document's notes, a word search, a line read, the catalogue.
 It ends by emitting its paper, checked against the wire model the caller
-passes. After :data:`~policy_atlas.options_scoping.reads.limits.ANALYST_TOOL_CALLS`
-tool calls, one last turn offers no tools and asks for the paper from what was
-read; the result then says the tool calls ran out.
+passes. Every tool call of a turn runs. After
+:data:`~policy_atlas.options_scoping.reads.limits.ANALYST_TOOL_CALLS` tool calls,
+or on turn :data:`~policy_atlas.options_scoping.reads.limits.ANALYST_TURNS`, one
+last turn offers no tools and asks for the paper from what was read; the result
+then says the tool calls ran out.
 
 The same function serves the baseline's papers and, later, an option's.
 """
@@ -33,7 +35,7 @@ from policy_atlas.options_scoping.reads.analyst_prompt import (
     AnalystPaperWire,
     build_analyst_messages,
 )
-from policy_atlas.options_scoping.reads.limits import ANALYST_TOOL_CALLS
+from policy_atlas.options_scoping.reads.limits import ANALYST_TOOL_CALLS, ANALYST_TURNS
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 
@@ -119,6 +121,7 @@ def run_analyst[P: AnalystPaperWire](
     prompt_version: str,
     lock: threading.Lock | None = None,
     tool_call_limit: int = ANALYST_TOOL_CALLS,
+    turn_limit: int = ANALYST_TURNS,
 ) -> AnalystResult:
     """Run one analyst to its paper.
 
@@ -133,6 +136,7 @@ def run_analyst[P: AnalystPaperWire](
         lock: Held around each tool call when several analysts share one
             database connection.
         tool_call_limit: Tool calls before the paper is asked for without tools.
+        turn_limit: Model turns, the last of which asks for the paper.
 
     Returns:
         The paper and its accounting.
@@ -163,10 +167,12 @@ def run_analyst[P: AnalystPaperWire](
         carried.expect(turn.get("carried"), calls=len(turn["tool_calls"]))
         return {"emission": turn["paper"], "tool_calls": turn["tool_calls"], "malformed": 0}, usage
 
-    # Every turn that emits no paper adds at least one exchange, so the turn
-    # after the limit always comes before the loop's own forced turn.
     loop = run_tool_loop(
-        turn_fn, tools=mapping, turn_cap=tool_call_limit + 1, emit_label="emit_paper"
+        turn_fn,
+        tools=mapping,
+        turn_cap=turn_limit,
+        emit_label="emit_paper",
+        calls_per_turn=tool_call_limit,
     )
     emission = loop["emission"]
     if not isinstance(emission, AnalystPaperWire):

@@ -88,7 +88,8 @@ CACHE_MODES: dict[str, PromptCache] = {
     "baseline_search_plan": "breakpoint",
     "measures_ledger_part": "breakpoint",
     "measures_ledger_merge": "breakpoint",
-    "baseline_analyst": "breakpoint",
+    # A tool loop: each turn starts with the whole previous turn, as chat does.
+    "baseline_analyst": "auto",
     "baseline_write": "breakpoint",
     "baseline_write_repair": "breakpoint",
     "option_profile_line": "breakpoint",

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.inference import StubEchoProvider
+from policy_atlas.core.openai_client import AnswerCutOff
 from policy_atlas.core.schema import chunk, document_read, source_snapshot, task_source_snapshot
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.first_read import chosen_documents, first_read_scope
@@ -275,6 +276,24 @@ def test_a_failed_call_is_counted_and_the_other_documents_are_read(conn: Connect
 
     assert (summary["read"], summary["failed"]) == (1, 1)
     assert len(_reads(conn, task_id, "first_read")) == 1
+
+
+def test_a_first_read_cut_off_at_the_output_limit_is_counted_failed_and_named(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    _document_row(conn, task_id, walk, ["A very long report."], title="Healthy weight")
+    _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+
+    def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        if "A very long report." in str(messages[-1]["content"]):
+            raise AnswerCutOff("first_read")
+        return _wire([])
+
+    summary = _first_read(conn, task_id, walk, StubReadsBackend(answer))
+
+    assert (summary["read"], summary["failed"]) == (1, 1)
+    assert summary["failed_documents"] == ["Healthy weight"]
 
 
 def test_document_text_holding_template_braces_reaches_the_model_unchanged(

@@ -215,7 +215,7 @@ SITES: tuple[Site, ...] = (
     Site("baseline_search_plan", "baseline_search_plan", 300, READS),
     Site("measures_ledger_part", "measures_ledger_part", 600, READS),
     Site("measures_ledger_merge", "measures_ledger_merge", 900, READS),
-    Site("baseline_analyst", "baseline_analyst", 900, READS),
+    Site("baseline_analyst", "baseline_analyst", 240, READS),
     Site("baseline_write", "baseline_write", 1500, READS),
     Site("baseline_write_repair", "baseline_write_repair", 600, READS),
     # The longlist status (reads_backend.py structured)

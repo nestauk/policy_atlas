@@ -207,8 +207,10 @@ def first_read_scope(
 
     Returns:
         Counts: ``documents`` (the chosen set), ``read`` (new reads stored),
-        ``already_read``, ``failed``, ``empty`` (no text to read), ``cut``
-        (texts cut at the line limit), ``quotes_removed``, and ``usage_totals``.
+        ``already_read``, ``failed`` (a call that failed twice, an answer cut
+        off at the output limit included), ``failed_documents`` (their titles),
+        ``empty`` (no text to read), ``cut`` (texts cut at the line limit),
+        ``quotes_removed``, and ``usage_totals``.
     """
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     capability_run_id = conn.execute(
@@ -248,6 +250,7 @@ def first_read_scope(
 
     usage = UsageAccumulator()
     read = failed = quotes_removed = 0
+    failed_documents: list[str] = []
 
     def progress() -> None:
         finished = read + failed
@@ -273,7 +276,13 @@ def first_read_scope(
                 usage.add(call_usage)
             if outcome.value is None:
                 failed += 1
-                log.warning("first_read.document_failed", task_source_snapshot_id=str(job.tss_id))
+                title = _text(metadata.get(job.tss_id, {}).get("title"), str(job.tss_id))
+                failed_documents.append(title)
+                log.warning(
+                    "first_read.document_failed",
+                    task_source_snapshot_id=str(job.tss_id),
+                    title=title,
+                )
                 progress()
                 continue
             content = _content(job, outcome.value)
@@ -309,6 +318,7 @@ def first_read_scope(
         "read": read,
         "already_read": len(done),
         "failed": failed,
+        "failed_documents": sorted(failed_documents),
         "empty": empty,
         "cut": cut,
         "quotes_removed": quotes_removed,

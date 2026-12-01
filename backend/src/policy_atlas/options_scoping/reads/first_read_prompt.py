@@ -18,7 +18,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 FIRST_READ_PROMPT_VERSION = "first_read_v1"
-FIRST_READ_MAX_OUTPUT_TOKENS = 12_000
+FIRST_READ_MAX_OUTPUT_TOKENS = 24_000
 
 Topic = Literal["problem", "drivers", "measures", "effects", "views", "delivery", "setting"]
 
