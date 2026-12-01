@@ -343,8 +343,9 @@ The staging run (A5 on staging, Q8 timings, F7) needs deployment and is not done
 
 ## Diff summary
 
-Pull request 1 (`dev...task/059-scoping-assessment`): 248 files, about 22,900 lines added
-and 4,300 removed. It adds the document reads (`options_scoping/reads/`), the rebuilt
+Pull request 1 (`origin/dev...task/059-scoping-assessment`): 224 files, about 22,200 lines
+added and 4,100 removed (the local `dev` branch is behind `origin/dev`; use the remote one
+as the base). It adds the document reads (`options_scoping/reads/`), the rebuilt
 baseline (`options_scoping/baseline/`), the longlist status (`options_scoping/status/`),
 the baseline routes and screens, one schema revision, streamed structured calls in
 `core/openai_client.py`, the no-embedding switch on scoping scopes and the evaluation
@@ -397,9 +398,56 @@ Deviations from the contract and plan, for the review to confirm:
   policy field (the contract asks for several).
 - The compact encoding of the writer's output (short keys to save output tokens) was
   considered and declined; streaming removed the need. A deferred candidate.
+- Pull request 2: `ReferenceOut` gained an optional `source_id` (the task's document), so
+  a table row can find its reference number. Additive on a shared read model; Evidence
+  search references carry it too.
+- Pull request 2: a page rewrite has no route (contract B14 names a rewrite of a page).
 - A writer's citation is a document and a line range; the stored quote is the text of the
   cited lines, cut by code, so a writer's quote cannot be wrong. The quote matcher (Q1)
   checks the quotes that models write: first-read notes and placements.
+
+## Reviews at the pull request exits (plan Phases 6 and 13)
+
+Each branch had one security review and one code review for correctness, by fresh
+read-only agents (`agent-skills:security-auditor`, `agent-skills:code-reviewer`) that had
+not written the code. The lead confirmed and fixed. This is not the review phase's stack
+(no contract verifier, no second model family); that runs in its own conversation.
+
+**Pull request 1, security:** no critical or high finding; routes, tenancy, tool scoping,
+model-returned ids and the migration found sound. Fixed in `934d0c55`: the word search
+had no floor and no cap on documents loaded (now three letters, eight words, 200
+documents); a citation with a very long line number could raise (digits capped); a
+document title is no longer logged on a failed read. Left: document titles and the
+question enter some prompts as plain text, not JSON values (a prompt change, for the
+review phase); a chat line read stores a `document_read` row with no limit.
+
+**Pull request 1, code review:** eight findings, all confirmed, all fixed in `934d0c55`
+with a test each: adding a measure with events failed with a 500 (the screen always
+sends events; the route test had not); the basis counts read 0 on a baseline from a
+retried walk; the first read step stored all reads in one transaction (now one each); the
+last analyst was briefed with the uncorrected ledger; options left out of the status
+answer stayed unmarked silently (now asked once more and counted); a citation's line
+range had no limit (now at most one line read, 300 lines); a section with no summary was
+accepted silently (now asked once more and counted); the merge matched row ids
+case-sensitively.
+
+**Pull request 2, security:** no critical or high finding; access control on the four
+routes, admission, rows read by id, model-returned ids and the frontend found sound.
+Two medium findings (no limit on the searches a model's plan asks for; one run's wait
+clock runs while another run holds the shared pool) and three low ones (the start fence
+can stick; the unattended follow-on skips the per-person cap; no cooldown on the report
+rewrite). For the owner to confirm: on a public task an anonymous reader can read the
+assessment and the report, with the user's preferences in their own words and the search
+queries, as the longlist already allows.
+
+**Pull request 2, code review:** seven findings. In the fix commit that follows: the
+double first read between parallel option walks; assessment rows left "on their way"
+after a restart; rule R5 when a report exists and fewer than two options are covered; the
+start fence; the search plan cap; the follow-on's cap; the shared-pool wait recorded as a
+known limit. For the owner's ruling, not changed: a report that covers the assessed
+options of a shortlist with one failed option is at once shown as out of date, because
+R4 compares with the whole shortlist. Listed as a deviation: a page rewrite exists as a
+function with a test but has no route (the plan lists only the report rewrite).
 
 ## Simplification (build step 5c)
 
