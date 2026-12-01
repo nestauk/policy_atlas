@@ -39,6 +39,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import ConnectFactory
+from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import (
     option_assessment,
     source_appraisal_result,
@@ -66,11 +67,11 @@ from policy_atlas.options_scoping.assess.placement_prompt import (
     OptionPlacementWire,
     build_option_placement_messages,
 )
-from policy_atlas.options_scoping.assess.search_plan import scrubbed
 from policy_atlas.options_scoping.assess.store import assessment_for_step, stored_for_option
+from policy_atlas.options_scoping.baseline.ledger import resolve_sources
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
-from policy_atlas.options_scoping.reads.handles import document_handle, resolve_handle
+from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
 from policy_atlas.options_scoping.reads.lines import DocumentText, load_documents
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -309,6 +310,23 @@ def by_scheme(
     return counts
 
 
+def placement_judgement(placement: Mapping[str, Any]) -> Judgement:
+    """A stored placement as Theory of change's ``Judgement``.
+
+    Args:
+        placement: One stored placement.
+
+    Returns:
+        Its document, support, relevance and model robustness.
+    """
+    return Judgement(
+        document_id=placement["document_id"],
+        support=placement["support"],
+        relevance=int(placement["relevance"]),
+        robust_model=placement["robust_model"],
+    )
+
+
 def verdict_of(placements: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """A step's balance: ``link_verdict`` over its stored placements and their appraisals.
 
@@ -320,15 +338,7 @@ def verdict_of(placements: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         ``mean_support``, ``refute_share`` and ``n_documents``.
     """
     result = link_verdict(
-        [
-            Judgement(
-                document_id=p["document_id"],
-                support=p["support"],
-                relevance=int(p["relevance"]),
-                robust_model=p["robust_model"],
-            )
-            for p in placements
-        ],
+        [placement_judgement(p) for p in placements],
         {p["document_id"]: DocAppraisal(**p["appraisal"]) for p in placements},
     )
     return {**asdict(result), "label": VERDICT_LABELS[result.verdict]}
@@ -393,7 +403,7 @@ def option_claims_scope(
         for call_usage in outcome.usages:
             usage.add(call_usage)
         if outcome.value is not None:
-            answer = scrubbed(outcome.value.model_dump(mode="json"))
+            answer = scrub_nul_deep(outcome.value.model_dump(mode="json"))
             drawn_chain = _Drawn(boxes=answer["boxes"], links=answer["links"], leap=answer["leap"])
             graph = _graph(drawn_chain)
             drawn, form = _problems(graph, drawn_chain.leap)
@@ -406,13 +416,11 @@ def option_claims_scope(
     unknown = 0
     per_link: dict[str, list[uuid.UUID]] = {}
     for link in drawn_chain.links:
-        ids: list[uuid.UUID] = []
-        for handle in link.get("documents") or []:
-            tss = resolve_handle(conn, task_id=task_id, handle=str(handle), held=held)
-            if tss is None:
-                unknown += 1
-            elif tss not in ids:
-                ids.append(tss)
+        resolved, unresolved = resolve_sources(
+            conn, task_id=task_id, handles=link.get("documents") or [], held=held
+        )
+        unknown += unresolved
+        ids = [uuid.UUID(tss) for tss in resolved]
         ids.sort(key=lambda tss: -(screen.get(str(tss), {}).get("worth") or 0))
         per_link[str(link["ref"])] = ids[:PLACEMENT_DOCUMENT_LIMIT]
     every = list(dict.fromkeys(tss for ids in per_link.values() for tss in ids))
@@ -496,7 +504,7 @@ def option_claims_scope(
                     quotes_removed += 1
                     continue
             placements.append(
-                scrubbed(
+                scrub_nul_deep(
                     {
                         "document_id": str(tss),
                         "document": document_handle(tss),

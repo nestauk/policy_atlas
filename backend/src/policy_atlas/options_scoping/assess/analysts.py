@@ -26,7 +26,7 @@ import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 import structlog
@@ -34,8 +34,6 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.core.prompt_fields import scrub_nul
-from policy_atlas.core.schema import scoping_paper
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.assess.analyst_prompt import (
     OPTION_ANALYST_PROMPT_VERSION,
@@ -48,6 +46,7 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
 )
 from policy_atlas.options_scoping.assess.inputs import (
     held_documents,
+    ledger_json,
     option_row,
     option_text,
     search_plan_parts,
@@ -57,6 +56,7 @@ from policy_atlas.options_scoping.assess.store import (
     assessment_for_step,
     stored_for_option,
 )
+from policy_atlas.options_scoping.baseline.analysts import store_paper
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
 from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
@@ -110,31 +110,6 @@ def papers_text(papers: Mapping[str, str]) -> str:
         for kind in OPTION_FIRST_PAPERS
         if kind in papers
     )
-
-
-def _store_paper(
-    connect: ConnectFactory,
-    *,
-    task_id: uuid.UUID,
-    capability_run_id: uuid.UUID,
-    option_assessment_id: uuid.UUID,
-    kind: str,
-    result: AnalystResult,
-) -> None:
-    meta = json.loads(scrub_nul(json.dumps(result.meta(), ensure_ascii=False)))
-    with connect() as conn:
-        conn.execute(
-            scoping_paper.insert().values(
-                scoping_paper_id=uuid.uuid4(),
-                task_id=task_id,
-                capability_run_id=capability_run_id,
-                option_assessment_id=option_assessment_id,
-                kind=kind,
-                content=scrub_nul(result.paper.paper_markdown),
-                meta=meta,
-                created_at=datetime.now(UTC),
-            )
-        )
 
 
 def option_analysts_scope(
@@ -192,14 +167,7 @@ def option_analysts_scope(
         "status": status_text(option),
         "baseline": baseline_short_form(conn, task_id),
         "counts": counts_line(tools.catalogue()["documents"], row.scheme_ledger),
-        "ledger_json": json.dumps(
-            {
-                key: (row.scheme_ledger or {}).get(key, [])
-                for key in ("schemes", "named_not_held", "unsure")
-            },
-            ensure_ascii=False,
-            indent=1,
-        ),
+        "ledger_json": ledger_json(row.scheme_ledger),
         "map_json": json.dumps(row.map or {}, ensure_ascii=False, indent=1),
     }
     texts: dict[str, str] = {kind: paper.content for kind, paper in stored.papers.items()}
@@ -216,14 +184,15 @@ def option_analysts_scope(
             prompt_version=OPTION_ANALYST_PROMPT_VERSION,
         )
         # Stored the moment it is finished.
-        _store_paper(
-            connect,
-            task_id=task_id,
-            capability_run_id=walk,
-            option_assessment_id=row.option_assessment_id,
-            kind=kind,
-            result=result,
-        )
+        with connect() as db:
+            store_paper(
+                db,
+                task_id=task_id,
+                capability_run_id=walk,
+                kind=kind,
+                result=result,
+                option_assessment_id=row.option_assessment_id,
+            )
         with lock:
             made[kind] = result
             texts[kind] = result.paper.paper_markdown

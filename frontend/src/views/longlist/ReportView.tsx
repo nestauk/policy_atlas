@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { components } from "../../api/gen/types";
@@ -31,6 +31,7 @@ import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
 import { comparisonName, comparisonRows, reportMarkdown, sectionKey } from "./assessmentPresentation";
+import { cardPath } from "./assessmentParts";
 import { CARD_FROM_SHORTLIST } from "./OptionCard";
 
 type ScopingReportOut = components["schemas"]["ScopingReportOut"];
@@ -68,7 +69,7 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
             <tr key={row.option_id ?? `row-${index}`} className={cn("break-inside-avoid align-top max-md:block max-md:py-3", row.current_policy && "bg-paper-2")}>
               <th scope="row" className="py-3 pr-3 text-left text-body font-semibold text-navy max-md:block max-md:p-0 max-md:pb-1.5">
                 {row.option_id != null && !row.current_policy ? (
-                  <Link to={`/tasks/${taskId}/options/${row.option_id}`} state={CARD_FROM_SHORTLIST} className={cn(LINK_CLASS, "text-body")}>
+                  <Link to={cardPath(taskId, row.option_id)} state={CARD_FROM_SHORTLIST} className={cn(LINK_CLASS, "text-body")}>
                     {name}
                   </Link>
                 ) : (
@@ -164,7 +165,7 @@ export function ReportView({ taskId }: { taskId: string }) {
           <>
             <p className="text-body text-ink">{REPORT_NEEDS_TWO}</p>
             {option !== null && (
-              <Link to={`/tasks/${taskId}/options/${option.option_id}`} state={CARD_FROM_SHORTLIST} className={cn(LINK_CLASS, "mt-1.5 inline-block text-body")}>
+              <Link to={cardPath(taskId, option.option_id)} state={CARD_FROM_SHORTLIST} className={cn(LINK_CLASS, "mt-1.5 inline-block text-body")}>
                 {readAssessmentOf(scrub(option.name))}
               </Link>
             )}
@@ -214,19 +215,17 @@ export function ReportView({ taskId }: { taskId: string }) {
         const key = sectionKey(section, keyed)?.key;
         const id = sectionAnchor(section.title, index);
         return (
-          <Fragment key={id}>
-            <SectionDisclosure id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
-              {(section.blocks ?? []).map((block) => (
-                <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
-              ))}
-              {key === "background" && (
-                <Link to={`/tasks/${taskId}/result?view=baseline`} className={cn(LINK_CLASS, "mt-4 inline-block text-body")}>
-                  {READ_BASELINE}
-                </Link>
-              )}
-              {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
-            </SectionDisclosure>
-          </Fragment>
+          <SectionDisclosure key={id} id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
+            {(section.blocks ?? []).map((block) => (
+              <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
+            ))}
+            {key === "background" && (
+              <Link to={`/tasks/${taskId}/result?view=baseline`} className={cn(LINK_CLASS, "mt-4 inline-block text-body")}>
+                {READ_BASELINE}
+              </Link>
+            )}
+            {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
+          </SectionDisclosure>
         );
       })}
 

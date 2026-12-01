@@ -6,7 +6,7 @@
  * files. The views draw these; the words live in `ui/brand/assessment`.
  */
 import type { components } from "../../api/gen/types";
-import { LAYER_LABEL } from "../../ui/brand/theoryOfChange";
+import { CRITICAL_NAME, LAYER_LABEL } from "../../ui/brand/theoryOfChange";
 import {
   assessmentBasisLine,
   COMPARISON_COLUMNS,
@@ -193,7 +193,7 @@ export function assessmentMarkdown(
         lines.push(`${first.text} (${layerWord(first.layer)})`, "");
       steps.forEach(({ step, target }, index) => {
         const critical = step.critical
-          ? ` Critical connection: ${assessment.chain?.leap_why ?? ""}`.trimEnd()
+          ? ` ${CRITICAL_NAME}: ${assessment.chain?.leap_why ?? ""}`.trimEnd()
           : "";
         lines.push(
           `${index + 1}. ${target?.text ?? step.target} (${layerWord(target?.layer ?? "")}). ${step.known}${critical}`,
@@ -306,7 +306,8 @@ export function assessmentMarkdown(
   );
 }
 
-function layerWord(layer: string): string {
+/** A chain box's layer, in words; an unknown layer as it is. */
+export function layerWord(layer: string): string {
   return (LAYER_LABEL as Record<string, string>)[layer] ?? layer;
 }
 

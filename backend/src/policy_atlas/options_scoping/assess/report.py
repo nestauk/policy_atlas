@@ -47,8 +47,8 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, Row
 
-from policy_atlas.core.prompt_fields import sanitize_prompt_field
-from policy_atlas.core.schema import option, runs, scoping_report
+from policy_atlas.core.prompt_fields import sanitize_prompt_field, scrub_nul, scrub_nul_deep
+from policy_atlas.core.schema import option, scoping_report
 from policy_atlas.evidence_search.synthesis.grounding_judge import GroundingJudgeBackend
 from policy_atlas.options_scoping.assess.inputs import option_row, option_text
 from policy_atlas.options_scoping.assess.page import papers_text
@@ -60,12 +60,12 @@ from policy_atlas.options_scoping.assess.report_prompt import (
     ScopingReportWire,
     build_scoping_report_messages,
 )
-from policy_atlas.options_scoping.assess.search_plan import scrubbed
 from policy_atlas.options_scoping.assess.store import (
     latest_assessments,
     shortlisted_options,
     stored_for_option,
 )
+from policy_atlas.options_scoping.baseline.ledger import capability_run_of
 from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -288,9 +288,7 @@ def scoping_report_scope(
         failed_json=json.dumps([_clean(place.name) for place in scope.failed], ensure_ascii=False),
         not_assessed_count=int(others),
     )
-    walk_id = conn.execute(
-        select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
-    ).scalar_one()
+    walk_id = capability_run_of(conn, run_id)
     result = write_sections(
         conn,
         task_id=task_id,
@@ -318,7 +316,7 @@ def scoping_report_scope(
     next_steps = {item.option.strip(): item.step for item in emission.next_steps}
     comparison: list[dict[str, Any]] = []
     for item in emission.comparison:
-        entry = scrubbed(item.model_dump(mode="json"))
+        entry = scrub_nul_deep(item.model_dump(mode="json"))
         key = item.option.strip()
         if key == CURRENT_POLICY_ROW:
             entry["option"] = CURRENT_POLICY_ROW
@@ -347,7 +345,7 @@ def scoping_report_scope(
                 }
                 for place, row in scope.covered
             ],
-            scope_line=scrubbed(emission.scope_line),
+            scope_line=scrub_nul(emission.scope_line),
             comparison=comparison,
             artefact_id=result.artefact_id,
             sections=[

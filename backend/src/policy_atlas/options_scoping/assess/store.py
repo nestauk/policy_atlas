@@ -37,11 +37,20 @@ OPTION_ASSESSMENT_IDS_KEY = "option_assessment_ids"
 #: writes the report again, over the options already assessed.
 REPORT_ONLY_KEY = "report_only"
 
-#: The two states an assessment ends in.
-FINISHED_STATES: tuple[str, ...] = ("assessed", "failed")
-
 #: The states of an assessment still on its way.
 UNFINISHED_STATES: tuple[str, ...] = ("queued", "searching", "reading", "analysing", "writing")
+
+
+def listed_assessment_ids(context: Mapping[str, Any]) -> list[uuid.UUID]:
+    """Return the assessment rows a parent walk's intent-record context lists.
+
+    Args:
+        context: The parent walk's intent-record context.
+
+    Returns:
+        The ids under :data:`OPTION_ASSESSMENT_IDS_KEY`, in order.
+    """
+    return [uuid.UUID(str(value)) for value in context.get(OPTION_ASSESSMENT_IDS_KEY, [])]
 
 
 def assessment_for_step(conn: Connection, *, task_id: uuid.UUID, context: ScopeContext) -> Row[Any]:
@@ -156,7 +165,6 @@ class StoredForOption:
     Each field is the newest stored value across every generation, or ``None``.
 
     Attributes:
-        option_assessment_ids: Every generation's row, oldest first.
         search_plan: The search plan.
         scheme_ledger: The scheme ledger.
         map: The thematic map.
@@ -167,7 +175,6 @@ class StoredForOption:
             keyed by ``task_source_snapshot_id``, the newest of each.
     """
 
-    option_assessment_ids: list[uuid.UUID] = field(default_factory=list)
     search_plan: Any | None = None
     scheme_ledger: Any | None = None
     map: Any | None = None
@@ -226,7 +233,6 @@ def stored_for_option(
     for row in rows:
         documents.update((row.basis or {}).get("documents", {}))
     return StoredForOption(
-        option_assessment_ids=ids,
         search_plan=newest("search_plan"),
         scheme_ledger=newest("scheme_ledger"),
         map=newest("map"),

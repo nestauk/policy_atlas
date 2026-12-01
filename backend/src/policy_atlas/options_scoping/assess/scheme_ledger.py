@@ -20,6 +20,7 @@ import structlog
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
+from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import option_assessment
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.assess.inputs import (
@@ -35,7 +36,6 @@ from policy_atlas.options_scoping.assess.scheme_ledger_prompt import (
     SchemeLedgerWire,
     build_scheme_ledger_messages,
 )
-from policy_atlas.options_scoping.assess.search_plan import scrubbed
 from policy_atlas.options_scoping.assess.store import (
     assessment_for_step,
     move_state,
@@ -156,7 +156,7 @@ def scheme_ledger_scope(
         dropped = 0
         ledger = {
             "prompt_version": SCHEME_LEDGER_PROMPT_VERSION,
-            **scrubbed(outcome.value.model_dump(mode="json")),
+            **scrub_nul_deep(outcome.value.model_dump(mode="json")),
         }
         for scheme in ledger["schemes"]:
             scheme["documents"], lost = known_handles(scheme["documents"], handles)

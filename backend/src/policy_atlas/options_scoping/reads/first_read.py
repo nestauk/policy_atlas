@@ -129,9 +129,19 @@ def _already_read(conn: Connection, *, task_id: uuid.UUID, ids: list[uuid.UUID])
     )
 
 
-def _metadata(
+def document_metadata(
     conn: Connection, *, task_id: uuid.UUID, ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, dict[str, Any]]:
+    """Return each document's stored source metadata.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        ids: The ``task_source_snapshot_id`` values.
+
+    Returns:
+        The metadata of each document found, by id.
+    """
     if not ids:
         return {}
     rows = conn.execute(
@@ -210,7 +220,7 @@ def first_read_scope(
     done = _already_read(conn, task_id=task_id, ids=chosen)
     todo = [tss_id for tss_id in chosen if tss_id not in done]
     documents = load_documents(conn, task_id=task_id, task_source_snapshot_ids=todo)
-    metadata = _metadata(conn, task_id=task_id, ids=todo)
+    metadata = document_metadata(conn, task_id=task_id, ids=todo)
 
     jobs: list[_Job] = []
     empty = cut = 0

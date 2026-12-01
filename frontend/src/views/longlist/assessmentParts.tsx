@@ -24,7 +24,7 @@ type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
 type AssessmentStateOut = components["schemas"]["OptionAssessmentStateOut"];
 
 /** The way to an option's card, which holds its assessment. */
-function cardPath(taskId: string, optionId: string): string {
+export function cardPath(taskId: string, optionId: string): string {
   return `/tasks/${taskId}/options/${optionId}`;
 }
 

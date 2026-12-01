@@ -37,12 +37,13 @@ from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.api.read_models.card_text import country_with_article
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.core.prompt_fields import scrub_nul
-from policy_atlas.core.schema import option, option_assessment
+from policy_atlas.core.prompt_fields import scrub_nul, scrub_nul_deep
+from policy_atlas.core.schema import option_assessment
 from policy_atlas.evidence_search.synthesis.grounding_judge import GroundingJudgeBackend
 from policy_atlas.options_scoping.assess.analyst_prompt import OPTION_PAPER_QUESTIONS
 from policy_atlas.options_scoping.assess.inputs import (
     held_documents,
+    ledger_json,
     option_row,
     option_text,
     status_text,
@@ -55,8 +56,8 @@ from policy_atlas.options_scoping.assess.page_prompt import (
     OptionPageWire,
     build_option_page_messages,
 )
-from policy_atlas.options_scoping.assess.search_plan import scrubbed
 from policy_atlas.options_scoping.assess.store import (
+    StoredForOption,
     assessment_for_step,
     latest_assessments,
     move_state,
@@ -163,6 +164,7 @@ def _write_page(
     *,
     task_id: uuid.UUID,
     row: Row[Any],
+    stored: StoredForOption,
     plan: ScopingPlan,
     scope_id: uuid.UUID,
     backend: ReadsBackend,
@@ -170,9 +172,6 @@ def _write_page(
     summary_judge: SummaryJudge,
 ) -> dict[str, Any]:
     """Write the page of one assessment row from what is stored, and store it on the row."""
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
     missing = sorted(set(OPTION_PAPER_QUESTIONS) - set(stored.papers))
     if missing or stored.chain is None:
         raise RuntimeError(f"the page needs every paper and the chain; missing papers {missing}")
@@ -184,7 +183,6 @@ def _write_page(
         (key, heading.replace("{where}", country_with_article(where)))
         for key, heading in OPTION_PAGE_SECTIONS
     ]
-    ledger = stored.scheme_ledger or {}
     messages = build_option_page_messages(
         question=plan.question,
         where=where,
@@ -192,11 +190,7 @@ def _write_page(
         option=option_text(option_record),
         status=status_text(option_record),
         baseline=baseline_short_form(conn, task_id),
-        ledger_json=json.dumps(
-            {key: ledger.get(key, []) for key in ("schemes", "named_not_held", "unsure")},
-            ensure_ascii=False,
-            indent=1,
-        ),
+        ledger_json=ledger_json(stored.scheme_ledger),
         chain_json=json.dumps(page_chain(chain), ensure_ascii=False, indent=1),
         papers=papers_text(stored.papers),
     )
@@ -223,7 +217,7 @@ def _write_page(
     tables = {
         key: [
             {
-                **scrubbed(item.model_dump(mode="json", exclude={"cites"})),
+                **scrub_nul_deep(item.model_dump(mode="json", exclude={"cites"})),
                 "cites": resolve_cites(conn, task_id=task_id, cites=item.cites, held=held),
             }
             for item in getattr(emission, name)
@@ -255,7 +249,7 @@ def _write_page(
         .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
         .values(
             headline=scrub_nul(emission.headline),
-            ratings=scrubbed(emission.ratings.model_dump(mode="json")),
+            ratings=scrub_nul_deep(emission.ratings.model_dump(mode="json")),
             artefact_id=result.artefact_id,
             sections=stored_sections,
         )
@@ -335,6 +329,7 @@ def page_write_scope(
         conn,
         task_id=task_id,
         row=row,
+        stored=stored,
         plan=plan,
         scope_id=context.scope_id,
         backend=backend,
@@ -372,11 +367,7 @@ def rewrite_page(
     Raises:
         ValueError: If the option has no assessment that ran a walk.
     """
-    design_version = conn.execute(
-        select(option.c.design_version)
-        .where(option.c.task_id == task_id)
-        .where(option.c.option_id == option_id)
-    ).scalar_one()
+    design_version = option_row(conn, task_id=task_id, option_id=option_id).design_version
     row = latest_assessments(
         conn, task_id=task_id, design_versions={option_id: design_version}
     ).get(option_id)
@@ -395,6 +386,9 @@ def rewrite_page(
         conn,
         task_id=task_id,
         row=row,
+        stored=stored_for_option(
+            conn, task_id=task_id, option_id=option_id, design_version=design_version
+        ),
         plan=plan,
         scope_id=row.evidence_scope_id,
         backend=backend,

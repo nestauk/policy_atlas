@@ -45,6 +45,7 @@ from policy_atlas.api.routers.runs import (
 )
 from policy_atlas.core.schema import capability_run, evidence_scope, option_assessment, runs
 from policy_atlas.options_scoping.assess.limits import ASSESS_LIMIT
+from policy_atlas.options_scoping.assess.report import REPORT_MINIMUM
 from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_IDS_KEY,
     OPTION_ASSESSMENT_KEY,
@@ -154,7 +155,6 @@ def _admit(
     task_id: uuid.UUID,
     first_only: bool,
     capacity: int | None,
-    check_capacity: bool,
     user_cap: int | None,
     report_only: bool,
 ) -> tuple[OpenedAssessment, dict[str, Any]]:
@@ -170,9 +170,9 @@ def _admit(
             or _run_minted_not_opened(conn, task_id)
         ):
             raise AssessmentRefused("run_active", "the task already has an active run")
-        if check_capacity and executor_full(conn, capacity):
+        if executor_full(conn, capacity):
             raise AssessmentRefused("capacity", "the walk executor is at capacity")
-        if check_capacity and user_at_run_cap(
+        if user_at_run_cap(
             conn, user_id=task_row["owner_user_id"], cap=user_cap
         ):
             raise AssessmentRefused(
@@ -200,7 +200,7 @@ def _admit(
         )
         to_assess = [row for row in places if (row.option_id, row.design_version) not in assessed]
         if report_only:
-            if len(places) < 2:
+            if len(places) < REPORT_MINIMUM:
                 raise AssessmentRefused(
                     "nothing_to_rewrite", "a report needs two shortlisted options"
                 )
@@ -333,7 +333,6 @@ def open_assessment_walk(
             first_only=first_only,
             # The executor's own width, as ``create_run`` compares against.
             capacity=executor._max_workers,
-            check_capacity=True,
             user_cap=user_cap,
             report_only=report_only,
         )

@@ -16,9 +16,8 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.schema import option_assessment
-from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_IDS_KEY
+from policy_atlas.options_scoping.assess.store import listed_assessment_ids
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 
 
 def assess_options_scope(
@@ -27,7 +26,6 @@ def assess_options_scope(
     task_id: uuid.UUID,
     run_id: uuid.UUID,
     context: ScopeContext,
-    backend: ReadsBackend,
 ) -> dict[str, Any]:
     """Count the run's options by how they ended.
 
@@ -36,14 +34,13 @@ def assess_options_scope(
         task_id: The task.
         run_id: This component run.
         context: The assessment run's intent record; it lists the rows.
-        backend: The reads model seam (unused).
 
     Returns:
         ``options``, ``assessed`` and ``failed``; ``degrades_walk`` when any
         option failed.
     """
-    del run_id, backend
-    ids = [uuid.UUID(str(value)) for value in context.context.get(OPTION_ASSESSMENT_IDS_KEY, [])]
+    del run_id
+    ids = listed_assessment_ids(context.context)
     states = list(
         conn.execute(
             select(option_assessment.c.state)

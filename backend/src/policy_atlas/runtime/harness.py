@@ -528,7 +528,7 @@ _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | Non
     "baseline_analysts": (baseline_analysts_scope, "reads_backend"),
     "baseline_write": (baseline_write_scope, "reads_backend"),
     # An assessment run, then one option's walk.
-    "assess_options": (assess_options_scope, "reads_backend"),
+    "assess_options": (assess_options_scope, None),
     "scoping_report": (scoping_report_scope, "reads_backend"),
     "option_search_plan": (option_search_plan_scope, "reads_backend"),
     "option_screen": (option_screen_scope, "reads_backend"),

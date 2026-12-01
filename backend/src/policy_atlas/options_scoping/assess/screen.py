@@ -47,8 +47,6 @@ from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import (
     event_log,
     source_screening_result,
-    source_snapshot,
-    task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
 from policy_atlas.evidence_search.assess.screen import _is_retracted
@@ -73,6 +71,7 @@ from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
 from policy_atlas.options_scoping.assess.store import assessment_for_step, stored_for_option
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
+from policy_atlas.options_scoping.reads.first_read import document_metadata
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -88,23 +87,6 @@ FAIL_OPEN_CONFIDENCE = 0.5
 
 #: The top of the screen's ``worth`` scale.
 WORTH_MAX = 3
-
-
-def _metadata(
-    conn: Connection, *, task_id: uuid.UUID, ids: Sequence[uuid.UUID]
-) -> dict[uuid.UUID, dict[str, Any]]:
-    if not ids:
-        return {}
-    rows = conn.execute(
-        select(task_source_snapshot.c.task_source_snapshot_id, source_snapshot.c.metadata)
-        .join(
-            source_snapshot,
-            source_snapshot.c.source_snapshot_id == task_source_snapshot.c.source_snapshot_id,
-        )
-        .where(task_source_snapshot.c.task_id == task_id)
-        .where(task_source_snapshot.c.task_source_snapshot_id.in_(list(ids)))
-    ).all()
-    return {row.task_source_snapshot_id: dict(row.metadata or {}) for row in rows}
 
 
 def document_lanes(
@@ -267,7 +249,7 @@ def option_screen_scope(
     found = scope_documents(conn, task_id=task_id, scope_id=context.scope_id)
     done = _screened_here(conn, scope_id=context.scope_id, ids=found)
     todo = [tss_id for tss_id in found if tss_id not in done]
-    metadata = _metadata(conn, task_id=task_id, ids=todo)
+    metadata = document_metadata(conn, task_id=task_id, ids=todo)
     lanes = document_lanes(
         conn,
         task_id=task_id,
@@ -348,35 +330,37 @@ def option_screen_scope(
                 ) | {"lane": lanes.get(tss_id)}
 
     now = datetime.now(UTC)
-    for tss_id in todo:
-        decision = decisions[tss_id]
-        conn.execute(
-            source_screening_result.insert().values(
-                source_screening_result_id=uuid.uuid4(),
-                evidence_scope_id=context.scope_id,
-                task_source_snapshot_id=tss_id,
-                task_id=task_id,
-                screened_by_run_id=run_id,
-                status=(
-                    "excluded_retracted"
-                    if decision.get("retracted")
-                    else "relevant"
-                    if decision["keep"]
-                    else "not_relevant"
-                ),
-                screen_basis=(
-                    "title_abstract"
-                    if _abstract(metadata.get(tss_id, {})) is not None
-                    else "title_only"
-                ),
-                screen_decision_confidence=(
-                    1.0 if decision.get("retracted") else _confidence(decision)
-                ),
-                screen_stage=1,
-                screen_generation=0,
-                screened_at=now,
-            )
-        )
+    rows = [
+        {
+            "source_screening_result_id": uuid.uuid4(),
+            "evidence_scope_id": context.scope_id,
+            "task_source_snapshot_id": tss_id,
+            "task_id": task_id,
+            "screened_by_run_id": run_id,
+            "status": (
+                "excluded_retracted"
+                if decision.get("retracted")
+                else "relevant"
+                if decision["keep"]
+                else "not_relevant"
+            ),
+            "screen_basis": (
+                "title_abstract"
+                if _abstract(metadata.get(tss_id, {})) is not None
+                else "title_only"
+            ),
+            "screen_decision_confidence": (
+                1.0 if decision.get("retracted") else _confidence(decision)
+            ),
+            "screen_stage": 1,
+            "screen_generation": 0,
+            "screened_at": now,
+        }
+        for tss_id in todo
+        for decision in (decisions[tss_id],)
+    ]
+    if rows:
+        conn.execute(source_screening_result.insert(), rows)
     documents = dict((row.basis or {}).get("documents", {}))
     documents.update({str(tss_id): decisions[tss_id] for tss_id in todo})
     merge_basis(

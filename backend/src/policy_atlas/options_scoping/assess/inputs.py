@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
@@ -72,6 +73,23 @@ def option_text(row: Row[Any]) -> str:
         return OptionDesign.model_validate(row.design).as_intent()
     except ValidationError:
         return f"{row.name}. {row.description}"
+
+
+def ledger_json(ledger: Mapping[str, Any] | None) -> str:
+    """The scheme ledger's three lists as the prompts read them.
+
+    Args:
+        ledger: The stored scheme ledger, or ``None``.
+
+    Returns:
+        ``schemes``, ``named_not_held`` and ``unsure`` as indented JSON.
+    """
+    ledger = ledger or {}
+    return json.dumps(
+        {key: ledger.get(key, []) for key in ("schemes", "named_not_held", "unsure")},
+        ensure_ascii=False,
+        indent=1,
+    )
 
 
 def status_text(row: Row[Any]) -> str:

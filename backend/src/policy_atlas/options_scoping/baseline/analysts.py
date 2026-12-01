@@ -202,14 +202,28 @@ def brief_ledger(entries: Sequence[LedgerEntry], kind: BaselinePaperKind) -> str
     )
 
 
-def _store_paper(
+def store_paper(
     conn: Connection,
     *,
     task_id: uuid.UUID,
     capability_run_id: uuid.UUID,
     kind: str,
     result: AnalystResult,
+    option_assessment_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
+    """Store one finished working paper.
+
+    Args:
+        conn: Open connection; the insert joins its transaction.
+        task_id: The task.
+        capability_run_id: The walk that wrote it.
+        kind: The paper's kind.
+        result: The analyst's result.
+        option_assessment_id: The option assessment it belongs to, if any.
+
+    Returns:
+        The new ``scoping_paper_id``.
+    """
     meta = json.loads(scrub_nul(json.dumps(result.meta(), ensure_ascii=False)))
     paper_id = uuid.uuid4()
     conn.execute(
@@ -217,7 +231,7 @@ def _store_paper(
             scoping_paper_id=paper_id,
             task_id=task_id,
             capability_run_id=capability_run_id,
-            option_assessment_id=None,
+            option_assessment_id=option_assessment_id,
             kind=kind,
             content=scrub_nul(result.paper.paper_markdown),
             meta=meta,
@@ -535,7 +549,7 @@ def baseline_analysts_scope(
         )
         # Stored, with its code part, the moment it is finished.
         with lock, write() as db:
-            paper_id = _store_paper(
+            paper_id = store_paper(
                 db, task_id=task_id, capability_run_id=walk, kind=kind, result=result
             )
             keep(kind, paper_id, result.paper, db)

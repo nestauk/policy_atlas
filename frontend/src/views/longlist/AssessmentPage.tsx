@@ -25,11 +25,7 @@ import { DisclosureToggle } from "../../ui/brand/DisclosureToggle";
 import { EvidenceBalance } from "../../ui/brand/EvidenceBalance";
 import { LINK_CLASS } from "../../ui/brand/inlineActions";
 import { CAPTION_LABEL_CLASS } from "../../ui/brand/label";
-import {
-  CriticalIcon,
-  LAYER_LABEL,
-  TheoryBox,
-} from "../../ui/brand/theoryOfChange";
+import { CriticalIcon, TheoryBox } from "../../ui/brand/theoryOfChange";
 import {
   REPORT_BODY_CLASS,
   REPORT_SECTION_HEADING_CLASS,
@@ -53,6 +49,7 @@ import { ReportPage } from "../reportPage";
 import {
   chainConditions,
   chainInOrder,
+  layerWord,
   paragraphBlocks,
   sectionKey,
   stepAnchor,
@@ -69,10 +66,8 @@ const SUBHEADING_CLASS = "text-lead font-bold text-navy max-md:text-body";
 const TH_CLASS = cn(CAPTION_LABEL_CLASS, "pb-2 pr-4 text-left align-bottom");
 const TD_CLASS = "py-2.5 pr-4 align-top";
 
-/** The section that holds the evidence paragraphs, by its anchor. */
-function anchorOf(section: SectionOut, index: number): string {
-  return sectionAnchor(section.title, index);
-}
+/** The anchor of the preferences, under "Here". */
+const PREFERENCES_ANCHOR = "your-preferences";
 
 /** A table row's citations: the reference numbers of its documents, each opening the document. */
 function RowCites({
@@ -139,15 +134,14 @@ function Connector({ critical }: { critical: boolean }) {
  * down beside the line under their box.
  */
 function Chain({
-  assessment,
+  chain,
   withEvidence,
   onEvidence,
 }: {
-  assessment: AssessmentOut;
+  chain: AssessmentOut["chain"];
   withEvidence: ReadonlySet<string>;
   onEvidence: (stepKey: string) => void;
 }) {
-  const chain = assessment.chain;
   if (chain == null || chain.boxes.length === 0) return null;
   const { first, steps } = chainInOrder(chain);
   const nodes = [
@@ -192,8 +186,7 @@ function Chain({
               )}
             >
               <p className="text-meta font-semibold text-grey">
-                {(LAYER_LABEL as Record<string, string>)[box.layer] ??
-                  box.layer}
+                {layerWord(box.layer)}
               </p>
               {step !== null && (
                 <>
@@ -355,12 +348,12 @@ export function assessmentEntries(assessment: AssessmentOut): SidebarEntry[] {
   );
   return sections.flatMap((section, index) => {
     const entry = {
-      id: anchorOf(section, index),
+      id: sectionAnchor(section.title, index),
       title: sectionNavLabel(section, Infinity),
     };
     const key = sectionKey(section, assessment.sections ?? [])?.key;
     return key === "here" && (assessment.preference_checks ?? []).length > 0
-      ? [entry, { id: "your-preferences", title: PREFERENCES_HEADING }]
+      ? [entry, { id: PREFERENCES_ANCHOR, title: PREFERENCES_HEADING }]
       : [entry];
   });
 }
@@ -431,7 +424,7 @@ export function AssessmentPage({
   );
   const goToEvidence = (stepKey: string) => {
     if (evidenceIndex === -1) return;
-    requestOpenSection(anchorOf(sections[evidenceIndex], evidenceIndex));
+    requestOpenSection(sectionAnchor(sections[evidenceIndex].title, evidenceIndex));
     // The section opens on this frame; the paragraph is there on the next.
     requestAnimationFrame(() => {
       const paragraph = document.getElementById(stepAnchor(stepKey));
@@ -505,7 +498,7 @@ export function AssessmentPage({
       return (
         <>
           <Chain
-            assessment={assessment}
+            chain={assessment.chain}
             withEvidence={withEvidence}
             onEvidence={goToEvidence}
           />
@@ -672,7 +665,7 @@ export function AssessmentPage({
 
       {sections.map((section, index) => {
         const entry = sectionKey(section, keyed);
-        const id = anchorOf(section, index);
+        const id = sectionAnchor(section.title, index);
         return (
           <Fragment key={id}>
             <SectionDisclosure
@@ -688,7 +681,7 @@ export function AssessmentPage({
             </SectionDisclosure>
             {entry?.key === "here" && preferences.length > 0 && (
               <section
-                id="your-preferences"
+                id={PREFERENCES_ANCHOR}
                 className="mb-9 break-inside-avoid"
               >
                 <h2 className={REPORT_SECTION_HEADING_CLASS}>

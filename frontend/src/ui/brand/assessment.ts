@@ -6,7 +6,7 @@
  */
 import type { components } from "../../api/gen/types";
 import { formatCount } from "../../lib/format";
-import { countOf } from "../../lib/vocabulary";
+import { countOf, joinAnd } from "../../lib/vocabulary";
 import { withFullStop } from "./reference";
 
 type AssessmentStateOut = components["schemas"]["OptionAssessmentStateOut"];
@@ -74,7 +74,7 @@ export function assessingHeading(n: number): string {
 
 /** The progress card's last line, and its states. */
 export const REPORT_LINE = "Report";
-export const REPORT_STATE_WORD = { waiting: "Waiting for the options", writing: "Writing", ready: "Ready" } as const;
+export const REPORT_STATE_WORD = { waiting: "Waiting for the options", writing: "Writing" } as const;
 
 const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
@@ -130,8 +130,7 @@ export const PREFERENCE_WORD: Record<components["schemas"]["PreferenceCheckOut"]
   cannot_check: "Cannot be checked",
 };
 
-/** The search plan's lanes, in order, by name; "In {where}" names the place. */
-export const LANE_KEYS = ["effects", "schemes", "here", "delivery", "against", "relatives"] as const;
+/** The search plan's lanes, by name; "In {where}" names the place. */
 export function laneWord(lane: string, where: string | null): string {
   const words: Record<string, string> = {
     effects: "Effects",
@@ -155,10 +154,6 @@ export const TAKES_LABEL: Record<string, string> = {
   coordination: "Coordination",
   delivery_complexity: "Delivery complexity",
 };
-
-/** The section of schemes: "Where it has been tried" unless only relatives were. */
-export const TRIED_HEADING = "Where it has been tried";
-export const RELATIVES_HEADING = "Comparable policies";
 
 /** The chain's link to a step's paragraph, the conditions' heading, the preferences' heading. */
 export const EVIDENCE_FOR_STEP = "Evidence for this step";
@@ -202,10 +197,7 @@ export const COMPARISON_COLUMNS = [
 
 /** The line over an out-of-date report. */
 export function outOfDateLine(names: string[]): string {
-  return `This report covers ${joinNames(names)}. Your shortlist has changed since.`;
-}
-function joinNames(names: string[]): string {
-  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `This report covers ${joinAnd(names)}. Your shortlist has changed since.`;
 }
 export const REWRITE_REPORT = "Rewrite the report";
 export const REPORT_NOT_WRITTEN = "The report was not written.";

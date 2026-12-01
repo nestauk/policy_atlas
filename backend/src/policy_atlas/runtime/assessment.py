@@ -29,19 +29,18 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.schema import evidence_scope, option, option_assessment
+from policy_atlas.options_scoping.assess.inputs import option_text
 from policy_atlas.options_scoping.assess.limits import ASSESS_WAIT_PER_ROUND_S, ASSESS_WIDTH
 from policy_atlas.options_scoping.assess.store import (
-    OPTION_ASSESSMENT_IDS_KEY,
     OPTION_ASSESSMENT_KEY,
     UNFINISHED_STATES,
     fail_unfinished,
+    listed_assessment_ids,
 )
-from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING
 from policy_atlas.runtime.option_search import (
     OPTION_ASSESSMENTS_STAGE,
@@ -72,17 +71,6 @@ def assessment_wait(options: int) -> float:
         ``ceil(options / ASSESS_WIDTH) × ASSESS_WAIT_PER_ROUND_S``.
     """
     return math.ceil(options / ASSESS_WIDTH) * ASSESS_WAIT_PER_ROUND_S
-
-
-def _listed_ids(context: Mapping[str, Any]) -> list[uuid.UUID]:
-    return [uuid.UUID(str(value)) for value in context.get(OPTION_ASSESSMENT_IDS_KEY, [])]
-
-
-def _intent(name: str, description: str, design: Any) -> str:
-    try:
-        return OptionDesign.model_validate(design).as_intent()
-    except ValidationError:
-        return f"{name}. {description}"
 
 
 def run_option_assessments(
@@ -118,7 +106,7 @@ def run_option_assessments(
             .where(evidence_scope.c.evidence_scope_id == evidence_scope_id)
             .where(evidence_scope.c.task_id == task_id)
         ).scalar_one()
-        ids = _listed_ids(context)
+        ids = listed_assessment_ids(context)
         children = dispatched_children(
             conn, task_id=task_id, parent_id=parent_id, stage=OPTION_ASSESSMENTS_STAGE
         )
@@ -153,7 +141,7 @@ def run_option_assessments(
                 engine,
                 task_id=task_id,
                 request=ChildSearchRequest(
-                    intent=_intent(row.name, row.description, row.design),
+                    intent=option_text(row),
                     context=scoping_scope_context(
                         {
                             "capability": OPTIONS_SCOPING,
@@ -290,7 +278,7 @@ def end_assessment_walk(
         fail_unfinished(
             conn,
             task_id=task_id,
-            ids=_listed_ids(scope_context),
+            ids=listed_assessment_ids(scope_context),
             reason="The assessment run ended before this option was assessed.",
         )
         return

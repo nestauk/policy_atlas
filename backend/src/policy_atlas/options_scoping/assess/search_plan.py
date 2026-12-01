@@ -31,7 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import event_log, evidence_scope, option_assessment
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
@@ -65,24 +65,6 @@ log = structlog.get_logger()
 
 #: The route step of the option search plan call.
 OPTION_SEARCH_PLAN_STEP = "option_search_plan"
-
-
-def scrubbed(value: Any) -> Any:
-    """Strip NUL bytes from every string of a JSON-ready value.
-
-    Args:
-        value: A model answer dumped to JSON-ready values.
-
-    Returns:
-        The same value with every string scrubbed.
-    """
-    if isinstance(value, str):
-        return scrub_nul(value)
-    if isinstance(value, list):
-        return [scrubbed(item) for item in value]
-    if isinstance(value, dict):
-        return {key: scrubbed(item) for key, item in value.items()}
-    return value
 
 
 def _all_lanes(wire: OptionSearchPlanWire) -> OptionSearchPlanWire | None:
@@ -201,7 +183,7 @@ def option_search_plan_scope(
             raise RuntimeError("the option search plan call failed or left out a lane")
         plan = {
             "prompt_version": OPTION_SEARCH_PLAN_PROMPT_VERSION,
-            **scrubbed(outcome.value.model_dump(mode="json")),
+            **scrub_nul_deep(outcome.value.model_dump(mode="json")),
         }
     conn.execute(
         option_assessment.update()
