@@ -308,6 +308,7 @@ def refresh_basis_counts(
     """
     plan = conn.execute(
         select(option_assessment.c.search_plan)
+        .where(option_assessment.c.task_id == task_id)
         .where(option_assessment.c.option_assessment_id == option_assessment_id)
     ).scalar_one()
     planned = sum(
@@ -333,7 +334,11 @@ def refresh_basis_counts(
             .where(task_source_snapshot.c.full_text_snapshot_id.is_not(None))
         ).scalars()
     )
-    documents = dict((basis_of(conn, option_assessment_id) or {}).get("documents", {}))
+    documents = dict(
+        (basis_of(conn, task_id=task_id, option_assessment_id=option_assessment_id) or {}).get(
+            "documents", {}
+        )
+    )
     for tss_id in held:
         if str(tss_id) in documents:
             documents[str(tss_id)] = {
@@ -354,19 +359,22 @@ def refresh_basis_counts(
     )
 
 
-def basis_of(conn: Connection, option_assessment_id: uuid.UUID) -> dict[str, Any] | None:
+def basis_of(
+    conn: Connection, *, task_id: uuid.UUID, option_assessment_id: uuid.UUID
+) -> dict[str, Any] | None:
     """Return an assessment's stored ``basis``.
 
     Args:
         conn: Open connection.
+        task_id: The task.
         option_assessment_id: The row.
 
     Returns:
         The basis, or ``None`` before any step stored one.
     """
     basis: dict[str, Any] | None = conn.execute(
-        select(option_assessment.c.basis).where(
-            option_assessment.c.option_assessment_id == option_assessment_id
-        )
+        select(option_assessment.c.basis)
+        .where(option_assessment.c.task_id == task_id)
+        .where(option_assessment.c.option_assessment_id == option_assessment_id)
     ).scalar_one()
     return basis

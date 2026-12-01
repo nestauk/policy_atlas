@@ -590,6 +590,7 @@ class ReferenceOut(BaseModel):
 
     Args:
         n: Reference number.
+        source_id: The task's document, or `None` for a source with no task edge.
         title: Reference title.
         year: Publication year, or `None` if unknown.
         venue: Publication venue, or `None` if unknown.
@@ -598,6 +599,7 @@ class ReferenceOut(BaseModel):
     """
 
     n: int
+    source_id: uuid.UUID | None = None
     title: str
     year: int | None = None
     venue: str | None = None

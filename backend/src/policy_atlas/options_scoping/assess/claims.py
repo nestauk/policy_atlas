@@ -197,8 +197,9 @@ def task_appraisals(
     """Each document's appraisal, from the rows the shared appraise and classify steps wrote.
 
     The same values Theory of change builds for a judged document
-    (``check/shared.py::appraisals_for``), read from any scope of the task (an
-    option's own walk appraises nothing): the newest appraisal score, the
+    (``check/shared.py::appraisals_for``), read from any scope of the task (the
+    option walk's own ``classify`` and ``appraise`` steps, or an earlier walk
+    of the task): the newest appraisal score, the
     newest evidence type (a modelling study), and whether a web page's
     publisher is trusted.
 

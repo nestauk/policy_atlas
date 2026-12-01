@@ -6280,6 +6280,7 @@ export interface components {
          *
          *     Args:
          *         n: Reference number.
+         *         source_id: The task's document, or `None` for a source with no task edge.
          *         title: Reference title.
          *         year: Publication year, or `None` if unknown.
          *         venue: Publication venue, or `None` if unknown.
@@ -6291,6 +6292,8 @@ export interface components {
             authorships?: components["schemas"]["AuthorshipOut"][];
             /** N */
             n: number;
+            /** Source Id */
+            source_id?: string | null;
             /** Title */
             title: string;
             /** Url */

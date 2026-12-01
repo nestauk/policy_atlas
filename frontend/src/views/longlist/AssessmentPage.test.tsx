@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import type { components } from "../../api/gen/types";
@@ -12,12 +12,17 @@ import { assessmentMarkdown } from "./assessmentPresentation";
 
 type AssessmentOut = components["schemas"]["OptionAssessmentOut"];
 
+function LocationProbe() {
+  return <p data-testid="location">{useLocation().search}</p>;
+}
+
 function renderPage(assessment: AssessmentOut) {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
         <MemoryRouter>
           <AssessmentPage taskId="t1" optionId="o1" assessment={assessment} where="the United Kingdom" header={<h1>The option</h1>} />
+          <LocationProbe />
         </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>,
@@ -97,6 +102,20 @@ describe("AssessmentPage", () => {
     renderPage(MOCK_BOILER_ASSESSMENT);
     const section = await openSection(user, /^Potential impact/);
     expect(within(section).getByRole("button", { name: "Unsupported: This figure was not found in the cited lines." })).toBeInTheDocument();
+  });
+
+  it("shows a table row's reference number, which opens its document", async () => {
+    const user = userEvent.setup();
+    renderPage(MOCK_BOILER_ASSESSMENT);
+    const cite = MOCK_BOILER_ASSESSMENT.schemes!.find((row) => row.cites.length > 0)!.cites[0];
+    const reference = MOCK_BOILER_ASSESSMENT.page!.references!.find(
+      (entry) => entry.source_id === cite.task_source_snapshot_id,
+    )!;
+    const section = await openSection(user, /^Where it has been tried/);
+    const marker = within(section).getAllByRole("button", { name: `Open ${reference.title}` })[0];
+    expect(marker).toHaveTextContent(`[${reference.n}]`);
+    await user.click(marker);
+    expect(screen.getByTestId("location")).toHaveTextContent(`?source=${cite.task_source_snapshot_id}&option=o1`);
   });
 
   it("lists each preference with Met, Not met or Cannot be checked and its reason", () => {

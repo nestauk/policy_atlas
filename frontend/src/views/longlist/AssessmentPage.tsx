@@ -58,6 +58,7 @@ import {
 type AssessmentOut = components["schemas"]["OptionAssessmentOut"];
 type SectionOut = components["schemas"]["SectionOut"];
 type RowCite = components["schemas"]["RowCiteOut"];
+type Reference = components["schemas"]["ReferenceOut"];
 type Claim = NonNullable<Parameters<typeof ClaimPanel>[0]["claim"]>;
 
 /** A heading inside a section: the report's subheading. */
@@ -72,24 +73,26 @@ const PREFERENCES_ANCHOR = "your-preferences";
 /** A table row's citations: the reference numbers of its documents, each opening the document. */
 function RowCites({
   cites,
-  numberOf,
+  referenceOf,
   onOpen,
 }: {
   cites: RowCite[];
-  numberOf: (title: string) => number | null;
+  referenceOf: (sourceId: string) => Reference | undefined;
   onOpen: (cite: RowCite) => void;
 }) {
   const marked = cites.flatMap((cite) => {
-    const n = numberOf(cite.document);
-    return n === null ? [] : [{ cite, n }];
+    const reference = referenceOf(cite.task_source_snapshot_id);
+    return reference === undefined ? [] : [{ cite, reference }];
   });
   if (marked.length === 0) return null;
   // One marker per row, as a sourced sentence carries one: "[2,5]".
-  const numbers = [...new Set(marked.map(({ n }) => n))].sort((a, b) => a - b);
+  const numbers = [...new Set(marked.map(({ reference }) => reference.n))].sort(
+    (a, b) => a - b,
+  );
   return (
     <button
       type="button"
-      aria-label={`Open ${marked[0].cite.document}`}
+      aria-label={`Open ${marked[0].reference.title}`}
       onClick={() => onOpen(marked[0].cite)}
       className={cn(CITATION_MARKER_CLASS, "ml-1")}
     >
@@ -399,8 +402,8 @@ export function AssessmentPage({
     (assessment.chain?.boxes ?? []).map((box) => [box.key, box.text]),
   );
   const references = page?.references ?? [];
-  const numberOf = (title: string) =>
-    references.find((reference) => reference.title === title)?.n ?? null;
+  const referenceOf = (sourceId: string) =>
+    references.find((reference) => reference.source_id === sourceId);
   const openSource = (sourceRef: string, withOption: boolean) =>
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
@@ -435,7 +438,7 @@ export function AssessmentPage({
   const cites = (row: { cites: RowCite[] }) => (
     <RowCites
       cites={row.cites}
-      numberOf={numberOf}
+      referenceOf={referenceOf}
       onOpen={(cite) => openSource(cite.task_source_snapshot_id, true)}
     />
   );

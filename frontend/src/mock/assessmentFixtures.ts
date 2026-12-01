@@ -68,6 +68,7 @@ function writtenPage(
       })),
       references: sources.map((source, index) => ({
         n: index + 1,
+        source_id: source.source_id,
         title: source.title,
         year: source.year,
         venue: source.venue,
@@ -152,7 +153,7 @@ function rowCite(
   const lines = /L(\d+)-(\d+)/.exec(row.cite_raw ?? "");
   return [
     {
-      document: page.sources[row.cite - 1].title,
+      document: `D${String(row.cite).padStart(3, "0")}`,
       line_from: lines ? Number(lines[1]) : 1,
       line_to: lines ? Number(lines[2]) : 1,
       task_source_snapshot_id: page.sources[row.cite - 1].source_id,

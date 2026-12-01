@@ -316,6 +316,7 @@ def page_write_scope(
         ).one()
         conn.execute(
             option_assessment.update()
+            .where(option_assessment.c.task_id == task_id)
             .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
             .values(**earlier._asdict())
         )
@@ -375,6 +376,7 @@ def rewrite_page(
         raise ValueError("the option has no assessment to rewrite")
     conn.execute(
         option_assessment.update()
+        .where(option_assessment.c.task_id == task_id)
         .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
         .values(**dict.fromkeys(_PAGE_FIELDS))
     )

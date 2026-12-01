@@ -2229,7 +2229,18 @@ def artefact_from_spec(
         tss_id = snapshot_to_tss.get(snapshot_id)
         return tss_to_envelope.get(tss_id, snapshot_id) if tss_id is not None else snapshot_id
 
-    envelope_ids = {_envelope_id(snapshot_id) for snapshot_id in snapshots}
+    # The task's documents a section's table rows cite (an option page's
+    # tables), in table order: one cited by no sentence still gets a reference.
+    row_documents = [
+        row_document
+        for item, _ in parsed_specs
+        for row in item.get("table") or []
+        for cite in row.get("cites") or []
+        if (row_document := uuid.UUID(str(cite["task_source_snapshot_id"]))) in tss_to_envelope
+    ]
+    envelope_ids = {_envelope_id(snapshot_id) for snapshot_id in snapshots} | {
+        tss_to_envelope[row_document] for row_document in row_documents
+    }
     meta = (
         {
             row.source_snapshot_id: (
@@ -2440,6 +2451,11 @@ def artefact_from_spec(
                 ),
             )
         )
+    # A document only a table row cites is numbered after the sentences' ones.
+    for doc_key in row_documents:
+        if doc_key not in refs:
+            refs[doc_key] = len(refs) + 1
+            reference_order.append(doc_key)
     refs_out = []
     for doc_key in reference_order:
         # doc_key is a tss id (envelope via tss_to_envelope) or, for a
@@ -2449,6 +2465,7 @@ def artefact_from_spec(
         refs_out.append(
             ReferenceOut(
                 n=refs[doc_key],
+                source_id=doc_key if doc_key in tss_to_envelope else None,
                 title=_title(ref_meta, ref_locator),
                 year=_year(ref_meta),
                 venue=_venue(ref_meta),

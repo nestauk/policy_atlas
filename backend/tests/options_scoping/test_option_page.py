@@ -553,26 +553,28 @@ def test_a_preference_never_excludes_an_option(
 # --- the route ------------------------------------------------------------------------
 
 
+def _page_with_a_scheme(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    """The stub page (no sentence cites anything) with one scheme row citing a held document."""
+    wire = stub_option_page(messages)
+    handle = sorted(set(_HANDLE.findall(_user_message(messages))))[0]
+    return OptionPageWire.model_validate(
+        {
+            **wire.model_dump(),
+            "schemes": [
+                {
+                    "scheme": "A scheme", "place": "Wales", "period": "2019",
+                    "what_was_done": "A guarantee.", "state_now": "In force",
+                    "evaluated_by": "Not evaluated", "comparable_because": None,
+                    "cites": [f"{handle} L1-1", "DFFFFFFFF L1-2"],
+                }
+            ]
+        }
+    )
+
+
 def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tables(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
-        wire = stub_option_page(messages)
-        handle = sorted(set(_HANDLE.findall(_user_message(messages))))[0]
-        return OptionPageWire.model_validate(
-            {
-                **wire.model_dump(),
-                "schemes": [
-                    {
-                        "scheme": "A scheme", "place": "Wales", "period": "2019",
-                        "what_was_done": "A guarantee.", "state_now": "In force",
-                        "evaluated_by": "Not evaluated", "comparable_because": None,
-                        "cites": [f"{handle} L1-1", "DFFFFFFFF L1-2"],
-                    }
-                ]
-            }
-        )
-
     body: dict[str, Any] = {}
 
     def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
@@ -585,7 +587,8 @@ def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tab
 
     _built, option_id = _run(
         engine, tmp_path, walk_executor,
-        _Chained(answers={"option_placement": _place(), "page_write": page}), after=read,
+        _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme}),
+        after=read,
     )
 
     assert body["state"] == "assessed"
@@ -606,6 +609,32 @@ def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tab
     assert [cite["line_from"] for cite in scheme["cites"]] == [1]
     evidence = next(s for s in body["sections"] if s["key"] == "evidence")
     assert [p["step"] for p in evidence["paragraphs"]] == ["s1", "s2", "s3", "s4"]
+
+
+def test_a_document_only_a_table_row_cites_is_in_the_references_by_its_id(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    body: dict[str, Any] = {}
+
+    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
+        response = client.get(
+            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
+            headers=owner.headers,
+        )
+        assert response.status_code == 200, response.text
+        body.update(response.json())
+
+    _run(
+        engine, tmp_path, walk_executor,
+        _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme}),
+        after=read,
+    )
+
+    (cite,) = body["schemes"][0]["cites"]
+    (reference,) = body["page"]["references"]
+    assert reference["source_id"] == cite["task_source_snapshot_id"]
+    assert reference["n"] == 1
+    assert reference["title"] != "Unknown source"
 
 
 def test_a_placement_on_the_route_weighs_quality_times_relevance_over_nine(

@@ -8201,7 +8201,7 @@
         "type": "object"
       },
       "ReferenceOut": {
-        "description": "One numbered reference in the artefact's reference list.\n\nArgs:\n    n: Reference number.\n    title: Reference title.\n    year: Publication year, or `None` if unknown.\n    venue: Publication venue, or `None` if unknown.\n    url: Optional reference URL.\n    authorships: Authors and their institutions, for display.",
+        "description": "One numbered reference in the artefact's reference list.\n\nArgs:\n    n: Reference number.\n    source_id: The task's document, or `None` for a source with no task edge.\n    title: Reference title.\n    year: Publication year, or `None` if unknown.\n    venue: Publication venue, or `None` if unknown.\n    url: Optional reference URL.\n    authorships: Authors and their institutions, for display.",
         "properties": {
           "authorships": {
             "items": {
@@ -8213,6 +8213,18 @@
           "n": {
             "title": "N",
             "type": "integer"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
           },
           "title": {
             "title": "Title",
