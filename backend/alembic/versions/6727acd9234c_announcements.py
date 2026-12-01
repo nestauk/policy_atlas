@@ -4,7 +4,7 @@
 unsubscribe link. Adding the token column with a ``gen_random_uuid()`` default
 rewrites the table and calls the function once per existing row, so every
 person gets their own token. The ops role may record announcements and update a
-recipient row's address, status and reason. ``announcement_draft`` holds the
+recipient row's status and reason, not its address. ``announcement_draft`` holds the
 unsent announcements operators share; the ops role may read, add, change and
 delete them. It gets no update grant on the
 opt-out or the token, so only the person can change them; it already reads
