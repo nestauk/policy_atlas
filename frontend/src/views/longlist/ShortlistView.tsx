@@ -2,10 +2,11 @@ import { useRef, useState } from "react";
 import { Link } from "react-router";
 
 import type { components } from "../../api/gen/types";
-import { usePatchPlan, useSuggestMore } from "../../api/mutations";
+import { usePatchPlan, useStartAssessments, useSuggestMore } from "../../api/mutations";
 import { usePlan, useRuns, useTask } from "../../api/queries";
 import { actionFailedNotice, suggestConflictSentences } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
+import { ASSESS_LIMIT, ASSESSING_WORD, assessLabel, assessLimitLine, isAssessedNow, isAssessing } from "../../ui/brand/assessment";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { LINK_CLASS } from "../../ui/brand/inlineActions";
@@ -30,9 +31,23 @@ import { CARD_FROM_SHORTLIST } from "./OptionCard";
 import { NOTE_REVIEWING_WORDS, useNoteRefresh, useRefreshShortlistNote } from "./shortlistNote";
 import { ActionLine } from "../workspace/ActionLine";
 import { formatCount } from "../../lib/format";
+import { AssessmentLine, AssessProgress } from "./assessmentParts";
 
 type LonglistOut = components["schemas"]["LonglistOut"];
 type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
+type RunOut = components["schemas"]["RunOut"];
+
+/** The options each task's last Assess click sent, by its run: the summaries
+ *  do not say which run made an assessment, so a run started on this page
+ *  lists exactly its own options. After a reload the card falls back to the
+ *  shortlist's current assessments. */
+const RUN_OPTIONS = new Map<string, { runId: string; optionIds: string[] }>();
+
+/** A number from one of a walk's stage summaries, when it gave one. */
+function stageNumber(run: RunOut | null, stage: string, key: string): number | null {
+  const value = run?.stages?.findLast((entry) => entry.stage === stage)?.summary?.[key];
+  return typeof value === "number" ? value : null;
+}
 
 /** The risk appetite as the app's dropdown over the three approved answers. It
  *  patches the plan directly (no chat seeding); the server re-proposes when
@@ -104,6 +119,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const plan = usePlan(publicView ? "" : taskId);
   const patchPlan = usePatchPlan(taskId);
   const suggest = useSuggestMore(taskId);
+  const startAssess = useStartAssessments(taskId);
   const walkActive = isRunActive(task.data);
   const actions = useOptionActions(taskId, walkActive);
   // A Result-tab switch opens the page at its top, focus on the title.
@@ -129,6 +145,32 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const newest = runs.data?.data?.[0] ?? null;
   const proposalFailed =
     newest !== null && newest.purpose === "shortlist" && (newest.status === "degraded" || newest.status === "failed");
+
+  // The assessment run: working while any option's assessment is being made.
+  const assessing = startAssess.isPending || (walkActive && options.some((option) => isAssessing(option.assessment)));
+  const remembered = RUN_OPTIONS.get(taskId);
+  const ownRun = remembered !== undefined && (assessing || newest?.capability_run_id === remembered.runId);
+  const runOptions = ownRun
+    ? remembered.optionIds.flatMap((id) => options.filter((option) => option.option_id === id))
+    : options.filter((option) => option.assessment?.current === true && (holdsPlace(option) || isAssessing(option.assessment)));
+  const lastRunAssessed = !walkActive && newest !== null && newest.purpose === "assessment" && newest.status !== "running" && newest.status !== "paused";
+  const runFailed = runOptions.filter((option) => option.assessment?.state === "failed").length;
+  const runDone = {
+    total: stageNumber(newest, "option_assessments", "total") ?? runOptions.length,
+    assessed: stageNumber(newest, "assess_options", "assessed") ?? runOptions.filter((option) => option.assessment?.state === "assessed").length,
+    failed: stageNumber(newest, "assess_options", "failed") ?? runFailed,
+  };
+  // Assess: the whole shortlist the first time, then the options without an
+  // assessment at their current design (a failed one counts).
+  const toAssess = placed.filter((option) => !isAssessedNow(option.assessment));
+  const firstAssess = placed.every((option) => option.assessment == null);
+  const assessOver = Math.max(0, placed.length - ASSESS_LIMIT);
+  const showAssess = assessing || placed.length === 0 || toAssess.length > 0;
+  const assessOff = assessing ? null : assessOver > 0 ? assessLimitLine(assessOver) : walkActive ? "A walk is running." : null;
+  const startAssessRun = () => {
+    const optionIds = (firstAssess ? placed : toAssess).map((option) => option.option_id);
+    startAssess.mutate(undefined, { onSuccess: (started) => RUN_OPTIONS.set(taskId, { runId: started.capability_run_id, optionIds }) });
+  };
 
   const provenance = shortlist.provenance ?? {};
   const linesCut = numberOf(provenance.document_lines_cut);
@@ -202,6 +244,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
                 {constraintLabel(scrub(option.exclusion.constraint))}". {scrub(option.exclusion.reason)}
               </p>
             )}
+            <AssessmentLine taskId={taskId} optionId={option.option_id} assessment={option.assessment} fromShortlist className="mt-2" />
             {actions.notice !== null && actions.notice.optionId === option.option_id && (
               <p role="alert" className="mt-2 text-body text-red">
                 {actions.notice.text}
@@ -245,6 +288,10 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
         <p role="alert" className="mt-6 text-body text-red">
           Policy Atlas could not propose. Your places are unchanged.
         </p>
+      )}
+
+      {!publicView && (assessing || lastRunAssessed) && runOptions.length > 0 && (
+        <AssessProgress taskId={taskId} options={runOptions} running={assessing} done={runDone} />
       )}
 
       {addedByYou.length > 0 && (
@@ -359,15 +406,28 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
       )}
 
       {/* The page's one primary; while it is off its reason is a line of
-          words under it, not a tooltip. */}
-      {!publicView && (
+          words under it, not a tooltip. After a run with nothing new to
+          assess it goes. */}
+      {!publicView && showAssess && (
         <div className="mt-10 border-t border-line pt-6">
-          <Button variant="primary" disabled aria-describedby="shortlist-assess-off">
-            Assess these {placed.length}
+          <Button
+            variant="primary"
+            disabled={assessing || placed.length === 0 || assessOff !== null}
+            aria-describedby={assessOff !== null ? "shortlist-assess-off" : undefined}
+            onClick={startAssessRun}
+          >
+            {assessing ? ASSESSING_WORD : assessLabel(firstAssess, firstAssess ? placed.length : toAssess.length)}
           </Button>
-          <p id="shortlist-assess-off" className="mt-2 text-meta text-grey">
-            Assessment is not yet available.
-          </p>
+          {assessOff !== null && (
+            <p id="shortlist-assess-off" className="mt-2 text-meta text-grey">
+              {assessOff}
+            </p>
+          )}
+          {startAssess.isError && (
+            <p role="alert" className="mt-2 text-body text-red">
+              {actionFailedNotice(startAssess.error, "Policy Atlas couldn't start. Try again.")}
+            </p>
+          )}
         </div>
       )}
     </ReportPage>

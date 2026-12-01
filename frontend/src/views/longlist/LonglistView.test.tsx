@@ -112,6 +112,24 @@ function renderLonglist(...args: Parameters<typeof renderClosedLonglist>) {
   return rendered;
 }
 
+describe("LonglistView — an option's assessment on its row", () => {
+  it("an option off the shortlist keeps Assessed and the way to its assessment", () => {
+    renderLonglist({}, (longlist) => {
+      for (const option of longlist.options!) {
+        if (option.option_id === MOCK_OPTION_ID_NO_IN_SCOPE) {
+          option.shortlist = null;
+          option.assessment = { state: "assessed", current: true, failure_reason: null };
+        }
+      }
+    });
+    expect(screen.getByText("Assessed")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Read the assessment" })).toHaveAttribute(
+      "href",
+      expect.stringContaining(`/options/${MOCK_OPTION_ID_NO_IN_SCOPE}`),
+    );
+  });
+});
+
 beforeEach(() => {
   publicLink = false;
   shortlistMutate.mockClear();

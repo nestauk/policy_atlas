@@ -20,6 +20,7 @@ vi.mock("../../api/queries", () => ({
   useTask: vi.fn(),
   usePlan: vi.fn(),
   useRuns: vi.fn(),
+  useOptionAssessment: vi.fn(),
 }));
 
 const excludeMutate = vi.fn();
@@ -39,7 +40,12 @@ vi.mock("../../api/mutations", () => ({
   useShortlistVerb: vi.fn(),
   useSuggestMore: vi.fn(),
   usePatchPlan: vi.fn(),
+  useStartAssessments: vi.fn(),
 }));
+
+const assessMutate = vi.fn();
+/** The error Assess's mutation reports; null while it has not failed. */
+let assessError: unknown = null;
 
 const noteMutate = vi.fn();
 let notePending = false;
@@ -93,6 +99,14 @@ function renderShortlist(
   vi.mocked(mutations.usePatchPlan).mockReturnValue(
     { mutate: patchMutate, isPending: false, isError: false } as unknown as ReturnType<typeof mutations.usePatchPlan>,
   );
+  vi.mocked(mutations.useStartAssessments).mockReturnValue(
+    { mutate: assessMutate, isPending: false, isError: assessError !== null, error: assessError } as unknown as ReturnType<
+      typeof mutations.useStartAssessments
+    >,
+  );
+  vi.mocked(queries.useOptionAssessment).mockReturnValue(
+    { data: { basis: { held: 24 } } } as unknown as ReturnType<typeof queries.useOptionAssessment>,
+  );
   vi.mocked(queries.useRuns).mockReturnValue({ data: { data: runs } } as unknown as ReturnType<typeof queries.useRuns>);
   vi.mocked(mutations.useAddOption).mockReturnValue(
     { mutate: addMutate, isPending: false } as unknown as ReturnType<typeof mutations.useAddOption>,
@@ -123,6 +137,8 @@ beforeEach(() => {
   suggestMutate.mockClear();
   patchMutate.mockClear();
   suggestError = null;
+  assessMutate.mockClear();
+  assessError = null;
   excludeMutate.mockClear();
   includeMutate.mockClear();
   addMutate.mockClear();
@@ -341,13 +357,80 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(screen.queryByText(/document lines/)).not.toBeInTheDocument();
   });
 
-  // Round 10 (finding 4): one primary, Assess; while it is off its reason
-  // is the line under it. Suggest more is a secondary.
-  it("turns Assess off with its reason in words", async () => {
+  it("starts an assessment of the whole shortlist with Assess these {n}", async () => {
+    const user = userEvent.setup();
     renderShortlist();
-    const assess = screen.getByRole("button", { name: "Assess these 2" });
+    await user.click(screen.getByRole("button", { name: "Assess these 2" }));
+    expect(assessMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a refused start in plain words", () => {
+    assessError = { code: "too_many_options" };
+    renderShortlist();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The shortlist holds more options than one assessment takes. Take some off the shortlist.",
+    );
+  });
+
+  it("turns Assess off above ten options with how many to take off", () => {
+    renderShortlist({}, (longlist) => {
+      const template = longlist.options![0];
+      for (let n = 0; n < 9; n += 1) {
+        longlist.options!.push({ ...template, option_id: `extra-${n}`, name: `Extra ${n}`, state: "included", shortlist: { state: "added_by_you", reason: null } });
+      }
+    });
+    const assess = screen.getByRole("button", { name: "Assess these 11" });
     expect(assess).toBeDisabled();
-    expect(assess).toHaveAccessibleDescription("Assessment is not yet available.");
+    expect(assess).toHaveAccessibleDescription("You can assess up to 10 options. Take 1 off the shortlist.");
+  });
+
+  it("during a run: Assessing, off, and the progress card with each option's state in words", () => {
+    renderShortlist({ active_run: { capability_run_id: "walk", status: "running", started_at: "2026-01-01T00:00:00Z" } }, (longlist) => {
+      for (const option of longlist.options!) {
+        if (option.option_id === MOCK_OPTION_ID_ADDED_BY_YOU) option.assessment = { state: "reading", current: true, failure_reason: null };
+        if (option.option_id === MOCK_OPTION_ID_PACKAGE) option.assessment = { state: "assessed", current: true, failure_reason: null };
+      }
+    });
+    expect(screen.getByRole("button", { name: "Assessing" })).toBeDisabled();
+    const card = screen.getByRole("heading", { name: "Assessing 2 options" }).parentElement!;
+    expect(within(card).getByText("Reading 24 documents")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Ready" })).toHaveAttribute("href", `/tasks/${TASK_ID}/options/${MOCK_OPTION_ID_PACKAGE}`);
+    expect(within(card).getByText("Report")).toBeInTheDocument();
+    expect(within(card).getByText("Waiting for the options")).toBeInTheDocument();
+    expect(card.textContent).not.toMatch(/%|minute|second|Pause/i);
+  });
+
+  it("after a run with nothing new: no Assess, each option Assessed, and the card says the report is ready", () => {
+    renderShortlist(
+      {},
+      (longlist) => {
+        for (const option of longlist.options!) option.assessment = { state: "assessed", current: true, failure_reason: null };
+      },
+      [{ purpose: "assessment", status: "succeeded", capability_run_id: "walk" }],
+    );
+    expect(screen.queryByRole("button", { name: /^Assess/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Assessed")).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "Read the assessment" })).toHaveLength(2);
+    expect(screen.getByText("2 options assessed. The report is ready.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the report" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=report`);
+  });
+
+  it("a failed option shows its reason, counts in Assess {m} more, and the card says one did not finish", () => {
+    renderShortlist(
+      {},
+      (longlist) => {
+        for (const option of longlist.options!) {
+          if (option.option_id === MOCK_OPTION_ID_ADDED_BY_YOU) {
+            option.assessment = { state: "failed", current: true, failure_reason: "the page was too long to write in one go" };
+          }
+          if (option.option_id === MOCK_OPTION_ID_PACKAGE) option.assessment = { state: "assessed", current: true, failure_reason: null };
+        }
+      },
+      [{ purpose: "assessment", status: "degraded", capability_run_id: "walk" }],
+    );
+    expect(screen.getByText("The assessment did not finish: the page was too long to write in one go.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assess 1 more" })).toBeEnabled();
+    expect(screen.getByText("1 of 2 options assessed. One did not finish.")).toBeInTheDocument();
   });
 
   it("links back to the longlist instead of repeating it", async () => {

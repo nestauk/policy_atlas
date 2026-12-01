@@ -2417,6 +2417,7 @@ export function toLonglistOptionSummary(option: OptionOutFixture): OptionSummary
     status_basis: option.status_basis ?? null,
     status_also_in: option.status_also_in ?? [],
     would_be_new: option.would_be_new ?? null,
+    assessment: option.assessment ?? null,
   };
 }
 

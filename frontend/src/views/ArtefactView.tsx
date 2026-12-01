@@ -38,6 +38,7 @@ import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { COPY } from "../lib/vocabulary";
 import { RESULT_VIEWS, resultView } from "./lifecycle";
+import { ReportView } from "./longlist/ReportView";
 import { hasLonglist, isBaselineArtefact, isToc, statusRun } from "./scopingActivity";
 import { useChatsEnabled } from "./taskResult";
 import { LonglistBuilding, LonglistView } from "./longlist/LonglistView";
@@ -3465,11 +3466,13 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
   const [searchParams, setSearchParams] = useSearchParams();
   const longlist = useLonglist(taskId);
   const view = resultView(searchParams.get("view"));
+  // Report opens once an option is assessed; before that it is locked.
+  const reportOpen = (longlist.data?.options ?? []).some((option) => option.assessment?.state === "assessed");
   const select = (next: string) => {
     setSearchParams((current) => {
       const params = new URLSearchParams(current);
-      // The longlist is the default; the baseline and the shortlist need spelling out.
-      if (next === "baseline" || next === "shortlist") params.set("view", next);
+      // The longlist is the default; the other views need spelling out.
+      if (next !== "longlist") params.set("view", next);
       else params.delete("view");
       return params;
     });
@@ -3486,7 +3489,7 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
             <TabsTrigger
               key={option.key}
               value={option.key}
-              disabled={option.note !== undefined}
+              disabled={option.key === "report" && !reportOpen}
               className={cn(
                 "mb-0 shrink-0 border-b-[3px] pb-2 data-[state=active]:border-transparent",
                 GROWING_RULE_CLASS,
@@ -3506,6 +3509,8 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
       ) : longlist.data != null ? (
         view === "shortlist" ? (
           <ShortlistView taskId={taskId} longlist={longlist.data} />
+        ) : view === "report" ? (
+          <ReportView taskId={taskId} />
         ) : (
           <LonglistView taskId={taskId} longlist={longlist.data} />
         )
