@@ -37,6 +37,7 @@ from policy_atlas.options_scoping.assess.report import (
     report_scope,
 )
 from policy_atlas.options_scoping.assess.report_prompt import CURRENT_POLICY_ROW
+from policy_atlas.theory_of_change.check.grade import DocAppraisal, Judgement, weight
 
 #: What the page's artefact read reports itself as.
 OPTION_PAGE_TEMPLATE = "option_page"
@@ -87,6 +88,19 @@ def _titles(conn: Connection, task_id: uuid.UUID, ids: set[str]) -> dict[str, st
     }
 
 
+def _weight(placement: dict[str, Any]) -> float:
+    """A stored placement's weight, by Theory of change's rule over its stored appraisal."""
+    return weight(
+        DocAppraisal(**placement["appraisal"]),
+        Judgement(
+            document_id=placement["document_id"],
+            support=placement["support"],
+            relevance=int(placement["relevance"]),
+            robust_model=placement["robust_model"],
+        ),
+    )
+
+
 def _chain(conn: Connection, task_id: uuid.UUID, chain: Any) -> OptionChainOut | None:
     if not chain:
         return None
@@ -102,7 +116,7 @@ def _chain(conn: Connection, task_id: uuid.UUID, chain: Any) -> OptionChainOut |
                     **link,
                     "critical": link["key"] == chain.get("critical_link"),
                     "placements": [
-                        {**p, "title": titles.get(p["document_id"])}
+                        {**p, "title": titles.get(p["document_id"]), "weight": _weight(p)}
                         for p in link.get("placements", [])
                     ],
                 }

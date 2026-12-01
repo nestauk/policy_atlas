@@ -35,6 +35,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Row
 
+from policy_atlas.api.read_models.card_text import country_with_article
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import option, option_assessment
@@ -179,7 +180,10 @@ def _write_page(
     option_record = option_row(conn, task_id=task_id, option_id=row.option_id)
     held = held_documents(conn, task_id=task_id, scope_id=scope_id)
     where = plan.where.text
-    sections = [(key, heading.replace("{where}", where)) for key, heading in OPTION_PAGE_SECTIONS]
+    sections = [
+        (key, heading.replace("{where}", country_with_article(where)))
+        for key, heading in OPTION_PAGE_SECTIONS
+    ]
     ledger = stored.scheme_ledger or {}
     messages = build_option_page_messages(
         question=plan.question,

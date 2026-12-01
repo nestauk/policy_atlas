@@ -54,7 +54,6 @@ import {
   chainConditions,
   chainInOrder,
   paragraphBlocks,
-  placementWeight,
   sectionKey,
   stepAnchor,
 } from "./assessmentPresentation";
@@ -252,9 +251,7 @@ function StepBalance({
   title: string | null;
   onOpen: (documentId: string) => void;
 }) {
-  const placed = step.placements
-    .filter((placement) => placement.support !== "not_about")
-    .map((placement) => ({ ...placement, weight: placementWeight(placement) }));
+  const placed = step.placements.filter((placement) => placement.support !== "not_about");
   if (placed.length === 0) return null;
   const schemes = schemeCountWords(step.by_scheme);
   return (
@@ -380,7 +377,8 @@ export function assessmentEntries(assessment: AssessmentOut): SidebarEntry[] {
  *   taskId: The task.
  *   optionId: The option.
  *   assessment: Its assessment, assessed.
- *   where: The plan's place, for "In {where} now".
+ *   where: The plan's place as it reads after "in" ("the United Kingdom"),
+ *     for "In {where} now".
  *   header: The card's header: the way back, the controls, the name.
  */
 export function AssessmentPage({

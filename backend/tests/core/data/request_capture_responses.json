@@ -1486,15 +1486,16 @@
     "effort": "medium"
    },
    "store": false,
+   "stream": true,
    "text": "e9a843561ea36fe1"
   },
   "path": "/openai/v1/responses",
   "step": "page_write",
   "timeout": {
-   "connect": 1500.0,
-   "pool": 1500.0,
-   "read": 1500.0,
-   "write": 1500.0
+   "connect": 600.0,
+   "pool": 600.0,
+   "read": 600.0,
+   "write": 600.0
   },
   "variant": ""
  },
@@ -1567,15 +1568,16 @@
     "effort": "medium"
    },
    "store": false,
+   "stream": true,
    "text": "2f89c16599cdae40"
   },
   "path": "/openai/v1/responses",
   "step": "scoping_report",
   "timeout": {
-   "connect": 1500.0,
-   "pool": 1500.0,
-   "read": 1500.0,
-   "write": 1500.0
+   "connect": 600.0,
+   "pool": 600.0,
+   "read": 600.0,
+   "write": 600.0
   },
   "variant": ""
  },

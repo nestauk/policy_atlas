@@ -85,17 +85,6 @@ export function stepAnchor(stepKey: string): string {
 }
 
 /**
- * A placement's weight on the evidence plot. Theory of change weighs a
- * document by quality times relevance over nine; a placement carries its
- * relevance (0 to 3) and no quality, so its weight is its relevance over three.
- */
-export function placementWeight(
-  placement: components["schemas"]["PlacementOut"],
-): number {
-  return Math.max(0, Math.min(3, placement.relevance)) / 3;
-}
-
-/**
  * The chain in reading order: the option's box first (the box no step leads
  * to), then each step and the box it leads to, to the final outcome. A chain
  * that does not form one line keeps the steps' own order.

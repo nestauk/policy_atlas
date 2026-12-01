@@ -128,7 +128,7 @@ export function AssessProgress({
   if (!running) {
     return (
       <Card role="status" className="mt-8 px-5 py-4">
-        <p className="text-body text-ink">{assessedLine(done.assessed, done.total, done.failed)}</p>
+        <p className="text-body text-ink">{assessedLine(done.assessed, done.total, done.failed, reportReady)}</p>
         {reportReady && (
           <Link to={`/tasks/${taskId}/result?view=report`} className={cn(LINK_CLASS, "mt-1.5 inline-block text-body")}>
             {OPEN_REPORT}

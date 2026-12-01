@@ -78,9 +78,13 @@ export const REPORT_STATE_WORD = { waiting: "Waiting for the options", writing: 
 
 const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
-/** The progress card once every option is done; how many failed is a word up to ten. */
-export function assessedLine(assessed: number, total: number, failed: number): string {
-  if (failed === 0) return `${countOf(total, "option", "options")} assessed. The report is ready.`;
+/**
+ * The progress card once every option is done; how many failed is a word up
+ * to ten. "The report is ready." only when `reportReady` (two or more options
+ * assessed at their current design).
+ */
+export function assessedLine(assessed: number, total: number, failed: number, reportReady: boolean): string {
+  if (failed === 0) return `${countOf(total, "option", "options")} assessed.${reportReady ? " The report is ready." : ""}`;
   return `${formatCount(assessed)} of ${countOf(total, "option", "options")} assessed. ${NUMBER_WORDS[failed - 1] ?? formatCount(failed)} did not finish.`;
 }
 

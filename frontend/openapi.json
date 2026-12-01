@@ -7091,7 +7091,7 @@
         "type": "object"
       },
       "PlacementOut": {
-        "description": "One document judged against one step of the chain.\n\nArgs:\n    document_id: The task's document (task source snapshot).\n    document: Its handle, as the page's citations name it.\n    title: Its title.\n    support: ``strong``, ``weak``, ``mixed``, ``refutes`` or ``not_about``.\n    quote: The words that show it; `null` for ``not_about``.\n    line_from: The first line of the quote in the document, when found.\n    line_to: The last line of the quote.\n    relevance: How directly it tests the step, 0 to 3.\n    relevance_reason: What set the relevance.",
+        "description": "One document judged against one step of the chain.\n\nArgs:\n    document_id: The task's document (task source snapshot).\n    document: Its handle, as the page's citations name it.\n    title: Its title.\n    support: ``strong``, ``weak``, ``mixed``, ``refutes`` or ``not_about``.\n    quote: The words that show it; `null` for ``not_about``.\n    line_from: The first line of the quote in the document, when found.\n    line_to: The last line of the quote.\n    relevance: How directly it tests the step, 0 to 3.\n    relevance_reason: What set the relevance.\n    weight: Its weight on the evidence plot, as Theory of change weighs a\n        judged document: quality \u00d7 relevance \u00f7 9 (0 to 1).",
         "properties": {
           "document": {
             "title": "Document",
@@ -7164,13 +7164,18 @@
               }
             ],
             "title": "Title"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
           }
         },
         "required": [
           "document_id",
           "document",
           "support",
-          "relevance"
+          "relevance",
+          "weight"
         ],
         "title": "PlacementOut",
         "type": "object"

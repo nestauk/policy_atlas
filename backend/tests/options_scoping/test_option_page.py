@@ -51,7 +51,13 @@ from policy_atlas.options_scoping.reads.reads_backend import (
 )
 from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
 from policy_atlas.runtime.runner import COMPONENT_RETRY_CAP
-from policy_atlas.theory_of_change.check.grade import DocAppraisal, Judgement, link_verdict
+from policy_atlas.theory_of_change.check.grade import (
+    PERFECT,
+    DocAppraisal,
+    Judgement,
+    link_verdict,
+    quality,
+)
 from policy_atlas.theory_of_change.graph import chain_from_json, check_graph
 from policy_atlas.theory_of_change.import_prompt import ImportResponse
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
@@ -600,6 +606,37 @@ def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tab
     assert [cite["line_from"] for cite in scheme["cites"]] == [1]
     evidence = next(s for s in body["sections"] if s["key"] == "evidence")
     assert [p["step"] for p in evidence["paragraphs"]] == ["s1", "s2", "s3", "s4"]
+
+
+def test_a_placement_on_the_route_weighs_quality_times_relevance_over_nine(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    body: dict[str, Any] = {}
+
+    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
+        response = client.get(
+            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
+            headers=owner.headers,
+        )
+        assert response.status_code == 200, response.text
+        body.update(response.json())
+
+    _built, option_id = _run(
+        engine, tmp_path, walk_executor, _Chained(answers={"option_placement": _place()}),
+        after=read,
+    )
+
+    stored = {
+        (link["key"], p["document_id"]): p
+        for link in _row(engine, option_id).chain["links"]
+        for p in link["placements"]
+    }
+    sent = [(step["key"], p) for step in body["chain"]["steps"] for p in step["placements"]]
+    assert sent
+    for key, placement in sent:
+        kept = stored[(key, placement["document_id"])]
+        q = quality(DocAppraisal(**kept["appraisal"]), kept["robust_model"])
+        assert placement["weight"] == pytest.approx(q * kept["relevance"] / PERFECT)
 
 
 # --- reruns and searches --------------------------------------------------------------

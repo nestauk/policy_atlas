@@ -87,7 +87,7 @@ function writtenPage(
   };
 }
 
-/** Made-up placements for a step: `support` words in order, each a document of the page. */
+/** Made-up placements for a step: `support` words in order, each a document of the page; its quality (1 to 3) is made up from its number. */
 function placements(
   sources: readonly Source[],
   picks: [number, string, number][],
@@ -100,6 +100,7 @@ function placements(
     relevance,
     quote: null,
     relevance_reason: null,
+    weight: ((1 + (n % 3)) * relevance) / 9,
   }));
 }
 

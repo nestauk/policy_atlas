@@ -144,11 +144,11 @@ option_map = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 240 }
 option_chain_repair = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 option_placement = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
-page_write = { tier = "standard", reasoning_effort = "medium", timeout_s = 1500 }
+page_write = { tier = "standard", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
 page_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 option_preferences = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 # The report over the assessed options: one call on the top model (a starting timeout).
-scoping_report = { tier = "frontier", reasoning_effort = "medium", timeout_s = 1500 }
+scoping_report = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
 scoping_report_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle

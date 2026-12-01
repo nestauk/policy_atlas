@@ -49,6 +49,7 @@ import {
   type SentencePart,
   originLabel,
   relationLabel,
+  countryWithArticle,
 } from "./longlistPresentation";
 import { useOwnerWord } from "./ownerWord";
 import { AddReason, invitesReason, OptionActionButton, ShortlistToggle, useOptionActions } from "./optionActions";
@@ -556,7 +557,9 @@ export function OptionCard() {
   ].join(" · ");
   const hasNotices = item.no_in_scope_evidence || item.search_pending || notices.length > 0;
 
-  const where = plan.data?.scoping?.where?.text ?? null;
+  const place = plan.data?.scoping?.where?.text;
+  // As it reads after "in": "In the United Kingdom now".
+  const where = place ? countryWithArticle(place) : null;
   // The route's inline type widens a span to `number[]`; the schema's is the pair.
   const page = assessed ? ((assessment.data ?? null) as components["schemas"]["OptionAssessmentOut"] | null) : null;
   const dossier =

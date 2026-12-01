@@ -1102,6 +1102,8 @@ class PlacementOut(BaseModel):
         line_to: The last line of the quote.
         relevance: How directly it tests the step, 0 to 3.
         relevance_reason: What set the relevance.
+        weight: Its weight on the evidence plot, as Theory of change weighs a
+            judged document: quality × relevance ÷ 9 (0 to 1).
     """
 
     document_id: uuid.UUID
@@ -1113,6 +1115,7 @@ class PlacementOut(BaseModel):
     line_to: int | None = None
     relevance: int
     relevance_reason: str | None = None
+    weight: float
 
 
 class StepVerdictOut(BaseModel):

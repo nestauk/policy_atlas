@@ -71,6 +71,20 @@ describe("AssessmentPage", () => {
     }
   });
 
+  it("draws each document on a step's plot at the weight the data gives it", async () => {
+    const user = userEvent.setup();
+    renderPage(MOCK_LICENSING_ASSESSMENT);
+    await openSection(user, /^What the evidence shows/);
+    const step = MOCK_LICENSING_ASSESSMENT.chain!.steps[0];
+    const heights = within(document.getElementById(`evidence-step-${step.key}`)!)
+      .getAllByTestId("balance-block")
+      .map((block) => (block as HTMLElement).style.height);
+    const expected = step.placements
+      .filter((placement) => placement.support !== "not_about")
+      .map((placement) => `${Math.max(4, Math.round(placement.weight * 40))}px`);
+    expect(heights.sort()).toEqual(expected.sort());
+  });
+
   it("shows a sourced sentence's citation and no text about unsourced ones", () => {
     renderPage(MOCK_BOILER_ASSESSMENT);
     const findings = screen.getByRole("heading", { name: "Key findings" }).closest("section")!;

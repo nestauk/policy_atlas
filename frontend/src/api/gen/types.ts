@@ -5740,6 +5740,8 @@ export interface components {
          *         line_to: The last line of the quote.
          *         relevance: How directly it tests the step, 0 to 3.
          *         relevance_reason: What set the relevance.
+         *         weight: Its weight on the evidence plot, as Theory of change weighs a
+         *             judged document: quality × relevance ÷ 9 (0 to 1).
          */
         PlacementOut: {
             /** Document */
@@ -5763,6 +5765,8 @@ export interface components {
             support: string;
             /** Title */
             title?: string | null;
+            /** Weight */
+            weight: number;
         };
         /**
          * PlanDraft

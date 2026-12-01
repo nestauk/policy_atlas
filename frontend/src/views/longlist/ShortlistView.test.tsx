@@ -457,7 +457,12 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
   });
 
   it("says how many did not finish in a word", () => {
-    expect(assessedLine(7, 10, 3)).toBe("7 of 10 options assessed. Three did not finish.");
+    expect(assessedLine(7, 10, 3, true)).toBe("7 of 10 options assessed. Three did not finish.");
+  });
+
+  it("says the report is ready only when there is one to open", () => {
+    expect(assessedLine(1, 1, 0, false)).toBe("1 option assessed.");
+    expect(assessedLine(2, 2, 0, true)).toBe("2 options assessed. The report is ready.");
   });
 
   it("links back to the longlist instead of repeating it", async () => {
