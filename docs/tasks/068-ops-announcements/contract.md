@@ -1,6 +1,7 @@
 # Task contract: 068-ops-announcements
 
-> **Status:** approved 2026-11-25 for part 068a, revision 3 (the contract-stage adversarial review is
+> **Status:** approved 2026-11-25 for part 068a, revision 4 (revision 3 plus the owner rulings of
+> 2026-12-01 in the § Owner rulings sections at the end; the contract-stage adversarial review is
 > folded in: § Folded findings). The owner approved the feature, its gates and
 > the design choices in chat on 2026-11-24 and 2026-11-25 (§ Facts settled), and approved
 > writing the contract, the plan and the adversarial reviews in one session. The owner
@@ -270,7 +271,8 @@ the CloudFront path; the ops role's put permission and the bucket setting need b
 switches); `email.inbound` controls E5.
 
 - **E1. Send permission.** The ops task role gains two separate statements:
-  `ses:SendEmail`, limited to the sender identity and to the From address
+  `ses:SendEmail` and `ses:SendRawEmail` (owner ruling, 2026-12-01: § Owner rulings in the
+  review stack), limited to the sender identity and to the From address
   `updates@<sender domain>`; and `ses:ListSuppressedDestinations`, which SES does not let
   us limit to one identity, so its resource is `*`. The public API role gains no SES action. A test pins
   both.
@@ -531,6 +533,29 @@ tests and the design annex.
 - **The picture route accepts a request of up to 1,500,000 bytes.** The general limit of
   1,000,000 bytes, which arrived with the rebase, refused pictures that the 1 MB picture
   rule allows.
+
+## Owner rulings in the review stack (2026-12-01)
+
+The review stack ran on the built code. The owner ruled on four points; the findings and
+the other fixes are in [verification.md](verification.md) § Review findings.
+
+- **The ops role also holds `ses:SendRawEmail`**, in the same statement as `ses:SendEmail`
+  (same identity, same From-address condition). The code sends raw email through version 2
+  of the SES API. AWS's reference maps that call to both actions and does not say which
+  one a raw send checks; every AWS example grants both. E1 and rubric row 25 say so.
+- **A send and a delete carry the draft's version**, like a save. The review found that an
+  operator with an old copy of a shared draft could send or delete it over a colleague's
+  newer save. `POST /announcements` takes `draft_version` (required with `draft_id`);
+  `DELETE /announcement-drafts/{id}` takes `?version=`. An old version answers 409
+  `draft_changed` and changes nothing. The page sends only after its last save succeeded.
+  (Lead's fix inside the drafts ruling; it changes two ops routes.)
+- **The preview draws the email's button in blue**, as in the email people get. This is an
+  exception to the design system's rule of one blue fill for each view.
+- **A save that finds its draft gone shows a dialog**, not "Try again": "This draft is
+  gone" · "Someone sent or deleted it. Your latest changes are not saved." · "Save as a
+  new draft" · "Back to Emails". An opened draft's page title is "Draft".
+- **Not built, deferred:** a GET on the unsubscribe API address that sends a browser to the
+  unsubscribe page (for mail programs without one-click unsubscribe).
 
 ## For the owner to confirm at the gate
 

@@ -37,7 +37,7 @@ Four facts shape the design.
 3. **The ops server sends through SES**, one email for each person, from
    `updates@<sender domain>`, with a shared team inbox as Reply-To. This is new runtime
    egress: an email address and the message text go to SES in the same AWS account. The
-   ops role gets `ses:SendEmail` for that one From address, and read access to the SES
+   ops role gets `ses:SendEmail` and `ses:SendRawEmail` for that one From address, and read access to the SES
    suppression list. The public API role gets no SES permission.
 4. **Raw content.** The mailer builds the message with the Python standard library and
    sends it as raw content, because SES refuses the unsubscribe headers on simple content.
@@ -102,9 +102,10 @@ operator can open and continue it. One table with a "draft or sent" column was c
 and not chosen: a draft must be changed and deleted, and a database right cannot be limited
 to "only the rows that are drafts" without row-level security. With two tables the ops
 login keeps read-and-add rights only on `announcement`, so the text of a sent email cannot
-be rewritten through that login. A save carries a version number, and a send deletes its
-draft in the same transaction, so two operators cannot overwrite each other without notice
-or send the same draft twice.
+be rewritten through that login. A save, a send and a delete each carry the version number
+the page last saw, and a send deletes its draft in the same transaction. So two operators
+cannot overwrite each other without notice, send an old copy over a newer save, or send
+the same draft twice.
 
 **Text marks.** The message accepts three marks, `**bold**`, `*italic*` and
 `[words](https://address)`. A rich text editor was considered and not chosen: it would

@@ -67,11 +67,14 @@ Every scene and every test uses this one example.
   who and when ("Ana Ruiz · 2 h ago", "You" for the operator, the time alone without a
   name). It takes "Show more" like the other tables. A failed load of the drafts says
   "Could not load the drafts." with Try again and leaves the sent table as it is. With
-  no drafts the page has no headings, as before.
+  no drafts the page has no headings, as before. The two tables share column widths:
+  Subject and Kind line up, and Last edited takes the rest of the row.
 
 ### Compose (`/announcements/new`, `/announcements/drafts/:id`)
 
-Three numbered groups and a preview.
+Three numbered groups and a preview. The page title is "New email"; an opened draft's
+title is "Draft". The "See the list", confirm and delete dialogs return focus to the
+control that opened them.
 
 1. **Kind.** Two choices, Product update first and chosen at the start.
    - Product update: "New features and news. The email has an unsubscribe link. People who
@@ -102,13 +105,17 @@ Three numbered groups and a preview.
      The field keeps focus, and Undo takes a change back.
    - **Picture:** a button "Add a picture". After a choice: a small preview, a required
      field "Describe the picture" (help: "People see these words when their mail program
-     hides pictures."), and "Remove".
+     hides pictures."), and "Remove". The browser shrinks the picture to at most 1200
+     pixels wide; one still over 1 MB after that is not sent, and the field says "The
+     picture must be under 1 MB."
    - A button link must start with `https://`. Button text and link go together.
 - **Preview:** the email as the person gets it, with the "From:" line. The line
   shows the sender the server names (the short form "Policy Atlas <updates@…>" when the
   server has no sender settings). It follows the fields as the operator types, with bold,
   italic and links drawn as the email draws them (a link in the email's blue; in the
-  preview it opens in a new tab). The footer changes with the kind.
+  preview it opens in a new tab). The footer changes with the kind. The button is drawn in
+  blue, as in the email people get (owner ruling: an exception to the design system's one
+  blue fill for each view).
 - **Send a test to me:** sends the email to the operator's own address. Success shows
   "Test sent to you at HH:MM". An edit to any field after that clears the line.
 - **Check and send** (primary): disabled until a test of the current text succeeded.
@@ -134,13 +141,22 @@ Three numbered groups and a preview.
   - **Someone else saved first:** saving stops and a dialog says "This draft changed",
     "{Name} saved this draft at {HH:MM}. Your latest changes are not saved." ("Someone
     else" without a name). **Load the saved version** takes their text; **Keep editing**
-    goes on and the next save replaces theirs.
+    goes on and the next save replaces theirs. A send or a delete carries the version the
+    page last saved, so a send or delete of a draft a colleague saved since shows the same
+    dialog, and nothing is sent or deleted.
+  - **A save that finds the draft gone:** a dialog, not "Try again": "This draft is gone",
+    "Someone sent or deleted it. Your latest changes are not saved.", **Save as a new
+    draft** (primary) and **Back to Emails**. Escape does not close it: leaving would drop
+    the unsaved text, so it takes a button.
   - **Opening a draft that is gone:** "This draft no longer exists. It was sent or
     deleted." with the way back to Emails.
   - **The send** carries the draft, after its latest text is saved, and the server deletes
-    the draft with it. When the draft was already sent or deleted: "This draft is gone",
+    the draft with it. When that save does not succeed, nothing is sent: the confirm
+    dialog closes and the save's own dialog or line shows. When the draft was already sent or deleted: "This draft is gone",
     "It was already sent or deleted. Nothing was sent now." and **Back to Emails**.
-- **Expand preview / Collapse preview:** a quiet button on the preview's label line.
+- **Expand preview / Collapse preview:** a quiet button on the preview's label line,
+  shown only from the large breakpoint up, where the page has two columns; a window
+  narrowed below that collapses the preview.
   Expand hides the form cards and moves the preview to the left edge, under the title,
   with the email at its own width (560 pixels, as the sent email) centred in its frame.
   "Check and send" stays under the preview's right edge. Collapse brings the two columns
@@ -169,9 +185,16 @@ Three numbered groups and a preview.
 - **Head:** the subject; a facts line "Kind · Sent by · When · To …".
 - **Summary line:** marks and words: "N sent", "N failed", "N left out", and while a send
   runs "N waiting".
-- **While sending:** the page reads again every few seconds until nothing waits.
+- **While sending:** the page reads again every 3 seconds until nothing waits. The send
+  counts as running while the counts keep changing, however long it takes; only after two
+  minutes without a change does the page show the stopped state. A page opened late reads
+  once more before it shows that state.
 - **Action:** "Try the N failed again", shown only when N > 0 and nothing waits. A row a
   stopped server left in the middle shows "Not confirmed" and has no action.
+- **Stopped with people waiting:** "The send stopped before it reached everyone." and
+  "Send to the N still waiting". A failure of that action says "The emails were not sent.
+  Try again."
+- **Dialog:** "Show the message that was sent" returns focus to its link when it closes.
 - **Filter:** All · Sent · Failed · Left out.
 - **Table:** Name · Email · Organisation · Result. Result words: "Sent" · "Waiting" ·
   "Failed: <reason>" · "Not confirmed" · "Bounced: the address does not exist" ·
@@ -227,7 +250,7 @@ No sign-in. The link alone changes nothing, because mail scanners open links.
 |---|---|---|---|---|
 | 1 | build, agent pass | 2026-11-26 | Field errors by the server's field name · result rows in attention-first order (failed, not confirmed, bounced, left out, waiting, sent) · counts on the result filter, as in the mock · full value on truncated cells · a fitting line on the failed-test dialog · title "Announcement" when the result fails to load · unsubscribe page: wrapped link aligned at 400 wide | lead |
 | 2 | build, owner pass | | | owner |
-| 3 | review, agent pass | | | lead |
+| 3 | review stack | 2026-12-01 | The preview's button in blue, as in the sent email (owner ruling; an exception to the one-blue-fill rule) · the "This draft is gone" dialog for a save that finds the draft gone (Save as a new draft · Back to Emails; Escape does not close it) · "This draft changed" also for a send or delete of a draft a colleague saved since · an opened draft's title "Draft" · "Expand preview" only from the large breakpoint up · a picture still over 1 MB after the resize refused in the browser ("The picture must be under 1 MB.") · dialogs return focus to their opener · the result page stays "sending" while the counts keep changing and shows the stopped state only after two minutes without change · the Drafts and Sent tables share column widths | lead; owner (blue button, gone dialog) |
 | 4 | review, owner pass | | | owner |
 
 ## Deferred polish
@@ -241,8 +264,7 @@ For the owner's pass (round 2):
   busy button keeps the word "Unsubscribe"; the "again" state is a heading only.
 - Unsubscribe page, after Unsubscribe: the line "We still email you when…" shows, as in
   the mock. The annex lists only the heading and the link for that state.
-- Result page, new state from the code review: when people still wait and the send is
-  not running, the page says "The send stopped before it reached everyone." and offers
-  "Send to the N still waiting". A failure says "The emails were not sent. Try again."
+- Result page: the words of the stopped state (§ Result page, "Stopped with people
+  waiting") have not had the owner's pass.
 - Words used where the annex is silent (load failures, empty filter, picture errors,
   "N not confirmed"): listed in the build report; all plain, none changes a state.

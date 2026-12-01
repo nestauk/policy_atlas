@@ -73,8 +73,8 @@ Slice-specific (each is a test unless it says "live"):
         with the count changing between 79 and 81 with the kind; the send button disabled
         until a test of the current text succeeded, and disabled again after an edit; the
         confirm dialog and its `recipients_changed` state; the result page with retry.
-25. [ ] **E1.** Synth: the ops task role holds `ses:SendEmail` (limited to the identity and
-        the From address) and, in its own statement, `ses:ListSuppressedDestinations`, and
+25. [ ] **E1.** Synth: the ops task role holds `ses:SendEmail` and `ses:SendRawEmail` in one
+        statement (limited to the identity and the From address) and, in its own statement, `ses:ListSuppressedDestinations`, and
         no other SES action; the
         public API role holds none. With `email.announcements` false neither is present.
 26. [ ] **E2.** Synth: the ops container's environment is exactly the pinned list.
@@ -106,7 +106,8 @@ Slice-specific (each is a test unless it says "live"):
         name), open, save and delete work without a mailer; a person who is not an
         operator is refused.
 33. [ ] **Drafts, two operators.** A save with an old version answers 409 `draft_changed`
-        and changes nothing. A send that names a draft removes it with the send; a send
+        and changes nothing. A send or a delete with an old version answers 409
+        `draft_changed` and changes nothing. A send that names a draft removes it with the send; a send
         that names a draft that is gone answers 409 `draft_gone` and records nothing.
 34. [ ] **Drafts, pages.** The first edit creates the draft; later edits save by
         themselves; the list shows a Drafts table with one "Last edited" cell; a changed

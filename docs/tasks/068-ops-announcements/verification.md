@@ -1,10 +1,12 @@
 # Verification: 068-ops-announcements, part 068a (send)
 
 Evidence for the build of part 068a. Part 068b (receive) is not built. Contract:
-[contract.md](contract.md) revision 3 with the picture-switch ruling. Plan: [plan.md](plan.md).
+[contract.md](contract.md) revision 4 (revision 3 plus the owner rulings of 2026-12-01).
+Plan: [plan.md](plan.md).
 
-> **State:** build complete except the owner's polish pass and the staging live checks
-> (§ Known unverified items).
+> **State:** built and reviewed. The review stack ran on 2026-12-01 (§ Review stack). Open:
+> the owner's sign-off on the pages after the review fixes, the staging live checks, and the
+> Data Protection Officer's record (§ Known unverified items).
 
 ## Commands run
 
@@ -72,8 +74,9 @@ What exists after the build, by contract step:
   `ops/mail.py`: the `Mailer` seam, `SesMailer`, `MemoryMailer`, `render_announcement`,
   with the layout in `ops/announcement.html`. `ops/announcements.py`: recipient rules,
   fingerprint, create, the background sender, retry, resume at start.
-- **B. Ops routes.** `api/routers/ops_announcements.py`, seven routes; the mailer is
-  built in the ops lifespan only.
+- **B. Ops routes.** `api/routers/ops_announcements.py`, twelve routes: seven for
+  announcements and five for drafts (table `announcement_draft`, added after the owner's
+  page review). The mailer is built in the ops lifespan only.
 - **C. Public unsubscribe.** `api/routers/email_preferences.py`; the access-log filter.
   `frontend/src/views/unsubscribe/UnsubscribeView.tsx`, routed outside the sign-in guard.
 - **D. Ops pages.** `frontend/src/ops/views/Announcement*.tsx`, the mock handlers.
@@ -109,6 +112,11 @@ What exists after the build, by contract step:
 9. **`docs/deferred.md` and `docs/knowledge/` are not written in the build**, although
    plan Phase 10 lists them. The build skill gives them to step 8, against the final code.
    The candidates are in § Review handoff.
+10. **The picture address is checked by its prefix** (the site's `/email-images/` path),
+    not against the addresses the upload route returned (contract A4). Found by the
+    contract verifier; the build had listed it only as a "hardening idea".
+
+The review's ruling on each deviation is in § Review stack.
 
 ### Things the build found
 
@@ -162,13 +170,14 @@ OpenAPI files show no change. Checks after it: `make verify-fast` (5,048 passed)
   the whole line, not by user id, so removing it changes the value for some ids.
 - *Validate the message before the suppression list is read.* Not applied: a send with a
   bad field and an unreadable list would answer 422 where it now answers 503.
-- *Reuse `rememberedChoice` for the unsent text.* Not applied: it has no "remove".
+- *Reuse `rememberedChoice` for the unsent text.* No longer applies: drafts are stored on
+  the server.
 - *Reuse `NameList` in the "See the list" dialog.* Not applied: its container differs,
   so the look would change.
 - *One store factory in `core/uploads.py` for the task bucket and the picture bucket.*
   Structural; on the deferred list.
-- *Write the unsent text after a short pause, not on each key press.* Small; on the
-  deferred list.
+- *Write the unsent text after a short pause, not on each key press.* No longer applies:
+  the browser stores no draft.
 - *Render the email once for an announcement, not once for each person.* Under one
   millisecond for each email against the 0.2 second pause.
 - *A rest-destructure in the mock's list route.* The lint rule refuses it.
@@ -196,8 +205,7 @@ Codex found these areas clean: the opt-out lock order (I3), no address or text i
 (I2), the public routes, the picture path, the "test before send" rule and the
 fingerprint after a 409, and the IAM statements.
 
-Open for step 7: contract verifier · `/code-review` · security lane · design lane ·
-human deep review.
+The full stack ran after this: § Review stack.
 
 ## Rubric status
 
@@ -207,12 +215,12 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 |---|---|---|
 | 1 Contract A1 to E6 | Built, except what the rows below mark | § Diff summary |
 | 2 `make verify`, drift check, infra tests, live checks | Local part holds; **live checks not run** | § Commands run |
-| 3 No unapproved gated change | Holds | One new config key, `email.pictures`, by owner ruling. One new 422 code and one 502 mapping on the ops API (deviations 6 and 7) |
+| 3 No unapproved gated change | Holds | By owner ruling: config keys `email.pictures` and `email.reply_to`; table `announcement_draft` with five draft routes and the codes `draft_changed` and `draft_gone`; `from_address` on the list answer; the picture route's own request limit; `ses:SendRawEmail` on the ops role; `draft_version` on the send and `?version=` on the draft delete. By deviation, for the owner's deep review: the 422 code `invalid_message` and the 502 mapping `upstream_failed` (deviations 6 and 7) |
 | 4 No generated file or secret edited by hand | Holds | Generated files only through `make openapi-sync`; § Public safety |
-| 5 No test deleted, skipped or weakened | Holds | Two existing tests changed: the ops gate sweep skips the announcement routes (pinned by their own test); five environment tests clear recipient rows first |
+| 5 No test deleted, skipped or weakened | Holds after the review | The contract verifier read every changed test file. One narrowing found and repaired: the ops gate sweep skips the announcement routes, and their own test lacked two of the sweep's checks (no account row gives 403 and creates nothing; every read answers 200); both are back. Other changes add cases or follow a count (table count 56 to 59, one more mock person). The Codex re-review found no relaxed test in the fixes |
 | 6 Verification recorded | This file | |
 | 7 Gaps and deferred seams listed | Listed here; `docs/deferred.md` at step 8 | § Review handoff |
-| 8 Review stack | **Open** (fresh conversation). First Codex review ran: § Review findings | |
+| 8 Review stack | Ran, except the human deep review | § Review stack |
 | 9 A1 | Holds | `test_upgrade_gives_each_existing_person_a_distinct_token`; `test_pa_ops_grants_are_exactly_the_contract_list`; `test_pa_ops_refuses_ungranted_statements`. Update grant by column (deviation 1) |
 | 10 A2 | Holds | `test_example_audience_gives_82_chosen_79_for_an_update_and_81_for_a_notice`; `test_a_person_is_left_out_for_the_first_reason_that_applies` |
 | 11 A3 | Holds | `test_api_mode_builds_no_mailer_even_with_the_sender_settings`; `test_without_a_mailer_the_sending_routes_answer_503` |
@@ -229,13 +237,21 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 | 22 C2 | Holds | `frontend/src/views/unsubscribe/UnsubscribeView.test.tsx` (10 tests) |
 | 23 C3 | **Open: a merge gate** | The text is in PR #151; the approval record is the owner's (deviation 8) |
 | 24 D1 to D4 | Holds | `announcements.journey.test.tsx` "plays the five scenes" |
-| 25 E1 | Holds | `test_ops_role_may_send_only_as_updates_and_read_suppressions_and_the_api_role_has_no_ses` |
+| 25 E1 | Holds, with `ses:SendRawEmail` added by owner ruling | `test_ops_role_may_send_only_as_updates_and_read_suppressions_and_the_api_role_has_no_ses` |
 | 26 E2 | Holds | `test_announcement_settings_reach_only_the_ops_container_and_only_when_switched_on` |
 | 27 E3 | Holds | `test_picture_bucket_is_private_read_only_by_the_site_distribution_and_ops_may_only_add`; `test_rolling_back_sending_keeps_the_pictures_served_and_removes_every_send_right` |
 | 28 E4 | Holds | `test_one_dmarc_record_for_the_sender_domain_only_when_email_is_enabled` |
 | 29 E5 | Not in 068a | Part 068b |
 | 30 E6 | Document written; **live part open** | `infra/DEPLOYMENT.md` § Announcement email from the ops pages |
-| Polish passes | Agent pass done; **owner pass open** | Annex § Polish log, § Deferred polish |
+| 31 Drafts, rights | Holds | `test_pa_ops_grants_are_exactly_the_contract_list` |
+| 32 Drafts, routes | Holds | `tests/api/test_ops_announcements_router.py`: the draft route tests and the role gate over all five |
+| 33 Drafts, two operators | Holds after the review fix | Save, send and delete with an old version each answer 409 `draft_changed`; a send of a gone draft answers `draft_gone`. Two sends at the same moment: by the row lock, no test |
+| 34 Drafts, pages | Holds | `ComposeAnnouncementView.test.tsx`, `AnnouncementsView.test.tsx` |
+| 35 Text marks | Holds | `tests/ops/test_mail.py`; the preview has the same break-out cases |
+| 36 Show more | Holds | `PeopleView.test.tsx` (50 rows, search, sort on 120 rows, Select all); `AnnouncementView.test.tsx` |
+| 37 Sender line | Holds | `ComposeAnnouncementView.test.tsx`; the list route test for `from_address` |
+| 38 Picture size | Holds | The route test asserts 422 `upload_size`; `tests/api/test_body_limit.py` pins the 1,500,000-byte limit of the picture route |
+| Polish passes | Agent pass and the owner's page review done; design lane and its fixes done; **owner sign-off after the review fixes open** | Annex § Polish log, § Deferred polish |
 
 ## Intent & assumptions
 
@@ -243,7 +259,7 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 - A row is `sending` before SES is called. A server that stops in between leaves the row
   `sending` for ever ("Not confirmed"); no code sends it again (invariant I1).
 - The sender sends at most 5 emails a second, one thread for each announcement. The
-  ceiling is about 1,000 recipients (`# ponytail:` comment in `send_pending`).
+  ceiling is about 1,000 recipients (`# ponytail:` comment at `_SEND_SLOT`).
 - The suppression list is read in full on every preview and send (`# ponytail:` comment
   in `SesMailer.suppressed`).
 
@@ -255,8 +271,12 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 - **Whether the firewall passes a mail provider's one-click POST** (plan open point 1).
   The firewall is in block mode with the AWS common rule set, which blocks a request
   with no `User-Agent`. Only live check 2 shows it.
-- **`ses:SendEmail` for a raw send.** The SES version 2 API sends raw content through
-  `SendEmail`; the role has no `ses:SendRawEmail`. Live check 1 proves it.
+- **The IAM rights for a raw send.** AWS's reference maps the version 2 `SendEmail` call to
+  `ses:SendEmail` and `ses:SendRawEmail` and does not say which one a raw send checks. The
+  role now holds both. Not in the AWS documents either: whether the `ses:FromAddress`
+  condition (the bare address) matches a From line with a display name
+  (`Policy Atlas <updates@…>`). Live check 1 proves both; if the send is refused, look at
+  this condition first.
 - **The picture resize in the browser** (canvas, at most 1200 pixels wide) has no
   automated test: the test browser cannot run a canvas.
 - **The DMARC record** is created at the next deploy of each environment, because
@@ -295,8 +315,8 @@ commit; Claude built everything, so Codex anchors the review):
 
 - The seven flagged deviations above that change behaviour or wording (1 to 7).
 - A database error in the sender's result write ends the sender thread. Rows still
-  `pending` then wait for a retry click or a restart; the page offers the retry button
-  only when a row has failed.
+  `pending` then wait for a retry click or a restart; the page offers "Send to the N
+  still waiting" when rows wait and the send is not live.
 - I3 wording: `pa_ops` cannot update the opt-out, but its table-wide INSERT on `app_user`
   (older migration) can create a new person who is already opted out. Harmless: it can
   never opt a person back in.
@@ -338,7 +358,7 @@ commit; Claude built everything, so Codex anchors the review):
 
 **Deferred candidates** (step 8 writes `docs/deferred.md`):
 
-- The contract's Out list (drafts, scheduled send, templates, attachments, more pictures,
+- The contract's Out list (scheduled send, templates, attachments, more pictures,
   tracking, email to people without an account, replies from the product addresses, an
   event stream for bounces, row-menu shortcuts, a "What's new" panel, a stricter DMARC
   policy, a shared team inbox, email the product sends by itself).
@@ -346,7 +366,6 @@ commit; Claude built everything, so Codex anchors the review):
 - Unused pictures stay in the bucket. DMARC is at `p=none` with no report address.
 - No stand-in mailer for a local ops server.
 - One store factory in `core/uploads.py` for both buckets (found at simplify).
-- The unsent announcement text is written to browser storage on each key press.
 - The sender has no shutdown hook; a stop during a send can leave one "Not confirmed" row.
 
 ## Deferred work
@@ -382,4 +401,132 @@ must hold.
   test.
 - "Show more" by hand on real data: the local database has three people. Tests seed 120.
 - A formatted email in a real inbox, and every other live check: these need staging.
-- The review stack has not run on the changes of this round.
+- The review stack had not run on the changes of this round. It has now: § Review stack.
+
+## Review stack (2026-12-01, fresh conversation)
+
+The adjudicator did not write the code. Claude built everything, so the Codex review
+anchors the stack. `make verify` was green on `6c0f1a0b` before any lane ran (5,163
+backend, 178 infra, 2,075 frontend). Every lane read the diff against `dev` without the
+generated API files, the lock file and the task documents.
+
+| Lane | Reviewer | Findings |
+|---|---|---|
+| Contract verifier | `contract-verifier` (Opus) | 1 material, 10 minor, and the stale parts of this record |
+| Adversarial review | Codex, read-only | 2 material, 1 minor |
+| Code review | `/code-review medium` | 10 |
+| Security | a fresh Opus agent, OWASP checklist (the `agent-skills:security-auditor` subagent is not installed) | No critical, high or medium. 1 low, 4 notes |
+| Design | `frontend-designer`, read-only, pages run against the mock | 3 material, 5 proposals, 7 polish points |
+| Over-engineering | a fresh Opus agent with the `ponytail-review` brief | 6 small cuts, about 21 lines |
+| Live traces | Does not apply: the build made no live run | |
+
+**Found by more than one lane**
+
+- *A stale copy of a shared draft wins* (Codex, code review, contract verifier). A send or
+  a delete removed the draft whatever its version, and the page sent even when its last
+  save had failed. An operator with an old copy could send old text and destroy a
+  colleague's newer save. ADR 0051 claimed the opposite.
+- *A line break in the subject* (security, contract verifier): the check missed the
+  unusual line-break characters, and no route test covered the refusal.
+- *The `email` column in the ops login's update grant* (security, contract verifier): no
+  code updates it.
+
+### Adopted and fixed
+
+| # | From | Finding | Fix |
+|---|---|---|---|
+| 1 | Codex, code review, verifier | Stale draft wins on send and delete | The send carries `draft_version` and the delete `?version=`; an old version answers 409 `draft_changed` and changes nothing. The page sends only after its last save succeeded. ADR 0051 and rubric row 33 say so |
+| 2 | Code review | The result page called a send "stopped" two minutes after it began, while a long send still ran, and offered the continue button | "Live" now means the counts changed in the last two minutes. A page opened late reads once more before it says "stopped" |
+| 3 | Code review | The suppression list was read with retries off, and AWS allows one such call a second, so quick changes on the compose page could answer 503 | A second SES client with retries reads the list. The sending client keeps retries off |
+| 4 | Code review | A picture still over 1 MB after the resize got a 413 and a "Try again" that could never work | The browser checks the size and says "The picture must be under 1 MB."; a 413 gets the same sentence |
+| 5 | Code review | An empty string with a null in a button or picture pair passed the check and broke the insert (500) | An empty optional field is read as not given |
+| 6 | Security, verifier | Unusual line-break characters in the subject passed the check; every send of that email then failed | The check uses `splitlines()`; tests at the builder and at the route (422) |
+| 7 | Codex (both rounds) | A percent-encoded `?` kept the unsubscribe token in the access log (the request answers 404) | The filter finds the query at a `?` encoded at any depth |
+| 8 | Security, verifier | The ops login could update `announcement_recipient.email`; no code does | Removed from the grant in the branch's own migration; a refusal test |
+| 9 | Verifier | The ops gate sweep lost two checks for the announcement routes | Both checks added to the announcement router's own test |
+| 10 | Verifier | No test pinned the picture route's request limit or the code `upload_size`; none sorted a table of more than 50 rows; the preview lacked the server's break-out cases for text marks | Tests added |
+| 11 | Verifier | `infra/DEPLOYMENT.md`: the downgrade drops three tables and the drafts, not two; the service-notice sentence left out two reasons | Corrected. Added: look at the parent domain's DMARC record before the deploy (security note) |
+| 12 | Code review | Comments with a task number on six changed test lines | Reworded |
+| 13 | Design | A save that finds the draft deleted looped on "Try again" | A dialog with "Save as a new draft" (owner ruling) |
+| 14 | Design | Closing a dialog dropped keyboard focus to the page body | Focus returns to the control that opened the dialog |
+| 15 | Design | The preview drew the email's button in navy; the email's button is blue | Blue (owner ruling) |
+| 16 | Design | "Expand preview" did nothing useful on a narrow screen; an opened draft was titled "New email"; the Drafts and Sent tables did not line up | The toggle shows from the large breakpoint up; the title is "Draft" (owner ruling); shared column widths |
+| 17 | Over-engineering | Six small cuts | Applied: `findLastIndex`, one base64 helper, one audience helper, one draft-delete helper, one `withDrafts` block, a setting with no effect removed |
+| 18 | Code review | `ses:SendEmail` may not cover a raw send | The AWS documents do not settle it. The role also holds `ses:SendRawEmail` (owner ruling); live check 1 proves it |
+
+### Declined or deferred, with the reason
+
+- **The test send goes around the send-rate lock** (Codex, material). Declined: only a
+  trusted operator reaches it, it sends one email for each click, and SES's own rate limit
+  answers a flood with a refusal that the page shows. On the deferred list.
+- **A database error ends the sender thread** (code review). Known from the build. The
+  rows wait, and the page offers "Send to the N still waiting" once no progress is seen
+  (fix 2 makes that state correct). A supervisor is on the deferred list.
+- **A mail program without one-click unsubscribe gets a 405** on a GET of the header
+  address (code review). Deferred by owner ruling: a redirect would be a new public route.
+- **The list route returns every announcement with its text** (code review). Deferred:
+  the history is a few emails a month.
+- **The ops login can create a new account that is already unsubscribed** (security
+  note). It cannot change an existing person's choice. Deferred.
+- **The DMARC record at `p=none`** (security note): the stated intent. The deploy steps
+  now tell the operator to look at the parent domain's record first.
+- **An unsubscribe token never changes** (security note): by design (contract C1).
+- **Text-mark rules exist twice** (verifier). The preview now has tests on the server's
+  inputs. One shared case file is on the deferred list.
+- **Refactors outside the contract** (verifier): `in_background` moved to
+  `core/background.py`, `ChoiceRow` moved to `ui/brand`, `UploadStore.put` gained
+  `cache_control`. Accepted: each removes a copy or a wrong-way import that this slice
+  would otherwise have added, and the design lane confirmed the public pages did not change.
+- **Design polish that can wait**: "You" matched by name, the stars that Bold then Italic
+  leave, arrow keys in the choice rows, the last table column at phone width. Deferred.
+
+### The build's flagged deviations
+
+| # | Deviation | Ruling |
+|---|---|---|
+| 1 | Update grant by column | Adopted, and narrowed again (fix 8) |
+| 2 | A line break in the subject is refused | Adopted; now tested at the route (fix 6) |
+| 3 | The claim is one transaction | Adopted. Codex and the security lane found the lock order correct |
+| 4 | `email.pictures` switch | Owner ruling in the build |
+| 5 | No stand-in mailer for a local ops server | Adopted as built; on the deferred list. For the owner's deep review: contract A3 says the in-memory mailer "serves local work" |
+| 6 | A failed test send answers 502 `upstream_failed` | Adopted. The mapping is application-wide; only this route raises a 502. For the owner's deep review |
+| 7 | 422 `invalid_message` with the field name | Adopted. For the owner's deep review |
+| 8 | Privacy text not in this branch | Stands: a merge gate (rubric row 23) |
+| 9 | Deferred list and knowledge at step 8 | Done in this phase |
+| 10 | Picture address checked by prefix | Adopted as built: the input is the operator's own, the text is escaped, and the prefix is the site's own picture path. On the deferred list |
+
+### The build's adjudication items
+
+- The sender thread and a database error: see the declined list.
+- A new account created already unsubscribed: see the declined list.
+- A schema downgrade drops every opt-out and token: accepted; the deployment document
+  says so, now with the drafts.
+- The public OpenAPI document lists a 422 for the unsubscribe routes: accepted, the
+  framework adds it.
+- The gate sweep skip: repaired (fix 9).
+- The first Codex review's four fixes, written by the build session: the second Codex
+  review read them again and found the sender, retry and resume flow correct.
+
+### Re-review of the fixes (round 2)
+
+Codex read the uncommitted fixes, read-only. It found nine of ten areas clean: the draft
+version under every interleaving (a failed send rolls the draft's delete back), the
+"gone" dialog, the two SES clients, the subject check, the grant, the IAM statement, the
+"live" rule, the picture and focus changes, and no relaxed test. One finding: the
+access-log filter still missed a `?` encoded twice. Fixed (fix 7), with two more test
+cases. No third round was needed.
+
+### Checks after the fixes
+
+`make verify` on the final tree, with every fix and the durable records: green, exit 0.
+Backend 5,180 passed; infra 178 passed; frontend 2,091 passed in 152 files; type check,
+lint, the guards (generated API files, prompt hashes, knowledge bundle with 198 concepts)
+and both builds. The run used its own test database (`policy_atlas_068_test`).
+
+One run before it failed at the lint step only: a docstring line of 102 characters in the
+access-log filter, written in the round-2 fix. Wrapped; the tests had passed.
+
+Screenshots of the changed states (1280 and 400 wide, against the mock) are in the
+session's scratch folder, not in the repository; the owner's sign-off looks at the pages
+directly (`VITE_MOCK=1 pnpm exec vite --config vite.ops.config.ts --port 5288`, and
+`?mock=draft-gone-on-save` for the new dialog).

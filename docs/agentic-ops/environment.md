@@ -101,6 +101,15 @@ groups:
   `POLICY_ATLAS_UPLOAD_DIR` locally (default `backend/.uploads`, gitignored).
 - **Ingest.** `POLICY_ATLAS_INGEST_MODE` is `in_process` (the default) or `queued`. `queued` also
   needs `POLICY_ATLAS_INGEST_QUEUE_URL`. Only the cloud uses `queued`.
+- **Announcement email (ops server only).** The ops server sends email only when all four of
+  `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL` are
+  set. `ANNOUNCEMENT_IMAGE_BUCKET` names the picture bucket; without it, a local server keeps
+  pictures in the upload folder. In the cloud the deploy sets these from the `email` block of
+  `infra/pa_config.json`, which has three switches: `enabled` (the SES (Simple Email Service)
+  sender that Cognito uses, and the DMARC record), `pictures` (picture hosting) and
+  `announcements` (sending). `pictures` and `announcements` are `false` in both environments.
+  A local ops server has no mailer: the routes that need SES (recipient preview, test, send,
+  retry) answer 503, and the Emails pages are tried against the mock (§ Browser verification).
 
 Where the variables are read:
 
@@ -126,7 +135,9 @@ Where the variables are read:
   - the search services (OpenAlex and Overton) when their keys are set;
   - document hosts, to fetch full text (Europe PMC at `www.ebi.ac.uk` receives only a PubMed
     Central id);
-  - Langfuse, when its keys are set.
+  - Langfuse, when its keys are set;
+  - Amazon SES, from the ops server only, when `email.announcements` is on: each recipient's
+    address and the operator's message.
 - A slice that adds runtime egress needs approval (the hard gates in the `task-cycle` skill).
 - The tests make no network calls. `pytest-socket` blocks every socket except loopback.
 - Agent and developer network use is not gated: package installs, image pulls, documentation
@@ -139,6 +150,9 @@ Where the variables are read:
 - `make fe-api-smoke`: a short browser test of the built web app against the real local API and
   the `policy_atlas_smoke` database.
 - `cd frontend && pnpm e2e`: the mock-data browser journey (`VITE_MOCK=1`, no backend).
+- The ops pages against mock data, with no backend:
+  `cd frontend && VITE_MOCK=1 pnpm exec vite --config vite.ops.config.ts --port 5288 --strictPort`,
+  then open `http://localhost:5288/announcements`.
 
 ## CI parity
 
