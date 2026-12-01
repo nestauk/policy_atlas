@@ -463,7 +463,10 @@ def _data_after(messages: list[ChatCompletionMessageParam], marker: str) -> Any:
 def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> BaseModel:
     """The stub's answer for each structured step of the baseline chain and the status."""
     # Imported here: the baseline package builds on this one.
-    from policy_atlas.options_scoping.baseline.ledger_prompt import MeasuresLedgerWire
+    from policy_atlas.options_scoping.baseline.ledger_prompt import (
+        MeasuresLedgerWire,
+        MeasuresMergeWire,
+    )
     from policy_atlas.options_scoping.baseline.search_plan_prompt import (
         BaselineSearchPlanWire,
     )
@@ -497,10 +500,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
     if step == "measures_ledger_part":
         return MeasuresLedgerWire(measures=[])
     if step == "measures_ledger_merge":
-        parts = _data_after(messages, "THE PARTS (data):")
-        return MeasuresLedgerWire.model_validate(
-            {"measures": [row for part in parts for row in part]}
-        )
+        return MeasuresMergeWire(joins=[], drops=[], state_fixes=[])
     if step == "baseline_write":
         return BaselineWire.model_validate(
             {

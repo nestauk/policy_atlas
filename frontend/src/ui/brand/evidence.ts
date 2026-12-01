@@ -350,6 +350,21 @@ export const FLAGGED_MARK: { readonly word: string; readonly colour: ToneColour 
 
 /** What the flag mark says when it is opened. */
 export const FLAGGED_MESSAGE = "We could not confirm this in the cited document.";
+/** What it says when a figure in the sentence was not in the lines it cites. */
+export const FLAGGED_NUMBERS_MESSAGE = "This figure was not found in the cited lines.";
+
+/**
+ * What the flag mark says for a sentence's flags.
+ *
+ * Args:
+ *   flags: Why the sentence was flagged (``numbers``: a figure not in the cited lines).
+ *
+ * Returns:
+ *   The message.
+ */
+export function flaggedMessage(flags: readonly string[] | undefined): string {
+  return flags?.includes("numbers") ? FLAGGED_NUMBERS_MESSAGE : FLAGGED_MESSAGE;
+}
 
 /** The word for a citation the judge has not checked. */
 export const UNCHECKED = "Unchecked";

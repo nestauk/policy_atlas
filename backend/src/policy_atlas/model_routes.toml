@@ -124,7 +124,7 @@ longlist_status = { tier = "standard", reasoning_effort = "medium", timeout_s = 
 # The baseline chain. Starting timeouts, to be set from staging timings:
 # the analyst's 900 s is for one turn request of its tool loop, not the whole loop.
 baseline_search_plan = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }
-measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 240 }
 measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
 baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 900 }
 baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 1500 }

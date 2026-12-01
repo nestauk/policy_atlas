@@ -31,7 +31,6 @@ import { ArtefactDownload } from "./ArtefactDownload";
 import { BaselineMeasures } from "./baseline/BaselineMeasures";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
-import { SCOPING_RUNS_PAGE_SIZE } from "./workspace/planStart";
 import { formatDate } from "../lib/dates";
 import { errorCode } from "../lib/errors";
 import { useNow } from "../lib/freshness";
@@ -59,7 +58,7 @@ import {
   citationJudgement,
   evidenceTypeLabel,
   FLAGGED_MARK,
-  FLAGGED_MESSAGE,
+  flaggedMessage,
   isFlaggedTier,
   strengthHint,
   TIER_LABEL,
@@ -143,6 +142,8 @@ interface ClaimLike {
    *  the claim's, not copied onto each citation). */
   grounding_tier?: string | null;
   grounding_rationale?: string | null;
+  /** Why a baseline sentence was flagged (`numbers`: a figure not in the cited lines). */
+  flags?: string[];
   /** True for a claim the live page built from a checked section's
    *  citations: the sheet opens on what the run knows
    *  (the span, the tier, each citation's id, quote and title) and leaves out
@@ -1172,11 +1173,11 @@ function ClaimSpan({
       {/* A sentence whose check failed keeps its place with a mark, so the
           flag shows without a hover; the mark opens the claim's sheet. */}
       {isFlaggedTier(tier) && showCitationMarker && (
-        <Tooltip content={<span className="text-meta">{FLAGGED_MESSAGE}</span>}>
+        <Tooltip content={<span className="text-meta">{flaggedMessage(claim.flags)}</span>}>
           <button
             type="button"
             onClick={() => onOpen(claim)}
-            aria-label={`${FLAGGED_MARK.word}: ${FLAGGED_MESSAGE}`}
+            aria-label={`${FLAGGED_MARK.word}: ${flaggedMessage(claim.flags)}`}
             className="citation-number ml-1.5 inline-flex cursor-pointer items-center gap-1 align-[1px] text-caption font-semibold text-grey transition-colors duration-150 hover:text-navy"
           >
             <span aria-hidden="true" className={toneSquareClass(FLAGGED_MARK.colour)} />
@@ -3566,10 +3567,8 @@ function ArtefactReport() {
   // walk's state lives on the plan document.
   const baseline = isBaselineArtefact(artefact.data);
   useDocumentTitle(task.data?.name, baseline ? "Baseline" : "Report");
-  // The baseline's stored measures and basis, and the walk that wrote it (its
-  // date heads the page). The runs read is not on the public surface.
+  // The baseline's stored measures and basis.
   const baselineRead = useBaseline(baseline ? taskId : "");
-  const runs = useRuns(baseline && !isPublicView ? taskId : "", { page_size: SCOPING_RUNS_PAGE_SIZE, parentless: true });
   const latestRun = statusRun(task.data);
   // The title is the refined research question from the plan,
   // live and committed; the task's question when the plan has none. The
@@ -3865,15 +3864,12 @@ function ArtefactReport() {
     const to = Math.max(...citedYears);
     facts.push(["Published", from === to ? String(from) : `${from}–${to}`, null]);
   }
-  // The report states when it was made. The run's end is the honest answer —
-  // the artefact read model carries no timestamp of its own. There is
+  // The report states when it was made: the run's end. There is
   // deliberately no author line: the backend has no author for an artefact,
   // and inventing one would have the report assert something nobody wrote.
   const lastUpdated = task.data?.latest_run?.ended_at;
-  // A baseline is headed by its question and dated by the walk that wrote it.
-  const baselineRun = baseline ? runs.data?.data?.find((run) => run.artefact_id === data.artefact_id) : undefined;
-  const baselineDate = baselineRun?.ended_at ?? baselineRun?.started_at ?? lastUpdated ?? null;
-  const baselineLead = baseline && baselineDate !== null ? baselineDateLine(formatDate(baselineDate, "long")) : null;
+  // A baseline is headed by its question and dated by when it was written.
+  const baselineLead = baseline ? baselineDateLine(formatDate(data.created_at, "long")) : null;
   const pageTitle = baseline ? (nonEmpty(data.question) ?? data.title) : (question ?? data.title);
   const baselineData = baselineRead.data ?? null;
   const baselineBasis = baselineData === null ? null : basisLine(baselineData.basis);

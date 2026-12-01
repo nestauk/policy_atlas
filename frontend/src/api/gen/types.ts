@@ -2075,6 +2075,7 @@ export interface components {
          *             client never derives it (task 044, C18).
          *         depth_label: How deep the pass behind this artefact went, in the
          *             words the roll-up recorded (`"scoping pass"` for a baseline).
+         *         created_at: When the artefact was written.
          */
         ArtefactOut: {
             /**
@@ -2083,6 +2084,11 @@ export interface components {
              */
             artefact_id: string;
             coverage_snapshot: components["schemas"]["CoverageSnapshotOut"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
             /** Depth Label */
             depth_label?: string | null;
             /** Full Report Intro */
@@ -3151,6 +3157,8 @@ export interface components {
          *             was checked (task 058, round 13: the claim's, not each citation's).
          *         grounding_rationale: The judge's recorded reason for the verdict.
          *         theme: Named themes or groups referenced by a theme claim.
+         *         flags: Why a baseline sentence was flagged (for example ``numbers``:
+         *             a figure not found in the cited lines); empty when it was not.
          */
         ClaimOut: {
             /** Citations */
@@ -3165,6 +3173,8 @@ export interface components {
              * @enum {string}
              */
             claim_type: "citation" | "gap" | "reasoning" | "pattern" | "theme" | "unspanned_assertion";
+            /** Flags */
+            flags?: string[];
             gap?: components["schemas"]["GapOut"] | null;
             /** Grounding Rationale */
             grounding_rationale?: string | null;

@@ -88,7 +88,7 @@ APPLIED_KEY = "applied"
 def stored_papers(
     conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
 ) -> dict[str, Any]:
-    """The walk's baseline papers by kind (no option's papers).
+    """The walk's baseline papers by kind (no option's papers, no stored part ledgers).
 
     Args:
         conn: Open connection.
@@ -103,6 +103,7 @@ def stored_papers(
         .where(scoping_paper.c.task_id == task_id)
         .where(scoping_paper.c.capability_run_id == capability_run_id)
         .where(scoping_paper.c.option_assessment_id.is_(None))
+        .where(scoping_paper.c.kind.in_((*BASELINE_FIRST_PAPERS, BASELINE_LAST_PAPER)))
         .order_by(scoping_paper.c.created_at)
     ).all()
     return {row.kind: row for row in rows}

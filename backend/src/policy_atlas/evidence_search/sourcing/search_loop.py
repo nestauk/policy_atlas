@@ -1626,6 +1626,7 @@ class _LegSummary:
     forward_candidates: int = 0
     duplicate_papers: int = 0
     landmarks: int = 0
+    planned_dropped: int = 0
 
 
 def _openalex_leg(
@@ -1641,9 +1642,9 @@ def _openalex_leg(
 ) -> tuple[list[PoolEntry], _LegSummary, list[str]]:
     """Seeds, backward snowball, forward chase, ranking: the paper pool.
 
-    With ``planned`` (each query with its own wire params) the keyword seeds
-    are those queries as written, in place of the generated queries and their
-    review and trial variants.
+    With ``planned`` (each query with its own wire params) the leg runs those
+    queries as written and nothing else: no review and trial variants, no
+    search by meaning, no fallback and no citation chasing.
 
     Returns the pool entries, the leg's counts, and the semantic filters applied locally.
     """
@@ -1693,7 +1694,7 @@ def _openalex_leg(
             fetch=_semantic_fetch(extended, text, semantic_wire),
             keep=keep,
         )
-        for text in [intent, *paraphrases[:2], *queries[:N_QUERIES]]
+        for text in ([intent, *paraphrases[:2], *queries[:N_QUERIES]] if planned is None else [])
     ]
     results = search.execute_batch(backend, [*keyword_specs, *semantic_specs])
     keyword = [
@@ -1701,6 +1702,8 @@ def _openalex_leg(
         for (plan, _wire), call in zip(keyword_plans, results[: len(keyword_specs)], strict=True)
         if call is not None
     ]
+    if planned is not None:
+        summary.planned_dropped = len(keyword_plans) - len(keyword)
     semantic = [call for call in results[len(keyword_specs) :] if call is not None]
 
     # 2. The fallback decision reads the completed keyword calls (a barrier):
@@ -1712,7 +1715,7 @@ def _openalex_leg(
     summary.zero_result_queries = sum(
         1 for calls in groups.values() if all(c.status == "ok" and not c.records for c in calls)
     )
-    if all(c.status == "ok" and not c.records for _, c in keyword):
+    if planned is None and all(c.status == "ok" and not c.records for _, c in keyword):
         summary.fallback_to_verbatim = True
         fallback_specs = [
             _CallSpec(
@@ -1747,7 +1750,9 @@ def _openalex_leg(
 
     # 5. Backward: resolve the works the seeds cite most, 50 ids per call, one
     #    concurrent batch.
-    targets = pool.backward_targets(counts, seed_ids, pool.BACKWARD_EXPAND)
+    targets = (
+        pool.backward_targets(counts, seed_ids, pool.BACKWARD_EXPAND) if planned is None else []
+    )
     summary.backward_targets = len(targets)
     resolve_specs = [
         _CallSpec(
@@ -1776,8 +1781,10 @@ def _openalex_leg(
 
     # 6. Forward: the works that cite the best-connected seeds, paged until a
     #    short page (so sequential), 100 seed ids per request.
-    chased = pool.forward_seeds(
-        seeds, counts, top=pool.FORWARD_TOP, max_cites=pool.FORWARD_MAX_CITES
+    chased = (
+        pool.forward_seeds(seeds, counts, top=pool.FORWARD_TOP, max_cites=pool.FORWARD_MAX_CITES)
+        if planned is None
+        else []
     )
     forward_pass = _counted(len(chased), "search.citations_from", "search.citations_from_one")
     if search.live is not None and chased:
@@ -1993,7 +2000,7 @@ def _overton_leg(
 
     With ``planned`` (each query with its own wire params) the searches are
     those queries as written, sharing the same document budget, in place of
-    the intent and its paraphrases.
+    the intent and its paraphrases, and no landmarks are looked up.
     """
     summary = _LegSummary()
     post_filter = validated.get("source_country_post_filter")
@@ -2026,6 +2033,8 @@ def _overton_leg(
         )
         if call is not None:
             searches.append(call)
+    if planned is not None:
+        summary.planned_dropped = len(texts) - len(searches)
     summary.zero_result_queries = sum(
         1
         for call in searches
@@ -2049,7 +2058,9 @@ def _overton_leg(
         if isinstance(post_filter, list)
         else None
     )
-    landmark_ids = pool.landmark_targets(counts, result_ids, pool.OVERTON_LANDMARKS)
+    landmark_ids = (
+        pool.landmark_targets(counts, result_ids, pool.OVERTON_LANDMARKS) if planned is None else []
+    )
     landmark_pass = _counted(
         len(landmark_ids), "search.lookup_documents", "search.lookup_documents_one"
     )
@@ -2240,7 +2251,20 @@ def run_search(
     # they are merged in backend-list order below, so the events, counts and
     # pool order are the same as a sequential run.
     variant_count = {name: len(variants[name]) for name in names}
-    passes = {name: _Pass(constants, variant_count, live=live) for name in names}
+    pass_constants = constants
+    if planned is not None:
+        # The call budget never cuts a planned query: each is run as written.
+        pass_constants = {
+            **constants,
+            "call_budget": {
+                name: max(
+                    constants["call_budget"].get(name, 0),
+                    sum(len(query_wires) for _, query_wires in planned_by_backend.get(name, [])),
+                )
+                for name in names
+            },
+        }
+    passes = {name: _Pass(pass_constants, variant_count, live=live) for name in names}
     leg_jobs: dict[str, Callable[[], Any]] = {}
     for backend in backends if depth != "link" else []:
         if backend.name == "openalex":
@@ -2340,6 +2364,11 @@ def run_search(
         "wall_clock_s": time.monotonic() - started,
         "generation_calls": 0 if planned is not None else 1,
         "planned_queries": len(planned) if planned is not None else 0,
+        **(
+            {"planned_queries_dropped": {name: legs[name].planned_dropped for name in names}}
+            if planned is not None
+            else {}
+        ),
         "semantic_local_filters": local_filters,
         "seeds": legs["openalex"].seeds if "openalex" in legs else 0,
         "backward_targets": legs["openalex"].backward_targets if "openalex" in legs else 0,

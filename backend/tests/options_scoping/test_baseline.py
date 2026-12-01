@@ -28,12 +28,16 @@ from policy_atlas.options_scoping.baseline.analyst_prompt import (
     BASELINE_PAPER_QUESTIONS,
     InPlacePaperWire,
 )
-from policy_atlas.options_scoping.baseline.analysts import baseline_analysts_scope
+from policy_atlas.options_scoping.baseline.analysts import baseline_analysts_scope, stored_papers
 from policy_atlas.options_scoping.baseline.ledger import (
     insert_measures,
     measures_ledger_scope,
 )
-from policy_atlas.options_scoping.baseline.ledger_prompt import MeasureRow, MeasuresLedgerWire
+from policy_atlas.options_scoping.baseline.ledger_prompt import (
+    MeasureRow,
+    MeasuresLedgerWire,
+    MeasuresMergeWire,
+)
 from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
 from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSearchPlanWire
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
@@ -290,6 +294,31 @@ def test_a_number_not_in_the_cited_lines_is_flagged(conn: Connection) -> None:
     assert payload["numbers_not_found"] == ["15"]
 
 
+def test_the_read_model_gives_a_sentences_flags_and_the_baselines_time(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    text = "Fares rose by 15 percent in 2023."
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence(text, "sourced", [f"{document_handle(doc)} L1-1"])]
+            )
+        }
+    )
+
+    _write(conn, task_id, walk, backend)
+
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    claims = {c.text: c for c in stored.sections[1].blocks[0].claims}
+    assert claims[text].flags == ["numbers"]
+    assert all(c.flags == [] for c in stored.sections[0].blocks[0].claims)
+    assert stored.created_at is not None
+
+
 def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
     conn: Connection,
 ) -> None:
@@ -434,6 +463,167 @@ def test_a_measures_dates_are_stored_as_dated_events_and_a_malformed_date_is_not
     assert row.sources == [str(doc)]
     assert row.origin == "model"
     assert summary["events_dropped"] == 1
+
+
+def _measures_read(conn: Connection, task_id: uuid.UUID, walk: Any, doc: uuid.UUID) -> None:
+    """A first read of ``doc`` with one measures note."""
+    conn.execute(
+        document_read.insert().values(
+            document_read_id=uuid.uuid4(),
+            task_id=task_id,
+            task_source_snapshot_id=doc,
+            purpose="first_read",
+            step="first_read",
+            prompt_version="first_read_v1",
+            line_policy="lines_v1",
+            line_from=1,
+            line_to=1,
+            content={
+                "notes": [
+                    {
+                        "topic": "measures",
+                        "note": "A fare cap is in force.",
+                        "basis": "set_in_law_or_guidance",
+                        "quote": "A fare cap is in force.",
+                        "line_from": 1,
+                        "line_to": 1,
+                    }
+                ],
+                "schemes": [],
+                "publisher_kind": "government",
+            },
+            capability_run_id=walk.walk_id,
+            created_at=now(),
+        )
+    )
+
+
+def test_the_merge_joins_and_drops_part_rows_by_id_and_stores_the_unions(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    docs = [_document(conn, task_id, walk, ["A fare cap is in force."]) for _ in range(3)]
+    for doc in docs:
+        _measures_read(conn, task_id, walk, doc)
+    handles = [document_handle(doc) for doc in docs]
+    rows = [
+        _row(
+            f"Measure {index}",
+            [{"date": str(2000 + index % 3), "marks": "started", "confirmed": True}],
+            [handles[index % 3]],
+        )
+        for index in range(300)
+    ]
+    rows[2] = rows[2].model_copy(update={"newest_support": "2026", "what_it_does": "Caps fares."})
+    merge = MeasuresMergeWire.model_validate(
+        {
+            "joins": [
+                {
+                    "rows": ["R001", "R002", "R003", "R999"],
+                    "name": "Bus fare cap",
+                    "responsible_body": "Department for Transport",
+                    "tier": "national",
+                    "state": "in_force",
+                    "unsure": None,
+                },
+                {
+                    "rows": ["R004", "R007", "R002"],
+                    "name": "Levy",
+                    "responsible_body": "HM Treasury",
+                    "tier": "national",
+                    "state": "announced",
+                    "unsure": None,
+                },
+            ],
+            "drops": [{"row": "R010", "why": "A study."}, {"row": "R011", "why": "News."}],
+            "state_fixes": [{"row": "R020", "state": "ended"}],
+        }
+    )
+    backend = StubReadsBackend(
+        answers={
+            "measures_ledger_part": lambda _m: MeasuresLedgerWire(measures=rows),
+            "measures_ledger_merge": lambda _m: merge,
+        }
+    )
+
+    summary = measures_ledger_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+    )
+
+    stored = {
+        row.name: row
+        for row in conn.execute(select(baseline_measure).order_by(baseline_measure.c.created_at))
+    }
+    merge_calls = [m for step, m in backend.structured_calls if step == "measures_ledger_merge"]
+    assert len(merge_calls) == 1 and '"id":"R300"' in str(merge_calls[0][-1]["content"])
+    assert len(stored) == 300 - 2 - 1 - 2
+    fare_cap = stored["Bus fare cap"]
+    assert sorted(fare_cap.sources) == sorted(str(doc) for doc in docs)
+    assert [event["date"] for event in fare_cap.events] == ["2000", "2001", "2002"]
+    assert fare_cap.what_it_does == "Caps fares."
+    assert fare_cap.newest_support == date(2026, 1, 1)
+    # R004 and R007 started in the same year: the event is kept once.
+    assert [event["date"] for event in stored["Levy"].events] == ["2000"]
+    assert "Measure 9" not in stored and "Measure 10" not in stored
+    assert stored["Measure 19"].state == "ended"
+    assert summary["unknown_ids"] == 1 and summary["repeated_ids"] == 1
+
+
+def test_part_ledgers_outlast_a_failed_merge_and_a_rerun_makes_no_part_call(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        with engine.begin() as conn:
+            task_id, walk = _walk(conn)
+            doc = _document(conn, task_id, walk, ["A fare cap is in force."])
+            _measures_read(conn, task_id, walk, doc)
+        merge_fails = True
+
+        def merge(_m: Any) -> MeasuresMergeWire:
+            if merge_fails:
+                raise RuntimeError("the model call failed")
+            return MeasuresMergeWire(joins=[], drops=[], state_fixes=[])
+
+        backend = StubReadsBackend(
+            answers={
+                "measures_ledger_part": lambda _m: MeasuresLedgerWire(
+                    measures=[_row("Fare cap", [], [document_handle(doc)])]
+                ),
+                "measures_ledger_merge": merge,
+            }
+        )
+
+        def run() -> dict[str, Any]:
+            with engine.begin() as conn:
+                return measures_ledger_scope(
+                    conn,
+                    task_id=task_id,
+                    run_id=walk.run_id,
+                    context=_context(walk),
+                    backend=backend,
+                    connect=engine.begin,
+                )
+
+        with pytest.raises(RuntimeError):
+            run()
+        with engine.connect() as conn:
+            kinds = conn.execute(
+                select(scoping_paper.c.kind).where(scoping_paper.c.task_id == task_id)
+            ).scalars().all()
+            # A stored part is not an analyst's paper.
+            papers = stored_papers(conn, task_id=task_id, capability_run_id=walk.walk_id)
+        assert kinds == ["ledger_part"]
+        assert papers == {}
+
+        merge_fails = False
+        backend.structured_calls.clear()
+        summary = run()
+
+        assert [step for step, _ in backend.structured_calls] == ["measures_ledger_merge"]
+        assert summary["parts_reused"] == 1 and summary["measures"] == 1
+    finally:
+        _cleanup(engine, task_id)
 
 
 # --- the papers ---------------------------------------------------------------

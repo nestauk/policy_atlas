@@ -22,7 +22,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     SynthesisDirectiveError,
     parse_synthesis_directive,
 )
-from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
+from policy_atlas.options_scoping.reads.limits import BASELINE_ACQUIRE_PER_SOURCE
 from policy_atlas.runtime.scoping_plan import (
     ScopingPlan,
     build_scoping_plan,
@@ -65,9 +65,9 @@ def _delta(plan: ScopingPlan, component: str) -> dict[str, Any]:
 # --- acquire ----------------------------------------------------------------
 
 
-def test_acquire_asks_each_source_for_the_read_limit_and_runs_the_planned_queries() -> None:
+def test_acquire_asks_each_source_for_its_target_and_runs_the_planned_queries() -> None:
     search = _delta(_plan(), "acquire")["search"]
-    assert search["record_cap"] == BASELINE_READ_LIMIT
+    assert search["record_cap"] == BASELINE_ACQUIRE_PER_SOURCE
     assert search["planned_queries"] is True
 
 
@@ -76,7 +76,7 @@ def test_the_acquire_directive_parses_under_the_search_grammar() -> None:
     depth, filters, guidance = parse_search_directive(context)
     assert depth == "rapid"
     assert guidance is None
-    assert parse_record_cap(context) == BASELINE_READ_LIMIT
+    assert parse_record_cap(context) == BASELINE_ACQUIRE_PER_SOURCE
     assert filters is None
 
 

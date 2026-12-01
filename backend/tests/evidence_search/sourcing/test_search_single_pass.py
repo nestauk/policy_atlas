@@ -1404,3 +1404,58 @@ def test_a_stored_search_plan_runs_its_queries_as_written_with_their_own_limits(
     }
     assert counts["search"]["generation_calls"] == 0
     assert counts["search"]["planned_queries"] == 2
+
+
+def test_a_stored_search_plan_runs_every_planned_query_and_nothing_else(
+    conn: Connection,
+) -> None:
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    openalex = _openalex_with_graph()
+    overton = _overton_with_landmarks()
+    overton_queries = [f"policy query {index}" for index in range(31)]
+    plan = {
+        "groups": [
+            {
+                "covers": "Lead department: transport",
+                "need": "policy",
+                "queries": [
+                    *(
+                        {
+                            "source": "overton",
+                            "query": query,
+                            "government_sources_only": True,
+                            "from_year": None,
+                        }
+                        for query in overton_queries
+                    ),
+                    {
+                        "source": "openalex",
+                        "query": "bus fares",
+                        "government_sources_only": False,
+                        "from_year": None,
+                    },
+                ],
+            }
+        ]
+    }
+
+    counts = run_search(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=AcquireContext(
+            scope_id=scope_id,
+            intent="Test intent",
+            context={"search": {"planned_queries": True}, "search_plan": plan},
+        ),
+        backends=[openalex, overton],
+        generation_backend=_generation(),
+    )
+
+    assert sorted(call.query for call in overton.calls) == sorted(overton_queries)
+    assert {call.verb for call in overton.calls} == {"search"}
+    assert [(call.verb, call.query) for call in openalex.calls] == [("search", "bus fares")]
+    assert counts["search"]["planned_queries_dropped"] == {"openalex": 0, "overton": 0}
+    # Only three Overton queries are scripted to find anything.
+    assert counts["search"]["queries_zero_result"]["overton"] == 28

@@ -13,7 +13,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core.inference import StubEchoProvider
 from policy_atlas.core.schema import chunk, document_read, source_snapshot, task_source_snapshot
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.first_read import first_read_scope
+from policy_atlas.options_scoping.reads.first_read import chosen_documents, first_read_scope
 from policy_atlas.options_scoping.reads.first_read_prompt import FirstReadWire, ReadNote
 from policy_atlas.options_scoping.reads.handles import document_handle, resolve_handle
 from policy_atlas.options_scoping.reads.lines import (
@@ -123,6 +123,7 @@ def _document_row(
     contents: list[str],
     *,
     title: str = "A document",
+    backend: str = "openalex",
 ) -> uuid.UUID:
     """One acquired document whose envelope holds ``contents`` as chunks, screened in."""
     snapshot_id, tss_id = uuid.uuid4(), uuid.uuid4()
@@ -132,7 +133,12 @@ def _document_row(
             content_hash=str(uuid.uuid4()),
             text_basis="abstract_only",
             source_locator=f"https://example.org/{snapshot_id}",
-            metadata={"title": title, "year": 2024, "abstract": " ".join(contents)},
+            metadata={
+                "title": title,
+                "year": 2024,
+                "abstract": " ".join(contents),
+                "backend": backend,
+            },
             created_at=now(),
         )
     )
@@ -161,6 +167,20 @@ def _document_row(
     )
     seed_screening_result(conn, task_id, walk.run_id, walk.scope_id, tss_id)
     return tss_id
+
+
+def test_past_the_read_limit_a_policy_document_is_chosen_before_a_paper_at_equal_confidence(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    # Research papers first in id order would win a tie broken by id alone.
+    papers = sorted(_document_row(conn, task_id, walk, ["A paper."]) for _ in range(3))
+    policy = _document_row(conn, task_id, walk, ["A policy."], backend="overton")
+
+    chosen = chosen_documents(conn, task_id=task_id, scope_id=walk.scope_id, limit=2)
+
+    assert chosen[0] == policy
+    assert chosen[1] == papers[0]
 
 
 def _first_read(conn: Connection, task_id: uuid.UUID, walk: Any, backend: StubReadsBackend) -> Any:

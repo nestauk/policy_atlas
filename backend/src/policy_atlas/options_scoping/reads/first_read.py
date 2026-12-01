@@ -85,7 +85,11 @@ def _scrub(value: Any) -> Any:
 def chosen_documents(
     conn: Connection, *, task_id: uuid.UUID, scope_id: uuid.UUID, limit: int
 ) -> list[uuid.UUID]:
-    """Return the scope's documents that passed the screen, best screen result first.
+    """Return the scope's documents that passed the screen, policy documents first.
+
+    Policy documents (from Overton) come before research papers, then the best
+    screen result, then the row id; so when ``limit`` cuts the list, the
+    government's own documents are the last to be left out.
 
     Args:
         conn: Open connection.
@@ -94,16 +98,26 @@ def chosen_documents(
         limit: The most documents returned.
 
     Returns:
-        The task's document rows, in screen order.
+        The task's document rows, in that order.
     """
     effective = effective_screen_rows()
     return list(
         conn.execute(
             select(effective.c.task_source_snapshot_id)
+            .join(
+                task_source_snapshot,
+                task_source_snapshot.c.task_source_snapshot_id
+                == effective.c.task_source_snapshot_id,
+            )
+            .join(
+                source_snapshot,
+                source_snapshot.c.source_snapshot_id == task_source_snapshot.c.source_snapshot_id,
+            )
             .where(effective.c.task_id == task_id)
             .where(effective.c.evidence_scope_id == scope_id)
             .where(effective.c.status == "relevant")
             .order_by(
+                (source_snapshot.c.metadata["backend"].astext == "overton").desc().nulls_last(),
                 effective.c.screen_decision_confidence.desc().nulls_last(),
                 effective.c.task_source_snapshot_id,
             )

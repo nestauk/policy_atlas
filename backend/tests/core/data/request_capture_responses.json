@@ -238,7 +238,7 @@
  {
   "body": {
    "input": [
-    "system:fd4d1c389a7c741e",
+    "system:86e15cc58e806324",
     "user:aa2dd9dc2276807d"
    ],
    "max_output_tokens": 6000,
@@ -1066,8 +1066,8 @@
  {
   "body": {
    "input": [
-    "system:dc3a2f6ce86f1a77",
-    "user:98118aed377ef2d2"
+    "system:a01b5123d63acc4e",
+    "user:37e2f8a7d6386f31"
    ],
    "max_output_tokens": 16000,
    "model": "global.openai.gpt-6.1-terra",
@@ -1078,7 +1078,7 @@
     "effort": "medium"
    },
    "store": false,
-   "text": "fba3d30787b514a4"
+   "text": "4fef87cf35f4a3b9"
   },
   "path": "/openai/v1/responses",
   "step": "measures_ledger_merge",
@@ -1093,7 +1093,7 @@
  {
   "body": {
    "input": [
-    "system:cb5d2a9c12ce31ff",
+    "system:772a861fef5f2990",
     "user:49ad9f85dbb487ba"
    ],
    "max_output_tokens": 16000,
@@ -1110,10 +1110,10 @@
   "path": "/openai/v1/responses",
   "step": "measures_ledger_part",
   "timeout": {
-   "connect": 600.0,
-   "pool": 600.0,
-   "read": 600.0,
-   "write": 600.0
+   "connect": 240.0,
+   "pool": 240.0,
+   "read": 240.0,
+   "write": 240.0
   },
   "variant": ""
  },

@@ -501,6 +501,8 @@ class ClaimOut(BaseModel):
             was checked (task 058, round 13: the claim's, not each citation's).
         grounding_rationale: The judge's recorded reason for the verdict.
         theme: Named themes or groups referenced by a theme claim.
+        flags: Why a baseline sentence was flagged (for example ``numbers``:
+            a figure not found in the cited lines); empty when it was not.
     """
 
     claim_id: uuid.UUID
@@ -513,6 +515,7 @@ class ClaimOut(BaseModel):
     weakly_grounded: bool | None = None
     gap: GapOut | None = None
     theme: ThemeRefOut | None = None
+    flags: list[str] = Field(default_factory=list)
 
 
 class BlockOut(BaseModel):
@@ -653,6 +656,7 @@ class ArtefactOut(BaseModel):
             client never derives it (task 044, C18).
         depth_label: How deep the pass behind this artefact went, in the
             words the roll-up recorded (`"scoping pass"` for a baseline).
+        created_at: When the artefact was written.
     """
 
     artefact_id: uuid.UUID
@@ -667,6 +671,7 @@ class ArtefactOut(BaseModel):
     summary_status: Literal["pending", "verified", "failed"] | None = None
     template: str | None = None
     depth_label: str | None = None
+    created_at: datetime
 
 
 class CoverageOut(BaseModel):

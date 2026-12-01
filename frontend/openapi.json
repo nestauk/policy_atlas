@@ -75,7 +75,7 @@
         "type": "object"
       },
       "ArtefactOut": {
-        "description": "The `artefact` read model \u2014 the synthesised evidence base.\n\nArgs:\n    artefact_id: The artefact's durable identity \u2014 the id a chat's\n        entry-context chip binds to (029 strand 6).\n    title: Artefact title.\n    question: The evidence question the artefact answers.\n    coverage_snapshot: Embedded coverage snapshot.\n    sections: Artefact sections, in final page order.\n    references: Numbered reference list.\n    most_relevant_notes: Grounded notes for top cited sources.\n    full_report_intro: Generated introduction to the full-report body, when present.\n    summary: Artefact-level summary, if produced.\n    summary_status: Artefact-level summary production state.\n    template: Which write-up template produced this artefact\n        (`\"baseline\"` for an options-scoping baseline; absent on every\n        Evidence search report). Read straight off the roll-up \u2014 the\n        client never derives it (task 044, C18).\n    depth_label: How deep the pass behind this artefact went, in the\n        words the roll-up recorded (`\"scoping pass\"` for a baseline).",
+        "description": "The `artefact` read model \u2014 the synthesised evidence base.\n\nArgs:\n    artefact_id: The artefact's durable identity \u2014 the id a chat's\n        entry-context chip binds to (029 strand 6).\n    title: Artefact title.\n    question: The evidence question the artefact answers.\n    coverage_snapshot: Embedded coverage snapshot.\n    sections: Artefact sections, in final page order.\n    references: Numbered reference list.\n    most_relevant_notes: Grounded notes for top cited sources.\n    full_report_intro: Generated introduction to the full-report body, when present.\n    summary: Artefact-level summary, if produced.\n    summary_status: Artefact-level summary production state.\n    template: Which write-up template produced this artefact\n        (`\"baseline\"` for an options-scoping baseline; absent on every\n        Evidence search report). Read straight off the roll-up \u2014 the\n        client never derives it (task 044, C18).\n    depth_label: How deep the pass behind this artefact went, in the\n        words the roll-up recorded (`\"scoping pass\"` for a baseline).\n    created_at: When the artefact was written.",
         "properties": {
           "artefact_id": {
             "format": "uuid",
@@ -84,6 +84,11 @@
           },
           "coverage_snapshot": {
             "$ref": "#/components/schemas/CoverageSnapshotOut"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "depth_label": {
             "anyOf": [
@@ -179,7 +184,8 @@
           "artefact_id",
           "title",
           "question",
-          "coverage_snapshot"
+          "coverage_snapshot",
+          "created_at"
         ],
         "title": "ArtefactOut",
         "type": "object"
@@ -1875,7 +1881,7 @@
         "type": "object"
       },
       "ClaimOut": {
-        "description": "One span-anchored claim annotation within a block.\n\nArgs:\n    claim_id: The claim's identity.\n    claim_type: Annotation type.\n    text: The spanned text.\n    span: Character offsets `[start, end]` into the block's `prose`, or\n        `None`.\n    citations: Citations attached to this claim (citation-type only).\n    grounding_tier: The grounding judge's verdict on the claim, when it\n        was checked (task 058, round 13: the claim's, not each citation's).\n    grounding_rationale: The judge's recorded reason for the verdict.\n    theme: Named themes or groups referenced by a theme claim.",
+        "description": "One span-anchored claim annotation within a block.\n\nArgs:\n    claim_id: The claim's identity.\n    claim_type: Annotation type.\n    text: The spanned text.\n    span: Character offsets `[start, end]` into the block's `prose`, or\n        `None`.\n    citations: Citations attached to this claim (citation-type only).\n    grounding_tier: The grounding judge's verdict on the claim, when it\n        was checked (task 058, round 13: the claim's, not each citation's).\n    grounding_rationale: The judge's recorded reason for the verdict.\n    theme: Named themes or groups referenced by a theme claim.\n    flags: Why a baseline sentence was flagged (for example ``numbers``:\n        a figure not found in the cited lines); empty when it was not.",
         "properties": {
           "citations": {
             "items": {
@@ -1900,6 +1906,13 @@
             ],
             "title": "Claim Type",
             "type": "string"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
           },
           "gap": {
             "anyOf": [

@@ -71,7 +71,7 @@ from policy_atlas.options_scoping.longlist_intent import (
     compile_longlist_intent,
     longlist_screening_criteria,
 )
-from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
+from policy_atlas.options_scoping.reads.limits import BASELINE_ACQUIRE_PER_SOURCE
 from policy_atlas.options_scoping.suggest.suggest_prompt import (
     SUGGEST_BOUND as _PROMPT_SUGGEST_BOUND,
 )
@@ -1468,10 +1468,12 @@ def _screening_criteria(plan: ScopingPlan) -> list[str]:
 
 def _scoping_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any]:
     if component == "acquire":
-        # Each source is asked for as many documents as the first read covers;
-        # the queries are the ones the search plan step stored on the scope.
+        # The queries are the ones the search plan step stored on the scope.
         return {
-            "search": {**_search_directive(plan, BASELINE_READ_LIMIT), "planned_queries": True}
+            "search": {
+                **_search_directive(plan, BASELINE_ACQUIRE_PER_SOURCE),
+                "planned_queries": True,
+            }
         }
     if component == "screen_abstract":
         return {"screening": {"criteria": _screening_criteria(plan)}}
