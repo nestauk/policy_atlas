@@ -10,6 +10,10 @@ version (a ``failed`` one counts as not assessed), writes one ``queued``
 walk on a new intent record (purpose ``assessment``, listing the rows) and
 submits it to the walk executor.
 
+"Rewrite the report" opens through the same opener (``report_only``): the
+same fence and capacity gate, no assessment row, and a parent walk whose chain
+is the report step alone.
+
 The fence is the walk rows' status read under the task row's lock, plus the
 assessment intent records minted and not yet opened, so it holds across
 processes, not only in this one's memory.
@@ -39,14 +43,15 @@ from policy_atlas.api.routers.runs import (
     release_when_open,
     user_at_run_cap,
 )
-from policy_atlas.core.schema import capability_run, evidence_scope, option, option_assessment, runs
+from policy_atlas.core.schema import capability_run, evidence_scope, option_assessment, runs
 from policy_atlas.options_scoping.assess.limits import ASSESS_LIMIT
 from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_IDS_KEY,
     OPTION_ASSESSMENT_KEY,
+    REPORT_ONLY_KEY,
     fail_unfinished,
+    shortlisted_options,
 )
-from policy_atlas.options_scoping.shortlist.shortlist_note import PLACE_STATES
 from policy_atlas.runtime import steering_events
 from policy_atlas.runtime.capability_registry import (
     OPTIONS_SCOPING,
@@ -77,8 +82,10 @@ class AssessmentRefused(Exception):
             ``too_many_options`` (the shortlist holds more than
             ``ASSESS_LIMIT``), ``nothing_to_assess`` (every shortlisted
             option is assessed at its current design version, or none is
-            shortlisted), ``capacity``, ``user_capacity``, ``not_scoping`` or
-            ``no_plan``.
+            shortlisted), ``nothing_to_rewrite`` (a report rewrite with fewer
+            than two shortlisted options), ``options_not_assessed`` (a report
+            rewrite while a shortlisted option still needs assessing),
+            ``capacity``, ``user_capacity``, ``not_scoping`` or ``no_plan``.
         message: A sentence for the error body.
     """
 
@@ -141,30 +148,6 @@ def _run_minted_not_opened(conn: Connection, task_id: uuid.UUID) -> bool:
     )
 
 
-def shortlisted_options(conn: Connection, task_id: uuid.UUID) -> list[Any]:
-    """Return the options that hold a place on the shortlist, in its order.
-
-    The order the shortlist's places are listed in: the reader's own places,
-    then Policy Atlas's picks, each by name.
-
-    Args:
-        conn: Open connection.
-        task_id: The task.
-
-    Returns:
-        ``option_id``, ``name`` and ``design_version`` of each.
-    """
-    return list(
-        conn.execute(
-            select(option.c.option_id, option.c.name, option.c.design_version)
-            .where(option.c.task_id == task_id)
-            .where(option.c.merged_into_option_id.is_(None))
-            .where(option.c.shortlist_state.in_(PLACE_STATES))
-            .order_by(option.c.shortlist_state, option.c.name, option.c.option_id)
-        )
-    )
-
-
 def _admit(
     engine: Engine,
     *,
@@ -173,6 +156,7 @@ def _admit(
     capacity: int | None,
     check_capacity: bool,
     user_cap: int | None,
+    report_only: bool,
 ) -> tuple[OpenedAssessment, dict[str, Any]]:
     """Take the admission and write the rows and the intent record. Call under the lock."""
     now = datetime.now(UTC)
@@ -215,7 +199,17 @@ def _admit(
             ).tuples()
         )
         to_assess = [row for row in places if (row.option_id, row.design_version) not in assessed]
-        if not to_assess:
+        if report_only:
+            if len(places) < 2:
+                raise AssessmentRefused(
+                    "nothing_to_rewrite", "a report needs two shortlisted options"
+                )
+            if to_assess:
+                raise AssessmentRefused(
+                    "options_not_assessed",
+                    f"{len(to_assess)} shortlisted option(s) need assessing first",
+                )
+        elif not to_assess:
             raise AssessmentRefused(
                 "nothing_to_assess",
                 "every shortlisted option is already assessed at its current design",
@@ -269,6 +263,7 @@ def _admit(
                     {
                         "capability": OPTIONS_SCOPING,
                         OPTION_ASSESSMENT_IDS_KEY: [str(value) for value in ids],
+                        **({REPORT_ONLY_KEY: True} if report_only else {}),
                     }
                 ),
                 created_at=now,
@@ -295,6 +290,7 @@ def open_assessment_walk(
     user_cap: int | None,
     first_only: bool = False,
     await_run: bool = True,
+    report_only: bool = False,
 ) -> OpenedAssessment:
     """Open one assessment run over the shortlisted options not yet assessed.
 
@@ -315,6 +311,10 @@ def open_assessment_walk(
             ``ASSESS_LIMIT``; ``True`` (the unattended follow-on) takes its
             first ``ASSESS_LIMIT`` in order.
         await_run: Whether to wait for the walk's row before returning.
+        report_only: Open a walk that only writes the report again, over the
+            shortlisted options already assessed: no assessment row is
+            written. Refused unless at least two options hold a place and
+            every one is assessed at its current design version.
 
     Returns:
         The opened run and its assessment rows.
@@ -322,7 +322,9 @@ def open_assessment_walk(
     Raises:
         AssessmentRefused: ``run_active``, ``too_many_options``,
             ``nothing_to_assess``, ``capacity``, ``user_capacity``,
-            ``not_scoping`` or ``no_plan``.
+            ``not_scoping`` or ``no_plan``; with ``report_only``,
+            ``nothing_to_rewrite`` or ``options_not_assessed`` in place of
+            ``nothing_to_assess``.
     """
     with _dispatch_lock:
         opened, plan_row = _admit(
@@ -333,6 +335,7 @@ def open_assessment_walk(
             capacity=executor._max_workers,
             check_capacity=True,
             user_cap=user_cap,
+            report_only=report_only,
         )
         try:
             executor.submit(

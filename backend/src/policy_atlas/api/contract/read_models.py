@@ -1358,6 +1358,129 @@ class AssessmentsStartedOut(BaseModel):
     option_assessment_ids: list[uuid.UUID]
 
 
+#: What the evidence would support considering next for one option.
+ReportNextStep = Literal[
+    "full_appraisal",
+    "pilot_with_evaluation",
+    "only_in_some_settings",
+    "wait_for_named_evidence",
+    "set_aside",
+]
+
+
+class ReportCoverOut(BaseModel):
+    """One option the report compares.
+
+    Args:
+        option_id: The option.
+        name: Its name now.
+        design_version: The design version the report compared.
+    """
+
+    option_id: uuid.UUID
+    name: str
+    design_version: int
+
+
+class ReportComparisonRowOut(BaseModel):
+    """One row of the report's comparison table, in plain words.
+
+    The first row is current policy continuing (``current_policy`` true, no
+    option); every other row is one compared option, in the report's order.
+
+    Args:
+        option_id: The option; `null` for the current-policy row.
+        current_policy: Whether this is the current-policy row.
+        name: The option's name now; `null` for the current-policy row.
+        potential_impact: The cell.
+        strength_of_evidence: The cell.
+        cost: The cell.
+        deliverability_and_timescale: The cell.
+        main_risk: The cell.
+        next_step: What the evidence would support considering next; `null`
+            for the current-policy row.
+    """
+
+    option_id: uuid.UUID | None = None
+    current_policy: bool
+    name: str | None = None
+    potential_impact: str
+    strength_of_evidence: str
+    cost: str
+    deliverability_and_timescale: str
+    main_risk: str
+    next_step: ReportNextStep | None = None
+
+
+class ScopingReportOut(BaseModel):
+    """The task's latest report over the assessed options.
+
+    Args:
+        report_id: The report row.
+        generation: Which report of the task it is (1 first).
+        created_at: When it was written.
+        scope_line: The options compared, the variant of each and what was
+            not assessed.
+        covers: The options it compares, in its order.
+        out_of_date: Whether the shortlist has changed since: an option added
+            or taken off, or an option's design moved on.
+        comparison: The comparison table, current policy first.
+        page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.
+        sections: Its sections.
+    """
+
+    report_id: uuid.UUID
+    generation: int
+    created_at: datetime
+    scope_line: str | None = None
+    covers: list[ReportCoverOut]
+    out_of_date: bool
+    comparison: list[ReportComparisonRowOut]
+    page: ArtefactOut | None = None
+    sections: list[PageSectionOut] = Field(default_factory=list)
+
+
+class ReportOptionOut(BaseModel):
+    """An option named by the report read.
+
+    Args:
+        option_id: The option.
+        name: Its name.
+    """
+
+    option_id: uuid.UUID
+    name: str
+
+
+class TaskReportOut(BaseModel):
+    """The report read: the latest report, or why there is none.
+
+    Args:
+        report: The latest report; `null` when the task has none.
+        reason: With no report: `none_assessed` (no shortlisted option is
+            assessed), `one_assessed` (one is; see `option`) or `not_written`
+            (two or more are, but no report was written). `null` with a report.
+        option: With `one_assessed`, that option.
+        to_assess: How many shortlisted options have no assessed assessment
+            at their current design version.
+    """
+
+    report: ScopingReportOut | None = None
+    reason: Literal["none_assessed", "one_assessed", "not_written"] | None = None
+    option: ReportOptionOut | None = None
+    to_assess: int
+
+
+class ReportRewriteOut(BaseModel):
+    """A report rewrite just opened.
+
+    Args:
+        capability_run_id: The walk that writes the report.
+    """
+
+    capability_run_id: uuid.UUID
+
+
 class StatusBasisOut(BaseModel):
     """What an option's status rests on.
 

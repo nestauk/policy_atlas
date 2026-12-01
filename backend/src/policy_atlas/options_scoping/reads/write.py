@@ -422,6 +422,53 @@ def resolve_cites(
     ]
 
 
+def cited_prose(conn: Connection, block_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Each stored block's text, with each checked sentence's citations after it.
+
+    How a later writer reads an earlier written output: a ``sourced`` or
+    ``counted`` sentence is followed by its stored citations in the form a
+    writer cites (``[D3F9A2C1 L120-134; ...]``), so it can cite the same lines.
+    An ``own`` sentence stays as written.
+
+    Args:
+        conn: Open connection.
+        block_ids: The blocks.
+
+    Returns:
+        Block id → its text with citations; a block not found is left out.
+    """
+    if not block_ids:
+        return {}
+    ids = list(block_ids)
+    texts = {
+        row.block_id: scrub_nul(row.content or "")
+        for row in conn.execute(
+            select(block.c.block_id, block.c.content).where(block.c.block_id.in_(ids))
+        )
+    }
+    inserts: dict[uuid.UUID, list[tuple[int, str]]] = {}
+    for row in conn.execute(
+        select(annotation.c.block_id, annotation.c.payload, addressable_unit.c.locator)
+        .join(addressable_unit, addressable_unit.c.unit_id == annotation.c.unit_id)
+        .where(annotation.c.block_id.in_(ids))
+        .where(annotation.c.annotation_type == "citation")
+    ):
+        cites = (row.payload or {}).get("cites") or []
+        written = "; ".join(
+            f"{cite['document']} L{cite['line_from']}-{cite['line_to']}" for cite in cites
+        )
+        if written and isinstance(row.locator, dict) and "end" in row.locator:
+            inserts.setdefault(row.block_id, []).append((int(row.locator["end"]), f" [{written}]"))
+    for block_id, marks in inserts.items():
+        text = texts.get(block_id)
+        if text is None:
+            continue
+        for end, mark in sorted(marks, reverse=True):
+            text = text[:end] + mark + text[end:]
+        texts[block_id] = text
+    return texts
+
+
 def _layout(section: Section, index: int, counter: list[int]) -> list[_Item]:
     def sentence(item: Sentence) -> _Sentence | None:
         text = _clean(item.text)

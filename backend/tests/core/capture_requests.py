@@ -112,6 +112,10 @@ from policy_atlas.options_scoping.assess.preferences_prompt import (
     OptionPreferencesWire,
     build_option_preferences_messages,
 )
+from policy_atlas.options_scoping.assess.report_prompt import (
+    ScopingReportWire,
+    build_scoping_report_messages,
+)
 from policy_atlas.options_scoping.assess.scheme_ledger_prompt import (
     SchemeLedgerWire,
     build_scheme_ledger_messages,
@@ -910,6 +914,21 @@ ENTRIES: tuple[Entry, ...] = (
             findings="A paper.",
         ),
         wire=OptionPreferencesWire, max_output_tokens=3_000, prompt_version="v1",
+    )),
+    Entry("scoping_report", "", lambda: _reads().structured(
+        step="scoping_report",
+        messages=build_scoping_report_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            outcomes_json='["Fewer people sleep rough."]', baseline_full="No baseline sections.",
+            options='<option id="O1" name="Housing First">A page.</option>',
+            failed_json="[]", not_assessed_count=3,
+        ),
+        wire=ScopingReportWire, max_output_tokens=32_000, prompt_version="v1",
+    )),
+    Entry("scoping_report_repair", "", lambda: _reads().structured(
+        step="scoping_report_repair",
+        messages=build_written_repair_messages(sentences_json="[]"),
+        wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
     )),
     # Theory of change
     Entry("toc_draft", "", lambda: _toc().draft(plan=_PLAN, existing_theory=None)),

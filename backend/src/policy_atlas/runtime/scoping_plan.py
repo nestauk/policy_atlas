@@ -65,7 +65,7 @@ from policy_atlas.evidence_search.assess.screen import (
 )
 from policy_atlas.evidence_search.sourcing.country_filters import TIER1_GROUPS
 from policy_atlas.options_scoping.assess.limits import OPTION_DOCUMENT_LIMIT
-from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY
+from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, REPORT_ONLY_KEY
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.longlist_intent import (
     compile_longlist_intent,
@@ -289,6 +289,10 @@ SHORTLIST_CHAIN: tuple[tuple[str, bool], ...] = (("shortlist", False),)
 #: is spine; the report is not, so a failed report degrades the run and the
 #: pages stand.
 ASSESS_CHAIN: tuple[tuple[str, bool], ...] = (("assess_options", True), ("scoping_report", False))
+
+#: A report rewrite: the report step alone, over the options already
+#: assessed (no search, screen, read, analyst or page call).
+REPORT_CHAIN: tuple[tuple[str, bool], ...] = (("scoping_report", False),)
 
 #: One option's walk. Every step is spine: a failure fails the walk and the
 #: option's assessment, never the other options. ``classify`` and ``appraise``
@@ -1626,10 +1630,11 @@ def compose_scoping(
                     for component in ASSESS_OPTION_CHAIN
                 ]
             )
+        report_only = bool(context is not None and context.get(REPORT_ONLY_KEY) is True)
         return ComposedChain(
             steps=[
                 ComponentStep(component=component, directive_delta={}, spine=spine)
-                for component, spine in ASSESS_CHAIN
+                for component, spine in (REPORT_CHAIN if report_only else ASSESS_CHAIN)
             ]
         )
     if purpose == TARGETED_PURPOSE:

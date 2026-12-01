@@ -240,6 +240,8 @@ LLM_BEARING_COMPONENTS = frozenset(
         "option_claims",
         "page_write",
         "option_preferences",
+        # The report over the assessed options.
+        "scoping_report",
     }
 )
 SPINE_COMPONENTS = frozenset(SPINE)

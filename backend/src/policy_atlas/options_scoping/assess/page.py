@@ -141,7 +141,15 @@ def _steps_check(step_ids: set[str]) -> Callable[[OptionPageWire], bool]:
     return check
 
 
-def _papers_text(papers: dict[str, Row[Any]]) -> str:
+def papers_text(papers: dict[str, Row[Any]]) -> str:
+    """An option's working papers as one text, each under its question.
+
+    Args:
+        papers: The newest ``scoping_paper`` row of each kind.
+
+    Returns:
+        The papers in the order of the questions.
+    """
     return "\n\n".join(
         f"QUESTION: {question}\n\n{papers[kind].content}"
         for kind, question in OPTION_PAPER_QUESTIONS.items()
@@ -186,7 +194,7 @@ def _write_page(
             indent=1,
         ),
         chain_json=json.dumps(page_chain(chain), ensure_ascii=False, indent=1),
-        papers=_papers_text(stored.papers),
+        papers=papers_text(stored.papers),
     )
     result = write_sections(
         conn,

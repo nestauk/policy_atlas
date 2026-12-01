@@ -8271,6 +8271,146 @@
         "title": "RelationOut",
         "type": "object"
       },
+      "ReportComparisonRowOut": {
+        "description": "One row of the report's comparison table, in plain words.\n\nThe first row is current policy continuing (``current_policy`` true, no\noption); every other row is one compared option, in the report's order.\n\nArgs:\n    option_id: The option; `null` for the current-policy row.\n    current_policy: Whether this is the current-policy row.\n    name: The option's name now; `null` for the current-policy row.\n    potential_impact: The cell.\n    strength_of_evidence: The cell.\n    cost: The cell.\n    deliverability_and_timescale: The cell.\n    main_risk: The cell.\n    next_step: What the evidence would support considering next; `null`\n        for the current-policy row.",
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "current_policy": {
+            "title": "Current Policy",
+            "type": "boolean"
+          },
+          "deliverability_and_timescale": {
+            "title": "Deliverability And Timescale",
+            "type": "string"
+          },
+          "main_risk": {
+            "title": "Main Risk",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full_appraisal",
+                  "pilot_with_evaluation",
+                  "only_in_some_settings",
+                  "wait_for_named_evidence",
+                  "set_aside"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
+          "option_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Option Id"
+          },
+          "potential_impact": {
+            "title": "Potential Impact",
+            "type": "string"
+          },
+          "strength_of_evidence": {
+            "title": "Strength Of Evidence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_policy",
+          "potential_impact",
+          "strength_of_evidence",
+          "cost",
+          "deliverability_and_timescale",
+          "main_risk"
+        ],
+        "title": "ReportComparisonRowOut",
+        "type": "object"
+      },
+      "ReportCoverOut": {
+        "description": "One option the report compares.\n\nArgs:\n    option_id: The option.\n    name: Its name now.\n    design_version: The design version the report compared.",
+        "properties": {
+          "design_version": {
+            "title": "Design Version",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "option_id": {
+            "format": "uuid",
+            "title": "Option Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "option_id",
+          "name",
+          "design_version"
+        ],
+        "title": "ReportCoverOut",
+        "type": "object"
+      },
+      "ReportOptionOut": {
+        "description": "An option named by the report read.\n\nArgs:\n    option_id: The option.\n    name: Its name.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "option_id": {
+            "format": "uuid",
+            "title": "Option Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "option_id",
+          "name"
+        ],
+        "title": "ReportOptionOut",
+        "type": "object"
+      },
+      "ReportRewriteOut": {
+        "description": "A report rewrite just opened.\n\nArgs:\n    capability_run_id: The walk that writes the report.",
+        "properties": {
+          "capability_run_id": {
+            "format": "uuid",
+            "title": "Capability Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capability_run_id"
+        ],
+        "title": "ReportRewriteOut",
+        "type": "object"
+      },
       "RowCiteOut": {
         "description": "One citation of a table row.\n\nArgs:\n    document: The document's handle.\n    task_source_snapshot_id: The task's document.\n    line_from: The first cited line.\n    line_to: The last cited line.",
         "properties": {
@@ -9350,6 +9490,81 @@
           }
         },
         "title": "ScopingPlanPatch",
+        "type": "object"
+      },
+      "ScopingReportOut": {
+        "description": "The task's latest report over the assessed options.\n\nArgs:\n    report_id: The report row.\n    generation: Which report of the task it is (1 first).\n    created_at: When it was written.\n    scope_line: The options compared, the variant of each and what was\n        not assessed.\n    covers: The options it compares, in its order.\n    out_of_date: Whether the shortlist has changed since: an option added\n        or taken off, or an option's design moved on.\n    comparison: The comparison table, current policy first.\n    page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.\n    sections: Its sections.",
+        "properties": {
+          "comparison": {
+            "items": {
+              "$ref": "#/components/schemas/ReportComparisonRowOut"
+            },
+            "title": "Comparison",
+            "type": "array"
+          },
+          "covers": {
+            "items": {
+              "$ref": "#/components/schemas/ReportCoverOut"
+            },
+            "title": "Covers",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "out_of_date": {
+            "title": "Out Of Date",
+            "type": "boolean"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtefactOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_id": {
+            "format": "uuid",
+            "title": "Report Id",
+            "type": "string"
+          },
+          "scope_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Line"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/PageSectionOut"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "report_id",
+          "generation",
+          "created_at",
+          "covers",
+          "out_of_date",
+          "comparison"
+        ],
+        "title": "ScopingReportOut",
         "type": "object"
       },
       "ScopingSteerPointDefaultOut": {
@@ -11560,6 +11775,56 @@
           "limit"
         ],
         "title": "TaskQuotaOut",
+        "type": "object"
+      },
+      "TaskReportOut": {
+        "description": "The report read: the latest report, or why there is none.\n\nArgs:\n    report: The latest report; `null` when the task has none.\n    reason: With no report: `none_assessed` (no shortlisted option is\n        assessed), `one_assessed` (one is; see `option`) or `not_written`\n        (two or more are, but no report was written). `null` with a report.\n    option: With `one_assessed`, that option.\n    to_assess: How many shortlisted options have no assessed assessment\n        at their current design version.",
+        "properties": {
+          "option": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportOptionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none_assessed",
+                  "one_assessed",
+                  "not_written"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopingReportOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_assess": {
+            "title": "To Assess",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "to_assess"
+        ],
+        "title": "TaskReportOut",
         "type": "object"
       },
       "TaskUpdate": {
@@ -19007,6 +19272,104 @@
         "summary": "Confirm Baseline",
         "tags": [
           "task_agent"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/report": {
+      "get": {
+        "description": "Return the latest report over the assessed options, or why there is none.\n\nReadable as the longlist is. Always 200: with no report, ``report`` is\n``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with\nthat option, or ``not_written``). ``out_of_date`` is read against the\nshortlist as it stands.",
+        "operationId": "get_report_api_v1_tasks__task_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Report",
+        "tags": [
+          "longlist"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/report/rewrite": {
+      "post": {
+        "description": "Write the report again over the shortlisted options, with no new assessment.\n\nOne walk with the report step only (no search, screen, read, analyst or\npage call), through the same admission as Assess. Refused with 409\n``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted\noptions), ``options_not_assessed`` (a shortlisted option still needs\nassessing: Assess is the action then), ``too_many_options``,\n``capacity`` or ``user_capacity``.",
+        "operationId": "post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportRewriteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Report Rewrite",
+        "tags": [
+          "longlist"
         ]
       }
     },

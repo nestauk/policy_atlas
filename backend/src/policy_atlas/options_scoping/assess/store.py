@@ -23,14 +23,19 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.core.schema import option_assessment, scoping_paper
+from policy_atlas.core.schema import option, option_assessment, scoping_paper
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.shortlist.shortlist_note import PLACE_STATES
 
 #: The option walk's intent-record context key: its ``option_assessment_id``.
 OPTION_ASSESSMENT_KEY = "option_assessment_id"
 
 #: The parent walk's intent-record context key: the assessment rows it runs.
 OPTION_ASSESSMENT_IDS_KEY = "option_assessment_ids"
+
+#: The parent walk's intent-record context key: ``True`` on a walk that only
+#: writes the report again, over the options already assessed.
+REPORT_ONLY_KEY = "report_only"
 
 #: The two states an assessment ends in.
 FINISHED_STATES: tuple[str, ...] = ("assessed", "failed")
@@ -229,6 +234,30 @@ def stored_for_option(
         artefact_id=newest("artefact_id"),
         papers=papers,
         documents=documents,
+    )
+
+
+def shortlisted_options(conn: Connection, task_id: uuid.UUID) -> list[Any]:
+    """Return the options that hold a place on the shortlist, in its order.
+
+    The order the shortlist's places are listed in: the reader's own places,
+    then Policy Atlas's picks, each by name.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+
+    Returns:
+        ``option_id``, ``name`` and ``design_version`` of each.
+    """
+    return list(
+        conn.execute(
+            select(option.c.option_id, option.c.name, option.c.design_version)
+            .where(option.c.task_id == task_id)
+            .where(option.c.merged_into_option_id.is_(None))
+            .where(option.c.shortlist_state.in_(PLACE_STATES))
+            .order_by(option.c.shortlist_state, option.c.name, option.c.option_id)
+        )
     )
 
 

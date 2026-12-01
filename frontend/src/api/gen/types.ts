@@ -1192,6 +1192,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description Return the latest report over the assessed options, or why there is none.
+         *
+         *     Readable as the longlist is. Always 200: with no report, ``report`` is
+         *     ``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with
+         *     that option, or ``not_written``). ``out_of_date`` is read against the
+         *     shortlist as it stands.
+         */
+        get: operations["get_report_api_v1_tasks__task_id__report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/report/rewrite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Report Rewrite
+         * @description Write the report again over the shortlisted options, with no new assessment.
+         *
+         *     One walk with the report step only (no search, screen, read, analyst or
+         *     page call), through the same admission as Assess. Refused with 409
+         *     ``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted
+         *     options), ``options_not_assessed`` (a shortlisted option still needs
+         *     assessing: Assess is the action then), ``too_many_options``,
+         *     ``capacity`` or ``user_capacity``.
+         */
+        post: operations["post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/runs": {
         parameters: {
             query?: never;
@@ -6265,6 +6317,96 @@ export interface components {
             other_option_id: string;
         };
         /**
+         * ReportComparisonRowOut
+         * @description One row of the report's comparison table, in plain words.
+         *
+         *     The first row is current policy continuing (``current_policy`` true, no
+         *     option); every other row is one compared option, in the report's order.
+         *
+         *     Args:
+         *         option_id: The option; `null` for the current-policy row.
+         *         current_policy: Whether this is the current-policy row.
+         *         name: The option's name now; `null` for the current-policy row.
+         *         potential_impact: The cell.
+         *         strength_of_evidence: The cell.
+         *         cost: The cell.
+         *         deliverability_and_timescale: The cell.
+         *         main_risk: The cell.
+         *         next_step: What the evidence would support considering next; `null`
+         *             for the current-policy row.
+         */
+        ReportComparisonRowOut: {
+            /** Cost */
+            cost: string;
+            /** Current Policy */
+            current_policy: boolean;
+            /** Deliverability And Timescale */
+            deliverability_and_timescale: string;
+            /** Main Risk */
+            main_risk: string;
+            /** Name */
+            name?: string | null;
+            /** Next Step */
+            next_step?: ("full_appraisal" | "pilot_with_evaluation" | "only_in_some_settings" | "wait_for_named_evidence" | "set_aside") | null;
+            /** Option Id */
+            option_id?: string | null;
+            /** Potential Impact */
+            potential_impact: string;
+            /** Strength Of Evidence */
+            strength_of_evidence: string;
+        };
+        /**
+         * ReportCoverOut
+         * @description One option the report compares.
+         *
+         *     Args:
+         *         option_id: The option.
+         *         name: Its name now.
+         *         design_version: The design version the report compared.
+         */
+        ReportCoverOut: {
+            /** Design Version */
+            design_version: number;
+            /** Name */
+            name: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+        };
+        /**
+         * ReportOptionOut
+         * @description An option named by the report read.
+         *
+         *     Args:
+         *         option_id: The option.
+         *         name: Its name.
+         */
+        ReportOptionOut: {
+            /** Name */
+            name: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+        };
+        /**
+         * ReportRewriteOut
+         * @description A report rewrite just opened.
+         *
+         *     Args:
+         *         capability_run_id: The walk that writes the report.
+         */
+        ReportRewriteOut: {
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+        };
+        /**
          * RowCiteOut
          * @description One citation of a table row.
          *
@@ -6783,6 +6925,48 @@ export interface components {
             your_context?: components["schemas"]["YourContextOut"][] | null;
             /** Your Options */
             your_options?: components["schemas"]["YourOptionIn"][] | null;
+        };
+        /**
+         * ScopingReportOut
+         * @description The task's latest report over the assessed options.
+         *
+         *     Args:
+         *         report_id: The report row.
+         *         generation: Which report of the task it is (1 first).
+         *         created_at: When it was written.
+         *         scope_line: The options compared, the variant of each and what was
+         *             not assessed.
+         *         covers: The options it compares, in its order.
+         *         out_of_date: Whether the shortlist has changed since: an option added
+         *             or taken off, or an option's design moved on.
+         *         comparison: The comparison table, current policy first.
+         *         page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.
+         *         sections: Its sections.
+         */
+        ScopingReportOut: {
+            /** Comparison */
+            comparison: components["schemas"]["ReportComparisonRowOut"][];
+            /** Covers */
+            covers: components["schemas"]["ReportCoverOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Generation */
+            generation: number;
+            /** Out Of Date */
+            out_of_date: boolean;
+            page?: components["schemas"]["ArtefactOut"] | null;
+            /**
+             * Report Id
+             * Format: uuid
+             */
+            report_id: string;
+            /** Scope Line */
+            scope_line?: string | null;
+            /** Sections */
+            sections?: components["schemas"]["PageSectionOut"][];
         };
         /**
          * ScopingSteerPointDefaultOut
@@ -7875,6 +8059,27 @@ export interface components {
             limit: number;
             /** Used */
             used: number;
+        };
+        /**
+         * TaskReportOut
+         * @description The report read: the latest report, or why there is none.
+         *
+         *     Args:
+         *         report: The latest report; `null` when the task has none.
+         *         reason: With no report: `none_assessed` (no shortlisted option is
+         *             assessed), `one_assessed` (one is; see `option`) or `not_written`
+         *             (two or more are, but no report was written). `null` with a report.
+         *         option: With `one_assessed`, that option.
+         *         to_assess: How many shortlisted options have no assessed assessment
+         *             at their current design version.
+         */
+        TaskReportOut: {
+            option?: components["schemas"]["ReportOptionOut"] | null;
+            /** Reason */
+            reason?: ("none_assessed" | "one_assessed" | "not_written") | null;
+            report?: components["schemas"]["ScopingReportOut"] | null;
+            /** To Assess */
+            to_assess: number;
         };
         /**
          * TaskUpdate
@@ -11168,6 +11373,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_api_v1_tasks__task_id__report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportRewriteOut"];
                 };
             };
             /** @description Validation Error */

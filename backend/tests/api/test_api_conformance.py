@@ -71,6 +71,9 @@ _CONDITIONALLY_PUBLIC_GETS = frozenset(
         "/api/v1/tasks/{task_id}/baseline",
         # An option's assessment, public like the option card.
         "/api/v1/tasks/{task_id}/options/{option_id}/assessment",
+        # The report over the assessed options, public like the longlist; 200
+        # with no report and the reason when there is none.
+        "/api/v1/tasks/{task_id}/report",
         # Task 054 (S14, C17): the theory of change, public like the Result tab.
         "/api/v1/tasks/{task_id}/toc",
         "/api/v1/tasks/{task_id}/toc/evidence",

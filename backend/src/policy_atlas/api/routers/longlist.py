@@ -34,7 +34,9 @@ from policy_atlas.api.contract import (
     OptionIncludeIn,
     OptionOut,
     OptionsOut,
+    ReportRewriteOut,
     ShortlistOut,
+    TaskReportOut,
 )
 from policy_atlas.api.deps import (
     get_agent_backend,
@@ -64,7 +66,7 @@ from policy_atlas.api.longlist_start import (
     opened_run,
 )
 from policy_atlas.api.read_models import repository
-from policy_atlas.api.read_models.assessment import option_assessment_out
+from policy_atlas.api.read_models.assessment import option_assessment_out, task_report_out
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, accessible_task
 from policy_atlas.api.routers.common import effective_limits
 from policy_atlas.api.routers.read_models import _readable
@@ -412,6 +414,63 @@ def get_option_assessment(
     return option_assessment_out(
         conn, task_id=task_id, row=row, current=row.design_version == design_version
     )
+
+
+@router.get("/{task_id}/report", response_model=TaskReportOut)
+def get_report(
+    task_id: uuid.UUID,
+    user: Annotated[AuthenticatedUser | None, Depends(get_optional_user)],
+    conn: Annotated[Connection, Depends(get_conn)],
+) -> TaskReportOut:
+    """Return the latest report over the assessed options, or why there is none.
+
+    Readable as the longlist is. Always 200: with no report, ``report`` is
+    ``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with
+    that option, or ``not_written``). ``out_of_date`` is read against the
+    shortlist as it stands.
+    """
+    _readable(conn, task_id, user)
+    return task_report_out(conn, task_id=task_id)
+
+
+@router.post(
+    "/{task_id}/report/rewrite",
+    response_model=ReportRewriteOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def post_report_rewrite(
+    task_id: uuid.UUID,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
+    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ReportRewriteOut:
+    """Write the report again over the shortlisted options, with no new assessment.
+
+    One walk with the report step only (no search, screen, read, analyst or
+    page call), through the same admission as Assess. Refused with 409
+    ``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted
+    options), ``options_not_assessed`` (a shortlisted option still needs
+    assessing: Assess is the action then), ``too_many_options``,
+    ``capacity`` or ``user_capacity``.
+    """
+    with engine.begin() as conn:
+        access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
+        cap = effective_limits(conn, access.row["owner_user_id"], settings=settings).runs
+    try:
+        opened = open_assessment_walk(
+            engine,
+            task_id=task_id,
+            backends=backends,
+            executor=executor,
+            user_id=user.user_id,
+            user_cap=cap,
+            report_only=True,
+        )
+    except AssessmentRefused as exc:
+        raise assessment_http_error(exc) from None
+    return ReportRewriteOut(capability_run_id=opened.capability_run_id)
 
 
 @router.post("/{task_id}/shortlist/note", response_model=ShortlistOut)

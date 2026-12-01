@@ -24,6 +24,7 @@ from policy_atlas.core.schema import (
     runs,
     synthesis_result,
 )
+from policy_atlas.options_scoping.reads.write import cited_prose
 
 #: The driver's size when no document gives one.
 NO_SIZE_FOUND = "no size found"
@@ -123,31 +124,14 @@ def measure_changed_by_user(row: Any) -> bool:
     return bool(row.origin == "user" or row.changed_from is not None)
 
 
-def baseline_short_form(conn: Connection, task_id: uuid.UUID) -> str:
-    """Build the baseline's short form for a later scoping step's prompt.
-
-    The key findings in full; every other section as its heading and its
-    checked summary; the drivers (name, evidence, size or "no size found",
-    the measures that act on it); the measures that are not removed (name,
-    what it does, responsible body, where it applies, state, dated events,
-    and whether the user changed it). Each part is one fenced block of data.
-
-    Args:
-        conn: Open connection.
-        task_id: The scoping task.
-
-    Returns:
-        The short form, or a plain line when the task has no baseline.
-    """
-    baseline = stored_baseline(conn, task_id)
-    if baseline is None:
-        return "No baseline sections."
+def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> list[str]:
+    """The drivers and the measures that are not removed, as two fenced blocks."""
     # The ledger's stored order (``ledger.load_ledger``, which this module
     # cannot import: the ledger step imports the readers' plan helper).
     measures = conn.execute(
         select(baseline_measure)
         .where(baseline_measure.c.task_id == task_id)
-        .where(baseline_measure.c.capability_run_id == baseline.walk_id)
+        .where(baseline_measure.c.capability_run_id == walk_id)
         .where(baseline_measure.c.removed.is_(False))
         .order_by(baseline_measure.c.created_at, baseline_measure.c.baseline_measure_id)
     ).all()
@@ -155,7 +139,7 @@ def baseline_short_form(conn: Connection, task_id: uuid.UUID) -> str:
     drivers = conn.execute(
         select(baseline_driver)
         .where(baseline_driver.c.task_id == task_id)
-        .where(baseline_driver.c.capability_run_id == baseline.walk_id)
+        .where(baseline_driver.c.capability_run_id == walk_id)
         .order_by(baseline_driver.c.position)
     ).all()
     drivers_json = json.dumps(
@@ -189,9 +173,62 @@ def baseline_short_form(conn: Connection, task_id: uuid.UUID) -> str:
         ensure_ascii=False,
         indent=1,
     )
+    return [_block("Drivers", drivers_json), _block("Measures", measures_json)]
+
+
+def baseline_full_text(conn: Connection, task_id: uuid.UUID) -> str:
+    """Build the whole stored baseline for the report's prompt, with nothing cut.
+
+    Every section's full text as stored, in order, each checked sentence
+    followed by its citations (:func:`~policy_atlas.options_scoping.reads.write.cited_prose`);
+    then the drivers and the measures that are not removed, as in the short
+    form. Each part is one fenced block of data.
+
+    Args:
+        conn: Open connection.
+        task_id: The scoping task.
+
+    Returns:
+        The baseline, or a plain line when the task has none.
+    """
+    baseline = stored_baseline(conn, task_id)
+    if baseline is None:
+        return "No baseline sections."
+    ids = {
+        str(spec["block_id"]): uuid.UUID(spec["block_id"])
+        for spec in baseline.blocks
+        if isinstance(spec.get("block_id"), str)
+    }
+    texts = cited_prose(conn, ids.values())
+    sections = [
+        _block(str(spec.get("title") or ""), _clean(texts[ids[key]]).strip())
+        for spec in baseline.blocks
+        if (key := str(spec.get("block_id"))) in ids and ids[key] in texts
+    ]
+    return "\n\n".join([*sections, *_ledger_blocks(conn, task_id, baseline.walk_id)])
+
+
+def baseline_short_form(conn: Connection, task_id: uuid.UUID) -> str:
+    """Build the baseline's short form for a later scoping step's prompt.
+
+    The key findings in full; every other section as its heading and its
+    checked summary; the drivers (name, evidence, size or "no size found",
+    the measures that act on it); the measures that are not removed (name,
+    what it does, responsible body, where it applies, state, dated events,
+    and whether the user changed it). Each part is one fenced block of data.
+
+    Args:
+        conn: Open connection.
+        task_id: The scoping task.
+
+    Returns:
+        The short form, or a plain line when the task has no baseline.
+    """
+    baseline = stored_baseline(conn, task_id)
+    if baseline is None:
+        return "No baseline sections."
     blocks = [
         *_sections(conn, baseline.blocks),
-        _block("Drivers", drivers_json),
-        _block("Measures", measures_json),
+        *_ledger_blocks(conn, task_id, baseline.walk_id),
     ]
     return "\n\n".join(blocks)

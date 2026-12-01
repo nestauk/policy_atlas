@@ -1170,6 +1170,13 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/assessments`)) {
     return mockConflict("nothing_to_assess", "Every shortlisted option is already assessed.");
   }
+  // The report: none yet, since no mock option is assessed; a rewrite has nothing to compare.
+  if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/report`)) {
+    return json({ report: null, reason: "none_assessed", option: null, to_assess: 0 });
+  }
+  if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/report/rewrite`)) {
+    return mockConflict("nothing_to_rewrite", "A report needs two assessed options.");
+  }
   // The shortlist: the two option verbs and Suggest more, over
   // the same in-memory cards. The 409s are the API's: `run_active` while a
   // walk runs, `not_included` for an excluded option, `nothing_to_propose`

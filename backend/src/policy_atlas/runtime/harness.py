@@ -563,7 +563,7 @@ def _scoping_node(name: str) -> Any:
         sources_fn = (
             step if backend_key is None else functools.partial(step, backend=state[backend_key])
         )
-        if name in ("baseline_write", "page_write"):
+        if name in ("baseline_write", "page_write", "scoping_report"):
             # The writer's sentences go to the grounding judge and its section
             # summaries to the summary judge, as the Evidence search report's do.
             sources_fn = functools.partial(

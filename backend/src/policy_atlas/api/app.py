@@ -84,6 +84,10 @@ _CONFLICT_CODES = {
     # shortlisted option is already assessed at its current design.
     "too_many_options",
     "nothing_to_assess",
+    # Rewrite the report: fewer than two shortlisted options, or one still
+    # needs assessing (Assess is the action then).
+    "nothing_to_rewrite",
+    "options_not_assessed",
 }
 
 _CAPACITY_CODES = {"chat_capacity", "resend_cooldown"}

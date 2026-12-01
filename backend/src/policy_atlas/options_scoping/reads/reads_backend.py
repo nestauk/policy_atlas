@@ -530,7 +530,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
                 "driver_links": [],
             }
         )
-    if step in ("baseline_write_repair", "page_write_repair"):
+    if step in ("baseline_write_repair", "page_write_repair", "scoping_report_repair"):
         sentences = _data_after(messages, "the cited lines):")
         return WrittenRepairWire.model_validate(
             {
@@ -642,6 +642,8 @@ def _stub_option_step(step: str, messages: list[ChatCompletionMessageParam]) -> 
         )
     if step == "page_write":
         return stub_option_page(messages)
+    if step == "scoping_report":
+        return stub_scoping_report(messages)
     if step == "option_preferences":
         preferences = json.loads(
             str(messages[-1].get("content", ""))
@@ -744,6 +746,60 @@ def stub_option_page(
             "schemes": [],
             "conditions": [],
             "takes": [],
+        }
+    )
+
+
+def stub_scoping_report(
+    messages: list[ChatCompletionMessageParam], *, rows: list[str] | None = None
+) -> BaseModel:
+    """A report with one own sentence in each section, a row and a next step for each option.
+
+    Args:
+        messages: The report writer's messages; the options' ids are read from them.
+        rows: The comparison rows' ids to give in place of current policy
+            then every option in order (a malformed answer).
+
+    Returns:
+        A ``ScopingReportWire``.
+    """
+    from policy_atlas.options_scoping.assess.report_prompt import (
+        CURRENT_POLICY_ROW,
+        SCOPING_REPORT_SECTIONS,
+        ScopingReportWire,
+    )
+
+    ids = re.findall(r'<option id="(O\d+)"', str(messages[-1].get("content", "")))
+    cells = {
+        "potential_impact": "Small",
+        "strength_of_evidence": "Schemes not evaluated",
+        "cost": "Not found",
+        "deliverability_and_timescale": "Two years",
+        "main_risk": "Take-up",
+    }
+    return ScopingReportWire.model_validate(
+        {
+            "scope_line": f"Compares {len(ids)} options.",
+            "sections": [
+                {
+                    "key": key,
+                    "summary": None if key == "key_findings" else "Stub summary.",
+                    "paragraphs": [
+                        {
+                            "form": "paragraph",
+                            "sentences": [{"text": f"Stub {heading}.", "kind": "own", "cites": []}],
+                            "bullets": [],
+                            "step": None,
+                        }
+                    ],
+                }
+                for key, heading in SCOPING_REPORT_SECTIONS
+            ],
+            "comparison": [
+                {"option": row, **cells}
+                for row in (rows if rows is not None else [CURRENT_POLICY_ROW, *ids])
+            ],
+            "next_steps": [{"option": item, "step": "full_appraisal"} for item in ids],
         }
     )
 
