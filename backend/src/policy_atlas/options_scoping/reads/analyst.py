@@ -81,13 +81,20 @@ class AnalystResult:
         }
 
 
-def _tool(
-    method: Callable[..., dict[str, Any]], lock: threading.Lock | None
+def loop_tool(
+    method: Callable[..., dict[str, Any]], lock: threading.Lock | None = None
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """Adapt one read tool to the loop's ``tool(arguments)`` shape.
 
     Arguments that do not fit the tool come back to the model as an error. The
     lock serialises tools that share one database connection across threads.
+
+    Args:
+        method: A :class:`DocumentTools` method.
+        lock: Held around each call, or ``None``.
+
+    Returns:
+        The tool, taking the call's arguments as one mapping.
     """
     signature = inspect.signature(method)
 
@@ -137,7 +144,7 @@ def run_analyst[P: AnalystPaperWire](
     opening = build_analyst_messages(brief=brief)
     carried = CarriedHistory()
     ran_out = False
-    mapping = {name: _tool(method, lock) for name, method in tools.as_mapping().items()}
+    mapping = {name: loop_tool(method, lock) for name, method in tools.as_mapping().items()}
 
     def turn_fn(transcript: list[ToolExchange], *, force_emit: bool) -> Any:
         nonlocal ran_out

@@ -26,7 +26,6 @@ from policy_atlas.core.schema import task, task_plan
 from policy_atlas.runtime import harness
 from policy_atlas.runtime.baseline_gate import (
     GATE_HEADING,
-    KEY_ASSUMPTION_ABSENT,
     baseline_settings,
     render_baseline_gate,
 )
@@ -408,10 +407,9 @@ def test_an_evidence_search_walk_pauses_generically_after_synthesise(engine: Eng
 # --- the card ---------------------------------------------------------------
 
 
-def test_the_card_quotes_the_key_assumption_when_the_artefact_has_one() -> None:
+def test_the_card_shows_the_settings_and_no_key_assumption() -> None:
     render = render_baseline_gate(
         {
-            "key_assumption": "The current offer does not reach the group driving the trend.",
             "settings": {
                 "target_unit": "16 to 24 year olds",
                 "where": "United Kingdom",
@@ -421,16 +419,9 @@ def test_the_card_quotes_the_key_assumption_when_the_artefact_has_one() -> None:
         }
     )
     assert render.splitlines()[0] == GATE_HEADING
-    assert "Key assumption: The current offer does not reach" in render
+    assert "Key assumption" not in render
     assert "Outcomes: the NEET rate; youth wages" in render
     assert "Depth: Rapid scoping" in render
-
-
-def test_the_card_states_an_absent_key_assumption(engine: Engine) -> None:
-    """A stub or degraded artefact has no key-assumption block: say so."""
-    del engine
-    assert KEY_ASSUMPTION_ABSENT in render_baseline_gate({"settings": {}})
-    assert KEY_ASSUMPTION_ABSENT in render_baseline_gate({"key_assumption": "   "})
 
 
 def test_render_shows_the_depth_screen_label_not_the_key() -> None:
@@ -439,7 +430,6 @@ def test_render_shows_the_depth_screen_label_not_the_key() -> None:
 
     text = render_baseline_gate(
         {
-            "key_assumption": None,
             "settings": {"target_unit": "x", "where": "y", "outcomes": ["z"], "depth": "standard"},
         }
     )

@@ -515,7 +515,6 @@ describe("TaskAgentPane — the options-scoping baseline gate", () => {
       status: "pending",
       triggers: [],
       bundle: {
-        key_assumption: "Careers advice reaches those still in school.",
         settings: { target_unit: "16-24 year-olds", where: "United Kingdom", outcomes: [], depth: "standard" },
       },
     };

@@ -1789,14 +1789,10 @@ const MOCK_SCOPING_TURN_IDS = {
   decision: "60000000-0000-4000-8000-000000000013",
 } as const;
 
-/** The gate's key assumption, quoted by the card and by the seeded answer. */
-const MOCK_KEY_ASSUMPTION =
-  "Careers advice reaches the young people already in school, not the ones who have already dropped out.";
-
 /**
  * The baseline gate's check-in (`baseline_confirm`) — the one steer point on
- * the scoping lattice. Its bundle carries what the card shows: the baseline's
- * key assumption and the four plan settings the walk ran from.
+ * the scoping lattice. Its bundle carries what the card shows: the plan
+ * settings the walk ran from.
  */
 export const mockBaselineGateCheckIn: components["schemas"]["CheckInOut"] = {
   check_in_id: MOCK_BASELINE_CHECK_IN_ID,
@@ -1806,7 +1802,6 @@ export const mockBaselineGateCheckIn: components["schemas"]["CheckInOut"] = {
   stage: "synthesise",
   render: [
     "Does the plan still look right now you have the baseline?",
-    `Key assumption: ${MOCK_KEY_ASSUMPTION}`,
     "Settings",
     "Target unit: 16-24 year-olds at risk of becoming NEET",
     "Where: United Kingdom",
@@ -1835,7 +1830,6 @@ export const mockBaselineGateCheckIn: components["schemas"]["CheckInOut"] = {
   ],
   triggers: [],
   bundle: {
-    key_assumption: MOCK_KEY_ASSUMPTION,
     settings: {
       target_unit: "16-24 year-olds at risk of becoming NEET",
       where: "United Kingdom",

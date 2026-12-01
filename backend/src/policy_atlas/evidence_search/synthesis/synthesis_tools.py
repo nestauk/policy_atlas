@@ -139,9 +139,7 @@ SEARCH_QUERY_MAX_LENGTH = 1000
 LOOKUP_ROW_CAP = 100
 # Bounds shared with the directive grammar.
 DIRECTIVE_SECTION_TEXT_MAX = 200
-# A template's section instructions are code, not model output: the baseline's
-# eight foci (``baseline_prompt.BASELINE_SECTIONS``) are lead-authored, versioned
-# with the template and 250-450 characters each. The 200-character bound above
+# A template's section instructions are code, not model output. The 200-character bound above
 # exists to fence *untrusted* directive text — a steering delta, a proposal —
 # so it still governs every title, every nav label and every focus outside
 # template mode.
@@ -397,8 +395,7 @@ class SynthesisDirective:
 
     sections: list[dict[str, Any]] | None = None  # validated section specs
     section_budget: int | None = None
-    #: Output kind. ``None`` is the Evidence search report. ``"baseline"`` is the
-    #: options-scoping baseline template (baseline mode in ``synthesise``).
+    #: Output kind. ``None`` is the Evidence search report.
     template: str | None = None
     column_boosts: dict[str, dict[str, float]] = field(default_factory=dict)
     tag_boosts: dict[str, float] = field(default_factory=dict)
@@ -603,16 +600,14 @@ _DIRECTIVE_KEYS = {"sections", "retrieval_boosts", "section_budget", "template"}
 #: The output kinds ``template`` may name. Fail-closed: an unrecognised
 #: template would otherwise silently fall back to the Evidence search report
 #: while the plan row claims a baseline was written.
-TEMPLATE_KEYS = frozenset({"baseline"})
+TEMPLATE_KEYS: frozenset[str] = frozenset()
 
 _SECTION_KEYS_REQUIRED = {"title", "focus"}
 _SECTION_KEYS_WITH_GROUPS = {"title", "focus", "group_ids"}
 #: ``nav_label`` is an optional extra on any section spec, read by
 #: ``SectionSpec`` and ``_sections_from_directive``.
-#: ``turn_cap`` is one too: a template's sections carry their own
-#: generation-loop bound (the baseline's is
-#: ``baseline_prompt.BASELINE_SECTION_TURN_CAP``), and a supplied section that
-#: omits it falls back to the template default / ``SECTION_TURN_CAP``.
+#: ``turn_cap`` is one too: a supplied section that omits it falls back to
+#: ``SECTION_TURN_CAP``.
 _SECTION_KEYS_OPTIONAL: set[str] = {"nav_label", "turn_cap"}
 _SECTION_KEYS_ALLOWED: set[str] = _SECTION_KEYS_WITH_GROUPS | _SECTION_KEYS_OPTIONAL
 _BOOST_KEYS = {"columns", "tags", "appraisal_tier", "screen_confidence"}

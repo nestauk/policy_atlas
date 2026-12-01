@@ -324,7 +324,6 @@ describe("CheckInCard — the baseline gate", () => {
   }
 
   const bundle = {
-    key_assumption: "Careers advice reaches those still in school, not those who have left.",
     settings: {
       target_unit: "16-24 year-olds at risk of becoming NEET",
       where: "United Kingdom",
@@ -354,7 +353,6 @@ describe("CheckInCard — the baseline gate", () => {
       "href",
       `/tasks/${TASK_ID}/result?view=baseline`,
     );
-    expect(screen.queryByText(bundle.key_assumption)).not.toBeInTheDocument();
     for (const label of ["Key assumption", "Settings", "Who or what should change", "Risk appetite"]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
@@ -363,7 +361,6 @@ describe("CheckInCard — the baseline gate", () => {
   it("drops the facts line in the sidebar's compact card", () => {
     renderCard(gateCheckIn(bundle), [], true, true);
     expect(screen.queryByTestId("check-in-facts")).not.toBeInTheDocument();
-    expect(screen.queryByText(bundle.key_assumption)).not.toBeInTheDocument();
   });
 
   it("counts one outcome in the singular and keeps settings the bundle lacks out", () => {
@@ -401,12 +398,6 @@ describe("CheckInCard — the baseline gate", () => {
       checkInId: CHECK_IN_ID,
       body: { kind: "option", option_id: "change_plan", params: null },
     });
-  });
-
-  it("says nothing about a key assumption when the baseline records none", () => {
-    renderCard(gateCheckIn({ key_assumption: "   ", settings: {} }));
-
-    expect(screen.queryByText("The baseline records no key assumption.")).not.toBeInTheDocument();
   });
 });
 

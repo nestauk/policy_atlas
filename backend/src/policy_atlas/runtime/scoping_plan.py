@@ -58,18 +58,12 @@ from pydantic import (
 
 from policy_atlas.api.contract.task_agent import PlanStep
 from policy_atlas.core import tracing
+from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
 from policy_atlas.evidence_search.assess.screen import (
     ScreenDirectiveError,
     _compose_screen_intent,
 )
 from policy_atlas.evidence_search.sourcing.country_filters import TIER1_GROUPS
-from policy_atlas.evidence_search.synthesis.baseline_prompt import (
-    BASELINE_PROPOSED_SECTIONS_MAX,
-    BASELINE_SECTIONS,
-    BASELINE_TEMPLATE_KEY,
-    SOURCES_SECTION_NAV_LABEL,
-    SOURCES_SECTION_TITLE,
-)
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.longlist_intent import (
     compile_longlist_intent,
@@ -213,6 +207,22 @@ def default_transferability_text(where_text: str) -> str:
         "Transferable to <Where>".
     """
     return f"Transferable to {where_text}"
+
+def scoping_scope_context(context: Mapping[str, Any]) -> dict[str, Any]:
+    """Return an options-scoping intent record's context, with embedding off.
+
+    No scope of an options-scoping task writes a vector: its documents are
+    read as numbered lines by the analysts and by chat, never by passage
+    search. Every scope the capability opens takes its context from here.
+
+    Args:
+        context: The record's own context keys.
+
+    Returns:
+        The context with ``no_embedding`` set.
+    """
+    return {**context, NO_EMBEDDING_KEY: True}
+
 
 #: The intent-record purposes that select a chain. ``variant`` (admitted by
 #: ``ck_scope_purpose``) is task 3's and composes nothing yet.
@@ -1393,34 +1403,6 @@ def scope_constraints_for(plan: ScopingPlan) -> ScopeConstraints:
     return ScopeConstraints.model_validate(values)
 
 
-def _baseline_section_directives() -> list[dict[str, Any]]:
-    """Return the supplied baseline section specs, in the ruled order.
-
-    Returns:
-        One ``{title, focus, nav_label, turn_cap}`` object per model-written
-        section, with the code-rendered Sources section last. The per-section
-        turn cap travels with the section rather than being inferred at
-        execution: the plan's directive is the whole of what synthesise runs.
-    """
-    sections: list[dict[str, Any]] = [
-        {
-            "title": s.title,
-            "focus": s.focus,
-            "nav_label": s.nav_label,
-            "turn_cap": s.turn_cap,
-        }
-        for s in BASELINE_SECTIONS
-    ]
-    sections.append(
-        {
-            "title": SOURCES_SECTION_TITLE,
-            "focus": "rendered by code",
-            "nav_label": SOURCES_SECTION_NAV_LABEL,
-        }
-    )
-    return sections
-
-
 def _screening_criteria(plan: ScopingPlan) -> list[str]:
     """Compose the baseline's visible screening criteria.
 
@@ -1457,16 +1439,6 @@ def _scoping_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any
         }
     if component == "screen_abstract":
         return {"screening": {"criteria": _screening_criteria(plan)}}
-    if component == "synthesise":
-        synthesis: dict[str, Any] = {
-            "template": BASELINE_TEMPLATE_KEY,
-            "sections": _baseline_section_directives(),
-        }
-        # Proposed sections are a standard-depth allowance; a rapid directive
-        # carries no budget and synthesise makes no proposal call.
-        if plan.depth == "standard":
-            synthesis["section_budget"] = BASELINE_PROPOSED_SECTIONS_MAX
-        return {"synthesis": synthesis}
     return {}
 
 

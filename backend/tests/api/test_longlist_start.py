@@ -504,7 +504,7 @@ def test_the_screen_input_keeps_its_place_when_the_walk_opens(
                     evidence_scope.c.evidence_scope_id == admitted.evidence_scope_id
                 )
             ).one()
-        assert record.context == {"capability": "options_scoping"}
+        assert record.context == {"capability": "options_scoping", "no_embedding": True}
         assert "living in Greater Manchester" in record.intent
     finally:
         _cleanup(engine, task_id)

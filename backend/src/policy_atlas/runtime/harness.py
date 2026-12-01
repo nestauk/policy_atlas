@@ -532,6 +532,10 @@ def _scoping_node(name: str) -> Any:
                 judge=state["grounding_judge_backend"],
                 summary_judge=state["synthesis_backend"],
             )
+        if name == "baseline_analysts":
+            # Each finished paper commits on its own, so a failed analyst
+            # leaves the others' papers for the rerun.
+            sources_fn = functools.partial(sources_fn, connect=state["ingest_connect"])
         return _run_scope_component(state, ScopeContext, sources_fn)
 
     return run

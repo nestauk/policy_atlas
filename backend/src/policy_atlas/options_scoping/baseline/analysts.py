@@ -11,8 +11,12 @@ Each paper is stored as a ``scoping_paper`` row. Then, by code:
   and its powers are stored as ``baseline_power`` rows;
 - the ``drivers`` paper's drivers are stored as ``baseline_driver`` rows.
 
-A walk whose papers are already stored makes only the missing ones. An analyst
-that fails after the built retries fails the step.
+Each paper is stored, with what code applies from it, as soon as its analyst
+finishes, in a transaction of its own when the step is given ``connect``: one
+failed analyst leaves the others' papers stored. A walk whose papers are
+already stored makes only the missing ones, and applies the code part of a
+stored paper whose application is not recorded. An analyst that fails after the
+built retries fails the step.
 """
 
 from __future__ import annotations
@@ -22,14 +26,18 @@ import threading
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
 import structlog
+from sqlalchemy import cast as sa_cast
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
+from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import (
     baseline_driver,
@@ -60,6 +68,7 @@ from policy_atlas.options_scoping.baseline.ledger import (
 )
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import AnalystResult, run_analyst
+from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
 from policy_atlas.options_scoping.reads.first_read import chosen_documents
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -70,6 +79,10 @@ log = structlog.get_logger()
 
 #: The route step of every baseline analyst's turns.
 BASELINE_ANALYST_STEP = "baseline_analyst"
+
+#: Set in a stored paper's ``meta`` once code has applied it to the ledger,
+#: drivers or powers, so that a rerun applies it exactly once.
+APPLIED_KEY = "applied"
 
 
 def stored_papers(
@@ -129,11 +142,12 @@ def _store_paper(
     capability_run_id: uuid.UUID,
     kind: str,
     result: AnalystResult,
-) -> None:
+) -> uuid.UUID:
     meta = json.loads(scrub_nul(json.dumps(result.meta(), ensure_ascii=False)))
+    paper_id = uuid.uuid4()
     conn.execute(
         scoping_paper.insert().values(
-            scoping_paper_id=uuid.uuid4(),
+            scoping_paper_id=paper_id,
             task_id=task_id,
             capability_run_id=capability_run_id,
             option_assessment_id=None,
@@ -143,6 +157,7 @@ def _store_paper(
             created_at=datetime.now(UTC),
         )
     )
+    return paper_id
 
 
 def apply_ledger_corrections(
@@ -297,6 +312,59 @@ def _store_drivers(
     return len(paper.drivers)
 
 
+def _apply_paper(
+    conn: Connection,
+    *,
+    paper_id: uuid.UUID,
+    kind: str,
+    paper: AnalystPaperWire,
+    entries: Sequence[LedgerEntry],
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    held: Collection[uuid.UUID],
+) -> dict[str, Any]:
+    """Apply what code takes from one stored paper, and record that it did.
+
+    The ``in_place`` paper corrects the ledger and lists the powers; the
+    ``drivers`` paper lists the drivers; the others apply nothing.
+
+    Returns:
+        ``corrections`` (the ledger counts), ``powers`` and ``drivers``.
+    """
+    applied: dict[str, Any] = {"corrections": {}, "powers": 0, "drivers": 0}
+    if isinstance(paper, InPlacePaperWire):
+        applied["corrections"] = apply_ledger_corrections(
+            conn,
+            paper,
+            entries=entries,
+            task_id=task_id,
+            capability_run_id=capability_run_id,
+            held=held,
+        )
+        applied["powers"] = _store_powers(
+            conn, paper, task_id=task_id, capability_run_id=capability_run_id, held=held
+        )
+    elif isinstance(paper, DriversPaperWire):
+        applied["drivers"] = _store_drivers(
+            conn, paper, task_id=task_id, capability_run_id=capability_run_id, held=held
+        )
+    conn.execute(
+        scoping_paper.update()
+        .where(scoping_paper.c.scoping_paper_id == paper_id)
+        .values(meta=scoping_paper.c.meta.op("||")(sa_cast({APPLIED_KEY: True}, JSONB)))
+    )
+    log.info("baseline_analysts.applied", kind=kind)
+    return applied
+
+
+def _stored_paper_wire(row: Any) -> AnalystPaperWire:
+    """Rebuild a stored paper's emission from its row (the text and ``meta``)."""
+    wire = baseline_paper_wire(cast(BaselinePaperKind, row.kind))
+    meta = dict(row.meta or {})
+    fields = {name: meta[name] for name in wire.model_fields if name in meta}
+    return wire.model_validate({**fields, "paper_markdown": row.content})
+
+
 def baseline_analysts_scope(
     conn: Connection,
     *,
@@ -304,15 +372,20 @@ def baseline_analysts_scope(
     run_id: uuid.UUID,
     context: ScopeContext,
     backend: ReadsBackend,
+    connect: ConnectFactory | None = None,
 ) -> dict[str, Any]:
     """Write the baseline's five working papers and store what they correct and list.
 
     Args:
-        conn: The component's connection; every write happens on it.
+        conn: The component's connection.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
         backend: The reads model seam.
+        connect: Opens one short committed transaction. Given, the analysts'
+            line reads and each finished paper (with what code applies from
+            it) commit on their own, so they outlast a failure of the step.
+            ``None`` writes everything on ``conn``.
 
     Returns:
         Counts: ``papers`` (stored for the walk), ``written`` (made now),
@@ -329,7 +402,7 @@ def baseline_analysts_scope(
     )
     stored = stored_papers(conn, task_id=task_id, capability_run_id=walk)
     tools = DocumentTools(
-        db=conn,
+        db=conn if connect is None else connect,
         task_id=task_id,
         held=frozenset(held),
         purpose="analyst",
@@ -343,6 +416,33 @@ def baseline_analysts_scope(
     lock = threading.Lock()
     usage = UsageAccumulator()
     made: dict[str, AnalystResult] = {}
+    corrections: dict[str, int] = {}
+    powers = drivers = 0
+
+    def write() -> AbstractContextManager[Connection]:
+        return connect() if connect is not None else nullcontext(conn)
+
+    def keep(kind: str, paper_id: uuid.UUID, paper: AnalystPaperWire, db: Connection) -> None:
+        nonlocal corrections, powers, drivers
+        applied = _apply_paper(
+            db,
+            paper_id=paper_id,
+            kind=kind,
+            paper=paper,
+            entries=entries,
+            task_id=task_id,
+            capability_run_id=walk,
+            held=held,
+        )
+        corrections = applied["corrections"] or corrections
+        powers += applied["powers"]
+        drivers += applied["drivers"]
+
+    # A stored paper whose code part was never applied is applied now, once.
+    for kind, row in stored.items():
+        if not (row.meta or {}).get(APPLIED_KEY):
+            with lock, write() as db:
+                keep(kind, row.scoping_paper_id, _stored_paper_wire(row), db)
 
     def brief(kind: BaselinePaperKind, other_papers: str = "") -> str:
         return build_baseline_analyst_brief(
@@ -357,7 +457,7 @@ def baseline_analysts_scope(
         )
 
     def analyse(kind: BaselinePaperKind, text: str) -> AnalystResult:
-        return run_analyst(
+        result = run_analyst(
             step=BASELINE_ANALYST_STEP,
             brief=text,
             wire=baseline_paper_wire(kind),
@@ -366,54 +466,35 @@ def baseline_analysts_scope(
             prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
             lock=lock,
         )
+        # Stored, with its code part, the moment it is finished.
+        with lock, write() as db:
+            paper_id = _store_paper(
+                db, task_id=task_id, capability_run_id=walk, kind=kind, result=result
+            )
+            keep(kind, paper_id, result.paper, db)
+            made[kind] = result
+        return result
 
     first = [kind for kind in BASELINE_FIRST_PAPERS if kind not in stored]
     if first:
+        # Leaving the pool waits for every analyst, so each finished paper is
+        # stored before the first failure is raised.
         with ThreadPoolExecutor(max_workers=len(first), thread_name_prefix="analyst") as pool:
-            futures = {
-                kind: tracing.submit_with_context(pool, analyse, kind, brief(kind))
-                for kind in first
-            }
-            for kind, future in futures.items():
-                made[kind] = future.result()
-    for made_kind, made_result in made.items():
-        _store_paper(
-            conn, task_id=task_id, capability_run_id=walk, kind=made_kind, result=made_result
-        )
+            futures = [
+                tracing.submit_with_context(pool, analyse, kind, brief(kind)) for kind in first
+            ]
+        for future in futures:
+            future.result()
     if BASELINE_LAST_PAPER not in stored:
         texts: dict[str, str] = {
             kind: stored[kind].content for kind in BASELINE_FIRST_PAPERS if kind in stored
         }
         texts.update({kind: made_result.paper.paper_markdown for kind, made_result in made.items()})
-        result = analyse(
+        analyse(
             BASELINE_LAST_PAPER,
             brief(BASELINE_LAST_PAPER, papers_text(texts, BASELINE_FIRST_PAPERS)),
         )
-        made[BASELINE_LAST_PAPER] = result
-        _store_paper(
-            conn, task_id=task_id, capability_run_id=walk, kind=BASELINE_LAST_PAPER, result=result
-        )
 
-    corrections: dict[str, int] = {}
-    powers = drivers = 0
-    in_place = made.get("in_place")
-    if in_place is not None and isinstance(in_place.paper, InPlacePaperWire):
-        corrections = apply_ledger_corrections(
-            conn,
-            in_place.paper,
-            entries=entries,
-            task_id=task_id,
-            capability_run_id=walk,
-            held=held,
-        )
-        powers = _store_powers(
-            conn, in_place.paper, task_id=task_id, capability_run_id=walk, held=held
-        )
-    driver_paper = made.get("drivers")
-    if driver_paper is not None and isinstance(driver_paper.paper, DriversPaperWire):
-        drivers = _store_drivers(
-            conn, driver_paper.paper, task_id=task_id, capability_run_id=walk, held=held
-        )
     for result in made.values():
         usage.add_payload(result.usage_totals)
     summary = {

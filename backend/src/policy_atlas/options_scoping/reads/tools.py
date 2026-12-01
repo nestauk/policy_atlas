@@ -16,14 +16,17 @@ the model sends.
   texts, in SQL, answered as handle and line with the lines around each hit.
 - :meth:`DocumentTools.read_lines`: a range of lines; each call stores one
   ``document_read`` row.
+
+For chat, every result that returns numbered lines also names the chunk each
+run of lines lies in (``chunks``), because chat cites chunk ids.
 """
 
 from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -31,6 +34,7 @@ from typing import Any, Literal
 from sqlalchemy import and_, select
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.schema import (
     chunk,
     document_read,
@@ -56,6 +60,26 @@ ToolPurpose = Literal["analyst", "chat"]
 _UNKNOWN = "No held document has that id. Use catalogue() for the ids."
 
 
+def _chunk_groups(lines: Sequence[Line]) -> list[dict[str, Any]]:
+    """Name the chunk of each run of lines: ``{"chunk_id", "line_from", "line_to"}``.
+
+    Heading lines lie in no chunk and are left out.
+    """
+    groups: list[dict[str, Any]] = []
+    for line in lines:
+        if line.chunk_id is None:
+            continue
+        if groups and groups[-1]["chunk_id"] == str(line.chunk_id) and (
+            groups[-1]["line_to"] == line.number - 1
+        ):
+            groups[-1]["line_to"] = line.number
+        else:
+            groups.append(
+                {"chunk_id": str(line.chunk_id), "line_from": line.number, "line_to": line.number}
+            )
+    return groups
+
+
 def _like_escape(word: str) -> str:
     return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -65,9 +89,10 @@ class DocumentTools:
     """The four read tools, bound to one task and the documents a caller holds.
 
     Attributes:
-        db: A connection (reads and writes join its transaction) or an engine
-            (each ``read_lines`` row commits on its own, for a tool loop that
-            runs outside the step's transaction).
+        db: A connection (reads and writes join its transaction), or an engine
+            or a factory of short transactions (each ``read_lines`` row commits
+            on its own, for a tool loop that runs outside the step's
+            transaction).
         task_id: The task.
         held: The task's document rows the caller may read.
         purpose: ``"analyst"`` or ``"chat"``, stored on each line read.
@@ -76,7 +101,7 @@ class DocumentTools:
         capability_run_id: The walk, stored on each line read; ``None`` for chat.
     """
 
-    db: Connection | Engine
+    db: Connection | Engine | ConnectFactory
     task_id: uuid.UUID
     held: frozenset[uuid.UUID]
     purpose: ToolPurpose
@@ -86,7 +111,12 @@ class DocumentTools:
 
     @contextmanager
     def _conn(self) -> Iterator[Connection]:
-        context = self.db.begin() if isinstance(self.db, Engine) else nullcontext(self.db)
+        if isinstance(self.db, Connection):
+            context: AbstractContextManager[Connection] = nullcontext(self.db)
+        elif isinstance(self.db, Engine):
+            context = self.db.begin()
+        else:
+            context = self.db()
         with context as conn:
             yield conn
 
@@ -96,6 +126,13 @@ class DocumentTools:
             tss.c.task_id == self.task_id,
             tss.c.task_source_snapshot_id.in_(list(self.held)),
         )
+
+    def _numbered(self, lines: Sequence[Line]) -> dict[str, Any]:
+        """Return ``lines`` rendered, plus their chunks when the reader is chat."""
+        shown: dict[str, Any] = {"lines": render_lines(lines)}
+        if self.purpose == "chat":
+            shown["chunks"] = _chunk_groups(lines)
+        return shown
 
     def _resolve(self, conn: Connection, document: str) -> uuid.UUID | None:
         if not self.held:
@@ -195,7 +232,7 @@ class DocumentTools:
             from), ``card``, ``notes`` (each with quote and lines) and
             ``outline``. Without one: ``document``, ``text`` and
             ``abstract``: the numbered lines when only the abstract is held
-            (so the numbers match :meth:`read_lines`), else the abstract
+            (so the numbers match :meth:`read_lines`; for chat with ``chunks``), else the abstract
             unnumbered with ``lines`` (the full text's line count) to read.
             ``{"error": ...}`` for an unknown document.
         """
@@ -217,8 +254,9 @@ class DocumentTools:
                 tss_id
             ]
             if text.text_kind == "abstract only":
+                numbered = self._numbered(text.lines)
                 return {"document": handle, "text": text.text_kind,
-                        "abstract": render_lines(text.lines)}
+                        "abstract": numbered.pop("lines"), **numbered}
             metadata = conn.execute(
                 select(source_snapshot.c.metadata)
                 .join(
@@ -247,7 +285,8 @@ class DocumentTools:
 
         Returns:
             ``words``, ``hits`` (each ``document``, ``line`` and ``lines``: the
-            hit with :data:`SEARCH_CONTEXT_LINES` lines each side, numbered),
+            hit with :data:`SEARCH_CONTEXT_LINES` lines each side, numbered; for
+            chat also ``chunks``),
             ``total`` and, when more than :data:`SEARCH_HIT_LIMIT` were found,
             ``note`` saying the list was cut.
         """
@@ -282,7 +321,7 @@ class DocumentTools:
                 hits.append({
                     "document": document_handle(tss_id),
                     "line": line_number,
-                    "lines": render_lines(text.lines[lo - 1 : hi]),
+                    **self._numbered(text.lines[lo - 1 : hi]),
                 })
         result: dict[str, Any] = {
             "words": words, "hits": hits[:SEARCH_HIT_LIMIT], "total": len(hits)
@@ -306,7 +345,8 @@ class DocumentTools:
 
         Returns:
             ``document``, ``line_from``, ``line_to`` (as read), ``lines`` (the
-            numbered text) and, when cut, ``note``; ``{"error": ...}`` for an
+            numbered text), for chat ``chunks``, and, when cut, ``note``;
+            ``{"error": ...}`` for an
             unknown document or a range outside the text.
         """
         with self._conn() as conn:
@@ -344,7 +384,7 @@ class DocumentTools:
             "document": document_handle(tss_id),
             "line_from": first,
             "line_to": read_to,
-            "lines": render_lines(text.lines[first - 1 : read_to]),
+            **self._numbered(text.lines[first - 1 : read_to]),
         }
         if read_to < last:
             result["note"] = (

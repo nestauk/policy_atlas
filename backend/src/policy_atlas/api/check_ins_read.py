@@ -120,10 +120,8 @@ def _task_bundle(payload: dict[str, Any]) -> dict[str, Any] | None:
     if point == "finding_groups":
         return {"groups": bundle.get("groups") if isinstance(bundle.get("groups"), list) else []}
     if point == BASELINE_CONFIRM:
-        key_assumption = bundle.get("key_assumption")
         settings = bundle.get("settings")
         return {
-            "key_assumption": key_assumption if isinstance(key_assumption, str) else None,
             "settings": settings if isinstance(settings, dict) else {},
         }
     if point == "synthesis_shape":

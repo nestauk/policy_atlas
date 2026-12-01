@@ -81,7 +81,7 @@ from policy_atlas.runtime.runner import (
     run_plan,
     with_ingest_queue,
 )
-from policy_atlas.runtime.scoping_plan import ScopingPlan
+from policy_atlas.runtime.scoping_plan import ScopingPlan, scoping_scope_context
 from policy_atlas.runtime.steering import (
     Abort,
     Adjust,
@@ -901,7 +901,7 @@ def _scoping_scope_fields(plan: Any) -> dict[str, Any]:
     """Compile a scoping plan's intent record.
 
     The intent text is deterministic — compiled from the plan by
-    ``baseline_prompt.compile_intent``, never written by a model (contract
+    ``options_scoping.baseline.intent_prompt.compile_intent``, never written by a model (contract
     § Model route) — and the context carries the four fields the baseline's
     screening and section writing read back.
 
@@ -911,7 +911,7 @@ def _scoping_scope_fields(plan: Any) -> dict[str, Any]:
     Returns:
         The ``intent``, ``context`` and ``purpose`` column values.
     """
-    from policy_atlas.evidence_search.synthesis.baseline_prompt import compile_intent
+    from policy_atlas.options_scoping.baseline.intent_prompt import compile_intent
 
     outcomes = [outcome.text for outcome in plan.outcomes]
     return {
@@ -921,12 +921,14 @@ def _scoping_scope_fields(plan: Any) -> dict[str, Any]:
             intended_change=plan.intended_change.text,
             outcomes=outcomes,
         ),
-        "context": {
-            "target_unit": plan.target_unit.text,
-            "where": plan.where.text,
-            "outcomes": outcomes,
-            "capability": "options_scoping",
-        },
+        "context": scoping_scope_context(
+            {
+                "target_unit": plan.target_unit.text,
+                "where": plan.where.text,
+                "outcomes": outcomes,
+                "capability": "options_scoping",
+            }
+        ),
         "purpose": "baseline",
     }
 

@@ -300,12 +300,10 @@ def test_the_card_shows_the_two_options_the_assumption_and_the_settings(
             "Change the plan",
         ]
         assert card["render"].splitlines()[0] == GATE_HEADING
-        assert "Key assumption" in card["render"]
+        assert "Key assumption" not in card["render"]
         assert card["bundle"]["settings"]["target_unit"] == "16 to 24 year olds"
         assert card["bundle"]["settings"]["outcomes"] == ["the NEET rate"]
-        assert card["bundle"]["key_assumption"] is None or isinstance(
-            card["bundle"]["key_assumption"], str
-        )
+        assert "key_assumption" not in card["bundle"]
         assert card["stage"] == "baseline_write"
     finally:
         _cleanup(engine, task_id)
@@ -365,7 +363,7 @@ def test_the_gate_check_in_reports_its_own_kind_on_the_wire() -> None:
             {"id": "confirm_plan", "label": "Confirm"},
             {"id": "change_plan", "label": "Change"},
         ],
-        "bundle": {"key_assumption": None, "settings": {}},
+        "bundle": {"settings": {}},
     }
     from datetime import UTC, datetime
 

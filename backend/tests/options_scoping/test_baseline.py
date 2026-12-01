@@ -6,9 +6,10 @@ import uuid
 from datetime import date
 from typing import Any
 
+import pytest
 from openai.types.chat import ChatCompletionMessageParam
 from sqlalchemy import select
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.read_models.repository import artefact_out
 from policy_atlas.core.schema import (
@@ -23,7 +24,10 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
-from policy_atlas.options_scoping.baseline.analyst_prompt import InPlacePaperWire
+from policy_atlas.options_scoping.baseline.analyst_prompt import (
+    BASELINE_PAPER_QUESTIONS,
+    InPlacePaperWire,
+)
 from policy_atlas.options_scoping.baseline.analysts import baseline_analysts_scope
 from policy_atlas.options_scoping.baseline.ledger import (
     insert_measures,
@@ -45,6 +49,7 @@ from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
 from policy_atlas.runtime.steering import PausePoint
 from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
 from tests.runtime.test_baseline_gate import scoping_plan
+from tests.runtime.test_runner import _cleanup
 
 # --- seeding ------------------------------------------------------------------
 
@@ -511,6 +516,103 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
     assert rows["Not a measure"].removed is True
     assert rows["Levy"].state == "announced"
     assert rows["Youth Guarantee"].removed is False
+
+
+class _FailingOnce(StubReadsBackend):
+    """Stub analysts that name their paper by its question; one kind can be made to fail."""
+
+    def __init__(self, failing: str | None, line_read_for: str, document: str) -> None:
+        super().__init__()
+        self.failing = failing
+        self.line_read_for = line_read_for
+        self.document = document
+        self.kinds: list[str] = []
+
+    def analyst_turn(self, **kwargs: Any) -> Any:
+        brief = str(kwargs["opening"][-1]["content"])
+        kind = next(
+            k for k, q in BASELINE_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
+        )
+        if not kwargs["transcript"]:
+            self.kinds.append(kind)
+            if kind == self.failing:
+                raise RuntimeError("the model call failed")
+            if kind == self.line_read_for:
+                call = {"document": self.document, "line_from": 1, "line_to": 1}
+                calls = [{"tool": "read_lines", "arguments": call}]
+                return {"paper": None, "tool_calls": calls}, None
+        if kind == "in_place":
+            paper = {
+                **_stub_paper_fields(),
+                "changes": [],
+                "joins": [],
+                "removals": [],
+                "additions": [_row("Youth Guarantee", [], []).model_dump()],
+                "powers": [],
+            }
+            return {"paper": InPlacePaperWire.model_validate(paper), "tool_calls": []}, None
+        return super().analyst_turn(**kwargs)
+
+
+def _stub_paper_fields() -> dict[str, Any]:
+    return {
+        "paper_markdown": "What is in place.",
+        "how_sure": "Fairly.",
+        "looked_for_not_found": [],
+        "read_closely": [],
+        "used_from_notes": [],
+        "reading_cut_short": "no",
+    }
+
+
+def test_finished_papers_outlast_a_failed_analyst_and_a_rerun_makes_only_the_rest(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        with engine.begin() as conn:
+            task_id, walk = _walk(conn)
+            doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+        backend = _FailingOnce("now", "in_place", document_handle(doc))
+
+        def run() -> dict[str, Any]:
+            with engine.begin() as conn:
+                return baseline_analysts_scope(
+                    conn,
+                    task_id=task_id,
+                    run_id=walk.run_id,
+                    context=_context(walk),
+                    backend=backend,
+                    connect=engine.begin,
+                )
+
+        with pytest.raises(RuntimeError):
+            run()
+        with engine.connect() as conn:
+            kinds = conn.execute(
+                select(scoping_paper.c.kind).where(scoping_paper.c.task_id == task_id)
+            ).scalars().all()
+            reads = conn.execute(
+                select(document_read.c.step).where(document_read.c.task_id == task_id)
+                .where(document_read.c.purpose == "analyst")
+            ).scalars().all()
+        assert sorted(kinds) == ["drivers", "in_place", "outlook"]
+        assert reads == ["baseline_analyst"]
+
+        backend.failing = None
+        backend.kinds.clear()
+        summary = run()
+
+        assert sorted(backend.kinds) == ["contested", "now"]
+        assert summary["papers"] == 5 and summary["written"] == 2
+        with engine.connect() as conn:
+            added = conn.execute(
+                select(baseline_measure.c.name).where(baseline_measure.c.task_id == task_id)
+            ).scalars().all()
+        # The in_place paper's addition was applied once, when it was stored.
+        assert added == ["Youth Guarantee"]
+    finally:
+        _cleanup(engine, task_id)
 
 
 def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marked_cut_short(
