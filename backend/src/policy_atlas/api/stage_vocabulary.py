@@ -463,7 +463,7 @@ def stage_for_payload(payload: dict[str, Any]) -> StageKey | None:
     from policy_atlas.runtime.task_plan import canonical_steer_point, registry_component_for
 
     # The baseline gate's card is about the baseline, so its stage word is
-    # stated here rather than inherited from the component name (P11).
+    # stated here rather than inherited from the component name.
     if canonical_steer_point(payload.get("steer_point")) == BASELINE_CONFIRM:
         return "baseline_write"
     component = payload.get("component")

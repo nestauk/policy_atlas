@@ -31,6 +31,7 @@ from policy_atlas.options_scoping.baseline.analyst_prompt import (
 from policy_atlas.options_scoping.baseline.analysts import papers_text, stored_papers
 from policy_atlas.options_scoping.baseline.ledger import (
     capability_run_of,
+    ids_of_labels,
     ledger_json,
     load_ledger,
 )
@@ -153,13 +154,7 @@ def baseline_write_scope(
         driver_id = by_name.get(link.driver)
         if driver_id is None:
             continue
-        ids = list(
-            dict.fromkeys(
-                measure_ids[label.strip().upper()]
-                for label in link.measures
-                if label.strip().upper() in measure_ids
-            )
-        )
+        ids = ids_of_labels(measure_ids, link.measures)
         conn.execute(
             baseline_driver.update()
             .where(baseline_driver.c.baseline_driver_id == driver_id)

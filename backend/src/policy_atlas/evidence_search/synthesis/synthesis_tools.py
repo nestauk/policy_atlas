@@ -139,11 +139,6 @@ SEARCH_QUERY_MAX_LENGTH = 1000
 LOOKUP_ROW_CAP = 100
 # Bounds shared with the directive grammar.
 DIRECTIVE_SECTION_TEXT_MAX = 200
-# A template's section instructions are code, not model output. The 200-character bound above
-# exists to fence *untrusted* directive text — a steering delta, a proposal —
-# so it still governs every title, every nav label and every focus outside
-# template mode.
-DIRECTIVE_TEMPLATE_FOCUS_MAX = 600
 DIRECTIVE_LIST_MAX = 200
 
 # The closed lookup query vocabulary v1. Unknown kind → tool-level
@@ -927,7 +922,6 @@ def _parse_sections(
     grouping_group_ids: set[str] | None,
     section_budget: int | None = None,
     defer_group_membership: bool = False,
-    focus_max: int = DIRECTIVE_SECTION_TEXT_MAX,
 ) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         _directive_fail("synthesis directive sections must be a list")
@@ -951,7 +945,7 @@ def _parse_sections(
         section: dict[str, Any] = {
             "title": title,
             "focus": _bounded_string(
-                item["focus"], field=f"sections[{index}].focus", max_length=focus_max
+                item["focus"], field=f"sections[{index}].focus"
             ),
         }
         if "nav_label" in item:
@@ -1104,24 +1098,12 @@ def parse_synthesis_directive(
         if "section_budget" in raw
         else None
     )
-    # In template mode ``section_budget`` means "proposals allowed on top of
-    # the supplied list", not "ceiling on the whole
-    # report" — the baseline supplies eight required sections and allows two
-    # proposals, so capping the supplied list at two would refuse the very
-    # directive the template exists to carry. Outside template mode the
-    # Evidence search meaning is untouched.
-    supplied_cap = None if template is not None else section_budget
     sections = (
         _parse_sections(
             raw["sections"],
             grouping_group_ids=grouping_group_ids,
-            section_budget=supplied_cap,
+            section_budget=section_budget,
             defer_group_membership=defer_group_membership,
-            focus_max=(
-                DIRECTIVE_TEMPLATE_FOCUS_MAX
-                if template is not None
-                else DIRECTIVE_SECTION_TEXT_MAX
-            ),
         )
         if "sections" in raw
         else None

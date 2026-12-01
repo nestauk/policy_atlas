@@ -26,7 +26,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import liveness, tracing
-from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import (
     document_read,
     runs,
@@ -70,16 +70,6 @@ class _Job:
     document: DocumentText
     sent: int
     messages: list[ChatCompletionMessageParam]
-
-
-def _scrub(value: Any) -> Any:
-    if isinstance(value, str):
-        return scrub_nul(value)
-    if isinstance(value, list):
-        return [_scrub(v) for v in value]
-    if isinstance(value, dict):
-        return {k: _scrub(v) for k, v in value.items()}
-    return value
 
 
 def chosen_documents(
@@ -179,7 +169,7 @@ def _content(job: _Job, wire: FirstReadWire) -> dict[str, Any]:
     content["quotes_removed"] = len(wire.notes) - len(kept)
     content["text_kind"] = job.document.text_kind
     content["snapshot_id"] = str(job.document.snapshot_id)
-    scrubbed: dict[str, Any] = _scrub(content)
+    scrubbed: dict[str, Any] = scrub_nul_deep(content)
     return scrubbed
 
 

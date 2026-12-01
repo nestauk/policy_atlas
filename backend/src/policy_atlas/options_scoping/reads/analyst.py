@@ -48,7 +48,6 @@ from policy_atlas.options_scoping.reads.tools import DocumentTools
 log = structlog.get_logger()
 
 
-
 @dataclass(frozen=True)
 class AnalystResult:
     """One analyst's paper and how it was made.

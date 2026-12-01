@@ -161,7 +161,7 @@ export interface DateCell {
  * A measure in force's "Since": its start when a later document confirms it;
  * otherwise "Not confirmed", with the planned date the documents give.
  */
-export function sinceCell(measure: Measure): DateCell {
+function sinceCell(measure: Measure): DateCell {
   const started = firstEvent(measure, "started");
   if (started?.confirmed === true) return { text: formatPartialDate(started.date), hint: null };
   const planned = started ?? firstEvent(measure, "due_to_start");
@@ -170,7 +170,7 @@ export function sinceCell(measure: Measure): DateCell {
 
 /** A change's "When": its planned start or the date its state marks;
  *  "Not confirmed" when the documents give none. */
-export function whenCell(measure: Measure): DateCell {
+function whenCell(measure: Measure): DateCell {
   const event = whenEvent(measure);
   return event === undefined ? { text: NOT_CONFIRMED, hint: NO_DATE_HINT } : { text: formatPartialDate(event.date), hint: null };
 }

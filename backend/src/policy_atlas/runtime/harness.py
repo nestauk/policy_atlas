@@ -995,7 +995,7 @@ def run_harness(
             constrain and theme components;
             defaults to ``StubLonglistBackend()`` — no default egress.
         reads_backend: Model seam for the options-scoping reads and the
-            baseline chain (``first_read``, ``baseline_search_plan``,
+            baseline chain (``longlist_status``, ``first_read``, ``baseline_search_plan``,
             ``measures_ledger``, ``baseline_analysts``, ``baseline_write``);
             defaults to ``StubReadsBackend()`` — no default egress.
         toc_backend: Model seam for every theory-of-change step;

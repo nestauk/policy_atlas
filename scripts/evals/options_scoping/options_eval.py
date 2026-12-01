@@ -246,8 +246,9 @@ class Judge:
         from policy_atlas.core.model_routes import route
         from policy_atlas.core.openai_client import resolve_openai_client
 
-        self.route = route().name
-        self.model = route().tiers["standard"]
+        chosen = route()
+        self.route = chosen.name
+        self.model = chosen.tiers["standard"]
         self.client = resolve_openai_client(None, backend_name="options_scoping_eval")
         self.max_usd = max_usd
         self.usd = 0.0

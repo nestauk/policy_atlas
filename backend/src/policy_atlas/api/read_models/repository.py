@@ -4071,12 +4071,7 @@ def _measure_names(conn: Connection, rows: Iterable[Any]) -> dict[str, str]:
         for row in rows
         for measure in _string_list(_as_mapping(row.status_basis).get("measures"))
     }
-    parsed: list[uuid.UUID] = []
-    for value in ids:
-        try:
-            parsed.append(uuid.UUID(value))
-        except ValueError:
-            continue
+    parsed = _uuid_members(list(ids))
     if not parsed:
         return {}
     return {

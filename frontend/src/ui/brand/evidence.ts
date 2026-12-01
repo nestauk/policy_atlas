@@ -349,9 +349,9 @@ export const FLAGGED_MARK: { readonly word: string; readonly colour: ToneColour 
 };
 
 /** What the flag mark says when it is opened. */
-export const FLAGGED_MESSAGE = "We could not confirm this in the cited document.";
+const FLAGGED_MESSAGE = "We could not confirm this in the cited document.";
 /** What it says when a figure in the sentence was not in the lines it cites. */
-export const FLAGGED_NUMBERS_MESSAGE = "This figure was not found in the cited lines.";
+const FLAGGED_NUMBERS_MESSAGE = "This figure was not found in the cited lines.";
 
 /**
  * What the flag mark says for a sentence's flags.

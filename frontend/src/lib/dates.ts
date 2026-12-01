@@ -68,6 +68,8 @@ export function formatDate(
   return date.getFullYear() === now.getFullYear() ? dayMonth : `${dayMonth} ${date.getFullYear()}`;
 }
 
+const STORED_DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/;
+
 /**
  * A stored date that may name only a year or a month (the baseline's
  * measures: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`), in words: "2018",
@@ -82,7 +84,7 @@ export function formatDate(
  *   three forms.
  */
 export function formatPartialDate(value: string): string {
-  const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(value.trim());
+  const match = STORED_DATE.exec(value.trim());
   if (match === null) return value;
   const [, year, month, day] = match;
   const monthName = month === undefined ? undefined : MONTHS_LONG[Number(month) - 1];
@@ -105,7 +107,7 @@ export function formatPartialDate(value: string): string {
  */
 export function parsePartialDate(text: string): string | null {
   const words = text.trim().replace(/\s+/g, " ");
-  const stored = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(words);
+  const stored = STORED_DATE.exec(words);
   const named = /^(?:(\d{1,2}) )?([A-Za-z]{3,}) (\d{4})$/.exec(words);
   let year: string;
   let monthIndex: number | undefined;

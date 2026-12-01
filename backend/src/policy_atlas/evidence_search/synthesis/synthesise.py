@@ -390,7 +390,7 @@ class SectionSpec:
     # "standard" so a new one never hides a block.
     role: str = "standard"
     # Per-section generation-loop bound. ``None`` means the run-level default
-    # (``SECTION_TURN_CAP``); a template's sections carry their own.
+    # (``SECTION_TURN_CAP``).
     turn_cap: int | None = None
 
     def as_seed(self) -> dict[str, Any]:
@@ -6104,7 +6104,7 @@ def synthesise_scope(
         call_counts["case_studies_rejudge"] += cs_call_counts.get("rejudge", 0)
         cs_accounting: SectionAccounting = case_studies_result["accounting"]
         cs_claims: list[ClaimDraft] = list(case_studies_result["claims"])
-        # Insert after key_findings (index 0 if kf present, else index 0)
+        # Insert after key_findings when present
         kf_insert = 1 if key_findings_present else 0
         section_rollups.insert(kf_insert, case_studies_result["block_rollup"])
         blocks_written.append(case_studies_result["block_id"])

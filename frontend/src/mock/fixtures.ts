@@ -2779,8 +2779,8 @@ export function mockTocSketchFrames({ redraw = false }: { redraw?: boolean } = {
 
 type BaselineOut = components["schemas"]["BaselineOut"];
 
-export const MOCK_MEASURE_ID_GUARANTEE = "b0000000-0000-4000-8000-000000000001";
-export const MOCK_MEASURE_ID_KICKSTART = "b0000000-0000-4000-8000-000000000002";
+const MOCK_MEASURE_ID_GUARANTEE = "b0000000-0000-4000-8000-000000000001";
+const MOCK_MEASURE_ID_KICKSTART = "b0000000-0000-4000-8000-000000000002";
 
 const [SRC_ONS, SRC_WHITE_PAPER, SRC_DFE, , SRC_GUARANTEE, SRC_KICKSTART] = MOCK_BASELINE_SOURCES.map(({ source_id, title }) => ({ source_id, title }));
 

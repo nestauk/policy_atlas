@@ -330,7 +330,33 @@ To fill. Deviations flagged so far:
 
 ## Simplification (build step 5c)
 
-To fill.
+**Pull request 1.** The `simplify` skill ran on `git diff dev...HEAD` (a deep-reasoner
+with four read-only reviewers, one for each area); 27 files changed, 90 lines added and
+145 removed; `make verify-fast` (5,002 tests) and `make frontend-verify-fast` (2,037
+tests) pass. No prompt, route, response field, schema or copy changed.
+
+Changed: two private copies of the recursive NUL scrub became one helper in
+`core/prompt_fields.py`; the label-to-measure-id conversion, copied in two places, became
+`ids_of_labels` in the ledger module; the baseline read model reuses `_uuid_members`
+(one difference: a stored value that is not a list now reads as empty where it raised);
+dead fields, parameters and an alias left `reads/write.py`; the dead "template mode"
+branches left the Evidence search directive parser (no template key exists since the old
+baseline path was deleted); `joinAnd` has one home in the frontend; unused exports and a
+duplicated date pattern went; comments with task or item ids were cleaned.
+
+Left, with the reason: one query for each handle in `resolve_sources`, a document
+reloaded on every tool call, and the whole baseline reread after a one-row change (each
+needs a design call on where a cache or a one-row read lives); the transaction held open
+through the status call of "add an option" (needs `mark_status` split in three); the
+shared fields of `MeasureIn` and `MeasurePatch` (public request models); the plan
+validator that ignores a stored `depth`; the repeated block loops of `baselineMarkdown`.
+These are listed as deferred candidates below.
+
+Suspected, not changed: `scripts/feasibility_checks/options_scoping/run_check_7_writing_mode.py`
+imports the deleted `baseline_prompt` module, so that old check no longer runs; the
+measure edit form labels its date "Since" also for a change row whose column says "When".
+
+**Pull request 2.** To fill.
 
 ## Intent & assumptions
 

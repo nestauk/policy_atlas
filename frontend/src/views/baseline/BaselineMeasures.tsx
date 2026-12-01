@@ -142,7 +142,7 @@ export function BaselineMeasures({
               measure={null}
               pending={write.isPending}
               onCancel={() => setEditing(null)}
-              onSave={(change) => run(change)}
+              onSave={run}
             />
           ) : (
             <button type="button" onClick={() => setEditing("new")} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
