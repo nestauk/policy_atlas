@@ -483,6 +483,7 @@ The findings above describe `dev` before the work. This table says where each on
 | S1 | **Measured in a browser:** at 320 by 256 the content pane was 0px tall. The viewport lock now applies from 30rem of height. |
 | G1 to G4 | Lint rules, axe spec (both pages: no violations), cut-corner test. No CI workflow change was necessary. |
 | C3; C2 in part | Decision D6. The dossier had the type reason ("Why this type") and the screening reason ("Reasoning") but not the other two. It now has "Why this strength" and "Why this status", from the functions the table's hovers call (`views/SourcesView.tsx:1457`, `:1465`), so the words cannot differ. Each hover-only reason in the Sources table now has a keyboard and touch path. The same is true of the citation sheet and the source cards, whose titles open the dossier, and of the Findings direction chip, whose words are in the expanded row. |
+| F6 | From the md width, every link and button in History's day lists has a scroll margin of 40px (`views/HistoryView.tsx:151`), so a control scrolled to the pane's top edge stops below the 37px sticky heading. A browser test in `e2e/a11y.spec.ts` puts each control at that edge and fails without the margin. Not seen in Firefox or Safari. |
 | `DESIGN.md` | The front matter's Start button and red chip tokens now match the built colours (K1, K3); they still had the failing values. Four rules added: when a hover-only reason is allowed (2.1.1); the unchecked citation's glyph and name (1.4.1); the Clear Focus Rule (2.4.11); only live work loops (2.2.2, decision D3). The run trace's line corrected: a live run's card is a named region with a status line. |
 
 ### Open: needs an owner decision
@@ -513,7 +514,7 @@ The findings above describe `dev` before the work. This table says where each on
 These are the first findings in this file that come from a browser. Chromium, driven by
 Playwright against the mock API, at 1280 and 320 CSS pixels wide. Pages: the task list, New
 task, Projects, the Agent tab, Share, the report, each Sources view and History. The scripts
-were temporary and are not in the repository. Every finding in the table is open.
+were temporary and are not in the repository. Every finding in the table is open, except F6, which is in "Done".
 
 **What the check confirmed**
 

@@ -76,4 +76,48 @@ test.describe("accessibility (axe, WCAG 2.2 A and AA)", () => {
     await composer.scrollIntoViewIfNeeded();
     await expect(composer).toBeInViewport();
   });
+
+  // WCAG 2.4.11 Focus Not Obscured. History's day heading is sticky from the
+  // md width up. Firefox and Safari bring a control focused with Shift+Tab to
+  // the pane's top edge, where the heading sits. Chromium centres it, so key
+  // presses in this suite would never show the problem: the test puts each
+  // control at that edge itself.
+  test("a History control at the pane's top edge is clear of the sticky day heading", async ({ page }) => {
+    // Tall enough for the task page to lock to the viewport, so the pane scrolls.
+    await page.setViewportSize({ width: 1280, height: 520 });
+    // The run's steps open at once, not over 200 ms.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await page.getByRole("link", { name: mockTask.name }).click();
+    await page.getByRole("button", { name: "Start the search" }).click();
+    await expect(page.getByRole("radio", { name: new RegExp(`^${SUGGESTED_OPTION_LABEL}`) })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("navigation", { name: "Task" }).getByRole("link", { name: "History", exact: true }).click();
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Show steps" }).first().click();
+    await expect(main.getByRole("button", { name: "Hide steps" })).toBeVisible();
+
+    const result = await main.evaluate((root) => {
+      let pane: Element | null = root;
+      while (pane !== null && !(/(auto|scroll)/.test(getComputedStyle(pane).overflowY) && pane.scrollHeight > pane.clientHeight)) {
+        pane = pane.parentElement;
+      }
+      if (pane === null) return { atEdge: 0, covered: ["no scrolling pane"] };
+      const paneTop = pane.getBoundingClientRect().top;
+      const stops = [...root.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")].filter((el) => el.tabIndex >= 0);
+      let atEdge = 0;
+      const covered: string[] = [];
+      for (const el of stops) {
+        el.scrollIntoView({ block: "start" });
+        const box = el.getBoundingClientRect();
+        // Only a control that the pane could bring to its top edge is a test of the heading.
+        if (box.top - paneTop > 60) continue;
+        atEdge += 1;
+        const onTop = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        if (onTop === null || !el.contains(onTop)) covered.push(el.textContent ?? "");
+      }
+      return { atEdge, covered };
+    });
+    expect(result.atEdge).toBeGreaterThan(0);
+    expect(result.covered).toEqual([]);
+  });
 });

@@ -145,7 +145,10 @@ export function HistoryView() {
           >
             {day.heading}
           </h2>
-          <ol aria-labelledby={`history-day-${day.key}`} className={FRAME_CLASS}>
+          {/* Where the heading is sticky, a control scrolled to the pane's top
+              edge would sit under it (WCAG 2.4.11). The scroll margin stops
+              each control 40px short of the edge; the heading is 37px tall. */}
+          <ol aria-labelledby={`history-day-${day.key}`} className={cn(FRAME_CLASS, "md:[&_:is(a,button)]:scroll-mt-10")}>
             {day.items.map((item) => (
               <li key={item.id} className="border-b border-line last:border-b-0">
                 {item.kind === "run" ? <RunRow run={item} /> : <EntryRow entry={item} editor={editor} />}
