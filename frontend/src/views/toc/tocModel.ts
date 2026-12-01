@@ -1,5 +1,6 @@
 import type { LiveSketch } from "../../store";
-import type { BoxLayer, Origin, Support, TocBox, TocDocument, TocFigure, TocGraph, TocLink, TocPathway, Verdict } from "./types";
+import { CRITICAL_NAME } from "../../ui/brand/theoryOfChange";
+import type { BoxLayer, Origin, TocBox, TocFigure, TocGraph, TocLink, TocPathway, Verdict } from "./types";
 
 /*
  * Pure helpers for the theory-of-change Result page: wording,
@@ -23,31 +24,12 @@ export const VERDICTS: readonly Verdict[] = ["supported", "leaning_supports", "n
 export const CRITICAL_DEFINITION =
   "The step on the routes to the impact with the weakest evidence. None is marked when every step is supported.";
 
-export const SUPPORT_LABEL: Record<Support, string> = {
-  strong: "Strongly supports",
-  weak: "Weakly supports",
-  mixed: "Mixed",
-  refutes: "Refutes",
-  not_about: "Not about this step",
-};
-
 /** The hover text of an edge: its verdict. */
 export function linkTip(link: TocLink): string {
   if (link.state === "checking") return "Checking the evidence…";
   if (link.state === "unchecked") return "Needs evidence";
-  const critical = link.critical ? "Critical connection. " : "";
+  const critical = link.critical ? `${CRITICAL_NAME}. ` : "";
   return `${critical}${VERDICT_LABEL[link.verdict]}`;
-}
-
-/** The evidence balance's four columns, left to right. */
-const BALANCE: readonly Exclude<Support, "not_about">[] = ["refutes", "mixed", "weak", "strong"];
-
-/** Each column's documents, heaviest first; documents not about the step are left out. */
-export function evidenceBalance<T extends Pick<TocDocument, "support" | "weight">>(documents: T[]): { support: Exclude<Support, "not_about">; docs: T[] }[] {
-  return BALANCE.map((support) => ({
-    support,
-    docs: documents.filter((doc) => doc.support === support).sort((a, b) => b.weight - a.weight),
-  }));
 }
 
 /** Figures that say the same thing, shown as one line. */
@@ -107,15 +89,6 @@ export const ORIGIN_LABEL: Record<Origin, string> = {
   options_scoping: "From your options scoping",
 };
 
-/** One box's layer, as the detail panel and the report name it. */
-export const LAYER_LABEL: Record<BoxLayer, string> = {
-  input: "Input or activity",
-  output: "Output",
-  outcome_short: "Short-term outcome",
-  outcome_long: "Long-term outcome",
-  impact: "Impact",
-  failure_outcome: "Outcome if it goes wrong",
-};
 
 /** Kept pathways, success first, then failure (each in the API's order). */
 export function keptPathways(graph: Pick<TocGraph, "pathways">): TocPathway[] {
