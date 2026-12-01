@@ -182,7 +182,7 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "measures_ledger_merge": 900.0,
     "baseline_analyst": 480.0,
     "baseline_write": 600.0,
-    "baseline_write_repair": 600.0,
+    "baseline_write_repair": 180.0,
     "chat_title": 20.0,
 }
 

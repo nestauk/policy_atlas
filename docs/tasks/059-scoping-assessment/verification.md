@@ -330,6 +330,38 @@ overstatement, and a failed summary is not shown. The writer now sends each fail
 summary back once with the judge's reason and its section's sentences, and judges it
 again (`summary_repair_v1`, commit `35b269ff`). Not yet run on live models.
 
+### Live check 3 (2026-12-01): the summary repair and the status wording
+
+Files: `research/build/live-check-3/` (gitignored). The same task, pull request 2's branch
+at `bd44588b`; 0.57 US dollars.
+
+- Summaries. The report (generation 3): 6 of 10 summaries failed their first check, all 6
+  were repaired and passed the second check; 10 verified, none failed (generation 2: 4
+  verified, 6 failed). The sugar tax page: 4 sent to repair, 4 passed; 9 verified, none
+  failed (before: 5 and 4). Each repair removed what the judge named (a count, a ranking,
+  a condition the section does not state) and put no new claim in its place; the trails
+  are in `report-3-summary-trail.json` and `page-sugar-3-summary-trail.json`.
+- Statuses with `longlist_status_v3` (one call, 25 marked, none unmarked): "extend
+  restrictions on less healthy food marketing" is "in place in part" again, on the
+  advertising measures in force; the two activity options stay right. Still open:
+  front-of-pack labelling is "in place" on the voluntary scheme (the model reads the
+  option as stated as already done, and says a mandatory scheme would go further);
+  maternal nutrition and infant feeding support is "none found" although the ledger holds
+  measures in force for parts of it; a reformulation option is "in place in part" on
+  voluntary programmes while the labelling option on a voluntary scheme is "in place".
+  The status is one model reading for each option and changes a little between runs; for
+  the owner's hand check.
+- The baseline read returns the basis counts 418 read, 245 in full, 173 as abstract
+  only, the same as the first check's own count.
+- Adding a measure through the route could not be tried live: the check-in of this task
+  is closed, and the route refused with `check_in_not_open`, as designed. The fix for the
+  500 on a measure with events rests on its route test.
+- Faults seen. The page's sentence repair call hung twice until its 600 s timeout and
+  then answered in 18 s, so the page took 1,311 s: the three repair steps now wait 180 s.
+  One page sentence named a chain step by its id ("Step s3"): the page prompt now forbids
+  ids in prose (`option_page_v3`). The report's writer call took 591 s this time (119 s
+  in the second check) with no fault recorded; the streamed call's speed varies.
+
 ## End-to-end command
 
 The flow was driven through the HTTP routes of a backend started from pull request 2's
@@ -511,7 +543,7 @@ code. Assumptions that a reader should know:
 - A3b (the longlist built on the old baseline against the new one): not run. The old
   baseline path is deleted on this branch; the comparison would need a run from `dev`.
 - The migrations were not run on a copy of staging data (round trips pass in the tests).
-- The summary repair and `longlist_status_v3` have not run on live models.
+- The repair timeout of 180 s and `option_page_v3` have not run on live models.
 - A five-option assessment has not run; the cost and the pool width come from a
   two-option run and the one-call measurement A3c.
 - The evaluation set covers one policy field and two options.

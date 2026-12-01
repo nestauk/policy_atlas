@@ -218,7 +218,7 @@ SITES: tuple[Site, ...] = (
     Site("baseline_analyst", "baseline_analyst", 480, READS),
     # Streamed: its timeout bounds the wait between pieces, not the whole call.
     Site("baseline_write", "baseline_write", 600, READS, exempt=True),
-    Site("baseline_write_repair", "baseline_write_repair", 600, READS),
+    Site("baseline_write_repair", "baseline_write_repair", 180, READS),
     # The longlist status (reads_backend.py structured)
     Site("longlist_status", "longlist_status", 300, READS),
     # --- Theory of change: one client, the timeout read from the route file;
