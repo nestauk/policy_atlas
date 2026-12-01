@@ -394,15 +394,18 @@ def render_announcement(
     if kind not in ("product_update", "service_notice"):
         raise ValueError(f"unknown announcement kind {kind!r}")
 
-    blocks = _blocks(message.body)
+    blocks = [
+        (is_list, [_inline(line) for line in lines]) for is_list, lines in _blocks(message.body)
+    ]
     html_body = "\n".join(
-        _CELL.format(_LIST.format("".join(f"<li>{html.escape(item)}</li>" for item in lines)))
+        _CELL.format(_LIST.format("".join(f"<li>{marked}</li>" for marked, _ in lines)))
         if is_list
-        else _CELL.format("<br>".join(html.escape(line) for line in lines))
+        else _CELL.format("<br>".join(marked for marked, _ in lines))
         for is_list, lines in blocks
     )
     text_parts = [message.subject] + [
-        "\n".join(f"- {item}" if is_list else item for item in lines) for is_list, lines in blocks
+        "\n".join(f"- {plain}" if is_list else plain for _, plain in lines)
+        for is_list, lines in blocks
     ]
 
     image = button = ""
@@ -448,6 +451,54 @@ def render_announcement(
         subject=message.subject, html=page_html, text="\n\n".join(text_parts) + "\n",
         headers=headers,
     )
+
+
+# The three marks an operator may type in the message, tried in this order at each
+# place: [words](https://address), **bold**, *italic*. A mark must hug its words
+# (no space just inside it), so "2 * 3 * 4" stays as typed. Marks do not nest.
+_MARK = re.compile(
+    r"\[([^\[\]\n]+)\]\((https://[^\s()<>\"']+)\)"
+    r"|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*"
+    r"|\*(?=\S)([^*\n]+?)(?<=\S)\*"
+)
+_LINK = '<a href="{}" style="color:#0000ff;">{}</a>'
+
+
+def _inline(line: str) -> tuple[str, str]:
+    """Turn one line's link, bold and italic marks into HTML and into plain text.
+
+    The server writes every tag itself and escapes all the operator's text, so
+    no HTML the operator types reaches the email. A mark that is not closed, or
+    a link that does not start with ``https://``, stays as typed.
+
+    Args:
+        line: One line of the message, as the operator typed it.
+
+    Returns:
+        The line as HTML, and the line for the plain-text part (bold and italic
+        words without their marks; a link as ``words (address)``).
+    """
+    marked: list[str] = []
+    plain: list[str] = []
+    end = 0
+    for match in _MARK.finditer(line):
+        before = line[end : match.start()]
+        marked.append(html.escape(before))
+        plain.append(before)
+        words, address, bold, italic = match.groups()
+        if address is not None:
+            marked.append(_LINK.format(html.escape(address), html.escape(words)))
+            plain.append(f"{words} ({address})")
+        elif bold is not None:
+            marked.append(f"<strong>{html.escape(bold)}</strong>")
+            plain.append(bold)
+        else:
+            marked.append(f"<em>{html.escape(italic)}</em>")
+            plain.append(italic)
+        end = match.end()
+    marked.append(html.escape(line[end:]))
+    plain.append(line[end:])
+    return "".join(marked), "".join(plain)
 
 
 def _blocks(body: str) -> list[tuple[bool, list[str]]]:

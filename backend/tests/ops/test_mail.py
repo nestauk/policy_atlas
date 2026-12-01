@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from email import message_from_bytes, policy
@@ -77,6 +78,40 @@ def test_body_becomes_paragraphs_and_a_list() -> None:
     assert "First line<br>second line</td>" in rendered.html
     assert ">Intro</td>" in rendered.html
     assert '<ul style="margin:0;padding-left:20px;"><li>one</li><li>two</li></ul>' in rendered.html
+
+
+def test_bold_italic_and_link_marks_become_tags_in_paragraphs_and_lists() -> None:
+    link = "https://site.example.org/a?b=1&c=2"
+    body = f"A **big** change and *one* [guide]({link})\n- **first** item"
+    rendered = _render(Message(subject="News", body=body))
+    assert (
+        "A <strong>big</strong> change and <em>one</em> "
+        '<a href="https://site.example.org/a?b=1&amp;c=2" style="color:#0000ff;">guide</a></td>'
+    ) in rendered.html
+    assert "<li><strong>first</strong> item</li>" in rendered.html
+    assert f"A big change and one guide ({link})\n\n- first item" in rendered.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "2 * 3 * 4 and **open",
+        "[site](http://site.example.org)",
+        "[site](javascript:alert(1))",
+        '[x](https://a.example/"onmouseover="alert(1))',
+    ],
+)
+def test_a_mark_that_is_not_closed_or_a_link_that_is_not_https_stays_as_typed(body: str) -> None:
+    rendered = _render(Message(subject="News", body=body))
+    assert f">{html.escape(body)}</td>" in rendered.html
+    assert body in rendered.text
+
+
+def test_text_inside_a_mark_is_escaped() -> None:
+    body = "**<b>x</b>** [<i>y</i>](https://a.example/z)"
+    rendered = _render(Message(subject="News", body=body))
+    assert "<strong>&lt;b&gt;x&lt;/b&gt;</strong>" in rendered.html
+    assert 'style="color:#0000ff;">&lt;i&gt;y&lt;/i&gt;</a>' in rendered.html
 
 
 def test_a_placeholder_name_typed_by_the_operator_is_not_filled() -> None:
