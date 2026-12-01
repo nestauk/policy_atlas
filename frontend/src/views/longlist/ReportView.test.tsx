@@ -1,30 +1,115 @@
-import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as mutations from "../../api/mutations";
 import * as queries from "../../api/queries";
+import { mockScopingReport } from "../../mock/assessmentFixtures";
+import { TooltipProvider } from "../../ui/radix/Tooltip";
+import { reportMarkdown } from "./assessmentPresentation";
 import { ReportView } from "./ReportView";
 
-vi.mock("../../api/queries", () => ({ useTaskReport: vi.fn() }));
+vi.mock("../../api/queries", () => ({ useTaskReport: vi.fn(), useTask: vi.fn() }));
+vi.mock("../../api/mutations", () => ({ useStartAssessments: vi.fn(), useRewriteReport: vi.fn() }));
 
 const TASK_ID = "11111111-1111-1111-1111-111111111111";
 const OPTION_ID = "22222222-2222-2222-2222-222222222222";
+const assessMutate = vi.fn();
+const rewriteMutate = vi.fn();
+
+function renderReport(data: unknown) {
+  vi.mocked(queries.useTaskReport).mockReturnValue({ isPending: false, data } as unknown as ReturnType<typeof queries.useTaskReport>);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <MemoryRouter>
+          <ReportView taskId={TASK_ID} />
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const written = (rows = 4, overrides = {}) => ({ report: { ...mockScopingReport(OPTION_ID, rows), ...overrides }, reason: null, option: null, to_assess: 0 });
 
 describe("ReportView", () => {
+  beforeEach(() => {
+    vi.mocked(queries.useTask).mockReturnValue({ data: { name: "Heating", active_run: null } } as unknown as ReturnType<typeof queries.useTask>);
+    vi.mocked(mutations.useStartAssessments).mockReturnValue({ mutate: assessMutate, isPending: false, isError: false } as unknown as ReturnType<typeof mutations.useStartAssessments>);
+    vi.mocked(mutations.useRewriteReport).mockReturnValue({ mutate: rewriteMutate, isPending: false, isError: false } as unknown as ReturnType<typeof mutations.useRewriteReport>);
+    assessMutate.mockReset();
+    rewriteMutate.mockReset();
+  });
+
   it("with one assessed option: no report, and the way to that option's assessment", () => {
-    vi.mocked(queries.useTaskReport).mockReturnValue({
-      isPending: false,
-      data: { report: null, reason: "one_assessed", option: { option_id: OPTION_ID, name: "Free school meals for all" }, to_assess: 1 },
-    } as unknown as ReturnType<typeof queries.useTaskReport>);
-    render(
-      <MemoryRouter>
-        <ReportView taskId={TASK_ID} />
-      </MemoryRouter>,
-    );
+    renderReport({ report: null, reason: "one_assessed", option: { option_id: OPTION_ID, name: "Free school meals for all" }, to_assess: 1 });
     expect(screen.getByText("A report compares two or more assessed options.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Read the assessment of Free school meals for all" })).toHaveAttribute(
       "href",
       `/tasks/${TASK_ID}/options/${OPTION_ID}`,
     );
+  });
+
+  it("reads as an options paper: the question, the scope line, Key findings, then the paper's headings", () => {
+    renderReport(written());
+    expect(screen.getByRole("heading", { level: 1, name: "How can the UK cut carbon emissions from home heating?" })).toBeInTheDocument();
+    expect(screen.getByText(/^This report compares 4 options for cutting carbon emissions/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Key findings" })).toBeInTheDocument();
+    for (const heading of ["Background: current policy", "Options considered", "Comparison of options", "Key differences between the options", "Cross-cutting issues", "Trade-offs", "Interactions between options", "Risks and uncertainties", "Next steps", "Questions for decision makers"]) {
+      expect(screen.getByRole("button", { name: new RegExp(`^${heading.replace(/[:]/g, "\\$&")}`) })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("link", { name: "Read the full baseline" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=baseline`);
+  });
+
+  it("compares the options as rows, current policy first, in five columns, with no sort, rank or total", () => {
+    renderReport(written(10));
+    const table = screen.getByRole("table");
+    const columns = within(table).getAllByRole("columnheader").map((cell) => cell.textContent);
+    expect(columns).toEqual(["Option", "Potential impact", "Strength of evidence", "Cost", "Deliverability and timescale", "Main risk"]);
+    const rows = within(table).getAllByRole("rowheader");
+    expect(rows).toHaveLength(11);
+    expect(rows[0]).toHaveTextContent("Current policy continues");
+    expect(table.textContent).not.toMatch(/rank|total|score|next step/i);
+    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("opens an option's assessment from its name in the table", () => {
+    renderReport(written());
+    expect(within(screen.getByRole("table")).getByRole("link", { name: "Boiler ban" })).toHaveAttribute("href", `/tasks/${TASK_ID}/options/${OPTION_ID}`);
+  });
+
+  it("out of date with options to assess: names what it covers, with Assess {m} more", async () => {
+    const user = userEvent.setup();
+    renderReport({ ...written(2, { out_of_date: true }), to_assess: 1 });
+    expect(screen.getByText("This report covers Boiler ban and Standards at sale. Your shortlist has changed since.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Assess 1 more" }));
+    expect(assessMutate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Rewrite the report" })).not.toBeInTheDocument();
+  });
+
+  it("out of date with every option assessed: Rewrite the report", async () => {
+    const user = userEvent.setup();
+    renderReport(written(2, { out_of_date: true }));
+    await user.click(screen.getByRole("button", { name: "Rewrite the report" }));
+    expect(rewriteMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("not written: one line and Rewrite the report", () => {
+    renderReport({ report: null, reason: "not_written", option: null, to_assess: 0 });
+    expect(screen.getByText("The report was not written.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rewrite the report" })).toBeInTheDocument();
+  });
+
+  it("exports the report as Markdown with its scope line, the comparison table and the citations", () => {
+    const report = mockScopingReport(OPTION_ID, 4);
+    const text = reportMarkdown(report, "How can the UK cut carbon emissions from home heating?");
+    expect(text).toMatch(/^# How can the UK cut carbon emissions from home heating\?/);
+    expect(text).toContain(report.scope_line!);
+    expect(text).toContain("|  | Potential impact | Strength of evidence | Cost | Deliverability and timescale | Main risk |");
+    expect(text).toContain("| Current policy continues |");
+    expect(text).toMatch(/\[\d+(,\d+)*\]/);
+    expect(text).toContain("## References");
   });
 });

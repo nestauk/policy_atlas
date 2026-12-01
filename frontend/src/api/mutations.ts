@@ -457,6 +457,22 @@ function invalidateLonglist(queryClient: ReturnType<typeof useQueryClient>, task
 /** `POST .../assessments` — assess the shortlisted options not yet assessed
  *  at their current design: one run, the options a few at a time, then the
  *  report. A 409 names why it could not start. */
+/** Rewrite the report from the stored assessments, with no new search. */
+export function useRewriteReport(taskId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/report/rewrite", {
+        params: { path: { task_id: taskId } },
+      });
+      if (data === undefined) raise(error, response.status);
+      return data;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
+  });
+}
+
 export function useStartAssessments(taskId: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
