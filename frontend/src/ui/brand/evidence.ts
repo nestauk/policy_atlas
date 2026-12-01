@@ -336,6 +336,21 @@ export const TIER_TEXT: Record<string, string> = {
   unsupported_mis_cited: "Failed verification — flagged, never hidden",
 };
 
+/** Whether a claim's check failed: it stays in the text with the flag mark. */
+export function isFlaggedTier(tier: string | null | undefined): boolean {
+  return tier === "unsupported_mis_cited";
+}
+
+/** The mark after a flagged sentence, so the flag shows without a hover: the
+ *  failed tier's own word beside a Red tone square. */
+export const FLAGGED_MARK: { readonly word: string; readonly colour: ToneColour } = {
+  word: TIER_LABEL.unsupported_mis_cited,
+  colour: "red",
+};
+
+/** What the flag mark says when it is opened. */
+export const FLAGGED_MESSAGE = "We could not confirm this in the cited document.";
+
 /** The word for a citation the judge has not checked. */
 export const UNCHECKED = "Unchecked";
 

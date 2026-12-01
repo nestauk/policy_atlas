@@ -61,6 +61,10 @@ export const SECTION_EXPAND_LINK_CLASS = `${LINK_CLASS} print-hide shrink-0 text
  *  longlist) and for the end matter (References, the method). */
 export type SectionHeadingLevel = 2 | 3;
 
+/** The level of a sub-heading inside a section's prose: one under the
+ *  section's own heading. */
+export const SubheadingLevelContext = createContext<3 | 4>(4);
+
 /**
  * A collapsible section's heading: the GOV.UK
  * accordion pattern, a heading holding a button, so the heading stays in a
@@ -633,7 +637,11 @@ export function SectionDisclosure({
         <p className="mt-1.5 max-w-prose-measure text-lead text-grey max-md:text-body">{scrub(summary.text)}</p>
       )}
       {!expanded && <MobileDisclosureToggle expanded={false} onToggle={() => setOpen(true)} />}
-      {expanded && <div className="mt-3 space-y-4">{children}</div>}
+      {expanded && (
+        <SubheadingLevelContext.Provider value={level === 2 ? 3 : 4}>
+          <div className="mt-3 space-y-4">{children}</div>
+        </SubheadingLevelContext.Provider>
+      )}
       {expanded && collapsible && (
         <MobileDisclosureToggle expanded onToggle={() => setOpen(false)} />
       )}

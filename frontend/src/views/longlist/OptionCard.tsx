@@ -5,6 +5,7 @@ import type { components } from "../../api/gen/types";
 import { useOption, usePlan, useTask } from "../../api/queries";
 import { errorCode } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
+import { OptionStatusLines } from "./OptionStatusLines";
 import { isRunActive } from "../scopingActivity";
 import { useDocumentTitle } from "../../lib/title";
 import { usePublicView } from "../publicView";
@@ -575,6 +576,7 @@ export function OptionCard() {
         {/* What it is: the description at Body, then one
             Meta Grey line of where it came from and how it relates. */}
         <p className={cn("mt-3 max-w-prose-measure", REPORT_BODY_CLASS)}>{scrub(item.description)}</p>
+        <OptionStatusLines option={item} muted={excluded} className="mt-2" />
         <p className="mt-2 text-meta text-grey">{scrub(headerLine)}</p>
         {/* Why it is excluded, at the top of the card under the title and
             its line, above How it works, as the dossier's

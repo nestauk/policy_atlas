@@ -1318,7 +1318,7 @@ describe("mock API", () => {
         // pooled sources are screened and classified (round 11, as the server).
         expect(parentStages.map((frame) => frame.stage)).toEqual([
           "inherit", "suggest", "option_searches", "acquire", "screen", "classify", "appraise",
-          "extract_interventions", "longlist", "option_profile", "constrain", "theme", "shortlist",
+          "extract_interventions", "longlist", "longlist_status", "option_profile", "constrain", "theme", "shortlist",
         ]);
         // Each walk tick names the walk, and none only repeats its row's label
         // (round 11).

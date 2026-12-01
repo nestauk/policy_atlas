@@ -401,6 +401,49 @@ export function useConfirmBaseline(taskId: string) {
   });
 }
 
+// --- Baseline measures --------------------------------------
+
+/** One correction of the baseline's measures: add one, change one, or remove one. */
+export type MeasureWrite =
+  | { kind: "add"; body: components["schemas"]["MeasureIn"] }
+  | { kind: "change"; measureId: string; body: components["schemas"]["MeasurePatch"] }
+  | { kind: "remove"; measureId: string };
+
+/** `POST`, `PATCH` or `DELETE` on `.../baseline/measures`: the reader's
+ *  correction while the baseline check-in is open. The baseline read is asked
+ *  again after a write and after a refusal (a 409 `check_in_not_open` means
+ *  the list is read-only now, so its controls go). */
+export function useMeasureWrite(taskId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (write: MeasureWrite) => {
+      if (write.kind === "add") {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/baseline/measures", {
+          params: { path: { task_id: taskId } },
+          body: write.body,
+        });
+        if (data === undefined) raise(error, response.status);
+        return;
+      }
+      const path = { task_id: taskId, measure_id: write.measureId };
+      if (write.kind === "change") {
+        const { data, error, response } = await client.PATCH("/api/v1/tasks/{task_id}/baseline/measures/{measure_id}", {
+          params: { path },
+          body: write.body,
+        });
+        if (data === undefined) raise(error, response.status);
+        return;
+      }
+      const { error, response } = await client.DELETE("/api/v1/tasks/{task_id}/baseline/measures/{measure_id}", {
+        params: { path },
+      });
+      if (!response.ok) raise(error, response.status);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "baseline"] }),
+  });
+}
+
 // --- Longlist --------------------------------------
 
 /** Invalidate the longlist, every option card and the task itself (an add

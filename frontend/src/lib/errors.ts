@@ -21,7 +21,8 @@ type ConflictCode =
   | "not_included"
   | "user_capacity"
   | "task_quota"
-  | "confirm_expired";
+  | "confirm_expired"
+  | "check_in_not_open";
 
 /** Human-readable, trigger-local conflict copy — the one place this
  *  copy lives; call sites wire it in rather than inlining their own. */
@@ -53,6 +54,8 @@ export const conflictSentences: Record<ConflictCode, string> = {
   user_capacity: "You already have the maximum number of runs in progress. Wait for one to finish.",
   task_quota: "You have reached your usage quota of tasks. Contact your Policy Atlas administrator to request more.",
   confirm_expired: "This confirmation has expired. Review the latest check-in and confirm again.",
+  // The baseline's measures, after its check-in is answered (the server's own words).
+  check_in_not_open: "The list of measures can be changed only while the baseline check-in is open.",
 };
 
 /**

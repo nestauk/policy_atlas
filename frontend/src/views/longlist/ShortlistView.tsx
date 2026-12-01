@@ -133,12 +133,10 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const provenance = shortlist.provenance ?? {};
   const linesCut = numberOf(provenance.document_lines_cut);
   const linesTotal = numberOf(provenance.document_lines_total);
-  const baselineCut = numberOf(provenance.baseline_chars_cut);
   const footerLines: string[] = [];
   if (linesCut !== null && linesCut > 0 && linesTotal !== null) {
     footerLines.push(`Policy Atlas read ${formatCount(linesTotal - linesCut)} of ${formatCount(linesTotal)} document lines`);
   }
-  if (baselineCut !== null && baselineCut > 0) footerLines.push("The baseline was cut");
 
   // A stale shortlist re-proposes, so it needs no open option. Why Suggest
   // more is off is said in words under it, never only in a tooltip.

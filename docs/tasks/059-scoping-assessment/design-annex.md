@@ -225,7 +225,7 @@ outcomes of the boiler ban and says so in the scene caption.
 
 | Round | Phase | Date | Notes applied | Sign-off |
 |---|---|---|---|---|
-| 1 | build, agent pass | | | lead |
+| 1 | build, agent pass | 2026-12-01 | Two screenshot rounds on the mock (1280 and 400; the app has no dark theme, so dark matches light): the measures table's date column widened and dates kept on one line; the last column widened so "Changed by you" and the pencil share a line; word spaces in date cells no longer widened by tabular figures; the mock's measure writes now read their body, so a correction lands and moves the row. Copy and direction proposals are in the agent's report, not applied. Shots: `research/polish/` (gitignored). | lead |
 | 2 | build, owner pass | | | owner |
 | 3 | review, agent pass | | | lead |
 | 4 | review, owner pass | | | owner |
