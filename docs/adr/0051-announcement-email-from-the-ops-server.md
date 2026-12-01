@@ -94,3 +94,20 @@ Four facts shape the design.
   the Reply-To inbox; an email typed to `updates@` comes back as undeliverable.
 - Unused pictures stay in the bucket. They are small and only an operator can add them.
 - Rollback: set `email.announcements` to false and deploy. The tables stay; nothing sends.
+
+## Amendment (2026-12-01): shared drafts and text marks
+
+**Drafts.** An unsent email is stored in its own table, `announcement_draft`, and every
+operator can open and continue it. One table with a "draft or sent" column was considered
+and not chosen: a draft must be changed and deleted, and a database right cannot be limited
+to "only the rows that are drafts" without row-level security. With two tables the ops
+login keeps read-and-add rights only on `announcement`, so the text of a sent email cannot
+be rewritten through that login. A save carries a version number, and a send deletes its
+draft in the same transaction, so two operators cannot overwrite each other without notice
+or send the same draft twice.
+
+**Text marks.** The message accepts three marks, `**bold**`, `*italic*` and
+`[words](https://address)`. A rich text editor was considered and not chosen: it would
+send HTML to the server, which would then have to be cleaned before it reaches people's
+inboxes. With the marks, the server never accepts HTML. It writes the three tags itself
+and escapes everything else, and the plain-text part stays readable.

@@ -96,3 +96,27 @@ Slice-specific (each is a test unless it says "live"):
         forwarded; an oversized email gives the notice.
 30. [ ] **E6.** `infra/DEPLOYMENT.md` has the steps, and a person who follows them on
         staging reaches live check 5 (live).
+
+## Rows added by the owner's rulings of 2026-12-01
+
+31. [ ] **Drafts, rights.** The ops login can read, add, change and delete rows in
+        `announcement_draft`, and still only read and add rows in `announcement` (the
+        grant pin test).
+32. [ ] **Drafts, routes.** Create, list (most recently saved first, with the editor's
+        name), open, save and delete work without a mailer; a person who is not an
+        operator is refused.
+33. [ ] **Drafts, two operators.** A save with an old version answers 409 `draft_changed`
+        and changes nothing. A send that names a draft removes it with the send; a send
+        that names a draft that is gone answers 409 `draft_gone` and records nothing.
+34. [ ] **Drafts, pages.** The first edit creates the draft; later edits save by
+        themselves; the list shows a Drafts table with one "Last edited" cell; a changed
+        draft and a gone draft each show their dialog; delete asks first.
+35. [ ] **Text marks.** `**bold**`, `*italic*` and an `https://` link become tags in the
+        HTML part and readable text in the plain part; an unclosed mark and a link that is
+        not `https://` stay as typed; text inside a mark is escaped. The preview shows the
+        same result as the server.
+36. [ ] **Show more.** A table with more than 50 rows shows 50 and "Show more"; search and
+        sort act on the full list; "Select all" ticks every match and shows them all.
+37. [ ] **Sender line.** The compose page shows the sender the server names.
+38. [ ] **Picture size.** A picture just over 1 MB is refused by the picture rule (422),
+        not by the general request limit (413).

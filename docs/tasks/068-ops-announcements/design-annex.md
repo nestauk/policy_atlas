@@ -4,6 +4,10 @@ The script for the Announcements pages on the ops site and the unsubscribe page 
 public site. The contract cites this file by version. Looks live here and in the mock, not
 in the contract.
 
+On the ops pages an announcement is called an **email** (owner ruling, after the build):
+the section, titles and messages say "Emails", "New email" and so on. Headings here keep
+the word "announcement"; routes and code names do too.
+
 > **Version:** 3 · Mock: https://claude.ai/artifact/9eoXRJFp9XeTTKM9tATZmq (private to the
 > owner) · Frozen: 2026-11-25 (owner approved the journey; picture field and the cuts below
 > added the same day; version 2: the not-signed-in rule; version 3: the reply address) · Polish rounds: log below
@@ -21,6 +25,14 @@ in the contract.
 - No page says "delivered". "Sent" means the mail service accepted the email.
 - No announcement is sent without the confirm dialog. A test to the operator's own
   address is the one exception.
+- **Long lists (all ops tables):** People, Organisations, Cohorts, Waitlist, the
+  Emails list, the result page's recipients and the compose page's "See the
+  list" show their first 50 rows, and "Show more" (the main app's list foot) adds 50
+  more. The server still sends every row: search, filters and sort work on the whole
+  list, and a change to any of them goes back to the first 50. "Select all" ticks every
+  match and shows them all; a ticked row is never hidden. After "Show more", focus moves
+  to the first new row. A list of 50 or fewer looks as before. The names listed in a
+  bulk action's confirm dialog stay whole.
 
 ## Fixed example data
 
@@ -40,19 +52,24 @@ Every scene and every test uses this one example.
 
 ### Top bar
 
-- A fifth section, **Announcements**, between Cohorts and Waitlist. Address `/announcements`.
+- A fifth section, **Emails**, between Cohorts and Waitlist. Address `/announcements`.
 
 ### Announcements list (`/announcements`)
 
-- **At rest:** title "Announcements"; line "Email people who have an account. Every email
-  you send is recorded here."; primary **New announcement**; a table of sent announcements,
+- **At rest:** title "Emails"; primary **New email**; a table of sent emails,
   newest first: Subject · Kind · Who · Sent by · When · Result.
 - **Result cell:** "N sent" · "N sent · M failed" · "Sending: N of M".
-- **Empty:** "No announcements yet."
+- **Empty:** "No emails yet."
 - **Row click:** opens the result page.
-- **Never:** a draft row. This version stores no drafts (owner ruling 3).
+- **Drafts:** when at least one draft exists, a "Drafts" table sits above the sent
+  table, which then gets the heading "Sent". Columns: Subject (a link that opens the
+  draft; "(no subject)" in the quiet style when empty) · Kind · Last edited, one cell with
+  who and when ("Ana Ruiz · 2 h ago", "You" for the operator, the time alone without a
+  name). It takes "Show more" like the other tables. A failed load of the drafts says
+  "Could not load the drafts." with Try again and leaves the sent table as it is. With
+  no drafts the page has no headings, as before.
 
-### Compose (`/announcements/new`)
+### Compose (`/announcements/new`, `/announcements/drafts/:id`)
 
 Three numbered groups and a preview.
 
@@ -69,23 +86,70 @@ Three numbered groups and a preview.
    - The counts come from the server each time the kind or the choice changes.
    - Reasons, in these words: "unsubscribed from product updates" · "has not signed in yet" · "deactivated" ·
      "no email address" · "the address bounced before" · "marked our email as spam".
-3. **Message.** Subject · Message (plain text; help line: "Plain text. Leave an empty line
-   between paragraphs. Start a line with "- " to make a list.") · Picture (optional) ·
-   Button text (optional) · Button link.
+3. **Message.** Subject · Message (help line: "Use the buttons for bold, italic and
+   links. Start a line with “- ” for a list.") · Picture (optional) · Button text
+   (optional) · Button link.
+   - **Bold, italic and links:** the message takes three marks, as the server reads them
+     (`ops/mail.py`): `**bold**`, `*italic*` and `[words](https://address)`. A mark must
+     hug its words and marks do not nest, so "2 * 3 * 4", a mark left open or a link
+     that is not `https://` stays as typed.
+   - **The buttons:** three icon buttons above the field, Bold, Italic and Link (a heavy
+     B, a slanted I between bars, two chain links). Each is the system's 32 px icon
+     button with a 1 px Line 2 outline, as the inputs have, 4 px apart. Bold and Italic wrap the selection in the mark, or take it off when it is
+     already there; with nothing selected they write the pair with the caret inside.
+     Link writes `[selection](https://)` with the caret after `https://`, or `[](https://)`
+     with the caret in the brackets. Ctrl or Cmd+B and +I do what Bold and Italic do.
+     The field keeps focus, and Undo takes a change back.
    - **Picture:** a button "Add a picture". After a choice: a small preview, a required
      field "Describe the picture" (help: "People see these words when their mail program
-     hides pictures."), and "Remove". Under it: "Anyone with the link can open this
-     picture. Do not show private data."
+     hides pictures."), and "Remove".
    - A button link must start with `https://`. Button text and link go together.
-- **Preview:** the email as the person gets it, with "From: Policy Atlas
-  <updates@…>". It follows the fields as the operator types. The footer changes with the
-  kind.
+- **Preview:** the email as the person gets it, with the "From:" line. The line
+  shows the sender the server names (the short form "Policy Atlas <updates@…>" when the
+  server has no sender settings). It follows the fields as the operator types, with bold,
+  italic and links drawn as the email draws them (a link in the email's blue; in the
+  preview it opens in a new tab). The footer changes with the kind.
 - **Send a test to me:** sends the email to the operator's own address. Success shows
   "Test sent to you at HH:MM". An edit to any field after that clears the line.
 - **Check and send** (primary): disabled until a test of the current text succeeded.
-  Under it while disabled: "You must send yourself a test before you can send."
-- **Unsent text:** the browser keeps the fields until the email is sent, so a reload does
-  not lose them. Nothing is stored on the server before the send.
+  While it is disabled, under **Send a test to me**: "You must send yourself a test before
+  you can send the email."
+- **Drafts (shared):** an unsent email is a draft on the server, so every operator sees
+  it on the list and can continue it at `/announcements/drafts/:id` (the same page).
+  - `/announcements/new` starts empty and stores nothing until the first real change;
+    that change creates the draft and the address becomes the draft's, in place (focus,
+    caret and text stay). After that a change saves by itself about a second after the
+    operator stops typing; one save at a time, the latest text after it. A save's answer
+    never changes what the operator is typing.
+  - A draft holds the kind, the audience choice and the message fields (the picture's
+    address and description, not the picture). It does not hold errors, the recipient
+    count, the test line, open dialogs or an upload in progress. A draft with a picture
+    opens with the grey box and its description.
+  - **Save line**, under the title in Meta size, in a polite live region with its room
+    kept: "Saving…", then "Saved"; a failed save says "Could not save the draft." with a
+    quiet **Try again**. Leaving the page saves what is not saved yet; hiding the tab tries.
+  - **Delete draft:** a quiet button at the right end of the same line, once the draft
+    exists. It asks first: "Delete this draft?", "Other operators will no longer see it.",
+    **Delete draft** and **Cancel**; then the page goes to the list.
+  - **Someone else saved first:** saving stops and a dialog says "This draft changed",
+    "{Name} saved this draft at {HH:MM}. Your latest changes are not saved." ("Someone
+    else" without a name). **Load the saved version** takes their text; **Keep editing**
+    goes on and the next save replaces theirs.
+  - **Opening a draft that is gone:** "This draft no longer exists. It was sent or
+    deleted." with the way back to Emails.
+  - **The send** carries the draft, after its latest text is saved, and the server deletes
+    the draft with it. When the draft was already sent or deleted: "This draft is gone",
+    "It was already sent or deleted. Nothing was sent now." and **Back to Emails**.
+- **Expand preview / Collapse preview:** a quiet button on the preview's label line.
+  Expand hides the form cards and moves the preview to the left edge, under the title,
+  with the email at its own width (560 pixels, as the sent email) centred in its frame.
+  "Check and send" stays under the preview's right edge. Collapse brings the two columns
+  back with the form as it was. The page does not remember the choice.
+  - The change eases in one move over 300 ms on the strong ease-out, as other blocks that
+    open and close in the app: the form fades and its column closes while the preview
+    widens. The preview stays where the eye is while the page's height changes. A second
+    click during the move turns it back. Under reduced motion it is a cut. Focus stays on
+    the button; the hidden form cannot be reached by keyboard or screen reader.
 - **Errors:** a field error sits under its field. A failed test opens the ops pages'
   failure dialog with "Try again".
 
@@ -104,8 +168,7 @@ Three numbered groups and a preview.
 
 - **Head:** the subject; a facts line "Kind · Sent by · When · To …".
 - **Summary line:** marks and words: "N sent", "N failed", "N left out", and while a send
-  runs "N waiting". Under it: ""Sent" means the mail service accepted the email. We do not
-  track who opens it."
+  runs "N waiting".
 - **While sending:** the page reads again every few seconds until nothing waits.
 - **Action:** "Try the N failed again", shown only when N > 0 and nothing waits. A row a
   stopped server left in the middle shows "Not confirmed" and has no action.
@@ -123,7 +186,7 @@ Three numbered groups and a preview.
   Unsubscribe from product updates. We still send service notices about your account."
 - Footer, service notice: "You get this email because you have a Policy Atlas account.
   This is a service notice about your account."
-- Last line: "Questions? Reply to this email or write to discoveryhub@nesta.org.uk."
+- Last line: "Questions? Reply to this email or write to policyatlas@nesta.org.uk."
   A reply goes to that address (contract § Two parts).
 
 ### Unsubscribe page (public site, `/unsubscribe`)
@@ -135,7 +198,7 @@ No sign-in. The link alone changes nothing, because mail scanners open links.
 - **After Unsubscribe:** "You will get no more product updates" · link "Changed your mind?
   Get product updates again".
 - **After the link:** "You will get product updates again".
-- **Bad or missing link:** "This link does not work. Write to discoveryhub@nesta.org.uk and we will
+- **Bad or missing link:** "This link does not work. Write to policyatlas@nesta.org.uk and we will
   unsubscribe you."
 
 ## Scenes (mock)
@@ -153,7 +216,8 @@ No sign-in. The link alone changes nothing, because mail scanners open links.
 - 2026-11-25 (2): one optional picture is in this version.
 - 2026-11-25 (3, lead's simplification, for the owner to confirm at the contract gate):
   no drafts on the server; the browser keeps unsent text. This replaces the mock's first
-  "Draft" row and "Save as draft".
+  "Draft" row and "Save as draft". *Replaced later by shared drafts on the server
+  (owner approved; § Announcements list, Drafts and § Compose, Drafts).*
 - 2026-11-25 (4): the owner wants product updates to leave out people who have not signed
   in yet. It is a fixed rule, with no box on the page. A service notice still reaches them.
 

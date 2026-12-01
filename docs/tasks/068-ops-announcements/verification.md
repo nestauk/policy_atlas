@@ -269,7 +269,7 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 No email address of a person, no unsubscribe token and no message text is in the diff or
 in a quoted log. Test data uses `example.org`, `example.com`, `example.net` and
 `example.test` addresses and invented names. One address is committed on purpose: the
-reply address `discoveryhub@nesta.org.uk` in `infra/pa_config.json`, the unsubscribe page
+reply address `policyatlas@nesta.org.uk` in `infra/pa_config.json`, the unsubscribe page
 and the annex (contract § Two parts).
 
 ## Review handoff (step-7/8 inputs)
@@ -353,3 +353,33 @@ commit; Claude built everything, so Codex anchors the review):
 
 Seams left open → [docs/deferred.md](../../deferred.md), written at step 8 from the list
 above.
+
+## Owner review of the built pages (2026-12-01)
+
+The branch was rebased on `dev` and the owner tried the pages. The rulings are in
+contract § Owner rulings in the review of the built pages; rubric rows 31 to 38 state what
+must hold.
+
+**Checks run on the final tree**
+
+- `make verify`: green. Backend 5,163 passed; infra 178 passed; frontend 2,075 passed;
+  both builds; the guards (generated API files, prompt hashes, knowledge bundle).
+- A browser run against a local ops server and the local database (no mailer): the first
+  edit of a new email created a draft and changed the address; a later edit saved; the
+  Emails list showed the draft with "You" and the time; opening it gave the text back;
+  deleting it removed it from the list.
+
+**Found by the rebase**
+
+- `dev`'s general request limit (1,000,000 bytes) refused a picture that the 1 MB picture
+  rule allows, because the picture travels as base64 text. The picture route now has its
+  own limit of 1,500,000 bytes.
+
+**Not checked**
+
+- Two sends racing for the same draft at the same moment. The delete in the send waits
+  for the row lock, so the second send finds no draft; only the one-operator case has a
+  test.
+- "Show more" by hand on real data: the local database has three people. Tests seed 120.
+- A formatted email in a real inbox, and every other live check: these need staging.
+- The review stack has not run on the changes of this round.

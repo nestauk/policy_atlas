@@ -29,7 +29,7 @@ What changes in 068a because 068b comes later:
 - The privacy text (C3) and the documents (E6) say nothing about incoming email.
 - Until 068b is live, no address at the product domain can receive email. A reply to an
   announcement comes back to its sender as undeliverable. So in 068a every announcement names the
-  **reply address** `discoveryhub@nesta.org.uk` (a shared team inbox) as Reply-To, and the footer and the
+  **reply address** `policyatlas@nesta.org.uk` (a shared team inbox) as Reply-To, and the footer and the
   unsubscribe page name it where the annex said `support@…`. Part 068b decides whether
   this changes.
 
@@ -155,7 +155,10 @@ by hand and stays so.
 - One function turns an announcement and a recipient into a subject, an HTML body and a
   plain-text body. The HTML follows the invitation email's layout (`infra/email/`).
 - The operator's text is escaped. Paragraphs split on an empty line. A line that starts
-  with "- " is a list item. No other markup, and no HTML from the operator.
+  with "- " is a list item. Three marks become tags the server writes itself:
+  `**bold**`, `*italic*` and `[words](https://address)` (owner ruling, 2026-12-01). Marks
+  do not nest; a mark that is not closed, or a link that is not `https://`, stays as typed.
+  No other markup, and no HTML from the operator.
 - A button link must start with `https://`. A picture address must be one that B3 returned.
 - The footer follows the kind (annex § The email).
 - Every email carries the header `Reply-To` with the reply address (§ Two parts).
@@ -324,7 +327,7 @@ switches); `email.inbound` controls E5.
 - **In:** A1 to E6; `docs/deferred.md`; ADR 0051; `infra/pa_config.json`;
   `infra/DEPLOYMENT.md`; the ops and public OpenAPI documents and their generated types
   (by `make openapi-sync`).
-- **Out (⏸, to record in `docs/deferred.md`):** drafts on the server · a send at a later
+- **Out (⏸, to record in `docs/deferred.md`):** a send at a later
   time · saved templates · attachments · more than one picture · open and click tracking ·
   email to people without an account (the waitlist) · a reply sent from `updates@` or
   `support@` · an event stream for bounces and deliveries (temporary failures, delivery
@@ -488,12 +491,51 @@ one-click POST (check 2).
 - Picture hosting has its own switch, `email.pictures` (2026-11-25, during the build).
   With one switch, the rollback of sending also removed the CloudFront path, so pictures
   in emails already sent would break. Step E and the rollback text above say the new rule.
-- Replies in 068a: the owner chose a Reply-To, `discoveryhub@nesta.org.uk`, "for now". Every recipient
+- Replies in 068a: the owner chose a Reply-To, `policyatlas@nesta.org.uk`, "for now". Every recipient
   sees this address.
+
+## Owner rulings in the review of the built pages (2026-12-01)
+
+The owner tried the built pages and ruled on these changes. Each one is in the code, the
+tests and the design annex.
+
+- **Drafts are stored on the server and shared between operators.** This replaces "No
+  drafts on the server" below. A new table, `announcement_draft`, holds an unsent email:
+  the message fields (empty text when unset), the audience, a version number, and who
+  created and last saved it. It is a separate table so that `announcement` stays a record
+  that the ops login can only read and add to; the ops login may read, add, change and
+  delete drafts only. The table is added to this branch's own migration.
+  - Routes under `/api/v1/ops/announcement-drafts`: list, create, open, save, delete. They
+    need no mailer.
+  - A save carries the version the page last saw. If someone else saved since, the answer
+    is 409 `draft_changed` and nothing changes.
+  - A send may name its draft. The draft is deleted in the same transaction. If the draft
+    is already gone, the answer is 409 `draft_gone` and nothing is sent, so two operators
+    cannot both send one draft.
+  - Creating and deleting a draft write an audit row. A save does not.
+  - The pages save by themselves and show a "Drafts" table with one "Last edited" column
+    (who and when). The browser no longer stores a draft.
+- **Bold, italic and links in the message** (see step A's text rules above). The page has
+  three buttons that write the marks, and the preview shows the result.
+- **The ops pages call an announcement an "email".** The tab, titles and buttons say
+  "Emails" and "New email". Routes, code and tables keep the name `announcement`.
+- **The Reply-To and contact address is `policyatlas@nesta.org.uk`.**
+- **The page shows the real sender.** `GET /api/v1/ops/announcements` has one more field,
+  `from_address` (empty when the server has no sender settings).
+- **Every ops table shows 50 rows at a time** with "Show more", in the browser only.
+  "Select all" ticks every match and opens the full list.
+- **The preview can be made wide**, with the form hidden, and back.
+- **Three lines of page text are removed:** the line under the list title, the line that
+  explained "Sent", and the warning under the picture. The "test before send" hint is
+  reworded and sits under "Send a test to me".
+- **The picture route accepts a request of up to 1,500,000 bytes.** The general limit of
+  1,000,000 bytes, which arrived with the rebase, refused pictures that the 1 MB picture
+  rule allows.
 
 ## For the owner to confirm at the gate
 
-1. **No drafts on the server.** The browser keeps unsent text. (A lead simplification.)
+1. ~~No drafts on the server. The browser keeps unsent text.~~ Replaced on 2026-12-01:
+   see the rulings above.
 2. ~~No "leave out people who have not signed in yet" box.~~ Replaced by a fixed rule:
    see the rulings above.
 3. **Staging sends for real**, to staging accounts only. Without this the send path cannot
