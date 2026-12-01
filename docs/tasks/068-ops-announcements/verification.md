@@ -266,9 +266,10 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 
 ## Known unverified items
 
-- **All ten staging live checks.** Not run. They need: a deploy of the code and the
-  migration; `email.pictures` and `email.announcements` set true; the checks before the
-  deploy in `infra/DEPLOYMENT.md`.
+- **All ten staging live checks.** Not run. They need a deploy of the code and the
+  migration, and the checks before the deploy in `infra/DEPLOYMENT.md`. Both switches
+  are true in both environments by the owner's decision (2026-12-01), so the first
+  deploy of each environment can send.
 - **Whether the firewall passes a mail provider's one-click POST** (plan open point 1).
   The firewall is in block mode with the AWS common rule set, which blocks a request
   with no `User-Agent`. Only live check 2 shows it.

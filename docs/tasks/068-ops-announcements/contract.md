@@ -556,6 +556,11 @@ the other fixes are in [verification.md](verification.md) § Review findings.
   new draft" · "Back to Emails". An opened draft's page title is "Draft".
 - **The sender's rate is 10 emails a second**, up from 5. The SES account allows 14; the
   rest stays free for sign-in email, which uses the same rate.
+- **Both switches are on in both environments in this PR** (`email.announcements` and
+  `email.pictures` true for staging and production). The owner's decision: one deploy
+  brings the code, the migration and the email setup; the owner deploys staging first and
+  tests everything there. This replaces the two-step order (first off, then on) that the
+  deployment guide had. Production's deploy waits for the staging live checks.
 - **Three build choices accepted** (verification.md, flagged deviations 5, 6 and 7):
   - A local ops server has no stand-in mailer; its sending routes answer 503, and the
     pages are tried against the frontend mock. This replaces "serves local work" in A3.

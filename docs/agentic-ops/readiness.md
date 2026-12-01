@@ -43,9 +43,10 @@ hard gates of the [task-cycle](../../.claude/skills/task-cycle/SKILL.md) skill.
   ([ADR 0046](../adr/0046-ops-service-ops-pages-self-signup-and-ops-database-login.md)).
   Operators can write and send an email to account holders from the ops pages, through SES
   (Simple Email Service), with an unsubscribe page on the public site
-  ([ADR 0051](../adr/0051-announcement-email-from-the-ops-server.md)). It is built behind two
-  switches (`email.pictures`, `email.announcements`) that are off in both environments. The
-  staging live checks and the Data Protection Officer's record come before the first send.
+  ([ADR 0051](../adr/0051-announcement-email-from-the-ops-server.md)). Two switches control it
+  (`email.pictures`, `email.announcements`); both are on in both environments. Staging is
+  deployed and checked first. Production's deploy waits for the staging live checks and the
+  Data Protection Officer's record.
 - **Command surface.** The root `Makefile` (see [harness.md](harness.md) § Tool layer).
 - **Prompt governance.** The code is the source of truth for prompts. The app never fetches a
   prompt from Langfuse ([ADR 0038](../adr/0038-langfuse-observability-boundaries.md),

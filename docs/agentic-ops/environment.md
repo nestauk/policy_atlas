@@ -107,7 +107,7 @@ groups:
   pictures in the upload folder. In the cloud the deploy sets these from the `email` block of
   `infra/pa_config.json`, which has three switches: `enabled` (the SES (Simple Email Service)
   sender that Cognito uses, and the DMARC record), `pictures` (picture hosting) and
-  `announcements` (sending). `pictures` and `announcements` are `false` in both environments.
+  `announcements` (sending). `pictures` and `announcements` are `true` in both environments.
   A local ops server has no mailer: the routes that need SES (recipient preview, test, send,
   retry) answer 503, and the Emails pages are tried against the mock (§ Browser verification).
 

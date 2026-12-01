@@ -11,8 +11,8 @@
                 "sender_domain": "v3.policyatlas.uk",
                 "from_address": "no-reply@v3.policyatlas.uk",
                 "from_name": "Policy Atlas",
-                "announcements": false,
-                "pictures": false,
+                "announcements": true,
+                "pictures": true,
                 "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {
@@ -58,8 +58,8 @@
                 "sender_domain": "policyatlas.uk",
                 "from_address": "no-reply@policyatlas.uk",
                 "from_name": "Policy Atlas",
-                "announcements": false,
-                "pictures": false,
+                "announcements": true,
+                "pictures": true,
                 "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {

@@ -1250,7 +1250,7 @@ through SES (Amazon Simple Email Service) to people who have an account. Three s
 in the `email` block of `infra/pa_config.json` turn the parts on:
 
 ```json
-"email": {"enabled": true, "announcements": false, "pictures": false,
+"email": {"enabled": true, "announcements": true, "pictures": true,
           "reply_to": "policyatlas@nesta.org.uk", "...": "..."}
 ```
 
@@ -1261,8 +1261,9 @@ in the `email` block of `infra/pa_config.json` turn the parts on:
 | `announcements` | The ops server may send from `updates@<sender domain>` and read the SES suppression list (the addresses that bounced or marked our email as spam). The ops container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL`. With `pictures` also true it may add pictures and gets `ANNOUNCEMENT_IMAGE_BUCKET`. |
 | `reply_to` | Where a reply to an announcement goes. Every recipient sees this address. |
 
-With `announcements` false the send routes answer 503 and the ops pages cannot send.
-Nothing sends a real email before the switch is on. No address at the product domain
+Both switches are true in both environments, so an environment can send from its first
+deploy of this code. With `announcements` false the send routes answer 503 and the ops
+pages cannot send. No address at the product domain
 receives email: a reply goes to `reply_to`.
 
 **Order of steps, for staging first and then production.**
@@ -1281,10 +1282,13 @@ receives email: a reply goes to `reply_to`.
    - Look up the parent domain's DMARC record (DMARC is explained in the table above):
      `dig +short TXT _dmarc.<parent domain>`. The new `_dmarc.<sender domain>` record
      (`p=none`) replaces the parent's policy for the sender domain.
-2. Deploy the code and the migration with `announcements` and `pictures` false. Stop both
-   services, migrate, start, as for every migration (see § 4). This deploy adds the
-   DMARC record, because `enabled` is already true.
-3. Set `pictures` and `announcements` to true and deploy.
+2. Deploy the code, the migration and the infrastructure in one go. Stop both services,
+   migrate, start, as for every migration (see § 4). This deploy adds the DMARC record,
+   the picture bucket with its `/email-images/*` path, the send permission and the ops
+   settings. The picture bucket is kept for ever once it exists.
+3. Deploy production only after staging passed the live checks in step 4, the checks in
+   step 1 passed on the production account, and the Data Protection Officer's approval is
+   recorded. Production can send from that deploy on.
 4. Run the live checks of the task (contract § Acceptance checks, 1 to 4, 6, 7 and 9).
    Check 2 uses the mail program's own Unsubscribe button: the mail provider's server
    posts to `https://api.<domain>/api/v1/unsubscribe?token=…` with no sign-in, through

@@ -1,13 +1,17 @@
 """Assertions for announcement email: send permission, picture hosting and DMARC.
 
-ANNOUNCEMENTS_APP_TEMPLATE has sending and pictures on; PICTURES_ONLY_APP_TEMPLATE has
-pictures on and sending off; the committed config has both off.
+ANNOUNCEMENTS_APP_TEMPLATE has sending and pictures on, as the committed config does;
+PICTURES_ONLY_APP_TEMPLATE has pictures on and sending off; EMAIL_SWITCHES_OFF_APP_TEMPLATE
+has both off.
 """
 import json
 
-from tests.unit.test_service_wiring import ANNOUNCEMENT_ENVIRONMENT, _container, _task_definition
+from tests.unit.test_service_wiring import (
+    ANNOUNCEMENT_ENVIRONMENT, _container, _image_bucket_id, _task_definition,
+)
 from tests.unit.test_synth import (
     ANNOUNCEMENTS_APP_TEMPLATE,
+    EMAIL_SWITCHES_OFF_APP_TEMPLATE,
     NO_EMAIL_APP_TEMPLATE,
     PICTURES_ONLY_APP_TEMPLATE,
     PROD_APP_TEMPLATE,
@@ -45,20 +49,14 @@ def _ses_statements(statements: list[dict]) -> list[dict]:
     return [s for s in statements if "ses:" in json.dumps(s["Action"])]
 
 
-def _image_bucket_id(template: dict) -> str:
-    return next(
-        logical_id for logical_id, _ in _resources(template, "AWS::S3::Bucket")
-        if logical_id.startswith("EmailImageBucket")
-    )
-
-
 def test_ops_role_may_send_only_as_updates_and_read_suppressions_and_the_api_role_has_no_ses():
-    ops = _ses_statements(_role_statements(ANNOUNCEMENTS_APP_TEMPLATE, "policy-atlas-v3-ops"))
-    assert ops == [SEND_STATEMENT, SUPPRESSION_STATEMENT]
-    assert not _ses_statements(_role_statements(ANNOUNCEMENTS_APP_TEMPLATE, "policy-atlas-v3-api"))
-    # Switched off (the committed config): neither statement.
+    for template in (TEMPLATES["app"], ANNOUNCEMENTS_APP_TEMPLATE):
+        ops = _ses_statements(_role_statements(template, "policy-atlas-v3-ops"))
+        assert ops == [SEND_STATEMENT, SUPPRESSION_STATEMENT]
+        assert not _ses_statements(_role_statements(template, "policy-atlas-v3-api"))
+    # Switched off: neither statement.
     for family in ("policy-atlas-v3-ops", "policy-atlas-v3-api"):
-        assert not _ses_statements(_role_statements(TEMPLATES["app"], family))
+        assert not _ses_statements(_role_statements(EMAIL_SWITCHES_OFF_APP_TEMPLATE, family))
 
 
 def _assert_private_bucket_served_only_by_the_site(template: dict) -> str:
