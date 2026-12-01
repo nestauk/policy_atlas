@@ -2614,6 +2614,7 @@ function applyMockAssessedScene() {
   const scene = new URLSearchParams(window.location.search).get("mockAssessed");
   if (scene === null) return;
   mockTask.capability = "options_scoping";
+  mockTask.has_longlist = true;
   const boiler = mockLonglistOptionCards[MOCK_OPTION_ID_ADDED_BY_YOU];
   const licence = mockLonglistOptionCards[MOCK_OPTION_ID_PACKAGE];
   boiler.name = "Ban on fossil-fuel boilers in new and replacement installations";

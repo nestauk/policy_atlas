@@ -90,20 +90,17 @@ function RowCites({
     return n === null ? [] : [{ cite, n }];
   });
   if (marked.length === 0) return null;
+  // One marker per row, as a sourced sentence carries one: "[2,5]".
+  const numbers = [...new Set(marked.map(({ n }) => n))].sort((a, b) => a - b);
   return (
-    <span className="ml-1 inline-flex gap-1 align-baseline">
-      {marked.map(({ cite, n }) => (
-        <button
-          key={`${n}-${cite.line_from}`}
-          type="button"
-          aria-label={`Open ${cite.document}`}
-          onClick={() => onOpen(cite)}
-          className={CITATION_MARKER_CLASS}
-        >
-          {n}
-        </button>
-      ))}
-    </span>
+    <button
+      type="button"
+      aria-label={`Open ${marked[0].cite.document}`}
+      onClick={() => onOpen(marked[0].cite)}
+      className={cn(CITATION_MARKER_CLASS, "ml-1")}
+    >
+      [{numbers.join(",")}]
+    </button>
   );
 }
 

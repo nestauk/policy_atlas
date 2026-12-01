@@ -266,7 +266,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
         {question !== "Longlist" && (
           <p className="mt-2 max-w-prose-measure text-lead text-grey max-md:text-body">{question}</p>
         )}
-        {walkActive && (
+        {walkActive && !assessing && (
           <p role="status" className="mt-2 text-meta text-grey">
             Shortlisting…
           </p>

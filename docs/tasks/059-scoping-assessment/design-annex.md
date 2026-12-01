@@ -226,6 +226,7 @@ outcomes of the boiler ban and says so in the scene caption.
 | Round | Phase | Date | Notes applied | Sign-off |
 |---|---|---|---|---|
 | 1 | build, agent pass | 2026-12-01 | Two screenshot rounds on the mock (1280 and 400; the app has no dark theme, so dark matches light): the measures table's date column widened and dates kept on one line; the last column widened so "Changed by you" and the pencil share a line; word spaces in date cells no longer widened by tabular figures; the mock's measure writes now read their body, so a correction lands and moves the row. Copy and direction proposals are in the agent's report, not applied. Shots: `research/polish/` (gitignored). | lead |
+| 1 | build, agent pass (Assess, progress, page, report) | 2026-12-01 | Two screenshot rounds on the mock (`?mockAssessed=` scenes, 1280 and 400; no dark theme, so dark matches light): the chain set as mock v5 sets it (boxes and codes left, the layer and the step's words beside the box it leads to, the triangle on the line; on a phone the words run down beside the line), box words never clipped, the link only where the step has a paragraph, the step's outcome named over its plot; a table row's citations one bracketed marker like the prose's; "Shortlisting…" no longer shown while an assessment run works. Copy and direction proposals are in the agent's report, not applied. | lead |
 | 2 | build, owner pass | | | owner |
 | 3 | review, agent pass | | | lead |
 | 4 | review, owner pass | | | owner |
