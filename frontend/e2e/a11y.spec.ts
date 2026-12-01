@@ -17,9 +17,28 @@ import { MOCK_TASK_ID, mockCheckIn, mockTask } from "../src/mock/fixtures";
  */
 const WCAG_A_AND_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
+/**
+ * axe's landmark rules. They are best practice, not WCAG-tagged, so the tag
+ * run above leaves them out: one main, a banner and a content info region at
+ * the top level, no two landmarks alike, and all content inside a landmark
+ * (DESIGN.md, The Page Structure Rule).
+ */
+const LANDMARK_RULES = [
+  "region",
+  "landmark-one-main",
+  "landmark-no-duplicate-main",
+  "landmark-no-duplicate-banner",
+  "landmark-no-duplicate-contentinfo",
+  "landmark-main-is-top-level",
+  "landmark-banner-is-top-level",
+  "landmark-contentinfo-is-top-level",
+  "landmark-unique",
+];
+
 /** The violations axe finds on the page, reduced to what a failure message needs. */
-async function violations(page: Page) {
-  const results = await new AxeBuilder({ page }).withTags(WCAG_A_AND_AA).analyze();
+async function violations(page: Page, rules?: string[]) {
+  const builder = new AxeBuilder({ page });
+  const results = await (rules === undefined ? builder.withTags(WCAG_A_AND_AA) : builder.withRules(rules)).analyze();
   // The run is real: rules were applied and some passed.
   expect(results.passes.length).toBeGreaterThan(0);
   return results.violations.map((violation) => ({
@@ -44,6 +63,7 @@ test.describe("accessibility (axe, WCAG 2.2 A and AA)", () => {
     await expect(page.getByLabel("Email")).toBeFocused();
 
     expect(await violations(page)).toEqual([]);
+    expect(await violations(page, LANDMARK_RULES)).toEqual([]);
   });
 
   test("the report view", async ({ page }) => {
@@ -62,7 +82,28 @@ test.describe("accessibility (axe, WCAG 2.2 A and AA)", () => {
     await expect(page.getByRole("button", { name: /Download/ }).first()).toBeVisible({ timeout: 15_000 });
 
     expect(await violations(page)).toEqual([]);
+    expect(await violations(page, LANDMARK_RULES)).toEqual([]);
   });
+
+  // The shells write the banner, the navs and the footer once, so one page
+  // of each layout stands for the rest: a list page, the New page, a task
+  // page (the Agent workspace) and the not-found state.
+  for (const [name, path] of [
+    ["the task list", "/"],
+    ["the New page", "/new"],
+    ["the Agent tab", `/tasks/${MOCK_TASK_ID}`],
+    ["a page that is not found", "/no-such-page"],
+  ]) {
+    test(`landmarks on ${name}`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.getByRole("main")).toHaveCount(1);
+      await expect(page.getByRole("banner")).toHaveCount(1);
+      // The Agent tab hides its footer until the conversation is at its end.
+      // A footer inside <main> has no content info role, hidden or not.
+      await expect(page.getByRole("contentinfo", { includeHidden: true })).toHaveCount(1);
+      expect(await violations(page, LANDMARK_RULES)).toEqual([]);
+    });
+  }
 
   // 1280 by 1024 at 400% zoom is 320 by 256 CSS pixels (WCAG 1.4.10 Reflow).
   // The navigation and the tab bar are taller than that, so a task page that

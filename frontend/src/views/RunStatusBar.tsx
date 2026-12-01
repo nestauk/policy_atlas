@@ -239,7 +239,10 @@ export function RunStatusBar() {
 
   return (
     <>
-      <div
+      {/* A named region: the bar is outside <main>, and all content sits in
+          a landmark (DESIGN.md, The Page Structure Rule). */}
+      <section
+        aria-label="Run status"
         data-testid="run-status-bar"
         data-open={open}
         aria-hidden={open ? undefined : true}
@@ -299,7 +302,7 @@ export function RunStatusBar() {
             </div>
           )}
         </div>
-      </div>
+      </section>
       {/* The words for a screen reader, without the ticking clock; quiet
           while a run trace (the sidebar's) announces the same words. */}
       {traces === 0 && (

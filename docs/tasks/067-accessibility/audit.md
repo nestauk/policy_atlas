@@ -476,6 +476,7 @@ The findings above describe `dev` before the work. This table says where each on
 | Part 1: 11 | Comment and `DESIGN.md` corrected. |
 | K1, K3, K4, K6, K7; V1 | Start button, Red Deep, placeholders, verdict dashes (D4, D5). |
 | H1, P1, F2, R4 | Skip link, titles, focus after a route change, `aria-current`. |
+| H8; landmarks | A banner `<header>` in both shells; the Agent tab's footer is outside `<main>`; a chat panel crash renders an `<aside>`, not a second `<main>`; the run status bar is a named region. `DESIGN.md`: The Page Structure Rule. |
 | L1 to L5 | Run end and reply end announced; check-in card not a live region; loading states have a status role. |
 | C1, C5 | Focus returns when a sheet closes; a contents link moves focus. |
 | F1, F4 | The plan document takes focus and closes when focus leaves it; the chat field gets focus back. |
@@ -507,7 +508,7 @@ The findings above describe `dev` before the work. This table says where each on
 | S2, S3, S4 | medium | Keyboard scrolling of the conversation panes; the Agent tab's footer; the plan beside the conversation at 320px. |
 | V4 | medium | Moving a canvas box from the keyboard. |
 | S6 (measured) | low | Task pages are 328px wide in a 320px viewport: 8px of horizontal overflow. |
-| H2 to H8, C6, C7, T2 (two tables), T3 to T5, V6, V7, F5, R5 to R12, S5 | low | As listed above. |
+| H2 to H7, C6, C7, T2 (two tables), T3 to T5, V6, V7, F5, R5 to R12, S5 | low | As listed above. |
 
 ### Found by a browser check on 2026-12-01
 

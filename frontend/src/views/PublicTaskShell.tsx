@@ -55,9 +55,11 @@ export function PublicTaskShell() {
 
   if (task.isPending) {
     return (
-      <p role="status" className="text-meta text-grey">
-        Loading…
-      </p>
+      <main>
+        <p role="status" className="text-meta text-grey">
+          Loading…
+        </p>
+      </main>
     );
   }
   if (task.data === undefined) {
@@ -83,28 +85,30 @@ export function PublicTaskShell() {
         <PublicViewProvider value={true}>
           <RunStreamProvider taskId={taskId} connect={false}>
             <div className={cn("flex w-full min-w-0 max-w-full flex-col", TASK_LOCK_SHELL_CLASS)}>
-              <SkipLink pane={pane} />
-              {/* Its own View Transition layer, held still above the page, so a
-                  longlist regroup never draws over it. */}
-              <NavBar aria-label="App" className="shrink-0 [view-transition-name:app-nav] [view-transition-class:shell-chrome]">
-                <NavHomeLink />
-                <Button size="sm" onClick={onSignIn}>
-                  Sign in
-                </Button>
-              </NavBar>
-              <NavBar
-                aria-label={TASK.one}
-                className="shrink-0 bg-ground [view-transition-name:task-nav] [view-transition-class:shell-chrome]"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-lead font-semibold text-navy">
-                    {scrub(task.data.name)}
-                  </span>
-                </div>
-                <div className="max-md:hidden">
-                  <LifecycleBar hint={COPY.lockedHint} items={publicLifecycleTabs(base)} />
-                </div>
-              </NavBar>
+              <header className="shrink-0">
+                <SkipLink pane={pane} />
+                {/* Its own View Transition layer, held still above the page, so a
+                    longlist regroup never draws over it. */}
+                <NavBar aria-label="App" className="shrink-0 [view-transition-name:app-nav] [view-transition-class:shell-chrome]">
+                  <NavHomeLink />
+                  <Button size="sm" onClick={onSignIn}>
+                    Sign in
+                  </Button>
+                </NavBar>
+                <NavBar
+                  aria-label={TASK.one}
+                  className="shrink-0 bg-ground [view-transition-name:task-nav] [view-transition-class:shell-chrome]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-lead font-semibold text-navy">
+                      {scrub(task.data.name)}
+                    </span>
+                  </div>
+                  <div className="max-md:hidden">
+                    <LifecycleBar hint={COPY.lockedHint} items={publicLifecycleTabs(base)} />
+                  </div>
+                </NavBar>
+              </header>
               <div
                 ref={pane}
                 tabIndex={-1}

@@ -336,6 +336,8 @@ The Agent workspace is a three-region layout: a 48px icon rail on the left (togg
 
 Spacing follows the Tailwind 4px scale. Observed rhythm: 8px between chips and inline items, 16px inside cards and popovers, 20px between nav items, 24px page gutters, 40px report padding. Density is tool density, not marketing density: a list row is one line high with its metadata inline.
 
+**The Page Structure Rule.** Every page has exactly one `<main>`, and all visible content sits inside a landmark. A shell page (the lists, New, every task tab, the public view, not found) has one `<header>` banner around the skip link, the top nav, the task bar and the notices, and one top-level `<footer>`, never inside `<main>`. The splash has its own `<header>`, `<main>` and `<footer>`; the signed-out Privacy and Terms pages are a `<main>` alone. Each `<nav>` carries its own sentence-case name, so no two read alike: "App" (the top nav), "Task" (the task bar with the lifecycle tabs), "Task stages" (the same tabs in the bottom bar below `md`), "Sources" (the subtabs), "Contents" (the report outline), "Pages" (a list's pager) and "Breadcrumb" (an option card). The lifecycle tabs are links in a `<nav>`, not a tablist: each one is an address. `<main>` is the routed view's column. In the Agent workspace it is the conversation column with its composer; the rail is an `<aside>` named "Chats" beside it, and the composer is a labelled field, not a landmark. The run status bar is a `<section>` named "Run status". Cards, popovers and sheets are not landmarks. A landmark is a native element (`<header>`, `<nav>`, `<main>`, `<aside>`, `<footer>`); a `role` attribute is only for a case where no native element fits. The banner, the navs and the footer are written once, in the shells and the shared components, and `e2e/a11y.spec.ts` checks every layout with axe's landmark rules.
+
 ## Elevation & Depth
 
 Flat paper with ambient lift only. Surfaces sit on the grey ground and are separated by a hairline border, not by shadow. Cards carry a soft, navy-tinted ambient shadow so faint that it reads as paper weight rather than elevation. Overlays lift further because they are temporary and must read as above the page: popovers, sheets and toasts share one deeper shadow, and the sheet adds a 40% navy scrim. Nothing else casts a shadow. Hover never adds a shadow; it changes colour.
@@ -579,6 +581,7 @@ Motion is evidence of data: it marks something arriving, a state changing or a r
 - **Do** render the locked lifecycle stages so the whole journey is visible; make them inert with `aria-disabled`.
 - **Do** write labels in sentence case as actions, with just enough text.
 - **Do** import shared words, tones and marks from their home; never re-type them in a view.
+- **Do** give every page one `<main>`, keep all content inside a landmark and name each `<nav>`; use native elements, not `role` attributes.
 
 ### Don't:
 - **Don't** round any corner except the plan card's radio; the status mark and the tab's new-content mark are 6px squares.
