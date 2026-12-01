@@ -2,13 +2,18 @@
 
 The ledger is built from the first-read notes of the baseline's documents
 (notes on topic ``measures`` and each document's named schemes), in batches of
-:data:`LEDGER_BATCH_DOCUMENTS`: one part call for each batch, side by side,
-then one merge call. When the parts are too large for one merge call
-(:data:`LEDGER_MERGE_MAX_CHARS`), they are merged in groups and the groups
-merged again with the same prompt, until one ledger is left. Each row is stored
-in ``baseline_measure`` with origin ``model``; its documents are stored as the
-task's document row ids, and its dated events only when each date is
-``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD``.
+:data:`LEDGER_BATCH_DOCUMENTS`: one part call for each batch, side by side.
+Each finished part is stored at once (a ``scoping_paper`` row of kind
+:data:`LEDGER_PART_KIND`), so a rerun of the step reuses it. Then every part
+row gets an id (``R001`` ...) and one merge call reads all of them in a
+compact form and answers only which rows are one measure, which are not
+measures and which states to fix; code applies that answer
+(:func:`apply_merge`). Only when there are more than
+:data:`LEDGER_MERGE_MAX_ROWS` rows are the two halves merged first and the
+survivors merged once more. Each row is stored in ``baseline_measure`` with
+origin ``model``; its documents are stored as the task's document row ids,
+and its dated events only when each date is ``YYYY``, ``YYYY-MM`` or
+``YYYY-MM-DD``.
 
 When a model sees the ledger, each row carries an id for this walk (``M001``,
 ``M002`` ...), in stored order (:func:`load_ledger`).
@@ -18,24 +23,29 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import structlog
 from openai.types.chat import ChatCompletionMessageParam
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
+from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import (
     baseline_measure,
     document_read,
     runs,
+    scoping_paper,
     source_snapshot,
     task_source_snapshot,
 )
@@ -46,6 +56,7 @@ from policy_atlas.options_scoping.baseline.ledger_prompt import (
     MeasureEvent,
     MeasureRow,
     MeasuresLedgerWire,
+    MeasuresMergeWire,
     build_ledger_merge_messages,
     build_ledger_part_messages,
 )
@@ -64,8 +75,10 @@ LEDGER_PART_STEP = "measures_ledger_part"
 LEDGER_MERGE_STEP = "measures_ledger_merge"
 #: Documents whose notes go into one part call.
 LEDGER_BATCH_DOCUMENTS = 25
-#: The most characters of parts one merge call is sent; more are merged in groups.
-LEDGER_MERGE_MAX_CHARS = 120_000
+#: The most part rows one merge call is sent; more are merged in two halves first.
+LEDGER_MERGE_MAX_ROWS = 1_500
+#: The ``scoping_paper`` kind of a stored part ledger (not an analyst's paper).
+LEDGER_PART_KIND = "ledger_part"
 #: Ledger calls made at once.
 LEDGER_WIDTH = 8
 
@@ -382,34 +395,45 @@ def _notes(
     return items
 
 
-def _calls(
+def _calls[W: BaseModel](
     backend: ReadsBackend,
     step: str,
+    wire: type[W],
     jobs: Sequence[list[ChatCompletionMessageParam]],
     usage: UsageAccumulator,
-) -> list[MeasuresLedgerWire]:
-    """Run ledger calls side by side; any call that fails after its retry fails the step."""
+    on_done: Callable[[int, W], None] | None = None,
+) -> list[W]:
+    """Run ledger calls side by side; any call that fails after its retry fails the step.
 
-    def one(messages: list[ChatCompletionMessageParam]) -> Any:
-        return call_with_retry(
+    ``on_done(index, answer)`` runs in the worker as soon as a call succeeds,
+    so a finished answer can be kept before another call fails.
+    """
+
+    def one(index: int, messages: list[ChatCompletionMessageParam]) -> Any:
+        outcome = call_with_retry(
             step,
             lambda: backend.structured(
                 step=step,
                 messages=messages,
-                wire=MeasuresLedgerWire,
+                wire=wire,
                 max_output_tokens=MEASURES_LEDGER_MAX_OUTPUT_TOKENS,
                 prompt_version=MEASURES_LEDGER_PROMPT_VERSION,
             ),
-            lambda wire: wire,
+            lambda answer: answer,
             event="measures_ledger",
         )
+        if outcome.value is not None and on_done is not None:
+            on_done(index, outcome.value)
+        return outcome
 
     with ThreadPoolExecutor(max_workers=LEDGER_WIDTH, thread_name_prefix="ledger") as pool:
-        outcomes = [
-            future.result()
-            for future in [tracing.submit_with_context(pool, one, job) for job in jobs]
+        futures = [
+            tracing.submit_with_context(pool, one, index, job) for index, job in enumerate(jobs)
         ]
-    results: list[MeasuresLedgerWire] = []
+    # Leaving the pool waits for every call, so each finished part is kept
+    # before the first failure is raised.
+    outcomes = [future.result() for future in futures]
+    results: list[W] = []
     for outcome in outcomes:
         for call_usage in outcome.usages:
             usage.add(call_usage)
@@ -419,19 +443,169 @@ def _calls(
     return results
 
 
-def _merge_groups(ledgers: Sequence[list[MeasureRow]]) -> list[list[list[MeasureRow]]]:
-    """Group ledgers for one merge round: as many as fit the budget, two at least."""
-    groups: list[list[list[MeasureRow]]] = []
-    size = 0
-    for ledger in ledgers:
-        chars = len(json.dumps([row.model_dump() for row in ledger], ensure_ascii=False))
-        if groups and (len(groups[-1]) < 2 or size + chars <= LEDGER_MERGE_MAX_CHARS):
-            groups[-1].append(ledger)
-            size += chars
-        else:
-            groups.append([ledger])
-            size = chars
-    return groups
+def _row_id(index: int) -> str:
+    return f"R{index + 1:03d}"
+
+
+def merge_rows_json(rows: Sequence[MeasureRow]) -> str:
+    """The part rows as the merge call reads them: compact, with ids, no documents.
+
+    Args:
+        rows: The part rows, in order; the n-th row gets id ``R`` + n (``R001`` ...).
+
+    Returns:
+        JSON text.
+    """
+    return json.dumps(
+        [
+            {
+                "id": _row_id(index),
+                "name": row.name,
+                "what_it_does": row.what_it_does,
+                "responsible_body": row.responsible_body,
+                "tier": row.tier,
+                "applies_in": row.applies_in,
+                "state": row.state,
+                "events": [event.model_dump() for event in row.events],
+                "newest_support": row.newest_support,
+            }
+            for index, row in enumerate(rows)
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def apply_merge(
+    rows: Sequence[MeasureRow], answer: MeasuresMergeWire
+) -> tuple[list[MeasureRow], dict[str, int]]:
+    """Apply the merge call's answer to the part rows it was sent.
+
+    A join keeps one row, where its first member was, with the join's name,
+    body, tier, state and ``unsure``; the union of the members' documents and
+    dated events; and ``newest_support``, ``what_it_does`` and ``applies_in``
+    from the member with the newest support. A dropped row is left out. A
+    state fix changes one row's state. A row not named stays as it is. An id
+    the call was not sent, or a row already named by an earlier join or drop,
+    is ignored for that mention and counted.
+
+    Args:
+        rows: The rows sent, in order (ids as in :func:`merge_rows_json`).
+        answer: The merge call's answer.
+
+    Returns:
+        ``(rows, counts)``: the merged rows in order, and ``joins``,
+        ``rows_joined``, ``dropped``, ``state_fixes``, ``unknown_ids`` and
+        ``repeated_ids``.
+    """
+    index_of = {_row_id(index): index for index in range(len(rows))}
+    claimed: set[int] = set()
+    counts = dict.fromkeys(
+        ("joins", "rows_joined", "dropped", "state_fixes", "unknown_ids", "repeated_ids"), 0
+    )
+
+    def claim(row_id: str) -> int | None:
+        index = index_of.get(row_id.strip())
+        if index is None:
+            counts["unknown_ids"] += 1
+            return None
+        if index in claimed:
+            counts["repeated_ids"] += 1
+            return None
+        claimed.add(index)
+        return index
+
+    replaced: dict[int, MeasureRow] = {}
+    for join in answer.joins:
+        members = [index for index in map(claim, join.rows) if index is not None]
+        if not members:
+            continue
+        newest = max(
+            (rows[index] for index in members),
+            key=lambda row: parse_date(row.newest_support) or date.min,
+        )
+        events: list[MeasureEvent] = []
+        documents: list[str] = []
+        for index in members:
+            events.extend(event for event in rows[index].events if event not in events)
+            documents.extend(doc for doc in rows[index].documents if doc not in documents)
+        replaced[min(members)] = MeasureRow(
+            name=join.name,
+            what_it_does=newest.what_it_does,
+            responsible_body=join.responsible_body,
+            tier=join.tier,
+            applies_in=newest.applies_in,
+            state=join.state,
+            events=events,
+            newest_support=newest.newest_support,
+            documents=documents,
+            unsure=join.unsure,
+        )
+        counts["joins"] += 1
+        counts["rows_joined"] += len(members)
+    # A dropped row is claimed and never replaced, so it is left out below.
+    counts["dropped"] = sum(claim(drop.row) is not None for drop in answer.drops)
+    fixes: dict[int, MeasureRow] = {}
+    for fix in answer.state_fixes:
+        fixed = claim(fix.row)
+        if fixed is not None:
+            fixes[fixed] = rows[fixed].model_copy(update={"state": fix.state})
+            counts["state_fixes"] += 1
+    merged: list[MeasureRow] = []
+    for index, row in enumerate(rows):
+        if index in replaced:
+            merged.append(replaced[index])
+        elif index in fixes:
+            merged.append(fixes[index])
+        elif index not in claimed:
+            merged.append(row)
+    return merged, counts
+
+
+def _stored_parts(
+    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
+) -> dict[tuple[str, ...], list[MeasureRow]]:
+    """The walk's stored part ledgers, by their batch's document handles."""
+    rows = conn.execute(
+        select(scoping_paper.c.meta)
+        .where(scoping_paper.c.task_id == task_id)
+        .where(scoping_paper.c.capability_run_id == capability_run_id)
+        .where(scoping_paper.c.kind == LEDGER_PART_KIND)
+        .order_by(scoping_paper.c.created_at)
+    ).scalars()
+    return {
+        tuple(meta["documents"]): [MeasureRow.model_validate(row) for row in meta["measures"]]
+        for meta in rows
+        if meta.get("prompt_version") == MEASURES_LEDGER_PROMPT_VERSION
+    }
+
+
+def _store_part(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    documents: Sequence[str],
+    rows: Sequence[MeasureRow],
+) -> None:
+    """Keep one finished part ledger, so a rerun of the step reuses it."""
+    meta = {
+        "prompt_version": MEASURES_LEDGER_PROMPT_VERSION,
+        "documents": list(documents),
+        "measures": [row.model_dump() for row in rows],
+    }
+    conn.execute(
+        scoping_paper.insert().values(
+            scoping_paper_id=uuid.uuid4(),
+            task_id=task_id,
+            capability_run_id=capability_run_id,
+            option_assessment_id=None,
+            kind=LEDGER_PART_KIND,
+            content="",
+            meta=json.loads(scrub_nul(json.dumps(meta, ensure_ascii=False))),
+            created_at=datetime.now(UTC),
+        )
+    )
 
 
 def measures_ledger_scope(
@@ -441,22 +615,29 @@ def measures_ledger_scope(
     run_id: uuid.UUID,
     context: ScopeContext,
     backend: ReadsBackend,
+    connect: ConnectFactory | None = None,
 ) -> dict[str, Any]:
     """Build and store the walk's measures ledger from the first-read notes.
 
-    A walk whose ledger is already stored makes no call.
+    A walk whose ledger is already stored makes no call; a part stored by an
+    earlier attempt of the step is reused, not asked for again.
 
     Args:
-        conn: The component's connection; every write happens on it.
+        conn: The component's connection; the ledger is written on it.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
         backend: The reads model seam.
+        connect: Opens one short committed transaction. Given, each finished
+            part commits on its own, so it outlasts a failure of the step.
+            ``None`` writes everything on ``conn``.
 
     Returns:
         Counts: ``documents`` (with measures notes or schemes), ``parts``,
-        ``merge_calls``, ``measures``, ``events_dropped``,
-        ``documents_unresolved``, and ``usage_totals``.
+        ``parts_reused``, ``part_rows``, ``merge_calls``, the merge's
+        ``joins``, ``rows_joined``, ``dropped``, ``state_fixes``,
+        ``unknown_ids`` and ``repeated_ids``, ``measures``,
+        ``events_dropped``, ``documents_unresolved``, and ``usage_totals``.
 
     Raises:
         RuntimeError: If a part or merge call fails after its retry.
@@ -477,55 +658,71 @@ def measures_ledger_scope(
         items[start : start + LEDGER_BATCH_DOCUMENTS]
         for start in range(0, len(items), LEDGER_BATCH_DOCUMENTS)
     ]
-    parts = _calls(
+    keys = [tuple(str(item["id"]) for item in batch) for batch in batches]
+    parts = _stored_parts(conn, task_id=task_id, capability_run_id=walk)
+    todo = [index for index, key in enumerate(keys) if key not in parts]
+    lock = threading.Lock()
+
+    def keep(index: int, answer: MeasuresLedgerWire) -> None:
+        key = keys[todo[index]]
+        with lock, (connect() if connect is not None else nullcontext(conn)) as db:
+            _store_part(
+                db, task_id=task_id, capability_run_id=walk, documents=key, rows=answer.measures
+            )
+            parts[key] = answer.measures
+
+    _calls(
         backend,
         LEDGER_PART_STEP,
+        MeasuresLedgerWire,
         [
             build_ledger_part_messages(
                 question=plan.question,
                 where=plan.where.text,
                 today=today,
-                notes_json=json.dumps(batch, ensure_ascii=False, indent=1),
+                notes_json=json.dumps(batches[index], ensure_ascii=False, indent=1),
             )
-            for batch in batches
+            for index in todo
         ],
         usage,
+        on_done=keep,
     )
-    ledgers = [part.measures for part in parts]
-    merge_calls = 0
-    # One part is already one ledger; several are merged, in groups when large.
-    while len(ledgers) > 1:
-        groups = _merge_groups(ledgers)
-        to_merge = [group for group in groups if len(group) > 1]
-        merged = _calls(
+    part_rows = [row for key in keys for row in parts[key]]
+    counts: dict[str, int] = {"merge_calls": 0}
+
+    def merge(rows: list[MeasureRow]) -> list[MeasureRow]:
+        if len(rows) > LEDGER_MERGE_MAX_ROWS:
+            # shortcut: the halves merge one after the other; fine at this size.
+            half = len(rows) // 2
+            rows = merge(rows[:half]) + merge(rows[half:])
+        (answer,) = _calls(
             backend,
             LEDGER_MERGE_STEP,
+            MeasuresMergeWire,
             [
                 build_ledger_merge_messages(
                     question=plan.question,
                     where=plan.where.text,
                     today=today,
-                    parts_json=json.dumps(
-                        [[row.model_dump() for row in ledger] for ledger in group],
-                        ensure_ascii=False,
-                        indent=1,
-                    ),
+                    rows_json=merge_rows_json(rows),
                 )
-                for group in to_merge
             ],
             usage,
         )
-        merge_calls += len(to_merge)
-        results = iter(merged)
-        ledgers = [group[0] if len(group) == 1 else next(results).measures for group in groups]
-    rows = ledgers[0] if ledgers else []
-    totals = insert_measures(
-        conn, rows, task_id=task_id, capability_run_id=walk, held=held
-    )
+        merged, applied = apply_merge(rows, answer)
+        counts["merge_calls"] += 1
+        for key, value in applied.items():
+            counts[key] = counts.get(key, 0) + value
+        return merged
+
+    rows = merge(part_rows) if part_rows else []
+    totals = insert_measures(conn, rows, task_id=task_id, capability_run_id=walk, held=held)
     summary = {
         "documents": len(items),
-        "parts": len(parts),
-        "merge_calls": merge_calls,
+        "parts": len(batches),
+        "parts_reused": len(batches) - len(todo),
+        "part_rows": len(part_rows),
+        **counts,
         "measures": totals["stored"],
         "events_dropped": totals["events_dropped"],
         "documents_unresolved": totals["documents_unresolved"],

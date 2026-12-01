@@ -91,6 +91,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynth
 from policy_atlas.options_scoping.baseline.analyst_prompt import InPlacePaperWire
 from policy_atlas.options_scoping.baseline.ledger_prompt import (
     MeasuresLedgerWire,
+    MeasuresMergeWire,
     build_ledger_merge_messages,
     build_ledger_part_messages,
 )
@@ -743,9 +744,9 @@ ENTRIES: tuple[Entry, ...] = (
         step="measures_ledger_merge",
         messages=build_ledger_merge_messages(
             question="What reduces rough sleeping?", where="England", today="2026-11-30",
-            parts_json="[[], []]",
+            rows_json="[]",
         ),
-        wire=MeasuresLedgerWire, max_output_tokens=16_000, prompt_version="v1",
+        wire=MeasuresMergeWire, max_output_tokens=16_000, prompt_version="v1",
     )),
     Entry("baseline_analyst", "", lambda: _reads().analyst_turn(
         step="baseline_analyst",

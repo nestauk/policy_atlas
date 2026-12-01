@@ -242,6 +242,19 @@ describe("ArtefactView — the options-scoping baseline", () => {
     expect(within(changing).getByText("Your changes are used in the longlist and in every assessment.")).toBeInTheDocument();
   });
 
+  it("marks a measure the reader added as added by them", async () => {
+    const user = userEvent.setup();
+    const baseline = mockBaseline();
+    const bursary = baseline.measures.find((measure) => measure.name === "16 to 19 Bursary Fund");
+    if (bursary === undefined) throw new Error("the fixture holds the bursary");
+    bursary.origin = "user";
+    renderBaseline({ baseline });
+    const inPlace = await openSection(user, "What is in place");
+    const row = within(inPlace).getByRole("button", { name: "16 to 19 Bursary Fund" }).closest("tr") as HTMLElement;
+    expect(within(row).getByText("Added by you")).toBeInTheDocument();
+    expect(within(row).queryByText("Changed by you")).not.toBeInTheDocument();
+  });
+
   it("offers the pencil, Add a measure and Remove this measure while the check-in is open", async () => {
     const user = userEvent.setup();
     renderBaseline();
@@ -263,11 +276,26 @@ describe("ArtefactView — the options-scoping baseline", () => {
   it("keeps a flagged sentence in place with its mark, which says why", async () => {
     const user = userEvent.setup();
     renderBaseline();
-    const section = await openSection(user, "The problem now");
-    expect(within(section).getByText(/^In England, 1.2 million 16 to 18 year olds/)).toBeInTheDocument();
+    const section = await openSection(user, "What is in place");
+    expect(within(section).getByText(/^The Youth Guarantee applies across England/)).toBeInTheDocument();
     const mark = within(section).getByRole("button", { name: "Unsupported: We could not confirm this in the cited document." });
     await user.hover(mark);
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("We could not confirm this in the cited document."));
+  });
+
+  it("says a flagged figure was not found in the cited lines", async () => {
+    const user = userEvent.setup();
+    renderBaseline();
+    const section = await openSection(user, "The problem now");
+    expect(within(section).getByText(/^In England, 1.2 million 16 to 18 year olds/)).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", { name: "Unsupported: This figure was not found in the cited lines." }),
+    ).toBeInTheDocument();
+  });
+
+  it("is dated by when the baseline was written, not by a run", () => {
+    renderBaseline({ runs: [], artefact: { ...mockBaselineArtefact, created_at: "2026-11-30T10:00:00Z" } });
+    expect(screen.getByText("Current policy and where things stand, at 30 November 2026.")).toBeInTheDocument();
   });
 
   it("opens at its top with focus on its title, and a report does not", () => {

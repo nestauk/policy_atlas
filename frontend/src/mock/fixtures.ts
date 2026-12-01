@@ -842,6 +842,7 @@ export const mockArtefact: components["schemas"]["ArtefactOut"] = {
   artefact_id: "00000000-0000-4000-8000-00000000a001",
   title: "Policy options for healthier childhoods",
   question: mockTask.question ?? "",
+  created_at: "2026-07-16T11:30:00Z",
   // `source_count` is the sources the report cites, its References (the
   // server's `len(refs_out)`), never the included set.
   coverage_snapshot: { source_count: 3, included: 46, screened_out: 82, study_types: { review: 20, evaluation: 14, analysis: 12 }, year_range: [2019, 2024] },
@@ -1030,6 +1031,7 @@ function mockWrittenBlock(blockId: string, items: MockParagraph[]): components["
                   quote: sentence.text,
                 })),
                 grounding_tier: sentence.flagged ? "unsupported_mis_cited" : "tier_2",
+                flags: sentence.flagged ? [sentence.flagged] : [],
                 grounding_rationale:
                   sentence.flagged === "numbers"
                     ? "These figures are not in the cited lines: 1.2 million."
@@ -1075,6 +1077,7 @@ export const mockBaselineArtefact: components["schemas"]["ArtefactOut"] = {
   question: "How can we reduce the number of young people not in education, employment or training?",
   template: "baseline",
   depth_label: null,
+  created_at: "2026-11-30T10:00:00Z",
   coverage_snapshot: {
     source_count: 6,
     included: 297,

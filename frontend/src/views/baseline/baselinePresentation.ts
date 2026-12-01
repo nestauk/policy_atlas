@@ -8,6 +8,7 @@
 import type { components } from "../../api/gen/types";
 import { formatPartialDate } from "../../lib/dates";
 import {
+  ADDED_BY_YOU,
   CHANGE_GROUPS,
   CHANGED_BY_YOU,
   LOCAL_MEASURES,
@@ -181,8 +182,9 @@ export function dateCell(measure: Measure): DateCell {
 
 /**
  * The reader's mark on a corrected row: "Changed by you" with the values it
- * had ("Was: In force."), or "Removed by you" with its state before; null for
- * a row the reader has not touched.
+ * had ("Was: In force."), "Added by you" on a row the reader added, or
+ * "Removed by you" with its state before; null for a row the reader has not
+ * touched.
  */
 export function correctionNote(measure: Measure): { label: string; was: string | null } | null {
   const before = measure.changed_from ?? null;
@@ -190,7 +192,7 @@ export function correctionNote(measure: Measure): { label: string; was: string |
     const state = before === null ? measure.state : stateBefore(measure);
     return { label: REMOVED_BY_YOU, was: wasWords([measureStateWord(state)]) };
   }
-  if (measure.origin === "user") return { label: CHANGED_BY_YOU, was: null };
+  if (measure.origin === "user") return { label: ADDED_BY_YOU, was: null };
   if (before === null) return null;
   const was: string[] = [];
   if (before.state !== measure.state) was.push(measureStateWord(stateBefore(measure)));

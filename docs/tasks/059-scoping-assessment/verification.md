@@ -40,7 +40,68 @@ full report is `research/build/facts-f1-f3.md`.
 
 ## Checks beyond the build
 
-To fill.
+### A3c: one report call with ten options (2026-12-01)
+
+Files: `research/build/a3c/` (gitignored). One call on the frontier tier at medium effort,
+with ten options (each a page and six papers from the feasibility rounds) and the whole
+round 12b baseline with its drivers and measures. It fits.
+
+| Figure | Value |
+|---|---|
+| Input tokens | 171,501 |
+| Output tokens | 13,614 (516 reasoning; limit 32,000) |
+| Wall time | 133.5 s (one call; the feasibility rounds saw 68 to 417 s for this kind of call) |
+| Cost | 0.48 US dollars |
+| Shape | valid against the wire; all 11 sections in order; 11 comparison rows, "current policy" first |
+
+Seven of the ten pages were short pages from round 11, so the input is smaller than the
+product will produce. Computed, not measured: about 183,000 to 203,000 input tokens with
+every page at 2,500 to 4,500 words. Two faults in the report prompt showed and were fixed
+(the length guidance did not scale to ten options; one sentence on next steps was
+ambiguous).
+
+### Live baseline 1 (2026-12-01, laptop, route `bedrock`): failed at the measures ledger
+
+Files: `research/build/live-baseline-1/` (gitignored). Task
+`0ba5ab6a-4f1a-47f1-af3e-154abd2e4564`, walk `dbdd4861-be4d-4d9f-8bf4-1aebd2b42e6c`,
+question "What interventions could reduce childhood obesity?", the United Kingdom. The walk
+failed at `measures_ledger` (step 8 of 10) after 2,763 s; about 2.51 US dollars. No papers,
+drivers, powers or written baseline were made.
+
+| Step | Wall s | Model calls | Completed calls, median / max s | Timed out or cut off | US dollars |
+|---|---:|---|---|---|---:|
+| Task Agent | – | 3 | 3.5 / 5.8 | 0 | 0.04 |
+| baseline_search_plan | 15 | 1 | 15.0 | 0 | 0.01 |
+| acquire | 112 | 0 | – | – | 0 |
+| screen_abstract | 29 | 767 | 1.3 / 6.9 | 0 | 0.12 |
+| classify | 20 | 565 | 1.1 / 5.6 | 0 | 0.11 |
+| appraise | 1 | 0 | – | – | 0 |
+| ingest_full_text | 730 | 0 | – | – | 0 |
+| first_read | 369 | 410 | 5.4 / 119.4 | 10 timed out at 120 s, all retried | 0.65 |
+| measures_ledger (failed twice) | 1,485 | 28 parts, 7 merges | parts 46.5 / 103.8 | 8 parts timed out at 600 s; 4 merges cut off at 16,000 tokens | 1.58 |
+
+Counts: 15 search groups, 34 queries; 2,829 candidates, 649 acquired, 565 passed the
+screen; 400 read (198 in full, 202 as abstract only); 126 quotes removed in 75 reads;
+median 8 notes for each document. Peak of model calls at one time: 48, during the screen.
+
+Faults found and what was done:
+
+1. The ledger merge asked the model to write the whole ledger again; 198 rows do not fit
+   the output limit. The merge now returns which rows are one measure and which are not
+   measures, and code joins them.
+2. The step's retry rebuilt every part call. Finished parts are now stored.
+3. 565 documents passed the screen and the limit of 400 cut inside a tie, so core
+   government documents were not read (no row named Northern Ireland) while 259 of the 400
+   reads were research papers. The limit is now 1,000 and ties prefer policy documents.
+4. The stored plan had 31 Overton and 3 OpenAlex queries; 30 and 19 ran. Cause to be
+   reported by the fix.
+5. Ledger states disagreed with their own events (a measure "paused" with a confirmed
+   start), and rows that are news about a measure, or old strategies, were listed. The part
+   and merge prompts now say so.
+
+Reference check against the 53 UK measures (on the ledger recovered from the traces, not
+merged): 29 held (55%; 34 with uncertain matches), 17 with the right state (32%). 10 of the
+19 missing are Northern Ireland's.
 
 ## End-to-end command
 

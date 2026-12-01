@@ -178,7 +178,7 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "first_read": 120.0,
     "longlist_status": 300.0,
     "baseline_search_plan": 300.0,
-    "measures_ledger_part": 600.0,
+    "measures_ledger_part": 240.0,
     "measures_ledger_merge": 900.0,
     "baseline_analyst": 900.0,
     "baseline_write": 1500.0,

@@ -2294,6 +2294,9 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
             weakly_grounded=_weakly_grounded(row.payload),
             gap=_gap_out(row.payload),
             theme=_theme_out(row.payload, characterisation_themes, grouping_themes),
+            flags=[flag for flag in row_flags if isinstance(flag, str)]
+            if isinstance(row_flags := row_payload.get("flags"), list)
+            else [],
         )
         claims_by_block[row.block_id].append(claim_out)
         synthesis_claim_id = row_payload.get("claim_id")
@@ -2498,6 +2501,7 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
         most_relevant_notes=mrs_notes_out,
         full_report_intro=full_report_intro_out,
         template=raw_template if isinstance(raw_template, str) else None,
+        created_at=artefact_row["created_at"],
         depth_label=raw_depth_label if isinstance(raw_depth_label, str) else None,
     )
 

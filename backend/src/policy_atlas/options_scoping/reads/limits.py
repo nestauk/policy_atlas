@@ -12,9 +12,11 @@ FIRST_READ_WIDTH = 12
 #: First-read calls in flight across every walk in the process, so several walks
 #: share one budget (like the classify slots).
 READ_SLOTS = threading.BoundedSemaphore(FIRST_READ_WIDTH)
-#: Documents the baseline's first read covers: those that passed the screen, best
-#: screen result first. The baseline's acquire asks each source for this many too.
-BASELINE_READ_LIMIT = 400
+#: Documents the baseline's first read covers: every one that passed the screen,
+#: policy documents first (see ``chosen_documents``). Set high so it rarely cuts.
+BASELINE_READ_LIMIT = 1_000
+#: Documents the baseline's acquire asks each source for.
+BASELINE_ACQUIRE_PER_SOURCE = 400
 #: The most lines of one document a first read is sent; a longer text is cut here
 #: and the model is told where.
 FIRST_READ_MAX_LINES = 3_000
