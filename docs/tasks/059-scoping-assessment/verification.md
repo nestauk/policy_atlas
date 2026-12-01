@@ -179,9 +179,123 @@ Faults found (fixes in progress at the time of writing):
 5. Half the section summaries failed their check.
 6. One analyst's first three turns read nothing from the cache.
 
+### Live check 1 (2026-12-01): the whole flow, plan to report
+
+Files: `research/build/live-check-1/` (gitignored). Code: pull request 2's branch at
+`f98dad20`, route `bedrock`, the laptop's dev database at schema revision `d4e7a2c9f1b6`.
+Task `aca95022-f351-435f-bb6b-58713cae99df` ("What interventions could reduce childhood
+obesity?", United Kingdom). The flow ran end to end: plan, baseline, check-in, longlist
+with statuses, a shortlist of two options, two option walks, the report. Both options
+reached `assessed`. 1 h 58 min from the start of the baseline walk to the stored report;
+10.79 US dollars at list prices over 4,553 model calls, peak 53 calls at one time.
+
+| Walk | Wall s | Model calls | Calls with an error | US dollars |
+|---|---:|---:|---:|---:|
+| Baseline (to the check-in) | 3,111 | 1,475 | 13 | 3.77 |
+| Longlist with statuses | 1,202 | 2,190 | 21 | 1.79 |
+| Option: healthy food procurement standards | 2,078 | 397 | 12 | 2.52 |
+| Option: sugar-content taxes | 1,564 | 450 | 25 | 2.26 |
+| Parent walk and the report | 2,579 (report step 500) | 24 | 1 | 0.35 |
+| Task Agent, 7 turns | – | 7 | 0 | 0.09 |
+
+So one option costs about 2.4 US dollars and 26 to 35 minutes; the two options ran at the
+same time. A five-option task would cost about 18 US dollars at these figures (baseline
+3.8, longlist 1.8, five options 12, report 0.4), above the 10 to 13 the contract accepted.
+For the owner.
+
+The baseline against live baseline 3: 52 minutes (94); 28 of 238 sentences sent to repair
+(55 of 270), all repaired; 2 flagged (4); 9 of 10 section summaries verified (5 of 10);
+the writer finished in one streamed call of 141 s (three attempts, 1,008 s); the analysts'
+cached share of input 71% to 82% (60% overall). The measures check
+(`scripts/evals/options_scoping/checks/baseline_measures.py`, result in
+`live-check-1/baseline-measures-aca95022-20261201-1332.md`): 28 of 53 reference measures
+held for sure (35 with uncertain matches), 19 with the right state (24). Made-law start
+dates now read as in force (the UK advertising rules, England's volume-price rules,
+Scotland's promotion rules); the Welsh promotion rules are still "announced".
+
+The longlist: 25 options in 7 themes; statuses 15 in place in part, 8 none found, 2 in
+place. Three statuses were wrong (two "in place" where the option would still add
+something; one "none found" for an option that joins two things, one of them in place).
+
+Each option: 46 and 49 planned queries, all run; 295 and 279 documents found, 150 held
+for each (the limit), 89 and 84 read in full; 56 and 25 schemes in the ledger; six papers
+of 2,400 to 3,300 words, no analyst out of calls or turns; a chain of five boxes and four
+steps with one leap, no form problem and no repair; a page of 2,143 and 2,324 words in
+ten sections, 12 sentences repaired on each and none flagged; summaries 4 of 9 and 7 of 9
+verified. The report: 2,183 words in eleven sections, current policy first in the
+comparison, 8 sentences repaired, none flagged, 6 of 10 summaries verified, no preferred
+option; next steps differ where the evidence differs (a pilot with evaluation; a full
+appraisal).
+
+A sample of 15 sourced sentences from each text, read against the first 900 characters
+of the cited lines: baseline 9 fully supported, 3 partly, 1 not, 2 not visible in the cut;
+pages 10, 1, 0, 4 each; report 9, 3, 0, 3.
+
+**Acceptance check A4** (the balance from `link_verdict` beside the analyst's words, one
+row for each chain step; `live-check-1/assess/*/a4.md`). Of eight steps, the count and the
+analyst agree on five, roughly agree on one, and the count is stronger than the analyst on
+two (both on the procurement option, where weak documents on schemes that exist are
+counted as support for an effect). The count by scheme runs higher than the documents
+placed when one document names several schemes (one weak placement, "4 supporting"). For
+the owner's ruling on showing the plot.
+
+Faults found, and what was done:
+
+1. The baseline analysts step failed once (a connection error after timeouts at 240 s;
+   one paper turn took 228 s) and was rerun; the rerun reused the three stored papers.
+   The analyst timeout is now 480 s.
+2. The report's prose used the internal ids "O1" and "O2". The report prompt now tells
+   the writer to use names (`scoping_report_v2`).
+3. Two page sentences began "The count differs from our judgement because". The page
+   prompt now asks for the reason in terms of the evidence (`option_page_v2`).
+4. The three wrong statuses: the status prompt now says "in place" is only for an option
+   done in full, and matches a joined option part by part (`longlist_status_v2`).
+5. A repaired sentence said "in the cited passage": the repair prompt forbids it
+   (`written_repair_v3`). Failed summaries overstated their section (a count, "only",
+   "cannot" for "would risk"): the summary rule names these.
+6. The Task Agent still said the assessment "is not yet available in this release": its
+   prompt now describes the assessment and the report (`task_agent_scoping_v9`, pull
+   request 2 only).
+
+Not exercised: the preference check (B13). The test wish ("results within five years")
+is a consideration on time to effect by the Task Agent's rules, not a preference, so the
+step made no call. Considerations are not read by the assessment; the contract asks only
+for preferences. To check with a plan that has a real preference.
+
+Not a fault, for the hand check: the longlist card of the procurement option says no
+document evaluates it (6 documents), and its page counts five evaluated schemes (150
+documents). The assessment knows more than the longlist did.
+
+**Acceptance check A6** (the evaluation set on the live check). Answer keys for the two
+assessed options are committed under `scripts/evals/options_scoping/reference/options/`:
+ten key points and the reference list for each, in our own words, from Nesta's Blueprint
+for halving obesity (three intervention pages and their rapid reviews; the notes with
+links are in `research/build/eval-keys/`). `option_briefing.py` on each page (results in
+the gitignored `results/` folder, 0.04 US dollars each):
+
+| Option | Key points stated: yes / partly / no | References held | Of those, cited on the page |
+|---|---|---:|---:|
+| Healthy food procurement standards | 2 / 5 / 3 of 10 | 2 of 10 | 0 |
+| Sugar-content taxes | 2 / 7 / 1 of 10 | 3 of 11 | 0 |
+
+The points missed on procurement are the Boston drinks study, compliance with England's
+School Food Standards and Scotland's Healthcare Retail Standard. Most "partly" answers
+are a page that says the same thing without the Blueprint's modelled figure (the pages
+give no modelled calorie figure where they found no evaluation). The task holds five of
+the Blueprint's 21 references and the pages cite none of them: the option searches found
+other documents for the same points. This is one field, two options and one reference
+source; the contract asks for several fields, which is not done.
+
 ## End-to-end command
 
-To fill.
+The flow was driven through the HTTP routes of a backend started from pull request 2's
+branch (its own `uvicorn` on port 8000, no reload, no frontend):
+`POST /tasks/{id}/task-agent-turns` to a plan, `POST /tasks/{id}/runs`, the check-in
+answer, the longlist walk, the unshortlist route to leave two places,
+`POST /tasks/{id}/assessments`, then the reads of each option's assessment and of the
+report. The driver scripts are `drive.py`, `poll.py` and the export
+scripts in `research/build/live-check-1/`. Scope: the contracted flow, on the laptop.
+The staging run (A5 on staging, Q8 timings, F7) needs deployment and is not done.
 
 ## Diff summary
 

@@ -180,6 +180,9 @@ eval-check:
 	uv run --project backend python scripts/evals/screening/tests/test_screening.py
 	uv run --project backend ruff check scripts/evals/screening
 	uv run --project backend ruff format --check scripts/evals/screening
+	uv run --project backend python scripts/evals/options_scoping/tests/test_options_scoping_evals.py
+	uv run --project backend ruff check scripts/evals/options_scoping
+	uv run --project backend ruff format --check scripts/evals/options_scoping
 
 # Installs frontend dependencies from the committed lockfile.
 # A prerequisite for drift-check (and any other frontend gate) in CI, where
