@@ -475,7 +475,10 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
         BASELINE_SECTIONS,
         BaselineWire,
     )
-    from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
+    from policy_atlas.options_scoping.reads.repair_prompt import (
+        SummaryRepairWire,
+        WrittenRepairWire,
+    )
     from policy_atlas.options_scoping.status.longlist_status_prompt import LonglistStatusWire
 
     if step == "baseline_search_plan":
@@ -524,6 +527,11 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
                 ],
                 "driver_links": [],
             }
+        )
+    if step == "baseline_write_repair" and "THE SUMMARIES" in str(messages[-1].get("content")):
+        summaries = _data_after(messages, "the section's sentences):")
+        return SummaryRepairWire.model_validate(
+            {"repaired": [{"key": item["key"], "summary": item["summary"]} for item in summaries]}
         )
     if step == "baseline_write_repair":
         sentences = _data_after(messages, "before and after it):")

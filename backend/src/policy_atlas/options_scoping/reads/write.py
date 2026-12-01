@@ -29,7 +29,10 @@ writer returns a wire with ``sections: list[Section]``
    ``citation`` annotation with one ``citation`` row for each chunk its cited
    lines touch (the quote is that chunk's part of the lines); an ``own``
    sentence carries a ``reasoning`` annotation. Each section's summary is
-   checked by the built summary judge before it is marked verified.
+   checked by the built summary judge before it is marked verified. The
+   summaries the judge failed with a reason go to one repair call (on the
+   repair step) with their section's sentences, and each repaired summary is
+   judged once more; what still fails, or was not returned, stays failed.
 
 **How a flag is stored.** A failed sentence's annotation payload has
 ``flagged: true``, ``flags`` (any of ``no_citation``, ``numbers``, ``judge``,
@@ -92,9 +95,12 @@ from policy_atlas.options_scoping.reads.lines import (
 )
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.repair_prompt import (
+    SUMMARY_REPAIR_PROMPT_VERSION,
     WRITTEN_REPAIR_MAX_OUTPUT_TOKENS,
     WRITTEN_REPAIR_PROMPT_VERSION,
+    SummaryRepairWire,
     WrittenRepairWire,
+    build_summary_repair_messages,
     build_written_repair_messages,
 )
 from policy_atlas.options_scoping.reads.written_prompt import Section, Sentence
@@ -323,8 +329,9 @@ class WriteResult[W: BaseModel]:
         counts: ``sentences`` by kind, ``quotes`` (citation rows), ``flagged``,
             ``repair_asked``, ``repaired``, ``removed_by_repair``, ``cites_dropped``,
             ``numbers_not_found``,
-            ``judge_calls``, ``summaries`` by status.
-        usage_totals: Token usage of the writer, the repair and both judges.
+            ``judge_calls``, ``summaries`` by status (``verified``, ``failed``) with
+            ``repair_asked`` and ``repaired`` for the summary repair.
+        usage_totals: Token usage of the writer, both repairs and both judges.
     """
 
     artefact_id: uuid.UUID
@@ -838,8 +845,8 @@ def _judge_summaries(
     summary_judge: SummaryJudge,
     jobs: Sequence[tuple[int, str, dict[str, Any]]],
     usage: UsageAccumulator,
-) -> dict[int, bool]:
-    """Each written summary through the built summary judge; a failed call fails it."""
+) -> dict[int, SummaryJudgeWire | None]:
+    """Each written summary through the built summary judge; ``None`` for a failed call."""
 
     def one(summary: str, detail: dict[str, Any]) -> UsageResult[SummaryJudgeWire] | None:
         try:
@@ -850,7 +857,7 @@ def _judge_summaries(
 
     if not jobs:
         return {}
-    passed: dict[int, bool] = {}
+    verdicts: dict[int, SummaryJudgeWire | None] = {}
     with ThreadPoolExecutor(max_workers=JUDGE_WIDTH, thread_name_prefix="written-summary") as pool:
         futures = {
             index: tracing.submit_with_context(pool, one, summary, detail)
@@ -860,8 +867,43 @@ def _judge_summaries(
             result = future.result()
             if result is not None:
                 usage.add(result[1])
-            passed[index] = result is not None and result[0].verdict == "pass"
-    return passed
+            verdicts[index] = result[0] if result is not None else None
+    return verdicts
+
+
+def _repair_summaries(
+    items: Sequence[dict[str, Any]],
+    *,
+    backend: ReadsBackend,
+    step: str,
+    usage: UsageAccumulator,
+) -> dict[str, str]:
+    """One call for every failed summary; returns each returned key's new text."""
+    messages = build_summary_repair_messages(
+        summaries_json=json.dumps(list(items), ensure_ascii=False, indent=1)
+    )
+    outcome = call_with_retry(
+        step,
+        lambda: backend.structured(
+            step=step,
+            messages=messages,
+            wire=SummaryRepairWire,
+            max_output_tokens=WRITTEN_REPAIR_MAX_OUTPUT_TOKENS,
+            prompt_version=SUMMARY_REPAIR_PROMPT_VERSION,
+        ),
+        lambda wire: wire,
+        retry_errors=False,
+        event="summary_repair",
+    )
+    for call_usage in outcome.usages:
+        usage.add(call_usage)
+    if outcome.value is None:
+        log.warning("written.summary_repair_failed", summaries=len(items))
+        return {}
+    repaired: dict[str, str] = {}
+    for item in outcome.value.repaired:
+        repaired.setdefault(item.key, _clean(item.summary))
+    return repaired
 
 
 def write_sections[W: BaseModel](
@@ -896,10 +938,10 @@ def write_sections[W: BaseModel](
         messages: The writer's assembled messages.
         wire: The writer's reply model; it has ``sections: list[Section]``.
         step: The writer's route step.
-        repair_step: The repair call's route step.
+        repair_step: The route step of the sentence and the summary repair calls.
         prompt_version: The writer's prompt version.
         max_output_tokens: The writer's token ceiling.
-        backend: The reads model seam (writer and repair).
+        backend: The reads model seam (writer and both repairs).
         judge: The built grounding judge.
         summary_judge: The built summary judge.
         held: The documents a citation may name; ``None`` for every document
@@ -1008,8 +1050,44 @@ def write_sections[W: BaseModel](
             summary_jobs.append(
                 (index, summary, _summary_detail(heading, role, prose, section_sentences))
             )
-    passed = _judge_summaries(summary_judge, summary_jobs, usage)
+    verdicts = _judge_summaries(summary_judge, summary_jobs, usage)
+    passed = {index: v is not None and v.verdict == "pass" for index, v in verdicts.items()}
     summaries = {index: summary for index, summary, _ in summary_jobs}
+    # A summary whose judge call failed has no reason to repair against; it stays failed.
+    to_repair = [
+        (index, detail, scrub_nul(verdict.reason))
+        for index, _, detail in summary_jobs
+        if (verdict := verdicts[index]) is not None
+        and verdict.verdict == "fail"
+        and verdict.reason.strip()
+    ]
+    summary_repaired = 0
+    if to_repair:
+        texts = _repair_summaries(
+            [
+                {
+                    "key": stored[index][0],
+                    "heading": stored[index][1],
+                    "summary": summaries[index],
+                    "why_it_failed": reason,
+                    "sentences": [a["text"] for a in detail["epistemic_annotations"]],
+                }
+                for index, detail, reason in to_repair
+            ],
+            backend=backend,
+            step=repair_step,
+            usage=usage,
+        )
+        rejudge = [
+            (index, text, detail)
+            for index, detail, _ in to_repair
+            if (text := texts.get(stored[index][0]))
+        ]
+        rejudged = _judge_summaries(summary_judge, rejudge, usage)
+        for index, text, _ in rejudge:
+            if (verdict := rejudged[index]) is not None and verdict.verdict == "pass":
+                summaries[index], passed[index] = text, True
+                summary_repaired += 1
     result_sections: list[WrittenSection] = []
     for index, (key, heading, role, block_id) in enumerate(stored):
         status = None if index not in summaries else ("verified" if passed[index] else "failed")
@@ -1038,6 +1116,8 @@ def write_sections[W: BaseModel](
         "summaries": {
             "verified": sum(1 for s in result_sections if s.summary_status == "verified"),
             "failed": sum(1 for s in result_sections if s.summary_status == "failed"),
+            "repair_asked": len(to_repair),
+            "repaired": summary_repaired,
         },
     }
     log.info("written.stored", step=step, artefact_id=str(artefact_id), **counts)

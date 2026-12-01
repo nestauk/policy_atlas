@@ -18,6 +18,7 @@ from policy_atlas.api.read_models.repository import artefact_out
 from policy_atlas.core.schema import (
     annotation,
     baseline_measure,
+    block,
     chunk,
     document_read,
     evidence_scope,
@@ -27,6 +28,7 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
+from policy_atlas.evidence_search.synthesis.section_prompt import SummaryJudgeWire
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
 from policy_atlas.options_scoping.baseline.analyst_prompt import (
     BASELINE_PAPER_QUESTIONS,
@@ -56,7 +58,7 @@ from policy_atlas.options_scoping.reads.reads_backend import (
     OpenAIReadsBackend,
     StubReadsBackend,
 )
-from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
+from policy_atlas.options_scoping.reads.repair_prompt import SummaryRepairWire, WrittenRepairWire
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.reads.write import WriteFailed, number_in_text, numbers_in
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
@@ -183,6 +185,7 @@ def _write(
     walk: Any,
     backend: StubReadsBackend,
     judge: StubGroundingJudgeBackend | None = None,
+    summary_judge: StubSynthesisBackend | None = None,
 ) -> dict[str, Any]:
     return baseline_write_scope(
         conn,
@@ -191,7 +194,7 @@ def _write(
         context=_context(walk),
         backend=backend,
         judge=judge or StubGroundingJudgeBackend(),
-        summary_judge=StubSynthesisBackend(),
+        summary_judge=summary_judge or StubSynthesisBackend(),
     )
 
 
@@ -382,6 +385,116 @@ def test_a_sentence_repaired_to_empty_text_is_removed_and_counted(conn: Connecti
     assert summary["flagged"] == 0
     (row,) = conn.execute(select(synthesis_result.c.counts)).all()
     assert row.counts["removed_by_repair"] == 1
+
+
+class _SummaryJudge(StubSynthesisBackend):
+    """Fails the summaries it is given, with a reason; passes every other."""
+
+    def __init__(self, failing: set[str]) -> None:
+        super().__init__()
+        self.failing = failing
+
+    def judge_summary(self, *, summary: str, detail: dict[str, Any]) -> Any:
+        if summary in self.failing:
+            return SummaryJudgeWire(verdict="fail", reason="It says more than the section."), None
+        return super().judge_summary(summary=summary, detail=detail)
+
+
+_KEY, _HEADING = BASELINE_SECTIONS[1]
+_OVERSTATED = f"The {_HEADING} in brief."
+
+
+def _summary_repair(text: str) -> Any:
+    def answer(_messages: list[ChatCompletionMessageParam]) -> SummaryRepairWire:
+        return SummaryRepairWire.model_validate({"repaired": [{"key": _KEY, "summary": text}]})
+
+    return answer
+
+
+def _stored_summaries(conn: Connection) -> list[tuple[str | None, str | None]]:
+    return [(row.summary, row.summary_status) for row in conn.execute(select(block))]
+
+
+def _summary_counts(conn: Connection) -> dict[str, int]:
+    (row,) = conn.execute(select(synthesis_result.c.counts)).all()
+    counts: dict[str, int] = row.counts["summaries"]
+    return counts
+
+
+def test_a_failed_summary_is_repaired_judged_again_and_stored_verified(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline([_sentence("Fares matter.", "own", [])]),
+            "baseline_write_repair": _summary_repair("Fares matter here."),
+        }
+    )
+    judge = _SummaryJudge({_OVERSTATED})
+
+    _write(conn, task_id, walk, backend, summary_judge=judge)
+
+    (messages,) = [m for step, m in backend.structured_calls if step == "baseline_write_repair"]
+    (item,) = json.loads(str(messages[-1]["content"]).split("the section's sentences):", 1)[1])
+    assert item == {
+        "key": _KEY,
+        "heading": _HEADING,
+        "summary": _OVERSTATED,
+        "why_it_failed": "It says more than the section.",
+        "sentences": ["Fares matter."],
+    }
+    assert "Fares matter here." in [i["summary"] for i in judge.summary_judge_inputs]
+    stored = _stored_summaries(conn)
+    assert ("Fares matter here.", "verified") in stored
+    assert _OVERSTATED not in [summary for summary, _ in stored]
+    assert (_summary_counts(conn)["repair_asked"], _summary_counts(conn)["repaired"]) == (1, 1)
+
+
+def test_a_repaired_summary_that_fails_again_stays_failed_and_the_write_succeeds(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline([_sentence("Fares matter.", "own", [])]),
+            "baseline_write_repair": _summary_repair("Still overstated."),
+        }
+    )
+
+    judge = _SummaryJudge({_OVERSTATED, "Still overstated."})
+
+    _write(conn, task_id, walk, backend, summary_judge=judge)
+
+    counts = _summary_counts(conn)
+    assert (counts["failed"], counts["repair_asked"], counts["repaired"]) == (1, 1, 0)
+    assert (None, "failed") in _stored_summaries(conn)
+    assert "Still overstated." not in [summary for summary, _ in _stored_summaries(conn)]
+
+
+def test_a_summary_repair_call_that_errors_leaves_the_summary_failed_and_the_write_succeeds(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+
+    def broken(_messages: list[ChatCompletionMessageParam]) -> SummaryRepairWire:
+        raise openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
+
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline([_sentence("Fares matter.", "own", [])]),
+            "baseline_write_repair": broken,
+        }
+    )
+
+    _write(conn, task_id, walk, backend, summary_judge=_SummaryJudge({_OVERSTATED}))
+
+    counts = _summary_counts(conn)
+    assert (counts["failed"], counts["repair_asked"], counts["repaired"]) == (1, 1, 0)
+    assert (None, "failed") in _stored_summaries(conn)
 
 
 def test_a_writer_call_that_fails_in_transport_is_not_sent_again_by_the_step(
