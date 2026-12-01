@@ -1,4 +1,4 @@
-"""The report that compares the assessed options (``scoping_report_v1``).
+"""The report that compares the assessed options (``scoping_report_v2``).
 
 One call on the top model writes an options paper from the page and papers of
 every assessed option and the whole baseline: a scope line, the sections, the
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
 
-SCOPING_REPORT_PROMPT_VERSION = "scoping_report_v1"
+SCOPING_REPORT_PROMPT_VERSION = "scoping_report_v2"
 SCOPING_REPORT_MAX_OUTPUT_TOKENS = 32_000
 
 #: The report's sections, in order: key, then heading.
@@ -176,6 +176,12 @@ preferred option. Keep the options in the order given, everywhere. Do not
 compare sizes of effect that are in different units, and compare effects only
 between options that serve the same outcome. Views of interested parties are
 attributed by name and are not given the weight of measured findings.
+
+The ids of the options ("O1", "O2") are for the fields that ask for an id.
+The reader never sees them: in every sentence, the scope line and the cells
+of the table, call an option by its name, or by a short form of its name
+that cannot be mistaken for another option ("the procurement standards",
+"a wider sugar tax").
 
 """
     + WRITING_RULES

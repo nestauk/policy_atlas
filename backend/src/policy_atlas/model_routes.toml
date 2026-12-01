@@ -141,7 +141,7 @@ option_search_plan = { tier = "standard", reasoning_effort = "low", timeout_s = 
 option_screen = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }
 scheme_ledger = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 option_map = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
-option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 240 }
+option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }
 option_chain_repair = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 option_placement = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 page_write = { tier = "standard", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces

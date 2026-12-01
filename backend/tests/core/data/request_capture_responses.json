@@ -1140,10 +1140,10 @@
   "path": "/openai/v1/responses",
   "step": "option_analyst",
   "timeout": {
-   "connect": 240.0,
-   "pool": 240.0,
-   "read": 240.0,
-   "write": 240.0
+   "connect": 480.0,
+   "pool": 480.0,
+   "read": 480.0,
+   "write": 480.0
   },
   "variant": ""
  },
@@ -1474,7 +1474,7 @@
  {
   "body": {
    "input": [
-    "system:b62cf5a3b1a15147",
+    "system:1b682d71216e76d9",
     "user:8419fe8aa70937f0"
    ],
    "max_output_tokens": 32000,
@@ -1487,7 +1487,7 @@
    },
    "store": false,
    "stream": true,
-   "text": "e9a843561ea36fe1"
+   "text": "0a92966a4f12ae6f"
   },
   "path": "/openai/v1/responses",
   "step": "page_write",
@@ -1502,7 +1502,7 @@
  {
   "body": {
    "input": [
-    "system:ea88c9968de78e89",
+    "system:3e1ce810180284f9",
     "user:ddeac40d8e2763d8"
    ],
    "max_output_tokens": 8000,
@@ -1556,7 +1556,7 @@
  {
   "body": {
    "input": [
-    "system:a71e4d0e6807abb1",
+    "system:418176f61a825960",
     "user:ceac452d27c0ae34"
    ],
    "max_output_tokens": 32000,
@@ -1569,7 +1569,7 @@
    },
    "store": false,
    "stream": true,
-   "text": "2f89c16599cdae40"
+   "text": "a8d92551de66ae74"
   },
   "path": "/openai/v1/responses",
   "step": "scoping_report",
@@ -1584,7 +1584,7 @@
  {
   "body": {
    "input": [
-    "system:ea88c9968de78e89",
+    "system:3e1ce810180284f9",
     "user:ddeac40d8e2763d8"
    ],
    "max_output_tokens": 8000,
@@ -2448,7 +2448,7 @@
  {
   "body": {
    "input": [
-    "system:71361a67da78db37",
+    "system:5b1f04f06b6a48f9",
     "user:cb47d9fd166be406"
    ],
    "max_output_tokens": 18432,
@@ -2472,7 +2472,7 @@
  {
   "body": {
    "input": [
-    "system:71361a67da78db37",
+    "system:5b1f04f06b6a48f9",
     "user:cb47d9fd166be406"
    ],
    "max_output_tokens": 18432,

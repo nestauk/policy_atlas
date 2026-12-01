@@ -199,7 +199,7 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "option_screen": 120.0,
     "scheme_ledger": 600.0,
     "option_map": 600.0,
-    "option_analyst": 240.0,
+    "option_analyst": 480.0,
     "option_chain_repair": 300.0,
     "option_placement": 300.0,
     "page_write": 600.0,

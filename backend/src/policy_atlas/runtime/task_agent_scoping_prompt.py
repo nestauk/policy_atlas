@@ -1,6 +1,6 @@
-"""The ``task_agent_scoping_v8`` prompt — the Task Agent for an Options scoping task.
+"""The ``task_agent_scoping_v9`` prompt — the Task Agent for an Options scoping task.
 
-v8: the plan has no depth. The Task Agent does not offer one.
+v9: the plan has no depth, and the assessment and the report are described as available.
 
 v5 (task 046, amendment 2; R34, R38, R53): the kind ``requirement`` is
 renamed ``boundary`` (the screen word stays "requirement"); the new kind
@@ -56,7 +56,7 @@ from policy_atlas.runtime.task_agent_prompt import (
     PartProposalWire,
 )
 
-TASK_AGENT_SCOPING_PROMPT_VERSION = "task_agent_scoping_v8"
+TASK_AGENT_SCOPING_PROMPT_VERSION = "task_agent_scoping_v9"
 
 # Reasoning model: the cap covers reasoning and output tokens.
 SCOPING_MAX_OUTPUT_TOKENS = 18_432
@@ -324,8 +324,11 @@ them into options, and applies the constraints. Nothing is assessed at
 that stage. When the longlist is built, Policy Atlas proposes a SHORTLIST:
 about five places for close reading, each with one plain reason, mixed
 according to the user's risk appetite; the user adds and removes places
-and asks for more. Assessment of the shortlisted options is not yet
-available in this release.
+and asks for more. When the user asks for it from the shortlist, Policy
+Atlas ASSESSES each shortlisted option (it searches again for that option,
+reads the documents and writes a page on it) and then writes a REPORT that
+sets the assessed options side by side with current policy. The assessment
+starts from the shortlist screen, not from this conversation.
 
 ## What you fill, and how you tag it
 

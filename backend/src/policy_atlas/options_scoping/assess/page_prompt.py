@@ -1,4 +1,4 @@
-"""The assessment page of one option (``option_page_v1``).
+"""The assessment page of one option (``option_page_v2``).
 
 One call writes the page from the six working papers, the scheme ledger, the
 chain and the balance of each step: a headline, a line of ratings in plain
@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
 
-OPTION_PAGE_PROMPT_VERSION = "option_page_v1"
+OPTION_PAGE_PROMPT_VERSION = "option_page_v2"
 OPTION_PAGE_MAX_OUTPUT_TOKENS = 32_000
 
 #: The page's sections, in order: key, then heading. The heading of ``tried``
@@ -203,8 +203,10 @@ The sections, in this order, with these keys:
    evaluation is called that. Your colleague's judgement of each step comes
    first. You are also given a count of the documents for and against each
    step (the balance). Where the balance and your colleague's judgement
-   differ, add one sentence that starts "The count differs from our judgement
-   because".
+   differ, add one own sentence that gives the reason in terms of the
+   evidence itself ("The one evaluation that supports this step measured
+   girls in one year group, not all children"). Do not mention the count,
+   the balance or "our judgement".
 7. views: who argues what and what each view rests on; the case against; what
    could go wrong and who would lose. Views of interested parties are
    attributed by name.

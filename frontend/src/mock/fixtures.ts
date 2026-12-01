@@ -1452,7 +1452,7 @@ export const mockScopingPlanReady: components["schemas"]["ScopingPlanDraft"] = {
       row: "shortlist",
       label: "Shortlist",
       blurb:
-        "Policy Atlas proposes about five places for close reading, one reason each, mixed to your risk appetite. Add, remove, ask for more. Assessment of the shortlisted options is not in this release.",
+        "Policy Atlas proposes about five places for close reading, one reason each, mixed to your risk appetite. Add, remove, ask for more.",
     },
   ],
   time_band: "10-15 minutes",

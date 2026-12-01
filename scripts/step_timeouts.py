@@ -224,7 +224,7 @@ SITES: tuple[Site, ...] = (
     Site("option_screen", "option_screen", 120, READS),
     Site("scheme_ledger", "scheme_ledger", 600, READS),
     Site("option_map", "option_map", 600, READS),
-    Site("option_analyst", "option_analyst", 240, READS),
+    Site("option_analyst", "option_analyst", 480, READS),
     Site("option_chain_repair", "option_chain_repair", 300, READS),
     Site("option_placement", "option_placement", 300, READS),
     Site("page_write", "page_write", 600, READS, exempt=True),
