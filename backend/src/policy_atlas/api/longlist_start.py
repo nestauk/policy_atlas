@@ -270,6 +270,7 @@ def admit_and_mint(
                     user_id=user_id,
                     evidence_scope_id=admitted.evidence_scope_id,
                     capability_run_id=admitted.capability_run_id,
+                    executor=executor,
                 )
             except BaseException:
                 _dispatching_tasks.discard(task_id)

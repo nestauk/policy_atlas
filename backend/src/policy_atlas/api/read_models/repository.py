@@ -84,7 +84,11 @@ from policy_atlas.api.contract import (
     ThemeRefOut,
     ThemeSourceOut,
 )
-from policy_atlas.api.contract.read_models import EvaluatedCountryOut, PlaceSentenceOut
+from policy_atlas.api.contract.read_models import (
+    EvaluatedCountryOut,
+    OptionAssessmentStateOut,
+    PlaceSentenceOut,
+)
 from policy_atlas.api.lifecycle import LIFECYCLE_EVENT_KINDS, both_generations
 from policy_atlas.api.read_models import history
 from policy_atlas.api.stage_vocabulary import activity
@@ -136,6 +140,7 @@ from policy_atlas.evidence_search.extract.quote_verify import build_basis, locat
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     NOT_READ_YET_REASONS as _NOT_READ_YET_REASONS,
 )
+from policy_atlas.options_scoping.assess.store import latest_assessments
 from policy_atlas.options_scoping.labels import DocumentLabels, labels_for_snapshots
 from policy_atlas.options_scoping.longlist.coverage import (
     ROLE_BUCKETS,
@@ -4022,6 +4027,7 @@ def _option_summary_fields(
     outcomes_total: int = 0,
     where_country: str | None = None,
     measure_names: Mapping[str, str] | None = None,
+    assessment: Any | None = None,
 ) -> dict[str, Any]:
     maturity = maturity_of(coverage, where_country=where_country, today_year=date.today().year)
     return {
@@ -4057,6 +4063,15 @@ def _option_summary_fields(
         "status_basis": _status_basis_out(row.status_basis, measure_names or {}),
         "status_also_in": _string_list(row.status_also_in),
         "would_be_new": row.would_be_new,
+        "assessment": (
+            OptionAssessmentStateOut(
+                state=assessment.state,
+                failure_reason=assessment.failure_reason,
+                current=assessment.design_version == row.design_version,
+            )
+            if assessment is not None
+            else None
+        ),
     }
 
 
@@ -4600,6 +4615,9 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
     merged = _also_found_as(conn, task_id)
     search_labels = _search_labels(conn, task_id, searches.values())
     measure_names = _measure_names(conn, rows)
+    assessments = latest_assessments(
+        conn, task_id=task_id, design_versions={row.option_id: row.design_version for row in rows}
+    )
 
     def coverage_of(oid: uuid.UUID) -> Mapping[str, Any]:
         search = searches.get(oid)
@@ -4630,6 +4648,7 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
                 outcomes_total=len(plan_outcomes),
                 where_country=where_country,
                 measure_names=measure_names,
+                assessment=assessments.get(oid),
             )
         )
         for oid in [*themed, *unthemed]
@@ -5219,6 +5238,9 @@ def option_out(conn: Connection, task_id: uuid.UUID, option_id: uuid.UUID) -> Op
             outcomes_total=len(plan_outcomes),
             where_country=where_country,
             measure_names=_measure_names(conn, [row]),
+            assessment=latest_assessments(
+                conn, task_id=task_id, design_versions={option_id: row.design_version}
+            ).get(option_id),
         ),
         design=design,
         design_features=list(design.design_features),

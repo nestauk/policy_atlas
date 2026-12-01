@@ -599,6 +599,30 @@
         "title": "ArtefactSourceNoteFrame",
         "type": "object"
       },
+      "AssessmentsStartedOut": {
+        "description": "An assessment run just opened.\n\nArgs:\n    capability_run_id: The run's walk.\n    option_assessment_ids: The assessments it makes, one for each option,\n        in shortlist order.",
+        "properties": {
+          "capability_run_id": {
+            "format": "uuid",
+            "title": "Capability Run Id",
+            "type": "string"
+          },
+          "option_assessment_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Option Assessment Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "capability_run_id",
+          "option_assessment_ids"
+        ],
+        "title": "AssessmentsStartedOut",
+        "type": "object"
+      },
       "AuthorityOut": {
         "description": "Who can act on the option (task 046, R43): a label, not a verdict.\n\nArgs:\n    label: `within_your_power` \u00b7 `needs_action_by` \u00b7 `unclear`.\n    body: The body that must act, when the label is `needs_action_by`.\n    reason: Why, in one sentence.",
         "properties": {
@@ -4076,6 +4100,17 @@
                   "measures_ledger",
                   "baseline_analysts",
                   "baseline_write",
+                  "option_assessments",
+                  "assess_options",
+                  "scoping_report",
+                  "option_search_plan",
+                  "option_screen",
+                  "scheme_ledger",
+                  "option_map",
+                  "option_analysts",
+                  "option_claims",
+                  "page_write",
+                  "option_preferences",
                   "toc_draft",
                   "toc_read",
                   "toc_item_searches",
@@ -4833,6 +4868,174 @@
         "title": "OptionAddedOut",
         "type": "object"
       },
+      "OptionAssessmentOut": {
+        "description": "An option's latest assessment: of its current design version, else of any.\n\nThe page fields are `null` until the option is `assessed`.\n\nArgs:\n    option_assessment_id: The assessment.\n    option_id: The option.\n    state: Where the assessment stands.\n    failure_reason: Why it failed, in plain words; `null` unless `failed`.\n    generation: Which run of this option and design version it is (1 first).\n    design_version: The design version assessed.\n    current: Whether that is the option's current design version.\n    headline: The page's one-line headline.\n    ratings: The page's ratings, in plain words.\n    basis: What the page rests on: searches run, documents found, read in\n        full, read as abstract only.\n    chain: The option's chain, its claims and their placements.\n    preference_checks: Each plan preference, met or not, with its reason.\n    sections: The page's sections.\n    artefact_id: The page's artefact.",
+        "properties": {
+          "artefact_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artefact Id"
+          },
+          "basis": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "chain": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "design_version": {
+            "title": "Design Version",
+            "type": "integer"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "option_assessment_id": {
+            "format": "uuid",
+            "title": "Option Assessment Id",
+            "type": "string"
+          },
+          "option_id": {
+            "format": "uuid",
+            "title": "Option Id",
+            "type": "string"
+          },
+          "preference_checks": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preference Checks"
+          },
+          "ratings": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratings"
+          },
+          "sections": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "searching",
+              "reading",
+              "analysing",
+              "writing",
+              "assessed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "option_assessment_id",
+          "option_id",
+          "state",
+          "generation",
+          "design_version",
+          "current"
+        ],
+        "title": "OptionAssessmentOut",
+        "type": "object"
+      },
+      "OptionAssessmentStateOut": {
+        "description": "The state of an option's latest assessment, as lists and cards show it.\n\nArgs:\n    state: Where the assessment stands.\n    failure_reason: Why it failed, in plain words; `null` unless `failed`.\n    current: Whether it is of the option's current design version.",
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "searching",
+              "reading",
+              "analysing",
+              "writing",
+              "assessed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "current"
+        ],
+        "title": "OptionAssessmentStateOut",
+        "type": "object"
+      },
       "OptionDesignOut": {
         "description": "A specified design Policy Atlas proposed back from an option's words.\n\nArgs:\n    name: A short option name.\n    description: One sentence: what is done, by whom, for whom.\n    design_features: The features that define the option.\n    outcomes_served: Which of the plan's outcomes the option is for.\n    assumed: The features Policy Atlas supplied rather than the user\n        stated; shown as assumed.\n    version: The design's version.",
         "properties": {
@@ -5102,6 +5305,16 @@
               }
             ],
             "title": "Ambition Reason"
+          },
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionAssessmentStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "authority": {
             "anyOf": [
@@ -5674,7 +5887,7 @@
         "type": "object"
       },
       "OptionSummaryOut": {
-        "description": "One option as the list view and the grid show it.\n\nArgs:\n    option_id: Stable option identity.\n    name: Option name.\n    description: One-sentence description.\n    outcomes_served: The plan's outcomes the option serves.\n    origin: Where it came from.\n    state: Included or excluded.\n    exclusion: Why it is excluded; `null` when included.\n    no_in_scope_evidence: Included, but none of its documents passes the\n        plan's evidence restriction.\n    primary_lever_type: The primary lever type; `null` when none fits or\n        the option is not typed yet.\n    lever_none_fits_reason: Why no lever type fits.\n    secondary_lever_types: The other lever types it also touches.\n    ambition: `less` \u00b7 `more` \u00b7 `null`: how big a proposal the option is\n        against the baseline, compared with the other options of the list;\n        `null` when it does not stand out or is not profiled yet.\n    ambition_reason: The one-line justification.\n    profile: What the option would take (task 046); `null` when the\n        option has no complete profile.\n    authority: Who can act on it (task 046, R43); `null` when none was\n        recorded.\n    taxonomy_version: The lever-type list version it was typed under.\n    document_count: Its documents (DOI-collapsed).\n    evaluated_count: Documents that evaluate it.\n    relations: Its relations to other options.\n    search_pending: An option added since the build whose own option\n        search is still running or paused; its counts read zero until it ends.\n    from_section: The Evidence search report section a *from your\n        evidence search* option was drawn from; `null` for any other\n        origin, or when the section was not recorded (task 045, F3).\n    also_found_as: The names of the duplicates merged into this option\n        (their documents are its documents); empty when none.\n    lever_reason: One sentence on why the option has its lever type,\n        when the typing pass recorded one; `null` otherwise (task 046,\n        R29).\n    evaluated_countries: The countries of its evaluating documents, the\n        plan's Where country first, then most documents first (task 046,\n        amendment 4, R76); empty when no evaluation gives a country.\n    outcomes_evaluated: The plan outcomes at least one evaluating\n        document measured (R76).\n    outcomes_total: The outcome count of the plan the longlist was built\n        from (R76).\n    shortlist: Its place on the shortlist (task 055); `null` when it\n        holds none.\n    maturity: Its maturity rung (task 055); `null` for a longlist\n        written before the rung existed.\n    status: How it relates to the measures already in place; `null`\n        until it is marked. Any status can be shortlisted.\n    status_basis: What the status rests on; `null` until it is marked.\n    status_also_in: The other places it is already in force.\n    would_be_new: One sentence on what choosing it could still add;\n        `null` until it is marked.",
+        "description": "One option as the list view and the grid show it.\n\nArgs:\n    option_id: Stable option identity.\n    name: Option name.\n    description: One-sentence description.\n    outcomes_served: The plan's outcomes the option serves.\n    origin: Where it came from.\n    state: Included or excluded.\n    exclusion: Why it is excluded; `null` when included.\n    no_in_scope_evidence: Included, but none of its documents passes the\n        plan's evidence restriction.\n    primary_lever_type: The primary lever type; `null` when none fits or\n        the option is not typed yet.\n    lever_none_fits_reason: Why no lever type fits.\n    secondary_lever_types: The other lever types it also touches.\n    ambition: `less` \u00b7 `more` \u00b7 `null`: how big a proposal the option is\n        against the baseline, compared with the other options of the list;\n        `null` when it does not stand out or is not profiled yet.\n    ambition_reason: The one-line justification.\n    profile: What the option would take (task 046); `null` when the\n        option has no complete profile.\n    authority: Who can act on it (task 046, R43); `null` when none was\n        recorded.\n    taxonomy_version: The lever-type list version it was typed under.\n    document_count: Its documents (DOI-collapsed).\n    evaluated_count: Documents that evaluate it.\n    relations: Its relations to other options.\n    search_pending: An option added since the build whose own option\n        search is still running or paused; its counts read zero until it ends.\n    from_section: The Evidence search report section a *from your\n        evidence search* option was drawn from; `null` for any other\n        origin, or when the section was not recorded (task 045, F3).\n    also_found_as: The names of the duplicates merged into this option\n        (their documents are its documents); empty when none.\n    lever_reason: One sentence on why the option has its lever type,\n        when the typing pass recorded one; `null` otherwise (task 046,\n        R29).\n    evaluated_countries: The countries of its evaluating documents, the\n        plan's Where country first, then most documents first (task 046,\n        amendment 4, R76); empty when no evaluation gives a country.\n    outcomes_evaluated: The plan outcomes at least one evaluating\n        document measured (R76).\n    outcomes_total: The outcome count of the plan the longlist was built\n        from (R76).\n    shortlist: Its place on the shortlist (task 055); `null` when it\n        holds none.\n    maturity: Its maturity rung (task 055); `null` for a longlist\n        written before the rung existed.\n    status: How it relates to the measures already in place; `null`\n        until it is marked. Any status can be shortlisted.\n    status_basis: What the status rests on; `null` until it is marked.\n    status_also_in: The other places it is already in force.\n    would_be_new: One sentence on what choosing it could still add;\n        `null` until it is marked.\n    assessment: Its latest assessment's state (of its current design\n        version, else of any); `null` when it has none.",
         "properties": {
           "also_found_as": {
             "items": {
@@ -5708,6 +5921,16 @@
               }
             ],
             "title": "Ambition Reason"
+          },
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionAssessmentStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "authority": {
             "anyOf": [
@@ -6974,6 +7197,17 @@
               "measures_ledger",
               "baseline_analysts",
               "baseline_write",
+              "option_assessments",
+              "assess_options",
+              "scoping_report",
+              "option_search_plan",
+              "option_screen",
+              "scheme_ledger",
+              "option_map",
+              "option_analysts",
+              "option_claims",
+              "page_write",
+              "option_preferences",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -7704,6 +7938,17 @@
               "measures_ledger",
               "baseline_analysts",
               "baseline_write",
+              "option_assessments",
+              "assess_options",
+              "scoping_report",
+              "option_search_plan",
+              "option_screen",
+              "scheme_ledger",
+              "option_map",
+              "option_analysts",
+              "option_claims",
+              "page_write",
+              "option_preferences",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -9477,6 +9722,17 @@
               "measures_ledger",
               "baseline_analysts",
               "baseline_write",
+              "option_assessments",
+              "assess_options",
+              "scoping_report",
+              "option_search_plan",
+              "option_screen",
+              "scheme_ledger",
+              "option_map",
+              "option_analysts",
+              "option_claims",
+              "page_write",
+              "option_preferences",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -9612,6 +9868,17 @@
               "measures_ledger",
               "baseline_analysts",
               "baseline_write",
+              "option_assessments",
+              "assess_options",
+              "scoping_report",
+              "option_search_plan",
+              "option_screen",
+              "scheme_ledger",
+              "option_map",
+              "option_analysts",
+              "option_claims",
+              "page_write",
+              "option_preferences",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -9709,6 +9976,17 @@
               "measures_ledger",
               "baseline_analysts",
               "baseline_write",
+              "option_assessments",
+              "assess_options",
+              "scoping_report",
+              "option_search_plan",
+              "option_screen",
+              "scheme_ledger",
+              "option_map",
+              "option_analysts",
+              "option_claims",
+              "page_write",
+              "option_preferences",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -10942,6 +11220,17 @@
                   "measures_ledger",
                   "baseline_analysts",
                   "baseline_write",
+                  "option_assessments",
+                  "assess_options",
+                  "scoping_report",
+                  "option_search_plan",
+                  "option_screen",
+                  "scheme_ledger",
+                  "option_map",
+                  "option_analysts",
+                  "option_claims",
+                  "page_write",
+                  "option_preferences",
                   "toc_draft",
                   "toc_read",
                   "toc_item_searches",
@@ -15664,6 +15953,55 @@
         ]
       }
     },
+    "/api/v1/tasks/{task_id}/assessments": {
+      "post": {
+        "description": "Assess the shortlisted options not yet assessed at their current design.\n\nOne run: one walk for each option, a few at a time, then the report. The\naccess check runs in its own short transaction, then the opener takes the\ndispatch lock and the task row. Refused with 409 ``run_active`` (another\nwalk runs on the task), ``too_many_options`` (the shortlist holds more\nthan the run takes), ``nothing_to_assess``, ``capacity`` or\n``user_capacity``.",
+        "operationId": "post_assessments_api_v1_tasks__task_id__assessments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentsStartedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Assessments",
+        "tags": [
+          "longlist"
+        ]
+      }
+    },
     "/api/v1/tasks/{task_id}/baseline": {
       "get": {
         "description": "Return the baseline's measures (removed ones marked), drivers and powers, or 404.",
@@ -17444,6 +17782,65 @@
           }
         ],
         "summary": "Get Option",
+        "tags": [
+          "longlist"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/options/{option_id}/assessment": {
+      "get": {
+        "description": "Return an option's latest assessment: of its current design version, else of any.\n\nReadable as the longlist is. Answers for an option taken off the\nshortlist too: its assessment is kept. 404 when the option has none.",
+        "operationId": "get_option_assessment_api_v1_tasks__task_id__options__option_id__assessment_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "option_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Option Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionAssessmentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Option Assessment",
         "tags": [
           "longlist"
         ]

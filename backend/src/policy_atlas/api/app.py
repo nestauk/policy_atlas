@@ -80,6 +80,10 @@ _CONFLICT_CODES = {
     "enrolled_elsewhere",
     # A change to the baseline's measures once its check-in is answered (or before it opens).
     "check_in_not_open",
+    # Assess: the shortlist holds more than the run takes, or every
+    # shortlisted option is already assessed at its current design.
+    "too_many_options",
+    "nothing_to_assess",
 }
 
 _CAPACITY_CODES = {"chat_capacity", "resend_cooldown"}

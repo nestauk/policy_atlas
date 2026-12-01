@@ -44,13 +44,14 @@ from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_q
 from policy_atlas.core import tracing
 from policy_atlas.core.schema import capability_run, task, task_agent_transcript
 from policy_atlas.runtime.capability_registry import (
+    OPTIONS_SCOPING,
     THEORY_OF_CHANGE,
     expect_toc_plan,
     latest_approved_plan_row,
     validate_plan,
 )
 from policy_atlas.runtime.option_search import unattended_plan
-from policy_atlas.runtime.runner import RunnerBackends, run_plan
+from policy_atlas.runtime.runner import RunnerBackends, RunPlanOutcome, run_plan
 from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE
 from policy_atlas.theory_of_change.store import has_graph
 
@@ -167,6 +168,7 @@ def _dispatch_run(
     user_id: str,
     evidence_scope_id: uuid.UUID | None = None,
     capability_run_id: uuid.UUID | None = None,
+    executor: ThreadPoolExecutor | None = None,
 ) -> None:
     """Run one approved walk on an executor worker and release its reservation.
 
@@ -183,7 +185,12 @@ def _dispatch_run(
         capability_run_id: The walk's identity when the start surface minted
             it (task 045); ``None`` lets the runner mint one. A walk whose
             dispatch raises is marked ``interrupted`` by this id only.
+        executor: The walk executor this worker belongs to, for a walk that
+            opens another through the capacity gate once it ends (an
+            unattended task's assessment run); ``None`` opens none.
     """
+    # The options-scoping walk that ended last, for the unattended assessment.
+    ended = None
     try:
         # Opened inside the executor worker: contextvars do not cross a plain
         # executor.submit. run_plan opens its own session scope per component.
@@ -223,11 +230,12 @@ def _dispatch_run(
                 session_id=task_id,
                 capability_run_id=capability_run_id,
             )
+            ended = outcome
             if outcome.follow_on == LONGLIST_PURPOSE:
                 # Unattended: the baseline recorded its standing
                 # default at the gate, so the longlist walk opens here, inline
                 # on this worker, the moment the baseline has ended.
-                _run_follow_on_longlist(
+                ended = _run_follow_on_longlist(
                     engine,
                     task_id=task_id,
                     capability=capability,
@@ -269,6 +277,22 @@ def _dispatch_run(
                 # the chained check has its own
                 # pre-insert window, so reserve again and release on its row.
                 _dispatching_tasks.add(task_id)
+    if ended is not None and executor is not None and capability == OPTIONS_SCOPING:
+        # After this walk's reservation is given back: the assessment run is
+        # a new walk through the capacity gate, never run on this worker.
+        from policy_atlas.api.assessment_start import follow_on_assessment
+
+        try:
+            follow_on_assessment(
+                engine,
+                task_id=task_id,
+                ended=ended,
+                backends=backends,
+                executor=executor,
+                user_id=user_id,
+            )
+        except Exception:
+            log.exception("api.follow_on_assessment_failed", task_id=str(task_id))
     if queued is not None:
         scope_id, next_plan_row, next_user = queued
         release_when_open(engine, task_id=task_id, capability_run_id=next_id)
@@ -290,12 +314,15 @@ def _run_follow_on_longlist(
     task_id: uuid.UUID,
     capability: str,
     backends: RunnerBackends,
-) -> None:
+) -> RunPlanOutcome | None:
     """Open and run the unattended follow-on longlist walk on this worker.
 
     The opener's mint-and-run without its capacity gate: this worker is the
     capacity the baseline already held. The admission still stands — a walk
     another surface started in the gap wins, and this one is not opened.
+
+    Returns:
+        The longlist walk's outcome, or ``None`` when it was not opened.
     """
     # Imported here: the opener imports this module.
     from policy_atlas.api.longlist_start import LonglistRefused, admit_and_mint
@@ -306,11 +333,11 @@ def _run_follow_on_longlist(
         log.warning(
             "api.follow_on_longlist_refused", task_id=str(task_id), reason=exc.reason
         )
-        return
+        return None
     release_when_open(
         engine, task_id=task_id, capability_run_id=admitted.capability_run_id
     )
-    run_plan(
+    return run_plan(
         engine,
         task_id=task_id,
         evidence_scope_id=admitted.evidence_scope_id,
@@ -480,6 +507,7 @@ def create_run(
             backends=backends,
             user_id=user.user_id,
             capability_run_id=walk_id,
+            executor=executor,
         )
     try:
         created = _await_new_run(
@@ -675,6 +703,7 @@ def start_toc_check(
             user_id=user_id,
             evidence_scope_id=scope_id,
             capability_run_id=walk_id,
+            executor=executor,
         )
     # Give the reservation back once the row exists, as the other start
     # surfaces do; held for the whole check it counted twice against both

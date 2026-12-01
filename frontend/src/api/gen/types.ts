@@ -530,6 +530,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/assessments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Assessments
+         * @description Assess the shortlisted options not yet assessed at their current design.
+         *
+         *     One run: one walk for each option, a few at a time, then the report. The
+         *     access check runs in its own short transaction, then the opener takes the
+         *     dispatch lock and the task row. Refused with 409 ``run_active`` (another
+         *     walk runs on the task), ``too_many_options`` (the shortlist holds more
+         *     than the run takes), ``nothing_to_assess``, ``capacity`` or
+         *     ``user_capacity``.
+         */
+        post: operations["post_assessments_api_v1_tasks__task_id__assessments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/baseline": {
         parameters: {
             query?: never;
@@ -972,6 +999,29 @@ export interface paths {
          * @description Return one option's card, or an indistinguishable 404.
          */
         get: operations["get_option_api_v1_tasks__task_id__options__option_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/options/{option_id}/assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Option Assessment
+         * @description Return an option's latest assessment: of its current design version, else of any.
+         *
+         *     Readable as the longlist is. Answers for an option taken off the
+         *     shortlist too: its assessment is kept. 404 when the option has none.
+         */
+        get: operations["get_option_assessment_api_v1_tasks__task_id__options__option_id__assessment_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2362,6 +2412,24 @@ export interface components {
              * @enum {string}
              */
             type: "artefact.source_note";
+        };
+        /**
+         * AssessmentsStartedOut
+         * @description An assessment run just opened.
+         *
+         *     Args:
+         *         capability_run_id: The run's walk.
+         *         option_assessment_ids: The assessments it makes, one for each option,
+         *             in shortlist order.
+         */
+        AssessmentsStartedOut: {
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+            /** Option Assessment Ids */
+            option_assessment_ids: string[];
         };
         /**
          * AuthorityOut
@@ -4098,7 +4166,7 @@ export interface components {
             /** Paused Seconds */
             paused_seconds?: number;
             /** Stage */
-            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
             /** Stage Label */
             stage_label?: string | null;
             /**
@@ -4493,6 +4561,88 @@ export interface components {
             option: components["schemas"]["OptionOut"];
         };
         /**
+         * OptionAssessmentOut
+         * @description An option's latest assessment: of its current design version, else of any.
+         *
+         *     The page fields are `null` until the option is `assessed`.
+         *
+         *     Args:
+         *         option_assessment_id: The assessment.
+         *         option_id: The option.
+         *         state: Where the assessment stands.
+         *         failure_reason: Why it failed, in plain words; `null` unless `failed`.
+         *         generation: Which run of this option and design version it is (1 first).
+         *         design_version: The design version assessed.
+         *         current: Whether that is the option's current design version.
+         *         headline: The page's one-line headline.
+         *         ratings: The page's ratings, in plain words.
+         *         basis: What the page rests on: searches run, documents found, read in
+         *             full, read as abstract only.
+         *         chain: The option's chain, its claims and their placements.
+         *         preference_checks: Each plan preference, met or not, with its reason.
+         *         sections: The page's sections.
+         *         artefact_id: The page's artefact.
+         */
+        OptionAssessmentOut: {
+            /** Artefact Id */
+            artefact_id?: string | null;
+            /** Basis */
+            basis?: unknown | null;
+            /** Chain */
+            chain?: unknown | null;
+            /** Current */
+            current: boolean;
+            /** Design Version */
+            design_version: number;
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Generation */
+            generation: number;
+            /** Headline */
+            headline?: string | null;
+            /**
+             * Option Assessment Id
+             * Format: uuid
+             */
+            option_assessment_id: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+            /** Preference Checks */
+            preference_checks?: unknown | null;
+            /** Ratings */
+            ratings?: unknown | null;
+            /** Sections */
+            sections?: unknown | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "searching" | "reading" | "analysing" | "writing" | "assessed" | "failed";
+        };
+        /**
+         * OptionAssessmentStateOut
+         * @description The state of an option's latest assessment, as lists and cards show it.
+         *
+         *     Args:
+         *         state: Where the assessment stands.
+         *         failure_reason: Why it failed, in plain words; `null` unless `failed`.
+         *         current: Whether it is of the option's current design version.
+         */
+        OptionAssessmentStateOut: {
+            /** Current */
+            current: boolean;
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "searching" | "reading" | "analysing" | "writing" | "assessed" | "failed";
+        };
+        /**
          * OptionDesignOut
          * @description A specified design Policy Atlas proposed back from an option's words.
          *
@@ -4635,6 +4785,7 @@ export interface components {
             ambition?: ("less" | "more") | null;
             /** Ambition Reason */
             ambition_reason?: string | null;
+            assessment?: components["schemas"]["OptionAssessmentStateOut"] | null;
             authority?: components["schemas"]["AuthorityOut"] | null;
             /** Capability Run Id */
             capability_run_id?: string | null;
@@ -4934,6 +5085,8 @@ export interface components {
          *         status_also_in: The other places it is already in force.
          *         would_be_new: One sentence on what choosing it could still add;
          *             `null` until it is marked.
+         *         assessment: Its latest assessment's state (of its current design
+         *             version, else of any); `null` when it has none.
          */
         OptionSummaryOut: {
             /** Also Found As */
@@ -4942,6 +5095,7 @@ export interface components {
             ambition?: ("less" | "more") | null;
             /** Ambition Reason */
             ambition_reason?: string | null;
+            assessment?: components["schemas"]["OptionAssessmentStateOut"] | null;
             authority?: components["schemas"]["AuthorityOut"] | null;
             /** Description */
             description: string;
@@ -5498,7 +5652,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
         };
         /**
          * PlanUpdatedFrame
@@ -5921,7 +6075,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /** Started At */
             started_at?: string | null;
             /**
@@ -6715,7 +6869,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /** Summary */
             summary?: {
                 [key: string]: number | string;
@@ -6763,7 +6917,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -6795,7 +6949,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -7517,7 +7671,7 @@ export interface components {
              * Stage
              * @default null
              */
-            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
             /**
              * Total
              * @default null
@@ -9545,6 +9699,37 @@ export interface operations {
             };
         };
     };
+    post_assessments_api_v1_tasks__task_id__assessments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentsStartedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_baseline_api_v1_tasks__task_id__baseline_get: {
         parameters: {
             query?: never;
@@ -10286,6 +10471,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OptionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_option_assessment_api_v1_tasks__task_id__options__option_id__assessment_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionAssessmentOut"];
                 };
             };
             /** @description Validation Error */

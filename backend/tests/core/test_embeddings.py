@@ -131,7 +131,7 @@ def test_table_count(conn: Connection) -> None:
     # `intervention_profile_record`; no evidence-search table changed. 49 -> 50:
     # task 054 iteration 3 adds `toc_figure` (C37); 50 -> 51: increment 2 adds
     # `toc_proposal` (C45); 51 -> 52: increment 5 adds `task_upload` (C8).
-    assert len(metadata.tables) == 61  # five options-scoping read and baseline tables
+    assert len(metadata.tables) == 63  # the option assessment and the scoping report
 
 
 def test_uq_chunk_embedding_unit_rejects_duplicate(conn: Connection) -> None:

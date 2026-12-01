@@ -74,7 +74,7 @@ from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
-from policy_atlas.runtime import option_search, steering_events
+from policy_atlas.runtime import assessment, option_search, steering_events
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
     build_watch_discretion_hook,
@@ -102,6 +102,7 @@ from policy_atlas.runtime.harness import run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
 from policy_atlas.runtime.scoping_plan import (
+    ASSESSMENT_PURPOSE,
     BASELINE_GATE_STEP,
     LONGLIST_PURPOSE,
     TARGETED_PURPOSE,
@@ -1043,6 +1044,9 @@ def _run_plan_impl(
     # run, on a resumed walk).
     option_search_children: list[uuid.UUID] | None = None
     option_searches_joined = False
+    # An assessment run's option walks: started and waited for once, before
+    # ``assess_options``.
+    options_assessed = False
     # A theory-of-change check walk's item searches (S3): the same
     # two barriers, dispatched before the first step and joined before
     # ``toc_select``. A ToC walk never pauses, so never resumes.
@@ -1320,6 +1324,28 @@ def _run_plan_impl(
                             stage,
                             f"{joined.failed} of {joined.total} second searches did not finish",
                         )
+        if (
+            purpose == ASSESSMENT_PURPOSE
+            and step.component == "assess_options"
+            and not options_assessed
+        ):
+            # Every option's walk, started on the assessment pool and waited
+            # for outside any transaction; ``assess_options`` then counts how
+            # they ended. Runner-level, as the option searches are (P1).
+            options_assessed = True
+            assessment.run_option_assessments(
+                engine,
+                task_id=task_id,
+                parent_id=capability_run_id,
+                evidence_scope_id=evidence_scope_id,
+                plan_row={
+                    "plan_id": steering_state.plan_id,
+                    "version": steering_state.plan_version,
+                    "payload": steering_state.plan.model_dump(mode="json"),
+                },
+                backends=backend_bundle,
+                session_id=session_id,
+            )
         if purpose == LONGLIST_PURPOSE:
             # The fan-out: the first step after ``suggest`` (whether it
             # succeeded or not — the user's own options are entrants either
@@ -5753,6 +5779,15 @@ def _open_capability_run(
                 parent_capability_run_id=parent_capability_run_id,
             )
         )
+        if purpose == ASSESSMENT_PURPOSE:
+            # An option's walk is recorded on its assessment row as it opens.
+            assessment.attach_walk(
+                conn,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                evidence_scope_id=evidence_scope_id,
+                scope_context=scope_context,
+            )
         events.append(
             conn,
             task_id=task_id,
@@ -5784,7 +5819,11 @@ def _finish_run(
 ) -> RunPlanOutcome:
     with engine.connect() as conn:
         walk_scope = conn.execute(
-            select(evidence_scope.c.purpose, capability_run.c.parent_capability_run_id)
+            select(
+                evidence_scope.c.purpose,
+                evidence_scope.c.context,
+                capability_run.c.parent_capability_run_id,
+            )
             .select_from(
                 capability_run.join(
                     evidence_scope,
@@ -5796,7 +5835,11 @@ def _finish_run(
             .where(capability_run.c.task_id == task_id)
         ).one_or_none()
     purpose = walk_scope.purpose if walk_scope is not None else None
-    if purpose in (LONGLIST_PURPOSE, TOC_PURPOSE):
+    if purpose in (LONGLIST_PURPOSE, TOC_PURPOSE) or (
+        walk_scope is not None
+        and purpose == ASSESSMENT_PURPOSE
+        and walk_scope.parent_capability_run_id is None
+    ):
         # Every end of a longlist walk — the spine failed, an abort, or the
         # walk's own finish — ends the option searches the join never waited
         # for, before the walk itself. After a join, a no-op.
@@ -5880,6 +5923,15 @@ def _finish_run(
         # watching belongs to its parent. Nor does any option search.
         # Nor does a theory-of-change walk: the thread stays open
         # through the check and after it.
+        if purpose == ASSESSMENT_PURPOSE and walk_scope is not None:
+            # An assessment the walk leaves on its way ends ``failed``, with why.
+            assessment.end_assessment_walk(
+                conn,
+                task_id=task_id,
+                scope_context=walk_scope.context,
+                status=status,
+                outcomes=outcomes,
+            )
         if (
             status in ("succeeded", "degraded")
             and not is_child

@@ -606,7 +606,8 @@ evidence_scope = Table(
     # Composite unique target for source_screening_result FK
     UniqueConstraint("evidence_scope_id", "task_id", name="uq_evidence_scope_id_task"),
     CheckConstraint(
-        "purpose IN ('baseline', 'longlist', 'variant', 'targeted', 'shortlist', 'toc')",
+        "purpose IN ('baseline', 'longlist', 'variant', 'targeted', 'shortlist', 'toc', "
+        "'assessment')",
         name="ck_scope_purpose",
     ),
     # MATCH SIMPLE, per the ``plan.evidence_scope_id`` precedent above it: a
@@ -1996,14 +1997,117 @@ scoping_paper = Table(
     Column("scoping_paper_id", UUID(as_uuid=True), primary_key=True),
     Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
     Column("capability_run_id", UUID(as_uuid=True), nullable=False),
-    # No foreign key yet: the assessment table arrives in a later revision.
     Column("option_assessment_id", UUID(as_uuid=True), nullable=True),
     Column("kind", Text, nullable=False),
     Column("content", Text, nullable=False),
     Column("meta", JSONB, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     _walk_fk("fk_spaper_run_task"),
+    ForeignKeyConstraint(
+        ["option_assessment_id", "task_id"],
+        ["option_assessment.option_assessment_id", "option_assessment.task_id"],
+        name="fk_spaper_assessment_task",
+        match="SIMPLE",
+    ),
     Index("ix_spaper_task_run", "task_id", "capability_run_id"),
+)
+
+#: The states an option's assessment moves through, in order, then the two ends.
+OPTION_ASSESSMENT_STATES: tuple[str, ...] = (
+    "queued",
+    "searching",
+    "reading",
+    "analysing",
+    "writing",
+    "assessed",
+    "failed",
+)
+_OPTION_ASSESSMENT_STATES_SQL = ", ".join(f"'{s}'" for s in OPTION_ASSESSMENT_STATES)
+
+# One row for each assessment of an option at one design version. A rerun
+# makes the next ``generation``; its steps read what earlier generations
+# stored. ``capability_run_id`` is the option's own child walk (NULL until it
+# starts) and ``evidence_scope_id`` its intent record. The page is the
+# artefact; ``sections`` its section list.
+option_assessment = Table(
+    "option_assessment",
+    metadata,
+    Column("option_assessment_id", UUID(as_uuid=True), primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("option_id", UUID(as_uuid=True), nullable=False),
+    Column("design_version", Integer, nullable=False),
+    Column("generation", Integer, nullable=False),
+    Column("state", Text, nullable=False),
+    Column("failure_reason", Text, nullable=True),
+    Column("plan_version", Integer, nullable=False),
+    Column("capability_run_id", UUID(as_uuid=True), nullable=True),
+    Column("evidence_scope_id", UUID(as_uuid=True), nullable=True),
+    Column("search_plan", JSONB, nullable=True),
+    Column("scheme_ledger", JSONB, nullable=True),
+    Column("map", JSONB, nullable=True),
+    Column("chain", JSONB, nullable=True),
+    Column("preference_checks", JSONB, nullable=True),
+    Column("basis", JSONB, nullable=True),
+    Column("headline", Text, nullable=True),
+    Column("ratings", JSONB, nullable=True),
+    Column("artefact_id", UUID(as_uuid=True), nullable=True),
+    Column("sections", JSONB, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    ForeignKeyConstraint(
+        ["option_id", "task_id"],
+        ["option.option_id", "option.task_id"],
+        name="fk_oassess_option_task",
+    ),
+    _walk_fk("fk_oassess_run_task"),
+    ForeignKeyConstraint(
+        ["evidence_scope_id", "task_id"],
+        ["evidence_scope.evidence_scope_id", "evidence_scope.task_id"],
+        name="fk_oassess_scope_task",
+        match="SIMPLE",
+    ),
+    ForeignKeyConstraint(
+        ["artefact_id", "task_id"],
+        ["artefact.artefact_id", "artefact.task_id"],
+        name="fk_oassess_artefact_task",
+        match="SIMPLE",
+    ),
+    # Composite-FK target for ``scoping_paper.option_assessment_id``.
+    UniqueConstraint("option_assessment_id", "task_id", name="uq_oassess_id_task"),
+    UniqueConstraint(
+        "option_id", "design_version", "generation", name="uq_oassess_option_version_gen"
+    ),
+    CheckConstraint(f"state IN ({_OPTION_ASSESSMENT_STATES_SQL})", name="ck_oassess_state"),
+    CheckConstraint("generation >= 1", name="ck_oassess_generation"),
+    Index("ix_oassess_task", "task_id"),
+)
+
+# One row for each report written over the assessed options. ``covers`` is
+# a JSON array of ``{option_id, design_version, option_assessment_id}``: the
+# set the report compares, so a changed shortlist marks it out of date.
+scoping_report = Table(
+    "scoping_report",
+    metadata,
+    Column("scoping_report_id", UUID(as_uuid=True), primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("generation", Integer, nullable=False),
+    Column("covers", JSONB, nullable=False),
+    Column("scope_line", Text, nullable=True),
+    Column("comparison", JSONB, nullable=True),
+    Column("artefact_id", UUID(as_uuid=True), nullable=True),
+    Column("sections", JSONB, nullable=True),
+    Column("capability_run_id", UUID(as_uuid=True), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    _walk_fk("fk_sreport_run_task"),
+    ForeignKeyConstraint(
+        ["artefact_id", "task_id"],
+        ["artefact.artefact_id", "artefact.task_id"],
+        name="fk_sreport_artefact_task",
+        match="SIMPLE",
+    ),
+    CheckConstraint("jsonb_typeof(covers) = 'array'", name="ck_sreport_covers_array"),
+    CheckConstraint("generation >= 1", name="ck_sreport_generation"),
+    Index("ix_sreport_task", "task_id"),
 )
 
 # One row for each measure in the baseline's ledger. ``events`` is a JSON

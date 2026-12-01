@@ -96,6 +96,9 @@ TOC_NEW_LINK_SEARCHES_STAGE = "toc_new_link_searches"
 #: left with too little evidence.
 TOC_RETRY_SEARCHES_STAGE = "toc_retry_searches"
 
+#: The stage an assessment run's option walks run under.
+OPTION_ASSESSMENTS_STAGE = "option_assessments"
+
 #: How long the longlist walk waits for its option searches, counted from the
 #: join (the parent's own broad chain has already run by then). Fifteen
 #: option searches at width 4 are four waves of one small walk each (acquire
@@ -227,6 +230,8 @@ class ChildSearchRequest:
             options-scoping child runs :func:`unattended_plan`).
         plan_id: The plan version the child runs.
         pool: The pool it runs on; ``None`` is the option-search pool.
+        purpose: The intent record's purpose: ``targeted`` for a search, or
+            ``assessment`` for an option's assessment walk.
     """
 
     intent: str
@@ -234,6 +239,7 @@ class ChildSearchRequest:
     plan: Any
     plan_id: uuid.UUID
     pool: Callable[[], ThreadPoolExecutor] | None = None
+    purpose: str = TARGETED_PURPOSE
 
 
 def run_child_search(
@@ -273,7 +279,7 @@ def run_child_search(
                 intent=request.intent,
                 context=request.context,
                 created_at=datetime.now(UTC),
-                purpose=TARGETED_PURPOSE,
+                purpose=request.purpose,
                 plan_id=request.plan_id,
             )
         )
@@ -986,24 +992,27 @@ def _publish_progress(
         statuses = child_walks(conn, task_id=task_id, parent_id=parent_id)
         sources = child_acquired_total(conn, child_ids=child_ids)
     finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
+    unit = "searches"
+    if stage == OPTION_SEARCHES_STAGE:
+        line = activity(
+            "option_searches.progress", done=finished, total=len(child_ids), sources=sources
+        )
+    elif stage == OPTION_ASSESSMENTS_STAGE:
+        # An option is done when its walk has ended, however it ended.
+        finished = sum(1 for child in child_ids if statuses.get(child) in _TERMINAL)
+        line = activity("option_assessments.progress", done=finished, total=len(child_ids))
+        unit = "options"
+    else:
+        line = activity(
+            "toc_searches.progress", done=finished, total=len(child_ids), found=sources
+        )
     tick_hub.publish_tick(
         task_id,
         stage=stage,
-        activity=(
-            activity(
-                "option_searches.progress",
-                done=finished,
-                total=len(child_ids),
-                sources=sources,
-            )
-            if stage == OPTION_SEARCHES_STAGE
-            else activity(
-                "toc_searches.progress", done=finished, total=len(child_ids), found=sources
-            )
-        ),
+        activity=line,
         done=finished,
         total=len(child_ids),
-        unit="searches",
+        unit=unit,
         run_id=parent_id,
     )
     return statuses, sources
@@ -1157,6 +1166,7 @@ def abandon_children(
                 TOC_ITEM_SEARCHES_STAGE,
                 TOC_NEW_LINK_SEARCHES_STAGE,
                 TOC_RETRY_SEARCHES_STAGE,
+                OPTION_ASSESSMENTS_STAGE,
             )
             for child in dispatched_children(
                 conn, task_id=task_id, parent_id=parent_id, stage=stage

@@ -111,6 +111,40 @@ STAGE_PRESENTATION: dict[StageKey, tuple[str, str]] = {
     # One call writes the whole report in this pass: no claim check, no
     # section-by-section writing (decision 4).
     "toc_report": ("Writing the report", "The report, as it is written."),
+    # An assessment run: the option walks (one row for the fan-out and its
+    # count), then each option's own steps, then the report.
+    "option_assessments": (
+        "Assessing each option",
+        "One close reading for each option, a few at a time.",
+    ),
+    "assess_options": (
+        "Assessing each option",
+        "One close reading for each option, a few at a time.",
+    ),
+    "scoping_report": ("Writing the report", "The assessed options compared."),
+    "option_search_plan": (
+        "Planning the searches",
+        "Searches for the option's effects, schemes, setting, delivery, critics and relatives.",
+    ),
+    "option_screen": ("Screening", "Reading each abstract against the option."),
+    "scheme_ledger": (
+        "Listing the schemes",
+        "Each place and period where the option or a relative was tried.",
+    ),
+    "option_map": ("Mapping the evidence", "What the option's documents cover."),
+    "option_analysts": (
+        "Analysing",
+        "Six questions about the option, each answered from the documents.",
+    ),
+    "option_claims": (
+        "Weighing each step",
+        "Each step of how the option would work, against the evidence.",
+    ),
+    "page_write": ("Writing the page", "Each sentence checked against its source."),
+    "option_preferences": (
+        "Checking your preferences",
+        "The option against each preference in the plan.",
+    ),
 }
 
 #: The card row each stage belongs to (direction C). Stages with the same
@@ -159,6 +193,17 @@ STAGE_ROW: dict[StageKey, str] = {
     "toc_choose": "toc_choose",
     "toc_summarise": "toc_summarise",
     "toc_report": "toc_report",
+    "option_assessments": "assess_options",
+    "assess_options": "assess_options",
+    "scoping_report": "scoping_report",
+    "option_search_plan": "option_search_plan",
+    "option_screen": "option_screen",
+    "scheme_ledger": "scheme_ledger",
+    "option_map": "option_map",
+    "option_analysts": "option_analysts",
+    "option_claims": "option_claims",
+    "page_write": "page_write",
+    "option_preferences": "option_preferences",
 }
 
 #: The ``stage.completed.summary`` keys a done row shows, in order, each with
@@ -207,6 +252,17 @@ STAGE_COUNTS: dict[StageKey, tuple[tuple[str, str], ...]] = {
     "toc_choose": (("kept", "kept"), ("set_aside", "set aside")),
     "toc_summarise": (),
     "toc_report": (),
+    "option_assessments": (("total", "options"),),
+    "assess_options": (("assessed", "assessed"), ("failed", "failed")),
+    "scoping_report": (("written", "written"),),
+    "option_search_plan": (("queries", "searches"),),
+    "option_screen": (("relevant", "relevant"),),
+    "scheme_ledger": (("schemes", "schemes"),),
+    "option_map": (("themes", "themes"),),
+    "option_analysts": (("papers", "papers"),),
+    "option_claims": (("claims", "claims"),),
+    "page_write": (("section_count", "sections"),),
+    "option_preferences": (("checked", "checked"),),
 }
 
 #: The plain verb shown while a model call of this route step is in flight and
@@ -379,6 +435,8 @@ ACTIVITY: dict[str, str] = {
     "toc_searches.progress": "{done} of {total} searches done · {found:,} found",
     "toc_select.progress": "{done:,} of {total:,} read · {relevant:,} relevant",
     "toc_judge.progress": "{done:,} of {total:,} documents",
+    # An assessment run's option walks, from the fan-out to the wait's end
+    "option_assessments.progress": "{done} of {total} options done",
 }
 
 
@@ -439,6 +497,17 @@ STAGE_BY_REGISTRY: dict[str, StageKey] = {
     "toc_choose": "toc_choose",
     "toc_summarise": "toc_summarise",
     "toc_report": "toc_report",
+    "option_assessments": "option_assessments",
+    "assess_options": "assess_options",
+    "scoping_report": "scoping_report",
+    "option_search_plan": "option_search_plan",
+    "option_screen": "option_screen",
+    "scheme_ledger": "scheme_ledger",
+    "option_map": "option_map",
+    "option_analysts": "option_analysts",
+    "option_claims": "option_claims",
+    "page_write": "page_write",
+    "option_preferences": "option_preferences",
 }
 
 

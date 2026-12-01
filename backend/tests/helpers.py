@@ -523,6 +523,10 @@ def delete_task_data(conn: Connection, task_id: uuid.UUID) -> None:
         # Options scoping reads and baseline rows: they name documents and walks.
         "document_read",
         "scoping_paper",
+        # A paper names its assessment; an assessment and a report name the
+        # option, the walk, the intent record and the artefact.
+        "option_assessment",
+        "scoping_report",
         "baseline_measure",
         "baseline_driver",
         "baseline_power",

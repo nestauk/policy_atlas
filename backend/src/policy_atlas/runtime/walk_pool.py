@@ -32,6 +32,7 @@ from policy_atlas.evidence_search.assess.classify import MAX_CONCURRENT_CLASSIFY
 # INGEST_SLOTS lives beside the parse worker it bounds (the cloud
 # function's handler must not import the runtime); re-exported here.
 from policy_atlas.evidence_search.sourcing.ingest_full_text import INGEST_SLOTS as INGEST_SLOTS
+from policy_atlas.options_scoping.assess.limits import ASSESS_WIDTH
 from policy_atlas.runtime.scoping_plan import OPTION_SEARCH_WIDTH
 
 #: Classification provider calls in flight across every walk in the process.
@@ -72,3 +73,17 @@ def toc_item_pool() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(
         max_workers=TOC_ITEM_WIDTH, thread_name_prefix="policy-atlas-toc-item"
     )
+
+
+@functools.cache
+def assess_pool() -> ThreadPoolExecutor:
+    """Return the process-wide pool for options' assessment walks.
+
+    Its own pool, apart from the walk executor and the option-search pool: the
+    parent walk waits for these walks, so they must never queue behind it, and
+    an option's walk never queues behind a longlist's option searches.
+
+    Returns:
+        The pool, ``max_workers=ASSESS_WIDTH``.
+    """
+    return ThreadPoolExecutor(max_workers=ASSESS_WIDTH, thread_name_prefix="policy-atlas-assess")

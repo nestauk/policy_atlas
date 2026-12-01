@@ -60,7 +60,7 @@
   "backend/src/policy_atlas/runtime/task_agent_prompt.py": "fcef5945e88eec127e28937974b79f3dc94be4d6a6ea0122fb7143ae2b5355d7",
   "backend/src/policy_atlas/runtime/task_agent_scoping_prompt.py": "14eba298dc968ecbafd594d02b9d7f7eaf18bb78f277f8ccfd91de801417240f",
   "backend/src/policy_atlas/runtime/task_agent_toc_prompt.py": "e78a015ba6e653e83c10ab57f2c8175205b46175a383d5d6bbb9faf48da4a599",
-  "backend/src/policy_atlas/runtime/task_plan.py": "593ded8f4cdf9e6577f6d7bf27f7612d3d23e031ed6fead57403b05c1a298324",
+  "backend/src/policy_atlas/runtime/task_plan.py": "7ae29574e72a2e4ed41439982d8a71bc9d908d384c4444c14f92c0e6f983f848",
   "backend/src/policy_atlas/runtime/title_prompt.py": "34ff889fbf5878cfceaba4d9a4cab305dabaa987da2643c049dbccd64d597d18",
   "backend/src/policy_atlas/theory_of_change/check/choose_prompt.py": "ec3d165dd6ae739d442de773090c0e3feb41fe9495e29862454aaa4c29aead6b",
   "backend/src/policy_atlas/theory_of_change/check/discover_prompt.py": "c07d1f1c210722ad6ab24dda7968836d75e733822c7645778e36175118217f6d",

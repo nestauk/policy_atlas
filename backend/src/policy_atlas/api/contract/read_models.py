@@ -999,6 +999,78 @@ class ShortlistStateOut(BaseModel):
     reason: str | None = None
 
 
+#: An option assessment's state: on its way, then ``assessed`` or ``failed``.
+AssessmentState = Literal[
+    "queued", "searching", "reading", "analysing", "writing", "assessed", "failed"
+]
+
+
+class OptionAssessmentStateOut(BaseModel):
+    """The state of an option's latest assessment, as lists and cards show it.
+
+    Args:
+        state: Where the assessment stands.
+        failure_reason: Why it failed, in plain words; `null` unless `failed`.
+        current: Whether it is of the option's current design version.
+    """
+
+    state: AssessmentState
+    failure_reason: str | None = None
+    current: bool
+
+
+class OptionAssessmentOut(BaseModel):
+    """An option's latest assessment: of its current design version, else of any.
+
+    The page fields are `null` until the option is `assessed`.
+
+    Args:
+        option_assessment_id: The assessment.
+        option_id: The option.
+        state: Where the assessment stands.
+        failure_reason: Why it failed, in plain words; `null` unless `failed`.
+        generation: Which run of this option and design version it is (1 first).
+        design_version: The design version assessed.
+        current: Whether that is the option's current design version.
+        headline: The page's one-line headline.
+        ratings: The page's ratings, in plain words.
+        basis: What the page rests on: searches run, documents found, read in
+            full, read as abstract only.
+        chain: The option's chain, its claims and their placements.
+        preference_checks: Each plan preference, met or not, with its reason.
+        sections: The page's sections.
+        artefact_id: The page's artefact.
+    """
+
+    option_assessment_id: uuid.UUID
+    option_id: uuid.UUID
+    state: AssessmentState
+    failure_reason: str | None = None
+    generation: int
+    design_version: int
+    current: bool
+    headline: str | None = None
+    ratings: Any | None = None
+    basis: Any | None = None
+    chain: Any | None = None
+    preference_checks: Any | None = None
+    sections: Any | None = None
+    artefact_id: uuid.UUID | None = None
+
+
+class AssessmentsStartedOut(BaseModel):
+    """An assessment run just opened.
+
+    Args:
+        capability_run_id: The run's walk.
+        option_assessment_ids: The assessments it makes, one for each option,
+            in shortlist order.
+    """
+
+    capability_run_id: uuid.UUID
+    option_assessment_ids: list[uuid.UUID]
+
+
 class StatusBasisOut(BaseModel):
     """What an option's status rests on.
 
@@ -1097,6 +1169,8 @@ class OptionSummaryOut(BaseModel):
         status_also_in: The other places it is already in force.
         would_be_new: One sentence on what choosing it could still add;
             `null` until it is marked.
+        assessment: Its latest assessment's state (of its current design
+            version, else of any); `null` when it has none.
     """
 
     option_id: uuid.UUID
@@ -1131,6 +1205,7 @@ class OptionSummaryOut(BaseModel):
     status_basis: StatusBasisOut | None = None
     status_also_in: list[str] = Field(default_factory=list)
     would_be_new: str | None = None
+    assessment: OptionAssessmentStateOut | None = None
 
 
 class LeverTypeOut(BaseModel):
