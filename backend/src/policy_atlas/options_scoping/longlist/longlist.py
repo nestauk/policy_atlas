@@ -126,6 +126,7 @@ from policy_atlas.evidence_search.extract.interventions_records import (
     PROFILE_ID as INTERVENTIONS_PROFILE_ID,
 )
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.labels import DocumentLabels, labels_for_snapshots
@@ -152,7 +153,7 @@ from policy_atlas.options_scoping.scoping_backend import (
     LONGLIST_JUDGMENT_MODEL,
     LonglistBackend,
 )
-from policy_atlas.options_scoping.suggest.suggest import baseline_sections, walk_plan
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE, ScopingPlan
@@ -989,7 +990,7 @@ class LonglistClusteringBackend(ClusteringBackend):
     Args:
         backend: The model seam.
         plan: The plan fields as data, place stripped.
-        baseline: The baseline's ``(title, markdown)`` sections.
+        baseline: The baseline's short form.
         seeds: The seed options, in offer order.
         retired: Names a discovered option may not restate either (the
             merged duplicates'); dropped like a restated seed.
@@ -1002,7 +1003,7 @@ class LonglistClusteringBackend(ClusteringBackend):
         backend: LonglistBackend,
         *,
         plan: dict[str, object],
-        baseline: list[tuple[str, str]],
+        baseline: str,
         seeds: list[_Seed],
         retired: Sequence[str] = (),
         residual: bool = False,
@@ -1075,7 +1076,7 @@ class LonglistClusteringBackend(ClusteringBackend):
         self.called = True
         response, usage = self._backend.discover(
             plan=self._plan,
-            baseline_sections=self._baseline,
+            baseline=self._baseline,
             seeds=[seed.as_data(self._origin(seed)) for seed in self._seeds],
             digest=digest,
             target_size=LONGLIST_TARGET_SIZE,
@@ -1665,7 +1666,7 @@ def longlist_scope(
         conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id
     )
     plan_data = longlist_plan_data(plan)
-    baseline = baseline_sections(conn, task_id)
+    baseline = baseline_short_form(conn, task_id)
     search_scopes = _option_search_scopes(conn, task_id=task_id)
     own = _own_units(
         conn,

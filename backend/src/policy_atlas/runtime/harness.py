@@ -122,6 +122,7 @@ from policy_atlas.options_scoping.scoping_backend import (
     StubLonglistBackend,
 )
 from policy_atlas.options_scoping.shortlist.shortlist import shortlist_scope
+from policy_atlas.options_scoping.status.status import longlist_status_scope
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend, suggest_options
 from policy_atlas.options_scoping.theme.theme import theme_scope
 from policy_atlas.runtime.agent_backend import StubAgentBackend
@@ -499,7 +500,7 @@ def _inherit_sources(
 #: ``inherit`` completes even when a link cannot be read, its
 #: ``degrades_walk`` flag making a degraded walk; ``option_profile`` is a
 #: spine step (a failure fails the walk); ``theme`` is not (a failure
-#: degrades the walk), nor is ``shortlist``. ``constrain``,
+#: degrades the walk), nor are ``shortlist`` and ``longlist_status``. ``constrain``,
 #: ``option_profile``, ``theme`` and ``shortlist`` ride the longlist backend.
 _BackendKey = Literal["suggest_backend", "longlist_backend", "reads_backend"]
 _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | None]] = {
@@ -510,6 +511,7 @@ _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | Non
     "constrain": (constrain_scope, "longlist_backend"),
     "theme": (theme_scope, "longlist_backend"),
     "shortlist": (shortlist_scope, "longlist_backend"),
+    "longlist_status": (longlist_status_scope, "reads_backend"),
     "first_read": (first_read_scope, "reads_backend"),
     "baseline_search_plan": (baseline_search_plan_scope, "reads_backend"),
     "measures_ledger": (measures_ledger_scope, "reads_backend"),

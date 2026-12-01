@@ -72,8 +72,10 @@ The sections, in this order, with these keys:
    when there is one.
 2. problem_now: the level, the trend to date and the gap to any target.
 3. who_is_affected: who, and how the burden is distributed.
-4. trend: the trend if nothing changes. Then, under the sub-heading "What
-   this trend assumes", each assumption and what would show it to be wrong.
+4. trend: the trend if nothing changes. Then the sub-heading "What this
+   trend assumes" and a bullet list: one bullet for each assumption, of two
+   sentences. The first states the assumption. The second starts "It would
+   be wrong if" and says what would show it to be wrong.
 5. cost_of_inaction: to health or wellbeing, public services, the economy and
    particular groups; whose estimate each figure is and what it counts.
 6. drivers: each driver, its evidence and its size; which drivers nothing

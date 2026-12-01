@@ -42,7 +42,6 @@ def _plan(*constraints: ScopingConstraintWire, outcomes: list[str] | None = None
                 TaggedText(text=o, origin="assumed")
                 for o in (outcomes or ["the NEET rate", "earnings at 25"])
             ],
-            depth="standard",
             constraints=list(constraints),
         )
     )
@@ -140,7 +139,6 @@ def _manchester_plan() -> ScopingPlan:
                 TaggedText(text="The employment rate.", origin="assumed"),
                 TaggedText(text="Earnings after a year", origin="assumed"),
             ],
-            depth="standard",
             constraints=[
                 ScopingConstraintWire(
                     text="Delivered through job centres",

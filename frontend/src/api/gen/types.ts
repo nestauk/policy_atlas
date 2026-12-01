@@ -530,6 +530,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/baseline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Baseline
+         * @description Return the baseline's measures (removed ones marked), drivers and powers, or 404.
+         */
+        get: operations["get_baseline_api_v1_tasks__task_id__baseline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/baseline/measures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Measure
+         * @description Add a measure as the user's, while the baseline check-in is open.
+         */
+        post: operations["post_measure_api_v1_tasks__task_id__baseline_measures_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/baseline/measures/{measure_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Measure
+         * @description Remove a measure: it is marked removed and kept, and leaves every later step's input.
+         */
+        delete: operations["delete_measure_api_v1_tasks__task_id__baseline_measures__measure_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Measure
+         * @description Correct a measure; the value before the first change is kept in `changed_from`.
+         */
+        patch: operations["patch_measure_api_v1_tasks__task_id__baseline_measures__measure_id__patch"];
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/check-ins": {
         parameters: {
             query?: never;
@@ -2352,6 +2416,141 @@ export interface components {
             plan_version: number;
         };
         /**
+         * BaselineDriverOut
+         * @description One driver of the problem.
+         *
+         *     Args:
+         *         driver_id: The driver.
+         *         name: Its name.
+         *         evidence: Its evidence.
+         *         size: Its size, or `null` when no document gives one.
+         *         measure_ids: The measures that act on it.
+         *         sources: The task's documents behind it.
+         */
+        BaselineDriverOut: {
+            /**
+             * Driver Id
+             * Format: uuid
+             */
+            driver_id: string;
+            /** Evidence */
+            evidence: string;
+            /** Measure Ids */
+            measure_ids?: string[];
+            /** Name */
+            name: string;
+            /** Size */
+            size?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["ThemeSourceOut"][];
+        };
+        /**
+         * BaselineMeasureOut
+         * @description One measure of the baseline's ledger.
+         *
+         *     Args:
+         *         measure_id: The measure.
+         *         name: Its usual name.
+         *         what_it_does: One sentence: what it does, to whom.
+         *         responsible_body: The body it belongs to.
+         *         applies_in: Where it applies.
+         *         tier: The level of government.
+         *         state: Its state.
+         *         events: Its dated events.
+         *         newest_support: The date of the newest document that supports it.
+         *         sources: The task's documents behind it.
+         *         origin: `model` (from the documents) or `user` (added by the user).
+         *         removed: Removed by the user; the row is kept.
+         *         changed_from: The values before the user's first change; `null` when
+         *             the user has not changed a model row.
+         */
+        BaselineMeasureOut: {
+            /** Applies In */
+            applies_in?: string | null;
+            /** Changed From */
+            changed_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Events */
+            events?: components["schemas"]["MeasureEventIO"][];
+            /**
+             * Measure Id
+             * Format: uuid
+             */
+            measure_id: string;
+            /** Name */
+            name: string;
+            /** Newest Support */
+            newest_support?: string | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "model" | "user";
+            /**
+             * Removed
+             * @default false
+             */
+            removed: boolean;
+            /** Responsible Body */
+            responsible_body?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["ThemeSourceOut"][];
+            /** State */
+            state?: ("in_force" | "announced" | "consulted_on" | "paused_or_delayed" | "ended" | "not_clear") | null;
+            /** Tier */
+            tier?: string | null;
+            /** What It Does */
+            what_it_does?: string | null;
+        };
+        /**
+         * BaselineOut
+         * @description The baseline's stored measures (removed ones included), drivers and powers.
+         *
+         *     Args:
+         *         correctable: Whether the baseline check-in is open, so the measures
+         *             can be corrected now.
+         *         measures: Every measure, in the ledger's order.
+         *         drivers: The drivers, in order.
+         *         powers: The powers, in order.
+         */
+        BaselineOut: {
+            /** Correctable */
+            correctable: boolean;
+            /** Drivers */
+            drivers: components["schemas"]["BaselineDriverOut"][];
+            /** Measures */
+            measures: components["schemas"]["BaselineMeasureOut"][];
+            /** Powers */
+            powers: components["schemas"]["BaselinePowerOut"][];
+        };
+        /**
+         * BaselinePowerOut
+         * @description Who holds a power, by level.
+         *
+         *     Args:
+         *         power_id: The row.
+         *         level: The level of government.
+         *         body: The body.
+         *         powers: What it can do.
+         *         sources: The task's documents behind it.
+         */
+        BaselinePowerOut: {
+            /** Body */
+            body: string;
+            /** Level */
+            level: string;
+            /**
+             * Power Id
+             * Format: uuid
+             */
+            power_id: string;
+            /** Powers */
+            powers: string;
+            /** Sources */
+            sources?: components["schemas"]["ThemeSourceOut"][];
+        };
+        /**
          * BlockOut
          * @description One prose block within an artefact section.
          *
@@ -3880,7 +4079,7 @@ export interface components {
             /** Paused Seconds */
             paused_seconds?: number;
             /** Stage */
-            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
             /** Stage Label */
             stage_label?: string | null;
             /**
@@ -4155,6 +4354,87 @@ export interface components {
             user_id: string;
         };
         /**
+         * MeasureEventIO
+         * @description One dated event in a measure's life.
+         *
+         *     Args:
+         *         date: ``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD``.
+         *         marks: What it marks: announced, consulted on, due to start, started, ended.
+         *         confirmed: Whether a document written after the date says it happened.
+         */
+        MeasureEventIO: {
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /** Date */
+            date: string;
+            /**
+             * Marks
+             * @enum {string}
+             */
+            marks: "announced" | "consulted_on" | "due_to_start" | "started" | "ended";
+        };
+        /**
+         * MeasureIn
+         * @description A measure the user adds.
+         *
+         *     Args:
+         *         name: Its name.
+         *         what_it_does: What it does, to whom.
+         *         responsible_body: The body it belongs to.
+         *         applies_in: Where it applies.
+         *         tier: The level of government.
+         *         state: Its state.
+         *         events: Its dated events.
+         */
+        MeasureIn: {
+            /** Applies In */
+            applies_in?: string | null;
+            /** Events */
+            events?: components["schemas"]["MeasureEventIO"][];
+            /** Name */
+            name: string;
+            /** Responsible Body */
+            responsible_body?: string | null;
+            /** State */
+            state?: ("in_force" | "announced" | "consulted_on" | "paused_or_delayed" | "ended" | "not_clear") | null;
+            /** Tier */
+            tier?: string | null;
+            /** What It Does */
+            what_it_does?: string | null;
+        };
+        /**
+         * MeasurePatch
+         * @description The user's correction of a measure: omitted fields stay as they are.
+         *
+         *     Args:
+         *         name: Its name.
+         *         what_it_does: What it does, to whom.
+         *         responsible_body: The body it belongs to.
+         *         applies_in: Where it applies.
+         *         tier: The level of government.
+         *         state: Its state.
+         *         events: Its dated events, replacing the stored list.
+         */
+        MeasurePatch: {
+            /** Applies In */
+            applies_in?: string | null;
+            /** Events */
+            events?: components["schemas"]["MeasureEventIO"][] | null;
+            /** Name */
+            name?: string | null;
+            /** Responsible Body */
+            responsible_body?: string | null;
+            /** State */
+            state?: ("in_force" | "announced" | "consulted_on" | "paused_or_delayed" | "ended" | "not_clear") | null;
+            /** Tier */
+            tier?: string | null;
+            /** What It Does */
+            what_it_does?: string | null;
+        };
+        /**
          * MostRelevantNoteOut
          * @description A grounded one-liner note for a top cited source.
          *
@@ -4425,8 +4705,15 @@ export interface components {
              * @enum {string}
              */
             state: "included" | "excluded";
+            /** Status */
+            status?: ("in_place" | "in_place_in_part" | "announced" | "ended" | "none_found") | null;
+            /** Status Also In */
+            status_also_in?: string[];
+            status_basis?: components["schemas"]["StatusBasisOut"] | null;
             /** Taxonomy Version */
             taxonomy_version?: string | null;
+            /** Would Be New */
+            would_be_new?: string | null;
         };
         /**
          * OptionProfileOut
@@ -4622,6 +4909,12 @@ export interface components {
          *             holds none.
          *         maturity: Its maturity rung (task 055); `null` for a longlist
          *             written before the rung existed.
+         *         status: How it relates to the measures already in place; `null`
+         *             until it is marked. Any status can be shortlisted.
+         *         status_basis: What the status rests on; `null` until it is marked.
+         *         status_also_in: The other places it is already in force.
+         *         would_be_new: One sentence on what choosing it could still add;
+         *             `null` until it is marked.
          */
         OptionSummaryOut: {
             /** Also Found As */
@@ -4700,8 +4993,15 @@ export interface components {
              * @enum {string}
              */
             state: "included" | "excluded";
+            /** Status */
+            status?: ("in_place" | "in_place_in_part" | "announced" | "ended" | "none_found") | null;
+            /** Status Also In */
+            status_also_in?: string[];
+            status_basis?: components["schemas"]["StatusBasisOut"] | null;
             /** Taxonomy Version */
             taxonomy_version?: string | null;
+            /** Would Be New */
+            would_be_new?: string | null;
         };
         /**
          * OptionsOut
@@ -5179,7 +5479,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
         };
         /**
          * PlanUpdatedFrame
@@ -5602,7 +5902,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /** Started At */
             started_at?: string | null;
             /**
@@ -5781,7 +6081,6 @@ export interface components {
          *         target_unit: Who or what should change.
          *         where: The jurisdiction the policy would apply to.
          *         outcomes: The outcomes evidence is read against.
-         *         depth: The scoping depth the user chose.
          *         constraints: Typed constraints and preferences, including the default
          *             transferability preference (marked by `default`).
          *         your_context: The user's own situation, verbatim.
@@ -5812,11 +6111,6 @@ export interface components {
              * @default null
              */
             constraints: components["schemas"]["ScopingConstraintOut"][] | null;
-            /**
-             * Depth
-             * @default null
-             */
-            depth: ("rapid" | "standard") | null;
             /**
              * Entry Branch
              * @default null
@@ -5898,7 +6192,6 @@ export interface components {
          *         target_unit: Replacement target unit.
          *         where: Replacement jurisdiction.
          *         outcomes: Replacement outcome list.
-         *         depth: Replacement depth.
          *         constraints: Replacement constraint list. Omitting the default
          *             transferability preference removes it for good.
          *         your_context: Replacement Your context list.
@@ -5915,8 +6208,6 @@ export interface components {
             assumptions?: string[] | null;
             /** Constraints */
             constraints?: components["schemas"]["ScopingConstraintOut"][] | null;
-            /** Depth */
-            depth?: ("rapid" | "standard") | null;
             intended_change?: components["schemas"]["TaggedOut"] | null;
             /** Outcomes */
             outcomes?: components["schemas"]["TaggedOut"][] | null;
@@ -6405,7 +6696,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /** Summary */
             summary?: {
                 [key: string]: number | string;
@@ -6453,7 +6744,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -6485,12 +6776,37 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             type: "stage.started";
+        };
+        /**
+         * StatusBasisOut
+         * @description What an option's status rests on.
+         *
+         *     Args:
+         *         where: Where the matching measure applies; `null` for `none_found`.
+         *         date: When it started, is due to start or ended (`YYYY`, `YYYY-MM`
+         *             or `YYYY-MM-DD`); `null` when the measures give none.
+         *         phrase: A few words naming what exists (`in_place_in_part`) or what
+         *             was announced (`announced`); `null` otherwise.
+         *         home_government: The government the status is for.
+         *         measures: The names of the matching measures.
+         */
+        StatusBasisOut: {
+            /** Date */
+            date?: string | null;
+            /** Home Government */
+            home_government?: string | null;
+            /** Measures */
+            measures?: string[];
+            /** Phrase */
+            phrase?: string | null;
+            /** Where */
+            where?: string | null;
         };
         /**
          * TaggedOut
@@ -7182,7 +7498,7 @@ export interface components {
              * Stage
              * @default null
              */
-            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
             /**
              * Total
              * @default null
@@ -9197,6 +9513,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtefactOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_baseline_api_v1_tasks__task_id__baseline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaselineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_measure_api_v1_tasks__task_id__baseline_measures_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeasureIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaselineMeasureOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_measure_api_v1_tasks__task_id__baseline_measures__measure_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                measure_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_measure_api_v1_tasks__task_id__baseline_measures__measure_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                measure_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeasurePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaselineMeasureOut"];
                 };
             };
             /** @description Validation Error */

@@ -42,6 +42,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core import events
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
 from policy_atlas.core.schema import event_log, longlist_result, option
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.longlist import latest_longlist
 from policy_atlas.options_scoping.scoping_backend import (
@@ -58,8 +59,7 @@ from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
     build_shortlist_messages,
     reask_message,
 )
-from policy_atlas.options_scoping.suggest.suggest import baseline_sections, walk_plan
-from policy_atlas.options_scoping.suggest.suggest_prompt import render_baseline_blocks
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import RISK_APPETITE_LABELS, ScopingPlan
 
 log = structlog.get_logger()
@@ -71,9 +71,6 @@ PLACES_TARGET = 5
 #: (about 100k tokens on the judgment model). Over it, document
 #: lines are cut; still over with none left, the proposal fails.
 SHORTLIST_INPUT_CHARS_MAX = 400_000
-
-#: The baseline text the proposal reads, at most.
-SHORTLIST_BASELINE_MAX_CHARS = 20_000
 
 #: The proposal's event: the record of each proposal. Read back as the
 #: previous proposal by the next one (a Rebuild inserts a fresh longlist row).
@@ -278,7 +275,7 @@ def shortlist_scope(
 
     Returns:
         ``{"filled", "kept", "shortlisted", "set_aside", "cleared", "input_chars",
-        "document_lines_cut", "baseline_chars_cut", "attempts", "input_tokens",
+        "document_lines_cut", "attempts", "input_tokens",
         "output_tokens"}``; the runner adds ``"component": "shortlist"`` to the
         ``component.completed`` event.
 
@@ -289,14 +286,7 @@ def shortlist_scope(
     """
     plan, plan_version = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
 
-    baseline_full = render_baseline_blocks(baseline_sections(conn, task_id))
-    baseline_chars_cut = max(0, len(baseline_full) - SHORTLIST_BASELINE_MAX_CHARS)
-    baseline_text = baseline_full[:SHORTLIST_BASELINE_MAX_CHARS]
-    baseline_cut_note = (
-        f", cut at {SHORTLIST_BASELINE_MAX_CHARS} characters ({baseline_chars_cut} not shown)"
-        if baseline_chars_cut
-        else ""
-    )
+    baseline_text = baseline_short_form(conn, task_id)
 
     result_row = latest_longlist(conn, task_id=task_id)
     if result_row is None:
@@ -367,7 +357,6 @@ def shortlist_scope(
             appetite_label=RISK_APPETITE_LABELS[plan.risk_appetite],
             plan_json=_plan_json(plan),
             baseline_text=baseline_text,
-            baseline_cut_note=baseline_cut_note,
             kept_block=kept_block,
             set_aside_block="\n".join(
                 f"{sid} · {_one_line(row.name)}" for sid, row in set_aside_ids.items()
@@ -509,7 +498,6 @@ def shortlist_scope(
         "document_lines_cut": lines_cut,
         # Before any cut, so the view can say "read N of M document lines".
         "document_lines_total": lines_total,
-        "baseline_chars_cut": baseline_chars_cut,
         "to_fill": to_fill,
         "attempts": attempts,
         "usage": usage,
@@ -594,7 +582,6 @@ def shortlist_scope(
         "cleared": cleared,
         "input_chars": input_chars,
         "document_lines_cut": lines_cut,
-        "baseline_chars_cut": baseline_chars_cut,
         "attempts": attempts,
         "input_tokens": sum(entry["input_tokens"] for entry in usage),
         "output_tokens": sum(entry["output_tokens"] for entry in usage),

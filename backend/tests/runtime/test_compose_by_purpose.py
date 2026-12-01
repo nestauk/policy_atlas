@@ -45,7 +45,7 @@ from policy_atlas.runtime.runner import (
 )
 from policy_atlas.runtime.scoping_plan import (
     BASELINE_CHAIN,
-    LONGLIST_ACQUISITION_TARGETS,
+    LONGLIST_ACQUISITION_TARGET,
     LONGLIST_CHAIN,
     OPTION_SEARCH_TARGET,
     TARGETED_CHAIN,
@@ -112,6 +112,7 @@ def test_the_longlist_chain_and_its_spine() -> None:
         "appraise",
         "extract_interventions",
         "longlist",
+        "longlist_status",
         "option_profile",
         "constrain",
         "theme",
@@ -121,7 +122,7 @@ def test_the_longlist_chain_and_its_spine() -> None:
     # degrades after the verdicts are stored (task 046, R28); shortlist after
     # the themes are stored (task 055).
     non_spine = [step.component for step in chain.steps if not step.is_spine]
-    assert non_spine == ["inherit", "suggest", "theme", "shortlist"]
+    assert non_spine == ["inherit", "suggest", "longlist_status", "theme", "shortlist"]
     assert all(step.spine is not None for step in chain.steps)
 
 
@@ -142,21 +143,17 @@ def test_a_purpose_with_no_chain_is_refused() -> None:
         compose_scoping(scoping_plan(), "variant")
 
 
-@pytest.mark.parametrize("depth", ["standard", "rapid"])
-def test_the_longlist_acquire_carries_the_depth_target_and_the_restrictions(
-    depth: str,
-) -> None:
-    plan = _restricted_plan(depth=depth)
+def test_the_longlist_acquires_at_its_standard_target_with_the_restrictions() -> None:
+    plan = _restricted_plan()
     search = _acquire(compose_scoping(plan, "longlist"))
-    assert search["record_cap"] == LONGLIST_ACQUISITION_TARGETS[depth]
+    assert search["record_cap"] == LONGLIST_ACQUISITION_TARGET == 50
     assert search["filters"] == _acquire(compose_scoping(plan))["filters"]
     # Parses under acquire's own fail-closed grammar.
     parse_search_directive({"search": search})
 
 
-@pytest.mark.parametrize("depth", ["standard", "rapid"])
-def test_an_option_search_acquires_its_own_target_at_either_depth(depth: str) -> None:
-    plan = _restricted_plan(depth=depth)
+def test_an_option_search_acquires_its_own_target() -> None:
+    plan = _restricted_plan()
     search = _acquire(compose_scoping(plan, "targeted"))
     assert search["record_cap"] == OPTION_SEARCH_TARGET
     assert "filters" in search
@@ -318,6 +315,7 @@ def test_a_walk_under_a_longlist_intent_record_runs_the_longlist_chain(
             ("appraise", "succeeded"),
             ("extract_interventions", "succeeded"),
             ("longlist", "succeeded"),
+            ("longlist_status", "succeeded"),
             ("option_profile", "succeeded"),
             ("constrain", "succeeded"),
             ("theme", "succeeded"),

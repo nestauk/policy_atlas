@@ -110,6 +110,10 @@ from policy_atlas.options_scoping.reads.repair_prompt import (
     build_written_repair_messages,
 )
 from policy_atlas.options_scoping.scoping_backend import OpenAILonglistBackend
+from policy_atlas.options_scoping.status.longlist_status_prompt import (
+    LonglistStatusWire,
+    build_longlist_status_messages,
+)
 from policy_atlas.options_scoping.suggest.suggest_prompt import SuggestPlanContext
 from policy_atlas.runtime.agent_backend import OpenAIAgentBackend
 from policy_atlas.runtime.chat_backend_openai import OpenAIChatBackend
@@ -297,7 +301,9 @@ _PLAN: dict[str, object] = {
     "target_unit": "Local authorities",
     "outcomes": ["Rough sleeping counts"],
 }
-_BASELINE = [("What the evidence says", "Housing First reduces homelessness.")]
+_BASELINE = (
+    '<section title="What the evidence says">\nHousing First reduces homelessness.\n</section>'
+)
 _OPTIONS: list[dict[str, object]] = [
     {"id": "opt-1", "name": "Housing First", "description": "Permanent housing first."}
 ]
@@ -627,7 +633,7 @@ ENTRIES: tuple[Entry, ...] = (
         "A rent guarantee", question="Q?", target_unit="Councils", outcomes=["Fewer evictions"]
     )),
     Entry("agent_suggest", "", lambda: _agent().suggest_options(
-        plan=_SUGGEST_PLAN, baseline_sections=_BASELINE, linked_reports=[]
+        plan=_SUGGEST_PLAN, baseline=_BASELINE, linked_reports=[]
     )),
     Entry("task_agent_turn", "", lambda: _task_agent().turn(
         EVIDENCE_SEARCH_TASK_AGENT, _TURNS, None
@@ -649,7 +655,7 @@ ENTRIES: tuple[Entry, ...] = (
     )),
     # Options scoping
     Entry("longlist_discover", "", lambda: _longlist().discover(
-        plan=_PLAN, baseline_sections=_BASELINE, seeds=[], digest=_RECORDS, target_size=10,
+        plan=_PLAN, baseline=_BASELINE, seeds=[], digest=_RECORDS, target_size=10,
         max_new=5,
     )),
     Entry("longlist_assign", "", lambda: _longlist().assign(options=_OPTIONS, records=_RECORDS)),
@@ -660,11 +666,11 @@ ENTRIES: tuple[Entry, ...] = (
         themes=[{"label": "Housing", "description": "Housing."}], records=_RECORDS
     )),
     Entry("longlist_type", "", lambda: _longlist().type_options(
-        options=_OPTIONS, plan=_PLAN, baseline_sections=_BASELINE
+        options=_OPTIONS, plan=_PLAN, baseline=_BASELINE
     )),
     Entry("longlist_constrain", "", lambda: _longlist().constrain(
         plan=_PLAN,
-        baseline_sections=_BASELINE,
+        baseline=_BASELINE,
         requirements=[{"id": "r1", "text": "Within budget"}],
         preferences=[],
         options=_OPTIONS,
@@ -686,13 +692,13 @@ ENTRIES: tuple[Entry, ...] = (
         changes=[],
     )),
     Entry("option_profile_line", "", lambda: _longlist().profile_line(
-        line_key="cost", plan=_PLAN, where=None, baseline_sections=_BASELINE, options=_OPTIONS
+        line_key="cost", plan=_PLAN, where=None, baseline=_BASELINE, options=_OPTIONS
     )),
     Entry("option_profile_potential_impact", "", lambda: _longlist().profile_potential_impact(
-        plan=_PLAN, baseline_sections=_BASELINE, options=_OPTIONS
+        plan=_PLAN, baseline=_BASELINE, options=_OPTIONS
     )),
     Entry("option_profile_ambition", "", lambda: _longlist().profile_ambition(
-        plan=_PLAN, baseline_sections=_BASELINE, options=_OPTIONS
+        plan=_PLAN, baseline=_BASELINE, options=_OPTIONS
     )),
     Entry("option_profile_setting", "", lambda: _longlist().profile_setting(
         plan=_PLAN, options=_OPTIONS
@@ -771,6 +777,15 @@ ENTRIES: tuple[Entry, ...] = (
         step="baseline_write_repair",
         messages=build_written_repair_messages(sentences_json="[]"),
         wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("longlist_status", "", lambda: _reads().structured(
+        step="longlist_status",
+        messages=build_longlist_status_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            powers_json="[]", measures_json="[]",
+            options_json='[{"id": "O001", "name": "Housing First", "description": "Housing."}]',
+        ),
+        wire=LonglistStatusWire, max_output_tokens=8_000, prompt_version="v1",
     )),
     # Theory of change
     Entry("toc_draft", "", lambda: _toc().draft(plan=_PLAN, existing_theory=None)),

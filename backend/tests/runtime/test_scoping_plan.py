@@ -58,7 +58,6 @@ def _ready_draft(**overrides: object) -> ScopingPlanDraftWire:
         ),
         "target_unit": TaggedText(text="16 to 24 year olds", origin="your_call"),
         "outcomes": [TaggedText(text="the NEET rate", origin="assumed")],
-        "depth": "standard",
     }
     values.update(overrides)
     return ScopingPlanDraftWire.model_validate(values)
@@ -70,17 +69,25 @@ def _ready_draft(**overrides: object) -> ScopingPlanDraftWire:
 @pytest.mark.parametrize(
     "missing",
     [
-        # Depth is the one field the user must choose (OS ruling 25).
-        {"depth": None},
         {"target_unit": None},
         {"outcomes": []},
-        # Two settings, not three (D6). 'deep' is Evidence search vocabulary.
-        {"depth": "deep"},
     ],
 )
 def test_a_draft_that_is_not_ready_is_not_a_plan(missing: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         build_scoping_plan(_ready_draft(**missing))
+
+
+def test_a_draft_with_no_depth_is_a_ready_plan() -> None:
+    plan = build_scoping_plan(_ready_draft(), linked_task_ids=[])
+    assert "depth" not in plan.model_dump()
+
+
+def test_a_stored_plan_that_holds_a_depth_still_loads() -> None:
+    stored = build_scoping_plan(_ready_draft(), linked_task_ids=[]).model_dump(mode="json")
+    loaded = ScopingPlan.model_validate({**stored, "depth": "rapid"})
+    assert "depth" not in loaded.model_dump()
+    assert loaded.question == stored["question"]
 
 
 def test_an_invented_origin_tag_is_refused() -> None:
@@ -481,11 +488,6 @@ def test_baseline_inputs_changed_names_only_the_inputs_that_moved() -> None:
         deep=True, update={"where": base.where.model_copy(update={"text": "Scotland"})}
     )
     assert baseline_inputs_changed(base, moved) == ["Where"]
-    # Phase 8: depth shapes the baseline, so a depth change is an input change.
-    other_depth = base.model_copy(
-        deep=True, update={"depth": "rapid" if base.depth == "standard" else "standard"}
-    )
-    assert baseline_inputs_changed(base, other_depth) == ["the depth"]
     assert "touches what the baseline (built from plan version 2)" in baseline_inputs_sentence(
         ["Where"], 2
     )
@@ -502,7 +504,6 @@ def test_wire_draft_from_plan_round_trips_into_a_ready_build() -> None:
     wire = ScopingPlanDraftWire.model_validate(wire_draft_from_plan(plan))
     again = build_scoping_plan(wire, linked_task_ids=[])
     assert again.where == plan.where
-    assert again.depth == plan.depth
     assert [c.text for c in again.constraints] == [c.text for c in plan.constraints]
 
 
@@ -565,7 +566,7 @@ def test_a_later_version_without_an_appetite_keeps_the_previous_one() -> None:
     assert first.risk_appetite == ScopingPlan.model_fields["risk_appetite"].default
 
 
-def test_the_longlist_inputs_are_the_eleven_fields_of_a6() -> None:
+def test_the_longlist_inputs_are_the_ten_plan_fields() -> None:
     from policy_atlas.runtime.scoping_plan import longlist_inputs
 
     plan = build_scoping_plan(_ready_draft(), linked_task_ids=[])
@@ -575,7 +576,6 @@ def test_the_longlist_inputs_are_the_eleven_fields_of_a6() -> None:
         "target_unit",
         "where",
         "outcomes",
-        "depth",
         "constraints",
         "your_options",
         "your_context",

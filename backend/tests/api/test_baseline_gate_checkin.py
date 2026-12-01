@@ -321,7 +321,7 @@ def test_the_plan_is_editable_once_the_walk_has_ended_by_change_plan(
             blocked = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
             assert blocked.status_code == 409, blocked.text
 
@@ -335,12 +335,12 @@ def test_the_plan_is_editable_once_the_walk_has_ended_by_change_plan(
             edited = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
         assert edited.status_code == 200, edited.text
         body = edited.json()
         assert body["capability"] == "options_scoping"
-        assert body["scoping"]["depth"] == "rapid"
+        assert body["scoping"]["where"]["text"] == "Wales"
         assert body["version"] == 2
     finally:
         _cleanup(engine, task_id)

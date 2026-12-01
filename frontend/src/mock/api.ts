@@ -68,6 +68,7 @@ import {
   MOCK_TASK_ID,
   MOCK_RUN_ID,
   mockAuthorships,
+  mockBaseline,
   mockBaselineArtefact,
   buildMockAddedOption,
   mockLonglist,
@@ -333,8 +334,12 @@ export function setMockMe(me: MeOut) {
   currentMe = { ...me };
 }
 
+/** The baseline's measures, drivers and powers, as the corrections leave them. */
+let mockBaselineState = mockBaseline();
+
 /** Reset every scripted scenario; useful for isolated mock tests. */
 export function resetMockScenario() {
+  mockBaselineState = mockBaseline();
   checkInAnswer = createDeferred();
   checkInAnswered = false;
   baselineGateAnswer = createDeferred();
@@ -1110,6 +1115,49 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     if (mockLonglistWalkStage !== null) return json(mockWalkLonglist(mockOptionRows, mockLonglistWalkStage));
     if (mockFinishedWalk !== null) return json(mockFinishedWalkLonglist());
     return json(mockLonglist());
+  }
+  // The baseline's measures, drivers and powers, and the user's corrections
+  // (409 `check_in_not_open` once the list is read-only).
+  if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/baseline`)) {
+    return json(mockBaselineState);
+  }
+  const measureMatch = new RegExp(`^/api/v1/tasks/${MOCK_TASK_ID}/baseline/measures(?:/([^/]+))?$`).exec(path);
+  if (measureMatch && method !== "GET") {
+    if (!mockBaselineState.correctable) {
+      return mockConflict("check_in_not_open", "The list of measures can be changed only while the baseline check-in is open.");
+    }
+    const body = (init?.body ? JSON.parse(String(init.body)) : {}) as Partial<components["schemas"]["MeasureIn"]>;
+    if (method === "POST" && measureMatch[1] === undefined) {
+      const added: components["schemas"]["BaselineMeasureOut"] = {
+        measure_id: crypto.randomUUID(),
+        name: body.name ?? "",
+        what_it_does: body.what_it_does ?? null,
+        responsible_body: body.responsible_body ?? null,
+        applies_in: body.applies_in ?? null,
+        tier: body.tier ?? null,
+        state: body.state ?? null,
+        events: (body.events ?? []).map((event) => ({ ...event, confirmed: event.confirmed ?? false })),
+        newest_support: null,
+        sources: [],
+        origin: "user",
+        removed: false,
+        changed_from: null,
+      };
+      mockBaselineState.measures.push(added);
+      return json(added, 201);
+    }
+    const measure = mockBaselineState.measures.find((candidate) => candidate.measure_id === measureMatch[1]);
+    if (measure === undefined) return json({ detail: "resource not found" }, 404);
+    const before = { ...measure };
+    if (method === "PATCH") {
+      Object.assign(measure, body, body.events ? { events: body.events.map((event) => ({ ...event, confirmed: event.confirmed ?? false })) } : {});
+    } else if (method === "DELETE") {
+      measure.removed = true;
+    }
+    if (measure.origin === "model" && measure.changed_from == null) {
+      measure.changed_from = { name: before.name, state: before.state, applies_in: before.applies_in, events: before.events, removed: before.removed };
+    }
+    return method === "DELETE" ? new Response(null, { status: 204 }) : json(measure);
   }
   // The options read, served from the end of the suggest stage.
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/options`)) {

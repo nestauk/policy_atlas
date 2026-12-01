@@ -50,6 +50,8 @@ COMPONENT_REGISTRY: dict[str, dict[str, list[str]]] = {
     "toc_summarise": {"requires": ["evidence_scope_id"]},
     "toc_report": {"requires": ["evidence_scope_id"]},
     "shortlist": {"requires": ["evidence_scope_id"]},
+    # One status call over the longlist's options.
+    "longlist_status": {"requires": ["evidence_scope_id"]},
     # One first read of each document that passed the screen.
     "first_read": {"requires": ["evidence_scope_id"]},
     # The baseline chain: its search plan, ledger, five papers and writer.

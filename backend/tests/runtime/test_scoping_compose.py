@@ -46,7 +46,6 @@ def _plan(**overrides: object) -> ScopingPlan:
         ),
         "target_unit": TaggedText(text="16 to 24 year olds", origin="your_call"),
         "outcomes": [TaggedText(text="the NEET rate", origin="assumed")],
-        "depth": "standard",
     }
     values.update(overrides)
     return build_scoping_plan(ScopingPlanDraftWire.model_validate(values))
@@ -61,12 +60,6 @@ def _delta(plan: ScopingPlan, component: str) -> dict[str, Any]:
 
 
 # --- the chain --------------------------------------------------------------
-
-
-def test_depth_changes_nothing_in_the_baseline_chain() -> None:
-    rapid = compose_scoping(_plan(depth="rapid"))
-    standard = compose_scoping(_plan(depth="standard"))
-    assert rapid == standard
 
 
 # --- acquire ----------------------------------------------------------------

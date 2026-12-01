@@ -27,7 +27,7 @@ GATE_HEADING = "Does the plan still look right now you have the baseline?"
 
 
 def baseline_settings(plan: ScopingPlan) -> dict[str, Any]:
-    """Return the five plan settings the gate shows beside the baseline.
+    """Return the four plan settings the gate shows beside the baseline.
 
     Args:
         plan: The approved scoping plan the walk ran from.
@@ -35,13 +35,12 @@ def baseline_settings(plan: ScopingPlan) -> dict[str, Any]:
     Returns:
         ``target_unit``, ``where``, ``outcomes`` (plain strings, tags dropped —
         the card shows what was run, the plan document shows where it came
-        from), ``depth`` and ``risk_appetite`` (the label the user sees).
+        from) and ``risk_appetite`` (the label the user sees).
     """
     return {
         "target_unit": plan.target_unit.text,
         "where": plan.where.text,
         "outcomes": [outcome.text for outcome in plan.outcomes],
-        "depth": plan.depth,
         "risk_appetite": RISK_APPETITE_LABELS[plan.risk_appetite],
     }
 
@@ -95,10 +94,6 @@ def build_baseline_bundle(
     }
 
 
-# Screen words for the one dial (never the internal key on a rendered card).
-DEPTH_LABEL: dict[str, str] = {"rapid": "Rapid scoping", "standard": "Standard scoping"}
-
-
 def render_baseline_gate(bundle: dict[str, Any]) -> str:
     """Render the gate card deterministically from its bundle.
 
@@ -107,7 +102,7 @@ def render_baseline_gate(bundle: dict[str, Any]) -> str:
             like one (a projected read-model bundle renders identically).
 
     Returns:
-        The heading and the four settings, one per line.
+        The heading and three of the settings, one per line.
     """
     lines = [GATE_HEADING]
     settings = bundle.get("settings")
@@ -120,7 +115,6 @@ def render_baseline_gate(bundle: dict[str, Any]) -> str:
                 f"Where: {settings.get('where')}",
                 "Outcomes: "
                 + ("; ".join(str(item) for item in outcomes) if isinstance(outcomes, list) else ""),
-                f"Depth: {DEPTH_LABEL.get(str(settings.get('depth')), settings.get('depth'))}",
             ]
         )
     return "\n".join(lines)

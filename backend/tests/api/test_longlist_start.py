@@ -417,7 +417,7 @@ def test_a_confirm_on_a_newer_version_opens_a_rebuild(engine: Engine, tmp_path: 
             edited = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
             assert edited.status_code == 200, edited.text
             rebuilt = _confirm(client, owner, task_id, artefact_id, version=3)

@@ -41,7 +41,6 @@ import {
   researchApproachId,
   researchApproachLabel,
   RISK_APPETITE_LABELS,
-  SCOPING_DEPTH_LABEL,
   SCOPING_STEERING_MODE_LABEL,
   SEARCH_EFFORT_LABEL,
   SEARCH_SCOPE_HINT,
@@ -446,8 +445,8 @@ function QuestionAndChangeSection({
   );
 }
 
-/** "Settings": who or what should change, where, outcomes, depth and
- *  check-ins — the same five-row shape the ES's own Settings section has. */
+/** "Settings": who or what should change, where, outcomes, risk appetite
+ *  and check-ins. */
 function ScopingSettingsSection({
   scoping,
   onEdit,
@@ -465,7 +464,6 @@ function ScopingSettingsSection({
   onChangeAppetite?: (value: RiskAppetite) => void;
 }) {
   const appetite: RiskAppetite = scoping.risk_appetite ?? "mostly_tried";
-  const depthLabel = scoping.depth != null ? (SCOPING_DEPTH_LABEL[scoping.depth] ?? null) : null;
   const checkInsLabel =
     scoping.steering_mode != null ? (SCOPING_STEERING_MODE_LABEL[scoping.steering_mode] ?? null) : null;
   return (
@@ -474,12 +472,6 @@ function ScopingSettingsSection({
         <TaggedField label="Who or what should change" tagged={scoping.target_unit} />
         <TaggedField label="Where" tagged={scoping.where} />
         <TaggedListField label="Outcomes" items={scoping.outcomes} />
-        <div>
-          <dt className={panelHintClass}>Depth</dt>
-          <dd className={panelValueClass}>
-            {depthLabel ?? <NotDecided />}
-          </dd>
-        </div>
         <div>
           <dt className={panelHintClass}>Risk appetite</dt>
           <dd className={panelValueClass}>

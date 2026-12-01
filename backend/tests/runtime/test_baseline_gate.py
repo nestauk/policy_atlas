@@ -61,7 +61,6 @@ def scoping_plan(**overrides: Any) -> ScopingPlan:
         },
         "target_unit": {"text": "16 to 24 year olds", "origin": "your_call"},
         "outcomes": [{"text": "the NEET rate", "origin": "assumed"}],
-        "depth": "standard",
     }
     values.update(overrides)
     return build_scoping_plan(ScopingPlanDraftWire.model_validate(values))
@@ -178,7 +177,6 @@ def test_a_scoping_walk_pauses_at_the_gate_in_every_attended_mode(
             "target_unit": "16 to 24 year olds",
             "where": "United Kingdom",
             "outcomes": ["the NEET rate"],
-            "depth": "standard",
             # Task 058 (N19): the gate card's facts line names the risk appetite.
             "risk_appetite": "Balanced: mostly evaluated, plus one or two not yet evaluated",
         }
@@ -414,27 +412,13 @@ def test_the_card_shows_the_settings_and_no_key_assumption() -> None:
                 "target_unit": "16 to 24 year olds",
                 "where": "United Kingdom",
                 "outcomes": ["the NEET rate", "youth wages"],
-                "depth": "rapid",
             },
         }
     )
     assert render.splitlines()[0] == GATE_HEADING
     assert "Key assumption" not in render
     assert "Outcomes: the NEET rate; youth wages" in render
-    assert "Depth: Rapid scoping" in render
-
-
-def test_render_shows_the_depth_screen_label_not_the_key() -> None:
-    """A8: the card of record never prints the internal depth key."""
-    from policy_atlas.runtime.baseline_gate import render_baseline_gate
-
-    text = render_baseline_gate(
-        {
-            "settings": {"target_unit": "x", "where": "y", "outcomes": ["z"], "depth": "standard"},
-        }
-    )
-    assert "Depth: Standard scoping" in text
-    assert "Depth: standard" not in text
+    assert "Depth" not in render
 
 
 def test_settings_carry_the_risk_appetite_label() -> None:

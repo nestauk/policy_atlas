@@ -785,6 +785,10 @@ OptionState = Literal["included", "excluded"]
 #: `schema.OPTION_SHORTLIST_STATES`.
 ShortlistState = Literal["proposed", "added_by_you", "set_aside"]
 
+#: How an option relates to the measures already in place, for the home
+#: government. Mirrors `schema.OPTION_STATUSES`.
+OptionStatus = Literal["in_place", "in_place_in_part", "announced", "ended", "none_found"]
+
 #: Who excluded an option: the constrain step, or the user.
 ExclusionBy = Literal["constrain", "user"]
 
@@ -995,6 +999,26 @@ class ShortlistStateOut(BaseModel):
     reason: str | None = None
 
 
+class StatusBasisOut(BaseModel):
+    """What an option's status rests on.
+
+    Args:
+        where: Where the matching measure applies; `null` for `none_found`.
+        date: When it started, is due to start or ended (`YYYY`, `YYYY-MM`
+            or `YYYY-MM-DD`); `null` when the measures give none.
+        phrase: A few words naming what exists (`in_place_in_part`) or what
+            was announced (`announced`); `null` otherwise.
+        home_government: The government the status is for.
+        measures: The names of the matching measures.
+    """
+
+    where: str | None = None
+    date: str | None = None
+    phrase: str | None = None
+    home_government: str | None = None
+    measures: list[str] = Field(default_factory=list)
+
+
 class MaturityOut(BaseModel):
     """How well tried an option is, read from its coverage (task 055, item 7).
 
@@ -1067,6 +1091,12 @@ class OptionSummaryOut(BaseModel):
             holds none.
         maturity: Its maturity rung (task 055); `null` for a longlist
             written before the rung existed.
+        status: How it relates to the measures already in place; `null`
+            until it is marked. Any status can be shortlisted.
+        status_basis: What the status rests on; `null` until it is marked.
+        status_also_in: The other places it is already in force.
+        would_be_new: One sentence on what choosing it could still add;
+            `null` until it is marked.
     """
 
     option_id: uuid.UUID
@@ -1097,6 +1127,10 @@ class OptionSummaryOut(BaseModel):
     outcomes_total: int = 0
     shortlist: ShortlistStateOut | None = None
     maturity: MaturityOut | None = None
+    status: OptionStatus | None = None
+    status_basis: StatusBasisOut | None = None
+    status_also_in: list[str] = Field(default_factory=list)
+    would_be_new: str | None = None
 
 
 class LeverTypeOut(BaseModel):

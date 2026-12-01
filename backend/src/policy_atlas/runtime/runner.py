@@ -220,6 +220,8 @@ LLM_BEARING_COMPONENTS = frozenset(
         "toc_report",
         # Shortlist makes the one proposal call (and its re-ask).
         "shortlist",
+        # One status call over the longlist's options.
+        "longlist_status",
         # One first-read call for each document.
         "first_read",
         # The baseline chain: the search plan, the ledger, the five papers and the writer.

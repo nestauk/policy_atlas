@@ -159,9 +159,9 @@ TOC_KEYS: tuple[StageKey, ...] = (
 
 
 def test_the_theory_of_change_keys_join_the_vocabulary() -> None:
-    """A1: 15 ToC keys, 39 in all, in every mirror and table."""
+    """A1: 15 ToC keys, 40 in all, in every mirror and table."""
     assert STAGE_KEYS[-len(TOC_KEYS) :] == TOC_KEYS
-    assert len(STAGE_KEYS) == 39
+    assert len(STAGE_KEYS) == 40
     assert set(TOC_KEYS) <= set(get_args(PlanStageKey))
     for key in TOC_KEYS:
         assert key in STAGE_PRESENTATION and key in STAGE_ROW and key in STAGE_COUNTS

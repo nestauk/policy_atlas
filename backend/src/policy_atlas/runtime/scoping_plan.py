@@ -162,11 +162,11 @@ BASELINE_CONFIRM = "baseline_confirm"
 #: The baseline step the check-in pauses after: the writer.
 BASELINE_GATE_STEP = "baseline_write"
 
-#: The broad search's per-backend acquisition target by depth (a compile
-#: constant). The numbers were chosen after measurement.
-LONGLIST_ACQUISITION_TARGETS: dict[str, int] = {"standard": 50, "rapid": 25}
+#: The broad search's per-backend acquisition target (a compile constant).
+#: The number was chosen after measurement.
+LONGLIST_ACQUISITION_TARGET = 50
 
-#: One option search's per-backend acquisition target, at either depth.
+#: One option search's per-backend acquisition target.
 OPTION_SEARCH_TARGET = 10
 
 #: At most this many option searches per longlist walk: the user's own
@@ -268,6 +268,7 @@ LONGLIST_CHAIN: tuple[tuple[str, bool], ...] = (
     ("appraise", True),
     ("extract_interventions", True),
     ("longlist", True),
+    ("longlist_status", False),
     ("option_profile", True),
     ("constrain", True),
     ("theme", False),
@@ -613,10 +614,6 @@ class ScopingPlan(BaseModel):
         target_unit: Who or what should change.
         where: The jurisdiction the policy would apply to.
         outcomes: The outcomes evidence is read against; at least one.
-        depth: ``rapid`` or ``standard`` (D6). Depth sets the baseline's
-            acquisition target and whether proposed sections are allowed (D7
-            as revised 2026-09-17); the seven sections are the same at both.
-            Tasks 2 and 3 read it too.
         constraints: Typed constraints and preferences, including the default
             transferability preference unless the user removed it (D22).
         your_context: The user's own situation, verbatim.
@@ -651,7 +648,6 @@ class ScopingPlan(BaseModel):
         default_factory=lambda: Tagged(text=DEFAULT_WHERE_TEXT, origin="assumed")
     )
     outcomes: list[Tagged] = Field(min_length=1)
-    depth: Literal["rapid", "standard"]
     constraints: list[ScopingConstraint] = Field(default_factory=list)
     your_context: list[YourContextEntry] = Field(default_factory=list)
     your_options: list[YourOption] = Field(default_factory=list)
@@ -682,6 +678,19 @@ class ScopingPlan(BaseModel):
         A step whose stage the code does not know is left as it is.
         """
         return with_current_steps(data)
+
+    @model_validator(mode="before")
+    @classmethod
+    def stored_depth_is_ignored(cls, data: Any) -> Any:
+        """Drop the ``depth`` a plan stored before the plan had none.
+
+        The one tolerance for an older payload: the value is ignored, not
+        converted.
+        """
+        if isinstance(data, dict) and "depth" in data:
+            return {key: value for key, value in data.items() if key != "depth"}
+        return data
+
     time_band: str = BASELINE_TIME_BAND
     source_turn_index: int | None = None
     baseline_confirmed: BaselineConfirmed | None = None
@@ -755,7 +764,6 @@ LONGLIST_INPUT_FIELDS: frozenset[str] = frozenset(
         "target_unit",
         "where",
         "outcomes",
-        "depth",
         "constraints",
         "your_options",
         "your_context",
@@ -873,7 +881,6 @@ BASELINE_INPUT_NAMES: dict[str, str] = {
     "where": "Where",
     "outcomes": "the outcomes",
     "evidence_restrictions": "an evidence restriction",
-    "depth": "the depth",
 }
 
 
@@ -908,7 +915,6 @@ def baseline_inputs_changed(previous: ScopingPlan, current: ScopingPlan) -> list
         "where": (previous.where.text, current.where.text),
         "outcomes": ([o.text for o in previous.outcomes], [o.text for o in current.outcomes]),
         "evidence_restrictions": (restrictions(previous), restrictions(current)),
-        "depth": (previous.depth, current.depth),
     }
     return [BASELINE_INPUT_NAMES[k] for k, (a, b) in probes.items() if a != b]
 
@@ -956,7 +962,6 @@ def wire_draft_from_plan(plan: ScopingPlan) -> dict[str, Any]:
             "target_unit": True,
             "where": True,
             "outcomes": True,
-            "depth": True,
             "constraints": {every: set(_WIRE_CONSTRAINT_FIELDS) | {"default"}},
             "your_context": {every: {"text", "type", "test_as_condition"}},
             "your_options": {every: {"text"}},
@@ -1299,13 +1304,12 @@ def build_scoping_plan(
     Raises:
         ValueError: If a wire enum string is not a known value.
         ValidationError: If the draft is not a complete scoping plan (no
-            depth, no target unit, no outcomes, an unattended plan without its
+            target unit, no outcomes, an unattended plan without its
             standing default, …).
     """
     data: dict[str, Any] = {
         "title": draft.title or (draft.question or "").strip()[:80] or "Options scoping",
         "question": draft.question,
-        "depth": draft.depth,
         "steps": [step.model_dump() for step in SCOPING_STEPS],
         "time_band": BASELINE_TIME_BAND,
         "linked_task_ids": list(linked_task_ids or []),
@@ -1486,8 +1490,8 @@ def compose_longlist_screen_intent(plan: ScopingPlan) -> str:
 def _walk_directive_delta(component: str, plan: ScopingPlan, record_cap: int) -> dict[str, Any]:
     """Return one longlist-chain or option-search step's directive delta.
 
-    The acquire carries ``record_cap`` (the broad search's depth target, or
-    the option search target at either depth) and the evidence restrictions;
+    The acquire carries ``record_cap`` (the broad search target, or
+    the option search target) and the evidence restrictions;
     the screen carries the longlist screening criteria (the wide target unit
     and the outcomes; no setting, no place — task 046, S7, AM1). The intents
     themselves (:func:`compile_longlist_intent`, an entrant's
@@ -1525,8 +1529,7 @@ def compose_scoping(
     Returns:
         The composed chain. The baseline is :data:`BASELINE_CHAIN`, every step
         spine. The longlist and targeted chains set ``spine`` on every step.
-        There are no discretionary components. Depth changes the longlist's
-        acquire target inside the directives, never a chain.
+        There are no discretionary components.
 
     Raises:
         ValueError: If the purpose names no chain this build composes.
@@ -1548,7 +1551,7 @@ def compose_scoping(
                 ComponentStep(
                     component=component,
                     directive_delta=_walk_directive_delta(
-                        component, plan, LONGLIST_ACQUISITION_TARGETS[plan.depth]
+                        component, plan, LONGLIST_ACQUISITION_TARGET
                     ),
                     spine=spine,
                 )

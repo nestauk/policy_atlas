@@ -34,6 +34,7 @@ export const STAGE_PRESENTATION: Record<StageKey, readonly [label: string, blurb
   option_searches: ["Searching for each option", "One search per option."],
   extract_interventions: ["Reading the abstracts", "Which interventions each source covers."],
   longlist: ["Clustering into options", "Sources grouped into options. Options may be combined or added."],
+  longlist_status: ["Checking what is in place", "Each option against the measures already in place."],
   option_profile: ["Estimating what each option would take", "Cost, time, workforce and who decides, for each option."],
   constrain: ["Applying your constraints", "Each option checked against the plan's limits."],
   theme: ["Grouping into themes", "Included options grouped into themes."],
@@ -78,6 +79,7 @@ export const STAGE_COUNTS: Record<StageKey, ReadonlyArray<readonly [string, stri
   option_searches: [["total", "searches"], ["sources", "sources"]],
   extract_interventions: [["documents", "abstracts"]],
   longlist: [["options", "options"]],
+  longlist_status: [["marked", "marked"]],
   option_profile: [["profiled", "profiled"]],
   constrain: [["excluded", "excluded"]],
   theme: [["themes", "themes"]],
@@ -122,6 +124,7 @@ export const STAGE_ROW: Record<StageKey, string> = {
   option_searches: "option_searches",
   extract_interventions: "extract_interventions",
   longlist: "longlist",
+  longlist_status: "longlist_status",
   option_profile: "option_profile",
   constrain: "constrain",
   theme: "theme",
@@ -1232,7 +1235,6 @@ export const mockScopingPlanReady: components["schemas"]["ScopingPlanDraft"] = {
     { text: "NEET rate at 6 months", origin: "from_your_question" },
     { text: "Sustained employment or training at 12 months", origin: "assumed" },
   ],
-  depth: "standard",
   constraints: [
     {
       text: "Only include options a local authority can fund directly",
@@ -1834,7 +1836,6 @@ export const mockBaselineGateCheckIn: components["schemas"]["CheckInOut"] = {
       target_unit: "16-24 year-olds at risk of becoming NEET",
       where: "United Kingdom",
       outcomes: ["NEET rate at 6 months", "Sustained employment or training at 12 months"],
-      depth: "standard",
       // The label the user sees, as the server sends it; the mock
       // plan's appetite is `mostly_tried`.
       risk_appetite: "Balanced: mostly evaluated, plus one or two not yet evaluated",
@@ -2641,4 +2642,72 @@ export function mockTocSketchFrames({ redraw = false }: { redraw?: boolean } = {
     draw();
   }
   return frames;
+}
+
+// --- The baseline's measures, drivers and powers (`GET /baseline`) ---
+
+type BaselineOut = components["schemas"]["BaselineOut"];
+
+export const MOCK_MEASURE_ID_GUARANTEE = "b0000000-0000-4000-8000-000000000001";
+export const MOCK_MEASURE_ID_KICKSTART = "b0000000-0000-4000-8000-000000000002";
+
+/** A fresh baseline read: one measure in force, one ended, a driver and a power. */
+export function mockBaseline(): BaselineOut {
+  return {
+    correctable: true,
+    measures: [
+      {
+        measure_id: MOCK_MEASURE_ID_GUARANTEE,
+        name: "Youth Guarantee",
+        what_it_does: "Offers every 18 to 21 year old on benefits a job, training or work experience.",
+        responsible_body: "Department for Work and Pensions",
+        applies_in: "England",
+        tier: "national",
+        state: "in_force",
+        events: [{ date: "2025-04", marks: "started", confirmed: true }],
+        newest_support: "2025-06-01",
+        sources: [],
+        origin: "model",
+        removed: false,
+        changed_from: null,
+      },
+      {
+        measure_id: MOCK_MEASURE_ID_KICKSTART,
+        name: "Kickstart Scheme",
+        what_it_does: "Funded six-month jobs for 16 to 24 year olds on Universal Credit.",
+        responsible_body: "Department for Work and Pensions",
+        applies_in: "Great Britain",
+        tier: "national",
+        state: "ended",
+        events: [
+          { date: "2020-09", marks: "started", confirmed: true },
+          { date: "2022-03", marks: "ended", confirmed: true },
+        ],
+        newest_support: "2022-05-01",
+        sources: [],
+        origin: "model",
+        removed: false,
+        changed_from: null,
+      },
+    ],
+    drivers: [
+      {
+        driver_id: "b0000000-0000-4000-8000-000000000010",
+        name: "Few entry-level jobs",
+        evidence: "Entry-level vacancies fell faster than other vacancies.",
+        size: null,
+        measure_ids: [MOCK_MEASURE_ID_GUARANTEE],
+        sources: [],
+      },
+    ],
+    powers: [
+      {
+        power_id: "b0000000-0000-4000-8000-000000000020",
+        level: "UK",
+        body: "Department for Work and Pensions",
+        powers: "Employment support and benefits",
+        sources: [],
+      },
+    ],
+  };
 }

@@ -1777,10 +1777,12 @@ option = Table(
     Column("shortlist_reason", Text, nullable=True),
     # The longlist status: one of ``OPTION_STATUSES`` for the home government,
     # or NULL when not yet marked; the other places it exists (a JSON array);
-    # and one sentence on what choosing it could still add.
+    # and one sentence on what choosing it could still add. The basis (a JSON
+    # object): where, date, phrase, home government and the matched measures.
     Column("status", Text, nullable=True),
     Column("status_also_in", JSONB, nullable=True),
     Column("would_be_new", Text, nullable=True),
+    Column("status_basis", JSONB, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     ForeignKeyConstraint(
@@ -1807,6 +1809,9 @@ option = Table(
     CheckConstraint(f"status IN ({_OPTION_STATUSES_SQL})", name="ck_option_status"),
     CheckConstraint(
         "jsonb_typeof(status_also_in) = 'array'", name="ck_option_status_also_in_array"
+    ),
+    CheckConstraint(
+        "jsonb_typeof(status_basis) = 'object'", name="ck_option_status_basis_object"
     ),
     CheckConstraint("design_version >= 1", name="ck_option_design_version"),
     CheckConstraint("jsonb_typeof(outcomes) = 'array'", name="ck_option_outcomes_array"),

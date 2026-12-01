@@ -37,6 +37,7 @@ from policy_atlas.api import longlist_actions
 from policy_atlas.api.read_models import repository
 from policy_atlas.core.schema import longlist_result, option, option_relation, task_source_snapshot
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.constrain import constrain as constrain_module
 from policy_atlas.options_scoping.constrain.constrain import (
     AUTHORITY_KEY,
@@ -975,7 +976,7 @@ def test_the_in_scope_check_makes_no_backend_call(conn: Connection) -> None:
             self,
             *,
             plan: dict[str, object],
-            baseline_sections: list[tuple[str, str]],
+            baseline: str,
             requirements: list[dict[str, str]],
             preferences: list[dict[str, str]],
             options: list[dict[str, object]],
@@ -1237,20 +1238,14 @@ def test_the_baseline_reaches_the_batches(
     walk = _walk(conn)
     walk.option("Youth guarantee")
     walk.build(StubLonglistBackend())
-    sections = [("What is in place now", "A national youth guarantee runs today.")]
-    seen: list[uuid.UUID] = []
-
-    def _baseline(_conn: Connection, task_id: uuid.UUID) -> list[tuple[str, str]]:
-        seen.append(task_id)
-        return sections
-
-    monkeypatch.setattr(constrain_module, "baseline_sections", _baseline)
+    walk.baseline(key_findings="A national youth guarantee runs today.")
     backend = StubLonglistBackend()
 
     _constrain(walk, backend)
 
-    assert seen == [walk.task_id]
-    assert backend.inputs["constrain"][0]["baseline_sections"] == sections
+    sent = backend.inputs["constrain"][0]["baseline"]
+    assert sent == baseline_short_form(conn, walk.task_id)
+    assert "A national youth guarantee runs today." in sent
 
 
 def test_silence_passes_and_a_setting_break_excludes_with_the_requirement_named(
@@ -1795,7 +1790,7 @@ def test_judge_publishes_batches_done_of_total(monkeypatch: pytest.MonkeyPatch) 
     _, stats, failed = constrain_module._judge(
         cast("LonglistBackend", object()),
         plan={},
-        baseline=[],
+        baseline="",
         requirements=[],
         preferences=[],
         options=options,

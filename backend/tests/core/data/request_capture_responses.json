@@ -265,7 +265,7 @@
  {
   "body": {
    "input": [
-    "system:335232ffdd4b2beb",
+    "system:745998a6686853de",
     "user:1043fa45bb1bf72c"
    ],
    "max_output_tokens": 32000,
@@ -979,6 +979,33 @@
    "pool": 60.0,
    "read": 60.0,
    "write": 60.0
+  },
+  "variant": ""
+ },
+ {
+  "body": {
+   "input": [
+    "system:a851b1f6fcd3ee76",
+    "user:053596082cb48f1c"
+   ],
+   "max_output_tokens": 8000,
+   "model": "global.openai.gpt-6.1-terra",
+   "prompt_cache_options": {
+    "mode": "explicit"
+   },
+   "reasoning": {
+    "effort": "medium"
+   },
+   "store": false,
+   "text": "9e04a2cc011dd1a4"
+  },
+  "path": "/openai/v1/responses",
+  "step": "longlist_status",
+  "timeout": {
+   "connect": 300.0,
+   "pool": 300.0,
+   "read": 300.0,
+   "write": 300.0
   },
   "variant": ""
  },
@@ -2092,7 +2119,7 @@
  {
   "body": {
    "input": [
-    "system:e43a70bb3d821356",
+    "system:71361a67da78db37",
     "user:cb47d9fd166be406"
    ],
    "max_output_tokens": 18432,
@@ -2101,7 +2128,7 @@
     "effort": "low"
    },
    "store": false,
-   "text": "ef3d1f73c3d30e77"
+   "text": "b1e153f98db1757d"
   },
   "path": "/openai/v1/responses",
   "step": "task_agent_scoping_turn",
@@ -2116,7 +2143,7 @@
  {
   "body": {
    "input": [
-    "system:e43a70bb3d821356",
+    "system:71361a67da78db37",
     "user:cb47d9fd166be406"
    ],
    "max_output_tokens": 18432,
@@ -2126,7 +2153,7 @@
    },
    "store": false,
    "stream": true,
-   "text": "2b5ff62fd06cccc7"
+   "text": "c33ee423f1ac151d"
   },
   "path": "/openai/v1/responses",
   "step": "task_agent_scoping_turn",

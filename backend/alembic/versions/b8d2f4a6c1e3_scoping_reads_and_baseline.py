@@ -13,8 +13,10 @@ Upgrade
                                     with the user's corrections.
     ``baseline_driver``             one row for each driver.
     ``baseline_power``              one row for each power, by level.
-    ``option.status``, ``option.status_also_in``, ``option.would_be_new``
-                                    the longlist status (NULL: not yet marked).
+    ``option.status``, ``option.status_also_in``, ``option.would_be_new``,
+    ``option.status_basis``         the longlist status (NULL: not yet marked);
+                                    the basis is a JSON object: where, date,
+                                    phrase, home government, matched measures.
 
 Downgrade
     Refuses while any row of the new tables exists, or any card or option
@@ -198,9 +200,13 @@ def upgrade() -> None:
     op.add_column("option", sa.Column("status", sa.Text(), nullable=True))
     op.add_column("option", sa.Column("status_also_in", _JSONB, nullable=True))
     op.add_column("option", sa.Column("would_be_new", sa.Text(), nullable=True))
+    op.add_column("option", sa.Column("status_basis", _JSONB, nullable=True))
     op.create_check_constraint("ck_option_status", "option", f"status IN {_STATUSES}")
     op.create_check_constraint(
         "ck_option_status_also_in_array", "option", "jsonb_typeof(status_also_in) = 'array'"
+    )
+    op.create_check_constraint(
+        "ck_option_status_basis_object", "option", "jsonb_typeof(status_basis) = 'object'"
     )
 
 
@@ -217,7 +223,8 @@ def downgrade() -> None:
     counts["option.status"] = conn.execute(
         sa.text(
             "SELECT count(*) FROM option WHERE status IS NOT NULL "
-            "OR status_also_in IS NOT NULL OR would_be_new IS NOT NULL"
+            "OR status_also_in IS NOT NULL OR would_be_new IS NOT NULL "
+            "OR status_basis IS NOT NULL"
         )
     ).scalar_one()
     held = {name: n for name, n in counts.items() if n}
@@ -228,8 +235,10 @@ def downgrade() -> None:
             "--task-id <id> --apply', then run the downgrade again."
         )
 
+    op.drop_constraint("ck_option_status_basis_object", "option", type_="check")
     op.drop_constraint("ck_option_status_also_in_array", "option", type_="check")
     op.drop_constraint("ck_option_status", "option", type_="check")
+    op.drop_column("option", "status_basis")
     op.drop_column("option", "would_be_new")
     op.drop_column("option", "status_also_in")
     op.drop_column("option", "status")

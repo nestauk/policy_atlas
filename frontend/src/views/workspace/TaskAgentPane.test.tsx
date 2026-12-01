@@ -515,7 +515,7 @@ describe("TaskAgentPane — the options-scoping baseline gate", () => {
       status: "pending",
       triggers: [],
       bundle: {
-        settings: { target_unit: "16-24 year-olds", where: "United Kingdom", outcomes: [], depth: "standard" },
+        settings: { target_unit: "16-24 year-olds", where: "United Kingdom", outcomes: [] },
       },
     };
   }

@@ -1,5 +1,4 @@
 import type { ResolvedDecision, StageEntry } from "../../store";
-import { SCOPING_DEPTH_LABEL, vocabLabel } from "./planVocabulary";
 
 /** Locked backend display names, keyed by the durable backend key the stream
  *  and check-in bundles carry. Shared by the journey pane's coverage card
@@ -150,7 +149,6 @@ const BASELINE_SETTING_LABELS: Array<[string, string]> = [
   ["target_unit", "Who or what should change"],
   ["where", "Where"],
   ["outcomes", "Outcomes"],
-  ["depth", "Depth"],
   // The server sends the label the user sees (`RISK_APPETITE_LABELS`).
   ["risk_appetite", "Risk appetite"],
 ];
@@ -162,8 +160,7 @@ const BASELINE_SETTING_LABELS: Array<[string, string]> = [
  *   bundle: The check-in's projected bundle, or null when it carries none.
  *
  * Returns:
- *   The settings lines. `depth` renders through the plan's own depth vocabulary;
- *   an unknown depth key is omitted rather than shown raw.
+ *   The settings lines.
  */
 export function baselineGateCard(bundle: Record<string, unknown> | null): BaselineGateCard {
   const raw = bundle?.["settings"];
@@ -174,10 +171,6 @@ export function baselineGateCard(bundle: Record<string, unknown> | null): Baseli
   return {
     settings: BASELINE_SETTING_LABELS.flatMap(([key, label]) => {
       const value = settings[key];
-      if (key === "depth") {
-        const depth = typeof value === "string" ? vocabLabel(SCOPING_DEPTH_LABEL, value) : null;
-        return depth === null ? [] : [{ label, value: depth }];
-      }
       if (Array.isArray(value)) {
         const items = value.filter((item): item is string => typeof item === "string" && item !== "");
         return items.length > 0 ? [{ label, value: items.join(" · ") }] : [];

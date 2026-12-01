@@ -328,7 +328,6 @@ describe("CheckInCard — the baseline gate", () => {
       target_unit: "16-24 year-olds at risk of becoming NEET",
       where: "United Kingdom",
       outcomes: ["NEET rate at 6 months", "Sustained employment at 12 months"],
-      depth: "standard",
       risk_appetite: "Proven options only",
     },
   };
@@ -347,7 +346,7 @@ describe("CheckInCard — the baseline gate", () => {
     // The baseline gate's facts include the plan's risk appetite (N19).
     // Each field carries a screen reader's comma in place of its middot.
     expect(facts.textContent?.replace(/,/g, "").replace(/\s+/g, " ").trim()).toBe(
-      "16-24 year-olds at risk of becoming NEET · United Kingdom · 2 outcomes · Standard scoping · Proven options only · Baseline →",
+      "16-24 year-olds at risk of becoming NEET · United Kingdom · 2 outcomes · Proven options only · Baseline →",
     );
     expect(within(facts).getByRole("link", { name: "Baseline →" })).toHaveAttribute(
       "href",

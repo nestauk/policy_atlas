@@ -162,6 +162,36 @@ def test_add_on_an_option_with_no_place_makes_it_yours(engine: Engine, tmp_path:
         assert _row(engine, oid).shortlist_state == "added_by_you"
 
 
+def test_an_option_already_in_place_can_be_shortlisted(engine: Engine, tmp_path: Path) -> None:
+    with tenancy_client(tmp_path) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        oid = built.options["Mentoring"]
+        _set(
+            engine,
+            oid,
+            status="in_place",
+            status_also_in=["Wales"],
+            would_be_new="A wider age group.",
+            status_basis={
+                "where": "England",
+                "date": "2024",
+                "phrase": None,
+                "home_government": "UK Government",
+                "measures": [],
+            },
+        )
+        added = _post(client, built, oid, "shortlist", owner.headers)
+        assert added.status_code == 200, added.text
+        card = added.json()
+        assert card["shortlist"]["state"] == "added_by_you"
+        assert (card["status"], card["status_also_in"], card["would_be_new"]) == (
+            "in_place",
+            ["Wales"],
+            "A wider age group.",
+        )
+        assert card["status_basis"]["where"] == "England"
+
+
 def test_add_refuses_an_excluded_or_merged_option_and_404s_an_unknown_one(
     engine: Engine, tmp_path: Path
 ) -> None:

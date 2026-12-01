@@ -218,6 +218,8 @@ SITES: tuple[Site, ...] = (
     Site("baseline_analyst", "baseline_analyst", 900, READS),
     Site("baseline_write", "baseline_write", 1500, READS),
     Site("baseline_write_repair", "baseline_write_repair", 600, READS),
+    # The longlist status (reads_backend.py structured)
+    Site("longlist_status", "longlist_status", 300, READS),
     # --- Theory of change: one client, the timeout read from the route file;
     # the observation is built as f"toc:{step without toc_}" in backend.py ---
     Site("toc:draft", "toc_draft", 300, TOC),

@@ -116,7 +116,6 @@ class _ReadyScopingAgent:
                 "target_unit": {"text": "16 to 24 year olds", "origin": "your_call"},
                 "where": {"text": "England", "origin": "your_call"},
                 "outcomes": [{"text": "the NEET rate", "origin": "assumed"}],
-                "depth": "standard",
             }
         )
         return ScopingTurnWire(reply="Plan updated.", plan_draft=draft, ready=True)
@@ -958,7 +957,7 @@ def test_patching_the_plan_while_paused_is_still_refused(
             refused = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "run_active"

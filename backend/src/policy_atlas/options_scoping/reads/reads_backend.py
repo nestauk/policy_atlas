@@ -461,7 +461,7 @@ def _data_after(messages: list[ChatCompletionMessageParam], marker: str) -> Any:
 
 
 def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> BaseModel:
-    """The stub's answer for each structured step of the baseline chain."""
+    """The stub's answer for each structured step of the baseline chain and the status."""
     # Imported here: the baseline package builds on this one.
     from policy_atlas.options_scoping.baseline.ledger_prompt import MeasuresLedgerWire
     from policy_atlas.options_scoping.baseline.search_plan_prompt import (
@@ -472,6 +472,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
         BaselineWire,
     )
     from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
+    from policy_atlas.options_scoping.status.longlist_status_prompt import LonglistStatusWire
 
     if step == "baseline_search_plan":
         return BaselineSearchPlanWire.model_validate(
@@ -537,6 +538,26 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
                         },
                     }
                     for item in sentences
+                ]
+            }
+        )
+    if step == "longlist_status":
+        options = _data_after(messages, "THE LONGLIST (data; id, name, description):")
+        return LonglistStatusWire.model_validate(
+            {
+                "options": [
+                    {
+                        "id": item["id"],
+                        "home_government": "The government of the place",
+                        "status": "none_found",
+                        "matched_measures": [],
+                        "where": None,
+                        "date": None,
+                        "phrase": None,
+                        "also_in_place_in": [],
+                        "would_be_new": "It would be new here.",
+                    }
+                    for item in options
                 ]
             }
         )

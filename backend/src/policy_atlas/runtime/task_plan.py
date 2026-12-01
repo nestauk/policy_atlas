@@ -123,6 +123,7 @@ OPTIONS_SCOPING_STEPS: tuple[str, ...] = (
     "suggest",
     "extract_interventions",
     "longlist",
+    "longlist_status",
     "option_profile",
     "constrain",
     "theme",

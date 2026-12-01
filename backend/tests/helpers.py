@@ -1361,3 +1361,149 @@ def seed_toc_task(conn: Connection, *, judgement: bool = True) -> dict[str, uuid
         )
     )
     return ids
+
+
+# --- A stored baseline (options scoping) ---
+
+
+def seed_baseline(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    scope_id: uuid.UUID,
+    run_id: uuid.UUID,
+    key_findings: str = "Youth unemployment is high.",
+    sections: Sequence[tuple[str, str, str | None]] = (
+        ("The problem now", "The full text of the problem now.", "One in eight are out of work."),
+    ),
+    measures: Sequence[dict[str, Any]] = (),
+    drivers: Sequence[dict[str, Any]] = (),
+    powers: Sequence[dict[str, Any]] = (),
+) -> list[uuid.UUID]:
+    """Store a baseline as its writer does: the artefact, the sections and the rows.
+
+    The baseline walk is the walk of ``run_id``. ``sections`` are
+    ``(heading, full text, summary)``; each measure, driver and power dict
+    overrides the defaults of its row (a driver's ``measures`` are indexes
+    into ``measures``).
+
+    Returns:
+        The measure ids, in stored order.
+    """
+    from datetime import timedelta
+
+    from policy_atlas.core.schema import (
+        artefact,
+        baseline_driver,
+        baseline_measure,
+        baseline_power,
+        block,
+        runs,
+        synthesis_result,
+    )
+
+    walk_id = conn.execute(
+        select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
+    ).scalar_one()
+    artefact_id = uuid.uuid4()
+    conn.execute(
+        artefact.insert().values(
+            artefact_id=artefact_id,
+            task_id=task_id,
+            capability_run_id=walk_id,
+            title="Baseline",
+            created_at=now(),
+        )
+    )
+    specs = []
+    rows = [("Key findings", key_findings, None, "key_findings"), *[
+        (heading, content, summary, "standard") for heading, content, summary in sections
+    ]]
+    for heading, content, summary, role in rows:
+        block_id = uuid.uuid4()
+        conn.execute(
+            block.insert().values(
+                block_id=block_id,
+                artefact_id=artefact_id,
+                content=content,
+                content_hash=str(uuid.uuid4()),
+                created_at=now(),
+                summary=summary,
+                summary_status="verified" if summary else None,
+            )
+        )
+        specs.append({"block_id": str(block_id), "title": heading, "role": role})
+    conn.execute(
+        synthesis_result.insert().values(
+            synthesis_result_id=uuid.uuid4(),
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            run_id=run_id,
+            artefact_id=artefact_id,
+            synthesis_provenance={},
+            blocks=specs,
+            counts={"template": "baseline"},
+            flags={},
+            created_at=now(),
+        )
+    )
+    start = now()
+    measure_ids: list[uuid.UUID] = []
+    for index, values in enumerate(measures):
+        measure_id = uuid.uuid4()
+        at = start + timedelta(microseconds=index)
+        conn.execute(
+            baseline_measure.insert().values(
+                **{
+                    "baseline_measure_id": measure_id,
+                    "task_id": task_id,
+                    "capability_run_id": walk_id,
+                    "name": f"Measure {index + 1}",
+                    "what_it_does": "It does something.",
+                    "responsible_body": "The government",
+                    "applies_in": "England",
+                    "tier": "national",
+                    "state": "in_force",
+                    "events": [],
+                    "sources": [],
+                    "origin": "model",
+                    "removed": False,
+                    "created_at": at,
+                    "updated_at": at,
+                    **values,
+                }
+            )
+        )
+        measure_ids.append(measure_id)
+    for position, values in enumerate(drivers):
+        driver = {"name": f"Driver {position + 1}", "evidence": "Some evidence.", **values}
+        driver["measures"] = [str(measure_ids[i]) for i in driver.get("measures", [])]
+        conn.execute(
+            baseline_driver.insert().values(
+                baseline_driver_id=uuid.uuid4(),
+                task_id=task_id,
+                capability_run_id=walk_id,
+                sources=[],
+                position=position,
+                created_at=now(),
+                **driver,
+            )
+        )
+    for position, values in enumerate(powers):
+        conn.execute(
+            baseline_power.insert().values(
+                **{
+                    "baseline_power_id": uuid.uuid4(),
+                    "task_id": task_id,
+                    "capability_run_id": walk_id,
+                    "level": "national",
+                    "body": "The government",
+                    "powers": "Employment support",
+                    "sources": [],
+                    "position": position,
+                    "created_at": now(),
+                    **values,
+                }
+            )
+        )
+    return measure_ids

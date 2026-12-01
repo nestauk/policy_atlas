@@ -26,7 +26,7 @@ _NEW_TABLES = {
     "baseline_driver",
     "baseline_power",
 }
-_OPTION_COLUMNS = {"status", "status_also_in", "would_be_new"}
+_OPTION_COLUMNS = {"status", "status_also_in", "would_be_new", "status_basis"}
 
 
 def _columns(conn: Connection, table: str) -> set[str]:

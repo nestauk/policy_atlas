@@ -115,6 +115,7 @@ from policy_atlas.core import liveness, tracing
 from policy_atlas.core.done_callbacks import add_done_callback_in_context
 from policy_atlas.core.schema import longlist_result, option, option_membership, option_relation
 from policy_atlas.core.usage import TokenUsage, UsageAccumulator
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.constrain.constrain_prompt import (
     CONSTRAIN_BATCH_SIZE,
     CONSTRAIN_PROMPT_VERSION,
@@ -142,7 +143,7 @@ from policy_atlas.options_scoping.scoping_backend import (
     LONGLIST_JUDGMENT_MODEL,
     LonglistBackend,
 )
-from policy_atlas.options_scoping.suggest.suggest import baseline_sections, walk_plan
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, ScopingPlan
 
 log = structlog.get_logger()
@@ -428,7 +429,7 @@ def _judge_batch(
     backend: LonglistBackend,
     *,
     plan: dict[str, object],
-    baseline: list[tuple[str, str]],
+    baseline: str,
     requirements: list[dict[str, str]],
     preferences: list[dict[str, str]],
     batch: list[dict[str, object]],
@@ -441,7 +442,7 @@ def _judge_batch(
         "batch",
         lambda: backend.constrain(
             plan=plan,
-            baseline_sections=baseline,
+            baseline=baseline,
             requirements=requirements,
             preferences=preferences,
             options=batch,
@@ -460,7 +461,7 @@ def _judge(
     backend: LonglistBackend,
     *,
     plan: dict[str, object],
-    baseline: list[tuple[str, str]],
+    baseline: str,
     requirements: list[dict[str, str]],
     preferences: list[dict[str, str]],
     options: list[dict[str, object]],
@@ -859,7 +860,7 @@ def constrain_scope(
         judged, stats, failed = _judge(
             backend,
             plan=plan_data,
-            baseline=baseline_sections(conn, task_id),
+            baseline=baseline_short_form(conn, task_id),
             requirements=requirements,
             preferences=preferences,
             options=[

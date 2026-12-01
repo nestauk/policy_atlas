@@ -269,6 +269,7 @@ def test_a_stub_longlist_walk_fans_out_after_suggest_and_joins_before_the_screen
             "appraise",
             "extract_interventions",
             "longlist",
+            "longlist_status",
             "option_profile",
             "constrain",
             "theme",
