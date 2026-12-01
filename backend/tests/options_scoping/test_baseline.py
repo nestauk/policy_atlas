@@ -387,6 +387,41 @@ def test_the_stored_search_plan_names_its_departments_and_tiers(conn: Connection
     ]
 
 
+def test_a_planned_query_the_runner_would_refuse_is_dropped_and_counted(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+
+    def plan(_messages: list[ChatCompletionMessageParam]) -> BaselineSearchPlanWire:
+        good = {"source": "overton", "query": "youth guarantee",
+                "government_sources_only": True, "from_year": 2020}
+        return BaselineSearchPlanWire.model_validate(
+            {
+                "groups": [
+                    {"covers": "Lead department", "need": "policy",
+                     "queries": [good, {**good, "from_year": 1700}]},
+                    {"covers": "Scotland", "need": "policy",
+                     "queries": [{**good, "query": "x" * 5000}]},
+                ]
+            }
+        )
+
+    summary = baseline_search_plan_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=StubReadsBackend(answers={"baseline_search_plan": plan}),
+    )
+
+    context = conn.execute(
+        select(evidence_scope.c.context).where(evidence_scope.c.evidence_scope_id == walk.scope_id)
+    ).scalar_one()
+    groups = context["search_plan"]["groups"]
+    assert [len(group["queries"]) for group in groups] == [1, 0]
+    assert summary["queries_dropped"] == 2
+
+
 # --- the measures ledger ------------------------------------------------------
 
 

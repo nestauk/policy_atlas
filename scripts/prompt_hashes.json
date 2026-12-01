@@ -24,6 +24,7 @@
   "backend/src/policy_atlas/evidence_search/synthesis/summary_prompts.py": "74474ed58c6e51b01ea16bc67da19cf4f64d9dbfd6703f7506c53f3d1f9496e5",
   "backend/src/policy_atlas/evidence_search/synthesis/voice_prompt.py": "26f4dbac02d226616f3dfd1e8c341686c5dc6f5b7b6a3c7c26d7c30c9ba4f4e0",
   "backend/src/policy_atlas/options_scoping/assess/analyst_prompt.py": "8e52b3ae5fff526d889daff75c8a13cd5ba7a51b75b4189fc555fbec5d9de868",
+  "backend/src/policy_atlas/options_scoping/assess/chain_repair_prompt.py": "7aa2119bc328ee3e0fbc00952052b289afe90deeb2c70c142deb014d93000405",
   "backend/src/policy_atlas/options_scoping/assess/map_prompt.py": "e1c9dd3752ace008ac63d72a8f2bd309e5c53c32959870e21cc2ec55f7fea31a",
   "backend/src/policy_atlas/options_scoping/assess/page_prompt.py": "05daffa81feb5a2206121b80793ff77f132f1f0cf8982638abc01a0c898613f9",
   "backend/src/policy_atlas/options_scoping/assess/placement_prompt.py": "7d131f27aae52849ca79b04c9610ba4392c6bef2a892121f592858058dd8e1bb",

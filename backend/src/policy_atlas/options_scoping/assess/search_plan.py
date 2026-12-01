@@ -11,6 +11,13 @@ as written (its directive carries ``planned_queries: true``).
 A plan stored by any generation of the same option and design version is used
 again with no call. An answer that leaves out a lane is malformed: it is tried
 once more, then the step fails.
+
+Before the queries go on the intent record, a query the search runner would
+refuse is left out and counted (the shared check of
+:func:`~policy_atlas.options_scoping.baseline.search_plan.runnable_groups`), and
+so is a query an earlier generation of the option already ran: a rerun reuses
+those searches' documents (:func:`~policy_atlas.options_scoping.assess.inputs.scope_documents`
+reads every generation's) and asks no source again.
 """
 
 from __future__ import annotations
@@ -25,12 +32,13 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul
-from policy_atlas.core.schema import evidence_scope, option_assessment
+from policy_atlas.core.schema import event_log, evidence_scope, option_assessment
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
 from policy_atlas.options_scoping.assess.inputs import (
     longlist_findings,
     option_row,
+    option_scopes,
     option_text,
     status_text,
 )
@@ -46,6 +54,7 @@ from policy_atlas.options_scoping.assess.store import (
     move_state,
     stored_for_option,
 )
+from policy_atlas.options_scoping.baseline.search_plan import runnable_groups
 from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
@@ -104,6 +113,25 @@ def planned_groups(search_plan: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _already_run(
+    conn: Connection, *, task_id: uuid.UUID, scope_id: uuid.UUID
+) -> set[tuple[str, str]]:
+    """``(source, query)`` of every search an earlier generation of the option ran."""
+    earlier = [s for s in option_scopes(conn, task_id=task_id, scope_id=scope_id)
+               if s != str(scope_id)]
+    if not earlier:
+        return set()
+    return {
+        (str(payload.get("backend")), str(payload.get("query")).strip())
+        for payload in conn.execute(
+            select(event_log.c.payload)
+            .where(event_log.c.task_id == task_id)
+            .where(event_log.c.event_type == "search.executed")
+            .where(event_log.c.payload["evidence_scope_id"].astext.in_(earlier))
+        ).scalars()
+    }
+
+
 def option_search_plan_scope(
     conn: Connection,
     *,
@@ -124,8 +152,10 @@ def option_search_plan_scope(
         connect: Opens one short committed transaction (the state move).
 
     Returns:
-        ``queries`` (planned), ``lanes``, ``made`` (1 when this run made the
-        plan, 0 when it reused one) and ``usage_totals``.
+        ``queries`` (to run now), ``lanes``, ``queries_dropped`` (refused by
+        the runner's check), ``already_run`` (run by an earlier generation),
+        ``made`` (1 when this run made the plan, 0 when it reused one) and
+        ``usage_totals``.
 
     Raises:
         RuntimeError: If the call fails, or leaves out a lane, after its retry.
@@ -179,7 +209,24 @@ def option_search_plan_scope(
         .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
         .values(search_plan=plan)
     )
-    groups = planned_groups(plan)
+    ran = _already_run(conn, task_id=task_id, scope_id=context.scope_id)
+    groups, dropped = runnable_groups(planned_groups(plan))
+    groups = [
+        {
+            **group,
+            "queries": [
+                query
+                for query in group["queries"]
+                if (str(query.get("source")), str(query.get("query")).strip()) not in ran
+            ],
+        }
+        for group in groups
+    ]
+    reused = sum(len(group["queries"]) for group in planned_groups(plan)) - dropped - sum(
+        len(group["queries"]) for group in groups
+    )
+    if not any(group["queries"] for group in groups):
+        groups = []
     scope_context = conn.execute(
         select(evidence_scope.c.context)
         .where(evidence_scope.c.evidence_scope_id == context.scope_id)
@@ -199,6 +246,8 @@ def option_search_plan_scope(
     summary = {
         "queries": sum(len(group["queries"]) for group in groups),
         "lanes": len(groups),
+        "queries_dropped": dropped,
+        "already_run": reused,
         "made": int(stored.search_plan is None),
         "usage_totals": usage.payload(),
     }

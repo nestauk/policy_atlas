@@ -2420,6 +2420,84 @@ export interface components {
             type: "artefact.source_note";
         };
         /**
+         * AssessmentBasisOut
+         * @description What a page rests on.
+         *
+         *     Args:
+         *         searches_planned: Searches the plan named.
+         *         searches_run: Searches run.
+         *         documents_found: Documents the searches found.
+         *         held: Documents kept after the screen.
+         *         read_in_full: Kept documents read in full.
+         *         abstract_only: Kept documents read as abstract only.
+         *         lanes: The search plan, lane by lane.
+         */
+        AssessmentBasisOut: {
+            /**
+             * Abstract Only
+             * @default 0
+             */
+            abstract_only: number;
+            /**
+             * Documents Found
+             * @default 0
+             */
+            documents_found: number;
+            /**
+             * Held
+             * @default 0
+             */
+            held: number;
+            /** Lanes */
+            lanes?: components["schemas"]["AssessmentLaneOut"][];
+            /**
+             * Read In Full
+             * @default 0
+             */
+            read_in_full: number;
+            /**
+             * Searches Planned
+             * @default 0
+             */
+            searches_planned: number;
+            /**
+             * Searches Run
+             * @default 0
+             */
+            searches_run: number;
+        };
+        /**
+         * AssessmentLaneOut
+         * @description One lane of an assessment's search plan ("What we searched for").
+         *
+         *     Args:
+         *         lane: ``effects``, ``schemes``, ``here``, ``delivery``, ``against`` or ``relatives``.
+         *         searches: The lane's searches.
+         */
+        AssessmentLaneOut: {
+            /** Lane */
+            lane: string;
+            /** Searches */
+            searches: components["schemas"]["AssessmentSearchOut"][];
+        };
+        /**
+         * AssessmentSearchOut
+         * @description One planned search of an assessment.
+         *
+         *     Args:
+         *         source: The source searched (``openalex`` or ``overton``).
+         *         query: The query as run.
+         *         why: Why it was planned.
+         */
+        AssessmentSearchOut: {
+            /** Query */
+            query: string;
+            /** Source */
+            source: string;
+            /** Why */
+            why?: string | null;
+        };
+        /**
          * AssessmentsStartedOut
          * @description An assessment run just opened.
          *
@@ -2726,6 +2804,62 @@ export interface components {
             strength?: string | null;
             /** Title */
             title: string;
+        };
+        /**
+         * ChainBoxOut
+         * @description One box of an option's chain, in a Theory of change layer.
+         *
+         *     Args:
+         *         key: The box's key in the chain.
+         *         layer: ``input``, ``output``, ``outcome_short``, ``outcome_long`` or ``impact``.
+         *         text: What happens there.
+         */
+        ChainBoxOut: {
+            /** Key */
+            key: string;
+            /** Layer */
+            layer: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * ChainStepOut
+         * @description One step of an option's chain: a claim, its documents and its balance.
+         *
+         *     Args:
+         *         key: The step's id, as the page's paragraphs name it.
+         *         source: The box it leaves.
+         *         target: The box it leads to.
+         *         sentence: The claim.
+         *         known: What is known about it, in plain words.
+         *         conditions: At most two conditions it depends on.
+         *         critical: Whether it is the leap (the critical link).
+         *         verdict: Its balance.
+         *         by_scheme: Its placements counted by scheme.
+         *         placements: The documents judged against it.
+         */
+        ChainStepOut: {
+            by_scheme: components["schemas"]["SchemeCountOut"];
+            /** Conditions */
+            conditions?: string[];
+            /** Critical */
+            critical: boolean;
+            /** Key */
+            key: string;
+            /**
+             * Known
+             * @default
+             */
+            known: string;
+            /** Placements */
+            placements: components["schemas"]["PlacementOut"][];
+            /** Sentence */
+            sentence: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            verdict: components["schemas"]["StepVerdictOut"];
         };
         /**
          * CharacteriseThemesFrame
@@ -3205,6 +3339,23 @@ export interface components {
             type: "completed";
         };
         /**
+         * ConditionRowOut
+         * @description One row of the conditions table ("Would it work in ...").
+         */
+        ConditionRowOut: {
+            /** Basis */
+            basis: string;
+            /** Cites */
+            cites: components["schemas"]["RowCiteOut"][];
+            /** Condition */
+            condition: string;
+            /**
+             * State Here
+             * @enum {string}
+             */
+            state_here: "in_place" | "could_be_arranged" | "absent" | "not_known";
+        };
+        /**
          * ConfirmBaselineIn
          * @description Inbound body for `POST /api/v1/tasks/{id}/plan/confirm-baseline`.
          *
@@ -3674,6 +3825,20 @@ export interface components {
             venue?: string | null;
             /** Year */
             year?: number | null;
+        };
+        /**
+         * EvidenceParagraphOut
+         * @description Which step of the chain one paragraph of "What the evidence shows" is about.
+         *
+         *     Args:
+         *         index: The paragraph's place in the section's block (blank-line separated), from 0.
+         *         step: The step's key; `null` for a paragraph about no one step.
+         */
+        EvidenceParagraphOut: {
+            /** Index */
+            index: number;
+            /** Step */
+            step?: string | null;
         };
         /**
          * EvidenceProfileOut
@@ -4574,7 +4739,7 @@ export interface components {
          * OptionAssessmentOut
          * @description An option's latest assessment: of its current design version, else of any.
          *
-         *     The page fields are `null` until the option is `assessed`.
+         *     The page fields are `null` (or empty) until the page is written.
          *
          *     Args:
          *         option_assessment_id: The assessment.
@@ -4586,20 +4751,23 @@ export interface components {
          *         current: Whether that is the option's current design version.
          *         headline: The page's one-line headline.
          *         ratings: The page's ratings, in plain words.
-         *         basis: What the page rests on: searches run, documents found, read in
-         *             full, read as abstract only.
-         *         chain: The option's chain, its claims and their placements.
+         *         basis: What the page rests on, with the search plan by lane.
+         *         chain: The option's chain, its claims, their placements and balances.
          *         preference_checks: Each plan preference, met or not, with its reason.
-         *         sections: The page's sections.
          *         artefact_id: The page's artefact.
+         *         page: The page in the shape ``GET /tasks/{task_id}/artefact`` returns.
+         *         sections: The page's sections, with the step of each evidence paragraph.
+         *         schemes: The schemes table.
+         *         conditions: The conditions table.
+         *         takes: The "What it would take" table.
          */
         OptionAssessmentOut: {
             /** Artefact Id */
             artefact_id?: string | null;
-            /** Basis */
-            basis?: unknown | null;
-            /** Chain */
-            chain?: unknown | null;
+            basis?: components["schemas"]["AssessmentBasisOut"] | null;
+            chain?: components["schemas"]["OptionChainOut"] | null;
+            /** Conditions */
+            conditions?: components["schemas"]["ConditionRowOut"][];
             /** Current */
             current: boolean;
             /** Design Version */
@@ -4620,17 +4788,21 @@ export interface components {
              * Format: uuid
              */
             option_id: string;
+            page?: components["schemas"]["ArtefactOut"] | null;
             /** Preference Checks */
-            preference_checks?: unknown | null;
-            /** Ratings */
-            ratings?: unknown | null;
+            preference_checks?: components["schemas"]["PreferenceCheckOut"][];
+            ratings?: components["schemas"]["OptionRatingsOut"] | null;
+            /** Schemes */
+            schemes?: components["schemas"]["SchemeRowOut"][];
             /** Sections */
-            sections?: unknown | null;
+            sections?: components["schemas"]["PageSectionOut"][];
             /**
              * State
              * @enum {string}
              */
             state: "queued" | "searching" | "reading" | "analysing" | "writing" | "assessed" | "failed";
+            /** Takes */
+            takes?: components["schemas"]["TakesRowOut"][];
         };
         /**
          * OptionAssessmentStateOut
@@ -4651,6 +4823,29 @@ export interface components {
              * @enum {string}
              */
             state: "queued" | "searching" | "reading" | "analysing" | "writing" | "assessed" | "failed";
+        };
+        /**
+         * OptionChainOut
+         * @description An option's chain, stacked from the option to the impact.
+         *
+         *     Args:
+         *         boxes: The boxes, from the option to the impact.
+         *         steps: The steps, in order.
+         *         leap: The key of the step that is the leap.
+         *         leap_why: Why it is the leap.
+         *         form_problems: Form problems the chain kept after its one repair.
+         */
+        OptionChainOut: {
+            /** Boxes */
+            boxes: components["schemas"]["ChainBoxOut"][];
+            /** Form Problems */
+            form_problems?: string[];
+            /** Leap */
+            leap?: string | null;
+            /** Leap Why */
+            leap_why?: string | null;
+            /** Steps */
+            steps: components["schemas"]["ChainStepOut"][];
         };
         /**
          * OptionDesignOut
@@ -4962,6 +5157,24 @@ export interface components {
              * @enum {string}
              */
             state: "included" | "excluded";
+        };
+        /**
+         * OptionRatingsOut
+         * @description The page's line of ratings, in plain words.
+         */
+        OptionRatingsOut: {
+            /** Cost */
+            cost: string;
+            /** How Sure */
+            how_sure: string;
+            /** In Place Now */
+            in_place_now: string;
+            /** Main Condition */
+            main_condition: string;
+            /** Potential Impact */
+            potential_impact: string;
+            /** Tried */
+            tried: string;
         };
         /**
          * OptionRecordOut
@@ -5280,6 +5493,32 @@ export interface components {
             /** Total Items */
             total_items: number;
         };
+        /**
+         * PageSectionOut
+         * @description One section of an option's page.
+         *
+         *     Args:
+         *         key: The section's key.
+         *         heading: Its heading.
+         *         summary: Its verified summary, or `null`.
+         *         block_id: Its block in the page's artefact.
+         *         paragraphs: For "What the evidence shows", the step of each paragraph.
+         */
+        PageSectionOut: {
+            /**
+             * Block Id
+             * Format: uuid
+             */
+            block_id: string;
+            /** Heading */
+            heading: string;
+            /** Key */
+            key: string;
+            /** Paragraphs */
+            paragraphs?: components["schemas"]["EvidenceParagraphOut"][];
+            /** Summary */
+            summary?: string | null;
+        };
         /** Page[ChatTurnOut] */
         Page_ChatTurnOut_: {
             /** Data */
@@ -5430,6 +5669,44 @@ export interface components {
             sentence: string;
             /** Where */
             where: boolean;
+        };
+        /**
+         * PlacementOut
+         * @description One document judged against one step of the chain.
+         *
+         *     Args:
+         *         document_id: The task's document (task source snapshot).
+         *         document: Its handle, as the page's citations name it.
+         *         title: Its title.
+         *         support: ``strong``, ``weak``, ``mixed``, ``refutes`` or ``not_about``.
+         *         quote: The words that show it; `null` for ``not_about``.
+         *         line_from: The first line of the quote in the document, when found.
+         *         line_to: The last line of the quote.
+         *         relevance: How directly it tests the step, 0 to 3.
+         *         relevance_reason: What set the relevance.
+         */
+        PlacementOut: {
+            /** Document */
+            document: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Line From */
+            line_from?: number | null;
+            /** Line To */
+            line_to?: number | null;
+            /** Quote */
+            quote?: string | null;
+            /** Relevance */
+            relevance: number;
+            /** Relevance Reason */
+            relevance_reason?: string | null;
+            /** Support */
+            support: string;
+            /** Title */
+            title?: string | null;
         };
         /**
          * PlanDraft
@@ -5689,6 +5966,29 @@ export interface components {
             type: "plan.updated";
             /** Version */
             version: number;
+        };
+        /**
+         * PreferenceCheckOut
+         * @description One plan preference checked against the option.
+         *
+         *     Args:
+         *         id: The preference's id in the plan.
+         *         preference: The preference in the user's words.
+         *         result: ``met``, ``not_met`` or ``cannot_check``.
+         *         reason: One sentence of reason.
+         */
+        PreferenceCheckOut: {
+            /** Id */
+            id: string;
+            /** Preference */
+            preference: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "met" | "not_met" | "cannot_check";
         };
         /**
          * ProfileLineOut
@@ -5965,6 +6265,29 @@ export interface components {
             other_option_id: string;
         };
         /**
+         * RowCiteOut
+         * @description One citation of a table row.
+         *
+         *     Args:
+         *         document: The document's handle.
+         *         task_source_snapshot_id: The task's document.
+         *         line_from: The first cited line.
+         *         line_to: The last cited line.
+         */
+        RowCiteOut: {
+            /** Document */
+            document: string;
+            /** Line From */
+            line_from: number;
+            /** Line To */
+            line_to: number;
+            /**
+             * Task Source Snapshot Id
+             * Format: uuid
+             */
+            task_source_snapshot_id: string;
+        };
+        /**
          * RunCreate
          * @description Inbound body for `POST /api/v1/tasks/{id}/runs`.
          *
@@ -6125,6 +6448,60 @@ export interface components {
              * @enum {string}
              */
             type: "run.status";
+        };
+        /**
+         * SchemeCountOut
+         * @description A step's placements counted by scheme: one scheme counts once.
+         *
+         *     Args:
+         *         supporting: Schemes whose documents support the step.
+         *         mixed: Schemes whose documents are mixed.
+         *         refuting: Schemes whose documents refute it.
+         *         no_scheme: Placed documents on no scheme.
+         */
+        SchemeCountOut: {
+            /**
+             * Mixed
+             * @default 0
+             */
+            mixed: number;
+            /**
+             * No Scheme
+             * @default 0
+             */
+            no_scheme: number;
+            /**
+             * Refuting
+             * @default 0
+             */
+            refuting: number;
+            /**
+             * Supporting
+             * @default 0
+             */
+            supporting: number;
+        };
+        /**
+         * SchemeRowOut
+         * @description One row of the schemes table ("Where it has been tried").
+         */
+        SchemeRowOut: {
+            /** Cites */
+            cites: components["schemas"]["RowCiteOut"][];
+            /** Comparable Because */
+            comparable_because?: string | null;
+            /** Evaluated By */
+            evaluated_by: string;
+            /** Period */
+            period: string;
+            /** Place */
+            place: string;
+            /** Scheme */
+            scheme: string;
+            /** State Now */
+            state_now: string;
+            /** What Was Done */
+            what_was_done: string;
         };
         /**
          * ScopeConstraintsDraft
@@ -6992,6 +7369,35 @@ export interface components {
             where?: string | null;
         };
         /**
+         * StepVerdictOut
+         * @description A step's balance: Theory of change's verdict over its placements, with its figures.
+         *
+         *     Args:
+         *         verdict: The verdict key.
+         *         label: The verdict in words.
+         *         near_threshold: One more document could change it.
+         *         total_weight: The documents' total weight.
+         *         mean_support: The weight-averaged support, -2 to +2.
+         *         refute_share: The share of the weight that refutes.
+         *         n_documents: Documents that support or refute the step in any way.
+         */
+        StepVerdictOut: {
+            /** Label */
+            label: string;
+            /** Mean Support */
+            mean_support: number;
+            /** N Documents */
+            n_documents: number;
+            /** Near Threshold */
+            near_threshold: boolean;
+            /** Refute Share */
+            refute_share: number;
+            /** Total Weight */
+            total_weight: number;
+            /** Verdict */
+            verdict: string;
+        };
+        /**
          * TaggedOut
          * @description One scoping plan field with the origin tag the user sees.
          *
@@ -7007,6 +7413,18 @@ export interface components {
             origin: "from_your_question" | "assumed" | "your_call";
             /** Text */
             text: string;
+        };
+        /**
+         * TakesRowOut
+         * @description One line of the "What it would take" table.
+         */
+        TakesRowOut: {
+            /** Cites */
+            cites: components["schemas"]["RowCiteOut"][];
+            /** Line */
+            line: string;
+            /** Words */
+            words: string;
         };
         /**
          * TaskAgentCompletedEvent

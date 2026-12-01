@@ -344,6 +344,11 @@ STEP_VERBS: dict[str, str] = {
     "scheme_ledger": "Listing the schemes",
     "option_map": "Mapping the evidence",
     "option_analyst": "Writing a working paper",
+    "option_chain_repair": "Correcting the chain",
+    "option_placement": "Weighing the documents on each step",
+    "page_write": "Writing the page",
+    "page_write_repair": "Correcting sentences that failed a check",
+    "option_preferences": "Checking the preferences",
     # The theory of change: the trace's own words where it has them
     # (``TocTrace.tsx``), else one plain line per call.
     "task_agent_toc": "Drafting the plan",

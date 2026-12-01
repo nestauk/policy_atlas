@@ -1,24 +1,265 @@
-"""The ``page_write`` step of an option's assessment (a stub for now).
+"""The ``page_write`` step: the option's page, from its papers, scheme ledger and chain.
 
-What the real step will do: Writes the option's page from the six papers, the scheme
-ledger and the chain, through the one writer pattern, and stores it as an artefact with
-blocks (``option_assessment.artefact_id``), with its sections, headline, ratings and
-basis on the row.
+One writer call through the shared writer pattern
+(:func:`~policy_atlas.options_scoping.reads.write.write_sections`) with the
+sections of :data:`~policy_atlas.options_scoping.assess.page_prompt.OPTION_PAGE_SECTIONS`.
+Every step of the stored chain must have at least one paragraph of "What the
+evidence shows" that names it, and no paragraph may name a step the chain does
+not have: an answer that breaks this is malformed (one more attempt, then the
+step fails).
 
-Until it is built, the step moves the assessment to ``writing`` and returns a zero count.
+The page is stored as one artefact with blocks. On the assessment row:
+``headline``, ``ratings``, ``artefact_id`` and ``sections``, each section as
+the artefact read model reads a section spec (``title``, ``role``, ``key``,
+``block_id``, ``summary_status``) with its ``heading`` and ``summary``; the
+``evidence`` section also lists ``paragraphs`` (``index`` → ``step``), and the
+``tried``, ``here`` and ``takes`` sections hold their table (``table``), each
+row's cites resolved as a sentence's are. The page writes no
+``synthesis_result`` row, so it never displaces the baseline as the task's
+latest artefact.
+
+A page stored by any generation of the same option and design version is used
+again with no call. :func:`rewrite_page` writes the latest assessment's page
+again from what is stored, with no search, read or analyst call.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import Callable
+from datetime import date
 from typing import Any
 
-from sqlalchemy.engine import Connection
+import structlog
+from sqlalchemy import select
+from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.options_scoping.assess.store import assessment_for_step, move_state
+from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.schema import option, option_assessment
+from policy_atlas.evidence_search.synthesis.grounding_judge import GroundingJudgeBackend
+from policy_atlas.options_scoping.assess.analyst_prompt import OPTION_PAPER_QUESTIONS
+from policy_atlas.options_scoping.assess.inputs import (
+    held_documents,
+    option_row,
+    option_text,
+    status_text,
+)
+from policy_atlas.options_scoping.assess.page_prompt import (
+    COMPARABLE_POLICIES_HEADING,
+    OPTION_PAGE_MAX_OUTPUT_TOKENS,
+    OPTION_PAGE_PROMPT_VERSION,
+    OPTION_PAGE_SECTIONS,
+    OptionPageWire,
+    build_option_page_messages,
+)
+from policy_atlas.options_scoping.assess.search_plan import scrubbed
+from policy_atlas.options_scoping.assess.store import (
+    assessment_for_step,
+    latest_assessments,
+    move_state,
+    stored_for_option,
+)
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.options_scoping.reads.write import SummaryJudge, resolve_cites, write_sections
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.scoping_plan import ScopingPlan
+
+log = structlog.get_logger()
+
+#: The route steps of the page writer and of its one repair call.
+PAGE_WRITE_STEP = "page_write"
+PAGE_REPAIR_STEP = "page_write_repair"
+
+#: Each table of the page and the key of the section it belongs to.
+TABLE_SECTIONS: dict[str, str] = {"schemes": "tried", "conditions": "here", "takes": "takes"}
+
+#: The page fields on the assessment row.
+_PAGE_FIELDS = ("headline", "ratings", "artefact_id", "sections")
+
+
+def page_chain(chain: dict[str, Any]) -> dict[str, Any]:
+    """The chain as the writer reads it: boxes, steps with their ids and balances, the leap.
+
+    Args:
+        chain: ``option_assessment.chain``.
+
+    Returns:
+        ``boxes``, ``steps`` (each with ``id``, ``from``, ``to``, ``sentence``,
+        ``known``, ``conditions``, ``balance``: the verdict in words with the
+        documents counted for, mixed and against, and ``by_scheme``), ``leap``
+        and ``leap_why``.
+    """
+
+    def count(link: dict[str, Any], supports: tuple[str, ...]) -> int:
+        return sum(1 for p in link.get("placements", []) if p["support"] in supports)
+
+    return {
+        "boxes": [
+            {"id": box["key"], "layer": box["layer"], "text": box["text"]}
+            for box in chain.get("boxes", [])
+        ],
+        "steps": [
+            {
+                "id": link["key"],
+                "from": link["source"],
+                "to": link["target"],
+                "sentence": link["sentence"],
+                "known": link.get("known"),
+                "conditions": link.get("conditions", []),
+                "balance": {
+                    "verdict": link["verdict"]["label"],
+                    "documents": link["verdict"]["n_documents"],
+                    "for": count(link, ("strong", "weak")),
+                    "mixed": count(link, ("mixed",)),
+                    "against": count(link, ("refutes",)),
+                },
+                "by_scheme": link.get("by_scheme"),
+            }
+            for link in chain.get("links", [])
+        ],
+        "leap": chain.get("critical_link"),
+        "leap_why": chain.get("leap_why"),
+    }
+
+
+def _steps_check(step_ids: set[str]) -> Callable[[OptionPageWire], bool]:
+    """Every step has a paragraph in "What the evidence shows", and no paragraph names another."""
+
+    def check(reply: OptionPageWire) -> bool:
+        evidence = next((s for s in reply.sections if s.key == "evidence"), None)
+        if evidence is None:
+            return False
+        named = {
+            p.step for p in evidence.paragraphs if p.step is not None and (p.sentences or p.bullets)
+        }
+        return named == step_ids
+
+    return check
+
+
+def _papers_text(papers: dict[str, Row[Any]]) -> str:
+    return "\n\n".join(
+        f"QUESTION: {question}\n\n{papers[kind].content}"
+        for kind, question in OPTION_PAPER_QUESTIONS.items()
+        if kind in papers
+    )
+
+
+def _write_page(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    row: Row[Any],
+    plan: ScopingPlan,
+    scope_id: uuid.UUID,
+    backend: ReadsBackend,
+    judge: GroundingJudgeBackend,
+    summary_judge: SummaryJudge,
+) -> dict[str, Any]:
+    """Write the page of one assessment row from what is stored, and store it on the row."""
+    stored = stored_for_option(
+        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+    )
+    missing = sorted(set(OPTION_PAPER_QUESTIONS) - set(stored.papers))
+    if missing or stored.chain is None:
+        raise RuntimeError(f"the page needs every paper and the chain; missing papers {missing}")
+    chain = stored.chain
+    option_record = option_row(conn, task_id=task_id, option_id=row.option_id)
+    held = held_documents(conn, task_id=task_id, scope_id=scope_id)
+    where = plan.where.text
+    sections = [(key, heading.replace("{where}", where)) for key, heading in OPTION_PAGE_SECTIONS]
+    ledger = stored.scheme_ledger or {}
+    messages = build_option_page_messages(
+        question=plan.question,
+        where=where,
+        today=date.today().isoformat(),
+        option=option_text(option_record),
+        status=status_text(option_record),
+        baseline=baseline_short_form(conn, task_id),
+        ledger_json=json.dumps(
+            {key: ledger.get(key, []) for key in ("schemes", "named_not_held", "unsure")},
+            ensure_ascii=False,
+            indent=1,
+        ),
+        chain_json=json.dumps(page_chain(chain), ensure_ascii=False, indent=1),
+        papers=_papers_text(stored.papers),
+    )
+    result = write_sections(
+        conn,
+        task_id=task_id,
+        capability_run_id=row.capability_run_id,
+        title=option_record.name,
+        intent=plan.question,
+        sections=sections,
+        messages=messages,
+        wire=OptionPageWire,
+        step=PAGE_WRITE_STEP,
+        repair_step=PAGE_REPAIR_STEP,
+        prompt_version=OPTION_PAGE_PROMPT_VERSION,
+        max_output_tokens=OPTION_PAGE_MAX_OUTPUT_TOKENS,
+        backend=backend,
+        judge=judge,
+        summary_judge=summary_judge,
+        held=held,
+        check=_steps_check({link["key"] for link in chain.get("links", [])}),
+    )
+    emission = result.emission
+    tables = {
+        key: [
+            {
+                **scrubbed(item.model_dump(mode="json", exclude={"cites"})),
+                "cites": resolve_cites(conn, task_id=task_id, cites=item.cites, held=held),
+            }
+            for item in getattr(emission, name)
+        ]
+        for name, key in TABLE_SECTIONS.items()
+    }
+    stored_sections: list[dict[str, Any]] = []
+    for section in result.sections:
+        heading = section.heading
+        if section.key == "tried" and emission.tried_heading == "comparable":
+            heading = COMPARABLE_POLICIES_HEADING
+        entry: dict[str, Any] = {
+            **section.spec(),
+            "title": heading,
+            "heading": heading,
+            "summary": section.summary,
+        }
+        if section.key == "evidence":
+            entry["paragraphs"] = [
+                {"index": index, "step": step}
+                for index, step in enumerate(section.paragraph_steps)
+            ]
+        if section.key in tables:
+            entry["table"] = tables[section.key]
+        stored_sections.append(entry)
+    conn.execute(
+        option_assessment.update()
+        .where(option_assessment.c.task_id == task_id)
+        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
+        .values(
+            headline=scrub_nul(emission.headline),
+            ratings=scrubbed(emission.ratings.model_dump(mode="json")),
+            artefact_id=result.artefact_id,
+            sections=stored_sections,
+        )
+    )
+    summary = {
+        "artefact_id": str(result.artefact_id),
+        "section_count": len(result.sections),
+        "made": 1,
+        "sentences": result.counts["sentences"],
+        "quotes": result.counts["quotes"],
+        "flagged": result.counts["flagged"],
+        "repaired": result.counts["repaired"],
+        "usage_totals": result.usage_totals,
+    }
+    log.info("page_write.stored", artefact_id=summary["artefact_id"], flagged=summary["flagged"])
+    return summary
 
 
 def page_write_scope(
@@ -29,26 +270,122 @@ def page_write_scope(
     context: ScopeContext,
     backend: ReadsBackend,
     connect: ConnectFactory,
+    judge: GroundingJudgeBackend,
+    summary_judge: SummaryJudge,
 ) -> dict[str, Any]:
-    """Move the option's assessment to ``writing``; the real step is not built yet.
+    """Move the assessment to ``writing``, then write and store the option's page.
 
     Args:
-        conn: The step's connection; its writes commit with the step.
+        conn: The step's connection; every write happens on it.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
-        backend: The reads model seam.
+        backend: The reads model seam (writer and repair).
         connect: Opens one short committed transaction (the state move).
+        judge: The built grounding judge.
+        summary_judge: The built summary judge.
 
     Returns:
-        ``section_count`` and ``reason: not_built``.
+        ``artefact_id``, ``section_count``, ``made`` (0 when a stored page was
+        used), and for a new page the write's counts and ``usage_totals``.
+
+    Raises:
+        RuntimeError: If a paper or the chain is missing.
+        WriteFailed: If no writer reply held the page's sections in order with
+            a paragraph for every step of the chain.
     """
-    del run_id, backend
     row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(
-        connect,
-        task_id=task_id,
-        option_assessment_id=row.option_assessment_id,
-        state="writing",
+        connect, task_id=task_id, option_assessment_id=row.option_assessment_id, state="writing"
     )
-    return {"section_count": 0, "reason": "not_built"}
+    stored = stored_for_option(
+        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+    )
+    if stored.artefact_id is not None:
+        earlier = conn.execute(
+            select(*(option_assessment.c[name] for name in _PAGE_FIELDS))
+            .where(option_assessment.c.task_id == task_id)
+            .where(option_assessment.c.artefact_id == stored.artefact_id)
+            .limit(1)
+        ).one()
+        conn.execute(
+            option_assessment.update()
+            .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
+            .values(**earlier._asdict())
+        )
+        return {
+            "artefact_id": str(stored.artefact_id),
+            "section_count": len(earlier.sections or []),
+            "made": 0,
+        }
+    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    return _write_page(
+        conn,
+        task_id=task_id,
+        row=row,
+        plan=plan,
+        scope_id=context.scope_id,
+        backend=backend,
+        judge=judge,
+        summary_judge=summary_judge,
+    )
+
+
+def rewrite_page(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    option_id: uuid.UUID,
+    backend: ReadsBackend,
+    judge: GroundingJudgeBackend,
+    summary_judge: SummaryJudge,
+) -> dict[str, Any]:
+    """Write the page of an option's latest assessment again, from what is stored.
+
+    Clears the row's page fields and runs the writer over the stored papers,
+    scheme ledger and chain: no search, screen, read or analyst call. The old
+    page's artefact stays stored, unreferenced by the row.
+
+    Args:
+        conn: Open connection; every write joins its transaction.
+        task_id: The task.
+        option_id: The option.
+        backend: The reads model seam (writer and repair).
+        judge: The built grounding judge.
+        summary_judge: The built summary judge.
+
+    Returns:
+        The write's summary, as :func:`page_write_scope` returns it.
+
+    Raises:
+        ValueError: If the option has no assessment that ran a walk.
+    """
+    design_version = conn.execute(
+        select(option.c.design_version)
+        .where(option.c.task_id == task_id)
+        .where(option.c.option_id == option_id)
+    ).scalar_one()
+    row = latest_assessments(
+        conn, task_id=task_id, design_versions={option_id: design_version}
+    ).get(option_id)
+    if row is None or row.evidence_scope_id is None:
+        raise ValueError("the option has no assessment to rewrite")
+    conn.execute(
+        option_assessment.update()
+        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
+        .values(**dict.fromkeys(_PAGE_FIELDS))
+    )
+    # No component run here: the plan is the one the assessment's intent record names.
+    plan, _ = walk_plan(
+        conn, task_id=task_id, run_id=uuid.UUID(int=0), scope_id=row.evidence_scope_id
+    )
+    return _write_page(
+        conn,
+        task_id=task_id,
+        row=row,
+        plan=plan,
+        scope_id=row.evidence_scope_id,
+        backend=backend,
+        judge=judge,
+        summary_judge=summary_judge,
+    )

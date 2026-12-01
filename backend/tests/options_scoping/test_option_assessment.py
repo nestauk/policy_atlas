@@ -236,9 +236,11 @@ def walk_executor() -> Iterator[ThreadPoolExecutor]:
     executor.shutdown(wait=True)
 
 
-def _client(tmp_path: Path, executor: Any, backend: StubReadsBackend) -> Any:
+def _client(
+    tmp_path: Path, executor: Any, backend: StubReadsBackend, search: Any = None, **kwargs: Any
+) -> Any:
     def backends() -> RunnerBackends:
-        return RunnerBackends(search_backends=[_PerQuery()], reads=backend)
+        return RunnerBackends(search_backends=[search or _PerQuery()], reads=backend, **kwargs)
 
     overrides: dict[Callable[..., object], Callable[..., object]] = {
         get_executor: lambda: executor,
@@ -255,9 +257,19 @@ def _run(
     before: Callable[[_Built, uuid.UUID], None] | None = None,
     runs: int = 1,
     between: Callable[[], None] | None = None,
+    search: Any = None,
+    after: Callable[[Any, Any, _Built, uuid.UUID], None] | None = None,
+    **backends: Any,
 ) -> tuple[_Built, uuid.UUID]:
-    """Assess "Youth guarantee" ``runs`` times; return the build and the option."""
-    with _client(tmp_path, executor, backend) as (client, (owner, colleague, _)):
+    """Assess "Youth guarantee" ``runs`` times; return the build and the option.
+
+    ``after`` is called with the client, the owner, the build and the option
+    while the client is open.
+    """
+    with _client(tmp_path, executor, backend, search, **backends) as (
+        client,
+        (owner, colleague, _),
+    ):
         built = _org_build(engine, owner, colleague, linked=False)
         (option_id,) = _shortlist(engine, built, "Youth guarantee")
         if before is not None:
@@ -266,6 +278,8 @@ def _run(
             if index and between is not None:
                 between()
             _assess(client, engine, built, owner)
+        if after is not None:
+            after(client, owner, built, option_id)
     return built, option_id
 
 
@@ -553,7 +567,10 @@ def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_pap
     assert second.state == "assessed"
     assert sorted(_papers(engine, second.option_assessment_id)) == ["here", "impact", "views"]
     assert sorted(backend.briefs) == ["here", "impact", "views"]
-    assert backend.structured_calls[counted["structured"]:] == []
+    # The steps the first run finished make no call again; the later steps run once.
+    assert {step for step, _ in backend.structured_calls[counted["structured"]:]}.isdisjoint(
+        {"option_search_plan", "option_screen", "scheme_ledger", "option_map"}
+    )
     assert len(backend.calls) == counted["first_reads"]
 
 

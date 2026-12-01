@@ -40,7 +40,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -222,6 +222,7 @@ class _Sentence:
 class _Item:
     form: str
     groups: list[list[_Sentence]]
+    step: str | None = None
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,8 @@ class WrittenSection:
         block_id: Its block.
         summary: The verified summary, or ``None``.
         summary_status: ``verified``, ``failed``, or ``None`` when none was written.
+        paragraph_steps: For each stored paragraph of the block, in order, the
+            ``step`` the writer gave it (``None`` when it gave none).
     """
 
     key: str
@@ -243,6 +246,7 @@ class WrittenSection:
     block_id: uuid.UUID
     summary: str | None
     summary_status: str | None
+    paragraph_steps: tuple[str | None, ...] = ()
 
     def spec(self) -> dict[str, Any]:
         """The section as the artefact read model reads it from a section list.
@@ -381,6 +385,43 @@ class _Writer:
                 sentence.flags.append("numbers")
 
 
+def resolve_cites(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    cites: Sequence[str],
+    held: Collection[uuid.UUID] | None,
+) -> list[dict[str, Any]]:
+    """Resolve written citations (``D3F9A2C1 L120-134``) as a sentence's are resolved.
+
+    For text stored beside the sentences, such as a table row's cites: a
+    citation that does not resolve is left out.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        cites: The written citations.
+        held: The documents a citation may name; ``None`` for every document
+            of the task.
+
+    Returns:
+        ``document`` (the handle), ``task_source_snapshot_id``, ``line_from``
+        and ``line_to`` for each citation that resolves, in order.
+    """
+    writer = _Writer(conn, task_id=task_id, held=held)
+    resolved = [writer.resolve(_clean(written)) for written in cites]
+    return [
+        {
+            "document": document_handle(cite.tss_id),
+            "task_source_snapshot_id": str(cite.tss_id),
+            "line_from": cite.line_from,
+            "line_to": cite.line_to,
+        }
+        for cite in resolved
+        if cite is not None
+    ]
+
+
 def _layout(section: Section, index: int, counter: list[int]) -> list[_Item]:
     def sentence(item: Sentence) -> _Sentence | None:
         text = _clean(item.text)
@@ -404,7 +445,7 @@ def _layout(section: Section, index: int, counter: list[int]) -> list[_Item]:
         ]
         groups = [group for group in groups if group]
         if groups:
-            items.append(_Item(paragraph.form, groups))
+            items.append(_Item(paragraph.form, groups, paragraph.step))
     return items
 
 
@@ -802,6 +843,7 @@ def write_sections[W: BaseModel](
     judge: GroundingJudgeBackend,
     summary_judge: SummaryJudge,
     held: Collection[uuid.UUID] | None = None,
+    check: Callable[[W], bool] | None = None,
 ) -> WriteResult[W]:
     """Write, check, repair once and store one artefact of sections.
 
@@ -824,19 +866,22 @@ def write_sections[W: BaseModel](
         summary_judge: The built summary judge.
         held: The documents a citation may name; ``None`` for every document
             of the task.
+        check: A further test of the reply beside its sections; a reply that
+            fails it is malformed, like one with the wrong sections.
 
     Returns:
         The stored artefact, its sections and its counts.
 
     Raises:
-        WriteFailed: If no reply had the expected sections in order.
+        WriteFailed: If no reply had the expected sections in order (and
+            passed ``check``).
     """
     expected = [key for key, _ in sections]
     usage = UsageAccumulator()
 
-    def check(reply: W) -> W | None:
+    def well_formed(reply: W) -> W | None:
         keys = [section.key for section in _sections_of(reply)]
-        return reply if keys == expected else None
+        return reply if keys == expected and (check is None or check(reply)) else None
 
     outcome = call_with_retry(
         step,
@@ -847,7 +892,7 @@ def write_sections[W: BaseModel](
             max_output_tokens=max_output_tokens,
             prompt_version=prompt_version,
         ),
-        check,
+        well_formed,
         event="written",
     )
     for call_usage in outcome.usages:
@@ -923,7 +968,10 @@ def write_sections[W: BaseModel](
                 .where(block.c.block_id == block_id)
                 .values(summary=verified, summary_status=status)
             )
-        result_sections.append(WrittenSection(key, heading, role, block_id, verified, status))
+        steps = tuple(item.step for item in laid_out[index][1])
+        result_sections.append(
+            WrittenSection(key, heading, role, block_id, verified, status, steps)
+        )
 
     by_kind = {
         kind: sum(1 for s in everyone if s.kind == kind) for kind in ("sourced", "counted", "own")

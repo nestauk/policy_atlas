@@ -1,24 +1,57 @@
-"""The ``option_preferences`` step of an option's assessment (a stub for now).
+"""The ``option_preferences`` step: the option against the plan's preferences; then ``assessed``.
 
-What the real step will do: for each preference of the plan it records ``met``,
-``not_met`` or ``unclear`` with its reason, from the page and the papers, and
-stores them on ``option_assessment.preference_checks``. It is the option's last
-step: the assessment is ``assessed`` when it ends.
+The plan's preferences are numbered as the longlist's constrain step numbers
+them (``pref-1``, ``pref-2`` ...: the plan's preferences in order, the default
+transferability preference left out). One call checks them against the
+``takes`` and ``here`` papers and the page's ratings. Each is stored on
+``option_assessment.preference_checks`` as ``{id, preference, result,
+reason}``; an id the plan did not give is dropped, and a preference the answer
+leaves out is stored as ``cannot_check`` with the reason "Not checked.". A plan
+with no preference makes no call.
 
-Until it is built, the step marks the assessment ``assessed`` and checks nothing.
+A preference never changes the option's place on the shortlist and never stops
+the assessment. It is the option's last step: the assessment is ``assessed``
+when it ends.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
+import structlog
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.options_scoping.assess.store import assessment_for_step, set_state
+from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.schema import option_assessment
+from policy_atlas.core.usage import UsageAccumulator
+from policy_atlas.options_scoping.assess.inputs import option_row, option_text
+from policy_atlas.options_scoping.assess.preferences_prompt import (
+    OPTION_PREFERENCES_MAX_OUTPUT_TOKENS,
+    OPTION_PREFERENCES_PROMPT_VERSION,
+    OptionPreferencesWire,
+    build_option_preferences_messages,
+)
+from policy_atlas.options_scoping.assess.store import (
+    assessment_for_step,
+    set_state,
+    stored_for_option,
+)
+from policy_atlas.options_scoping.constrain.constrain import _constraint_lists
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
+
+log = structlog.get_logger()
+
+#: The route step of the preferences call.
+OPTION_PREFERENCES_STEP = "option_preferences"
+
+#: The reason stored for a preference the answer left out.
+NOT_CHECKED = "Not checked."
 
 
 def option_preferences_scope(
@@ -30,10 +63,10 @@ def option_preferences_scope(
     backend: ReadsBackend,
     connect: ConnectFactory,
 ) -> dict[str, Any]:
-    """Mark the assessment ``assessed``, with the step's own commit.
+    """Check the option against the plan's preferences, store the checks, mark it ``assessed``.
 
     Args:
-        conn: The step's connection; the state commits with the step.
+        conn: The step's connection; the checks and the state commit with the step.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -41,11 +74,79 @@ def option_preferences_scope(
         connect: Unused: the end state commits with the step, not before it.
 
     Returns:
-        ``checked`` (0) and ``reason: not_built``.
+        ``checked`` (preferences stored), ``by_result`` and ``usage_totals``.
+
+    Raises:
+        RuntimeError: If the call fails after its retry.
     """
-    del run_id, backend, connect
+    del connect
     row = assessment_for_step(conn, task_id=task_id, context=context)
+    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    _, preferences = _constraint_lists(plan)
+    usage = UsageAccumulator()
+    checks: list[dict[str, Any]] = []
+    if preferences:
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        findings = "\n\n".join(
+            [
+                *(str(stored.papers[kind].content) for kind in ("takes", "here")
+                  if kind in stored.papers),
+                "RATINGS: " + json.dumps(row.ratings or {}, ensure_ascii=False),
+            ]
+        )
+        messages = build_option_preferences_messages(
+            where=plan.where.text,
+            option=option_text(option_row(conn, task_id=task_id, option_id=row.option_id)),
+            preferences_json=json.dumps(
+                [{"id": p["id"], "preference": p["text"]} for p in preferences],
+                ensure_ascii=False,
+                indent=1,
+            ),
+            findings=findings,
+        )
+        outcome = call_with_retry(
+            OPTION_PREFERENCES_STEP,
+            lambda: backend.structured(
+                step=OPTION_PREFERENCES_STEP,
+                messages=messages,
+                wire=OptionPreferencesWire,
+                max_output_tokens=OPTION_PREFERENCES_MAX_OUTPUT_TOKENS,
+                prompt_version=OPTION_PREFERENCES_PROMPT_VERSION,
+            ),
+            lambda wire: wire,
+            event="option_preferences",
+        )
+        for call_usage in outcome.usages:
+            usage.add(call_usage)
+        if outcome.value is None:
+            raise RuntimeError("the preferences call failed after its retry")
+        answered: dict[str, Any] = {}
+        for item in outcome.value.checks:
+            answered.setdefault(item.id.strip(), item)
+        for preference in preferences:
+            found = answered.get(preference["id"])
+            checks.append(
+                {
+                    "id": preference["id"],
+                    "preference": preference["text"],
+                    "result": found.result if found is not None else "cannot_check",
+                    "reason": scrub_nul(found.reason) if found is not None else NOT_CHECKED,
+                }
+            )
+    conn.execute(
+        option_assessment.update()
+        .where(option_assessment.c.task_id == task_id)
+        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
+        .values(preference_checks=checks)
+    )
     set_state(
         conn, task_id=task_id, option_assessment_id=row.option_assessment_id, state="assessed"
     )
-    return {"checked": 0, "reason": "not_built"}
+    by_result = {
+        result: sum(1 for check in checks if check["result"] == result)
+        for result in ("met", "not_met", "cannot_check")
+    }
+    log.info("option_preferences.stored", checked=len(checks), **by_result)
+    return {"checked": len(checks), "by_result": by_result, "usage_totals": usage.payload()}

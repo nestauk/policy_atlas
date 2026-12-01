@@ -530,7 +530,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
                 "driver_links": [],
             }
         )
-    if step == "baseline_write_repair":
+    if step in ("baseline_write_repair", "page_write_repair"):
         sentences = _data_after(messages, "the cited lines):")
         return WrittenRepairWire.model_validate(
             {
@@ -573,6 +573,8 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
 def _stub_option_step(step: str, messages: list[ChatCompletionMessageParam]) -> BaseModel:
     """The stub's answer for each structured step of an option's assessment."""
     from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
+    from policy_atlas.options_scoping.assess.placement_prompt import OptionPlacementWire
+    from policy_atlas.options_scoping.assess.preferences_prompt import OptionPreferencesWire
     from policy_atlas.options_scoping.assess.scheme_ledger_prompt import SchemeLedgerWire
     from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
     from policy_atlas.options_scoping.assess.search_plan_prompt import (
@@ -619,7 +621,131 @@ def _stub_option_step(step: str, messages: list[ChatCompletionMessageParam]) -> 
         return SchemeLedgerWire(schemes=[], named_not_held=[], unsure=[])
     if step == "option_map":
         return OptionMapWire(questions=[], core=[], splits=[], thin=[])
+    if step == "option_chain_repair":
+        return _stub_chain_repair()
+    if step == "option_placement":
+        documents = _data_after(messages, "and its notes with quotes and line numbers):")
+        return OptionPlacementWire.model_validate(
+            {
+                "placements": [
+                    {
+                        "document": item["id"],
+                        "support": "not_about",
+                        "quote": None,
+                        "relevance": 0,
+                        "relevance_reason": None,
+                        "robust_model": None,
+                    }
+                    for item in documents
+                ]
+            }
+        )
+    if step == "page_write":
+        return stub_option_page(messages)
+    if step == "option_preferences":
+        preferences = json.loads(
+            str(messages[-1].get("content", ""))
+            .split("the preference in the user's words):", 1)[1]
+            .split("WHAT THE ASSESSMENT FOUND", 1)[0]
+        )
+        return OptionPreferencesWire.model_validate(
+            {
+                "checks": [
+                    {"id": item["id"], "result": "cannot_check", "reason": "Stub."}
+                    for item in preferences
+                ]
+            }
+        )
     raise RuntimeError(f"no stub answer for step {step!r}")
+
+
+def _stub_chain_repair() -> BaseModel:
+    """A chain of one box in each layer, from the option to the impact."""
+    from policy_atlas.options_scoping.assess.chain_repair_prompt import OptionChainRepairWire
+
+    layers = ("input", "output", "outcome_short", "outcome_long", "impact")
+    return OptionChainRepairWire.model_validate(
+        {
+            "boxes": [
+                {"ref": f"b{i}", "layer": layer, "text": f"Stub {layer}."}
+                for i, layer in enumerate(layers, start=1)
+            ],
+            "links": [
+                {
+                    "ref": f"s{i}",
+                    "source": f"b{i}",
+                    "target": f"b{i + 1}",
+                    "sentence": "If this, then that, because stub.",
+                    "known": "Stub.",
+                    "conditions": [],
+                    "documents": [],
+                }
+                for i in range(1, len(layers))
+            ],
+            "leap": "s2",
+        }
+    )
+
+
+def stub_option_page(
+    messages: list[ChatCompletionMessageParam], *, skip_step: str | None = None
+) -> BaseModel:
+    """A page with one own sentence in each section and one evidence paragraph for each step.
+
+    Args:
+        messages: The page writer's messages; the chain's step ids are read from them.
+        skip_step: A step to leave without a paragraph (a malformed answer).
+
+    Returns:
+        An ``OptionPageWire``.
+    """
+    from policy_atlas.options_scoping.assess.page_prompt import (
+        OPTION_PAGE_SECTIONS,
+        OptionPageWire,
+    )
+
+    chain = json.loads(
+        str(messages[-1].get("content", ""))
+        .split("against it):", 1)[1]
+        .split("THE SIX PAPERS (data):", 1)[0]
+    )
+
+    def paragraph(text: str, step: str | None = None) -> dict[str, Any]:
+        return {
+            "form": "paragraph",
+            "sentences": [{"text": text, "kind": "own", "cites": []}],
+            "bullets": [],
+            "step": step,
+        }
+
+    sections = []
+    for key, heading in OPTION_PAGE_SECTIONS:
+        paragraphs = [paragraph(f"Stub {heading}.")]
+        if key == "evidence":
+            paragraphs = [
+                paragraph(f"Stub step {item['id']}.", item["id"])
+                for item in chain["steps"]
+                if item["id"] != skip_step
+            ]
+        sections.append({"key": key, "summary": "Stub summary.", "paragraphs": paragraphs})
+    return OptionPageWire.model_validate(
+        {
+            "headline": "The option may help.",
+            "ratings": {
+                "potential_impact": "Small",
+                "how_sure": "Not sure",
+                "tried": "Not tried",
+                "in_place_now": "Nothing in place",
+                "cost": "Not reported",
+                "main_condition": "Staff",
+            },
+            "tried_heading": "tried",
+            "sections": sections,
+            "schemes": [],
+            "conditions": [],
+            "takes": [],
+        }
+    )
 
 
 #: A stub answer for one structured call: given the messages, the parsed answer.

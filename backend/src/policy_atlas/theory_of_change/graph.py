@@ -15,7 +15,7 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, cast
 
 Layer = Literal["input", "output", "outcome_short", "outcome_long", "impact", "failure_outcome"]
 LinkState = Literal["unchecked", "checking", "checked", "pending", "kept", "no_change"]
@@ -337,3 +337,107 @@ def link_state(
     if current_hash == kept_hash:
         return {"user": "kept", "check": "no_change"}.get(kept_by or "", "checked")  # type: ignore[return-value]
     return "pending"
+
+
+#: The keys of a stored chain that :func:`chain_to_json` writes itself.
+_CHAIN_KEYS = ("boxes", "links", "pathways", "critical_link")
+
+
+def chain_to_json(
+    graph: Graph,
+    *,
+    critical_link: str | None,
+    link_extras: dict[str, dict[str, object]] | None = None,
+    **extra: object,
+) -> dict[str, object]:
+    """Store a graph as JSON: its boxes, links, pathways and critical link.
+
+    The one stored shape of a graph kept outside this capability's tables (an
+    option's chain in Options scoping). The critical link is named by its key,
+    as a draft names it (``critical_link``).
+
+    Args:
+        graph: The graph.
+        critical_link: The key of the critical link, or ``None``.
+        link_extras: Fields stored beside each link's own, by link key (they
+            must not reuse a link field's name).
+        **extra: Fields stored beside the graph's own (not ``boxes``,
+            ``links``, ``pathways`` or ``critical_link``).
+
+    Returns:
+        A JSON-ready dict; :func:`chain_from_json` reads the graph back from it.
+
+    Raises:
+        ValueError: If an extra field reuses a name the shape owns.
+    """
+    clash = [key for key in extra if key in _CHAIN_KEYS]
+    link_fields = set(Link.__dataclass_fields__)
+    clash += [
+        key for fields in (link_extras or {}).values() for key in fields if key in link_fields
+    ]
+    if clash:
+        raise ValueError(f"extra fields reuse the chain's own names: {sorted(set(clash))}")
+    return {
+        "boxes": [{"key": b.key, "layer": b.layer, "text": b.text} for b in graph.boxes.values()],
+        "links": [
+            {
+                "key": link.key,
+                "source": link.source,
+                "target": link.target,
+                "sentence": link.sentence,
+                "if_text": link.if_text,
+                "for_text": link.for_text,
+                "then_text": link.then_text,
+                "because_text": link.because_text,
+                "conditions": list(link.conditions),
+                **(link_extras or {}).get(link.key, {}),
+            }
+            for link in graph.links.values()
+        ],
+        "pathways": [
+            {"key": p.key, "kind": p.kind, "links": list(p.links), "status": p.status}
+            for p in graph.pathways
+        ],
+        "critical_link": critical_link,
+        **extra,
+    }
+
+
+def chain_from_json(data: dict[str, object]) -> Graph:
+    """Read a graph back from :func:`chain_to_json`'s shape; extra fields are ignored.
+
+    Args:
+        data: A stored chain.
+
+    Returns:
+        The graph, keyed by the stored keys, links and pathways in stored order.
+    """
+    boxes = cast(list[dict[str, str]], data.get("boxes") or [])
+    links = cast(list[dict[str, object]], data.get("links") or [])
+    pathways = cast(list[dict[str, object]], data.get("pathways") or [])
+    return Graph(
+        boxes={b["key"]: Box(key=b["key"], layer=b["layer"], text=b["text"]) for b in boxes},
+        links={
+            str(link["key"]): Link(
+                key=str(link["key"]),
+                source=str(link["source"]),
+                target=str(link["target"]),
+                sentence=str(link.get("sentence") or ""),
+                if_text=str(link.get("if_text") or ""),
+                for_text=str(link.get("for_text") or ""),
+                then_text=str(link.get("then_text") or ""),
+                because_text=str(link.get("because_text") or ""),
+                conditions=[str(c) for c in cast(list[object], link.get("conditions") or [])],
+            )
+            for link in links
+        },
+        pathways=[
+            Pathway(
+                key=str(p["key"]),
+                kind=str(p["kind"]),
+                links=[str(key) for key in cast(list[object], p.get("links") or [])],
+                status=str(p.get("status") or "kept"),
+            )
+            for p in pathways
+        ],
+    )

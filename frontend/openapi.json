@@ -605,6 +605,102 @@
         "title": "ArtefactSourceNoteFrame",
         "type": "object"
       },
+      "AssessmentBasisOut": {
+        "description": "What a page rests on.\n\nArgs:\n    searches_planned: Searches the plan named.\n    searches_run: Searches run.\n    documents_found: Documents the searches found.\n    held: Documents kept after the screen.\n    read_in_full: Kept documents read in full.\n    abstract_only: Kept documents read as abstract only.\n    lanes: The search plan, lane by lane.",
+        "properties": {
+          "abstract_only": {
+            "default": 0,
+            "title": "Abstract Only",
+            "type": "integer"
+          },
+          "documents_found": {
+            "default": 0,
+            "title": "Documents Found",
+            "type": "integer"
+          },
+          "held": {
+            "default": 0,
+            "title": "Held",
+            "type": "integer"
+          },
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentLaneOut"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "read_in_full": {
+            "default": 0,
+            "title": "Read In Full",
+            "type": "integer"
+          },
+          "searches_planned": {
+            "default": 0,
+            "title": "Searches Planned",
+            "type": "integer"
+          },
+          "searches_run": {
+            "default": 0,
+            "title": "Searches Run",
+            "type": "integer"
+          }
+        },
+        "title": "AssessmentBasisOut",
+        "type": "object"
+      },
+      "AssessmentLaneOut": {
+        "description": "One lane of an assessment's search plan (\"What we searched for\").\n\nArgs:\n    lane: ``effects``, ``schemes``, ``here``, ``delivery``, ``against`` or ``relatives``.\n    searches: The lane's searches.",
+        "properties": {
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "searches": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentSearchOut"
+            },
+            "title": "Searches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lane",
+          "searches"
+        ],
+        "title": "AssessmentLaneOut",
+        "type": "object"
+      },
+      "AssessmentSearchOut": {
+        "description": "One planned search of an assessment.\n\nArgs:\n    source: The source searched (``openalex`` or ``overton``).\n    query: The query as run.\n    why: Why it was planned.",
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "required": [
+          "source",
+          "query"
+        ],
+        "title": "AssessmentSearchOut",
+        "type": "object"
+      },
       "AssessmentsStartedOut": {
         "description": "An assessment run just opened.\n\nArgs:\n    capability_run_id: The run's walk.\n    option_assessment_ids: The assessments it makes, one for each option,\n        in shortlist order.",
         "properties": {
@@ -1148,6 +1244,92 @@
           "prose"
         ],
         "title": "CaseStudyCardOut",
+        "type": "object"
+      },
+      "ChainBoxOut": {
+        "description": "One box of an option's chain, in a Theory of change layer.\n\nArgs:\n    key: The box's key in the chain.\n    layer: ``input``, ``output``, ``outcome_short``, ``outcome_long`` or ``impact``.\n    text: What happens there.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "layer",
+          "text"
+        ],
+        "title": "ChainBoxOut",
+        "type": "object"
+      },
+      "ChainStepOut": {
+        "description": "One step of an option's chain: a claim, its documents and its balance.\n\nArgs:\n    key: The step's id, as the page's paragraphs name it.\n    source: The box it leaves.\n    target: The box it leads to.\n    sentence: The claim.\n    known: What is known about it, in plain words.\n    conditions: At most two conditions it depends on.\n    critical: Whether it is the leap (the critical link).\n    verdict: Its balance.\n    by_scheme: Its placements counted by scheme.\n    placements: The documents judged against it.",
+        "properties": {
+          "by_scheme": {
+            "$ref": "#/components/schemas/SchemeCountOut"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "critical": {
+            "title": "Critical",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "known": {
+            "default": "",
+            "title": "Known",
+            "type": "string"
+          },
+          "placements": {
+            "items": {
+              "$ref": "#/components/schemas/PlacementOut"
+            },
+            "title": "Placements",
+            "type": "array"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/StepVerdictOut"
+          }
+        },
+        "required": [
+          "key",
+          "source",
+          "target",
+          "sentence",
+          "critical",
+          "verdict",
+          "by_scheme",
+          "placements"
+        ],
+        "title": "ChainStepOut",
         "type": "object"
       },
       "CharacteriseThemesFrame": {
@@ -2018,6 +2200,44 @@
           "turn"
         ],
         "title": "CompletedEvent",
+        "type": "object"
+      },
+      "ConditionRowOut": {
+        "description": "One row of the conditions table (\"Would it work in ...\").",
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "cites": {
+            "items": {
+              "$ref": "#/components/schemas/RowCiteOut"
+            },
+            "title": "Cites",
+            "type": "array"
+          },
+          "condition": {
+            "title": "Condition",
+            "type": "string"
+          },
+          "state_here": {
+            "enum": [
+              "in_place",
+              "could_be_arranged",
+              "absent",
+              "not_known"
+            ],
+            "title": "State Here",
+            "type": "string"
+          }
+        },
+        "required": [
+          "condition",
+          "state_here",
+          "basis",
+          "cites"
+        ],
+        "title": "ConditionRowOut",
         "type": "object"
       },
       "ConfirmBaselineIn": {
@@ -2940,6 +3160,31 @@
           "cited"
         ],
         "title": "EvidenceItemOut",
+        "type": "object"
+      },
+      "EvidenceParagraphOut": {
+        "description": "Which step of the chain one paragraph of \"What the evidence shows\" is about.\n\nArgs:\n    index: The paragraph's place in the section's block (blank-line separated), from 0.\n    step: The step's key; `null` for a paragraph about no one step.",
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "title": "EvidenceParagraphOut",
         "type": "object"
       },
       "EvidenceProfileOut": {
@@ -4882,7 +5127,7 @@
         "type": "object"
       },
       "OptionAssessmentOut": {
-        "description": "An option's latest assessment: of its current design version, else of any.\n\nThe page fields are `null` until the option is `assessed`.\n\nArgs:\n    option_assessment_id: The assessment.\n    option_id: The option.\n    state: Where the assessment stands.\n    failure_reason: Why it failed, in plain words; `null` unless `failed`.\n    generation: Which run of this option and design version it is (1 first).\n    design_version: The design version assessed.\n    current: Whether that is the option's current design version.\n    headline: The page's one-line headline.\n    ratings: The page's ratings, in plain words.\n    basis: What the page rests on: searches run, documents found, read in\n        full, read as abstract only.\n    chain: The option's chain, its claims and their placements.\n    preference_checks: Each plan preference, met or not, with its reason.\n    sections: The page's sections.\n    artefact_id: The page's artefact.",
+        "description": "An option's latest assessment: of its current design version, else of any.\n\nThe page fields are `null` (or empty) until the page is written.\n\nArgs:\n    option_assessment_id: The assessment.\n    option_id: The option.\n    state: Where the assessment stands.\n    failure_reason: Why it failed, in plain words; `null` unless `failed`.\n    generation: Which run of this option and design version it is (1 first).\n    design_version: The design version assessed.\n    current: Whether that is the option's current design version.\n    headline: The page's one-line headline.\n    ratings: The page's ratings, in plain words.\n    basis: What the page rests on, with the search plan by lane.\n    chain: The option's chain, its claims, their placements and balances.\n    preference_checks: Each plan preference, met or not, with its reason.\n    artefact_id: The page's artefact.\n    page: The page in the shape ``GET /tasks/{task_id}/artefact`` returns.\n    sections: The page's sections, with the step of each evidence paragraph.\n    schemes: The schemes table.\n    conditions: The conditions table.\n    takes: The \"What it would take\" table.",
         "properties": {
           "artefact_id": {
             "anyOf": [
@@ -4898,21 +5143,30 @@
           },
           "basis": {
             "anyOf": [
-              {},
+              {
+                "$ref": "#/components/schemas/AssessmentBasisOut"
+              },
               {
                 "type": "null"
               }
-            ],
-            "title": "Basis"
+            ]
           },
           "chain": {
             "anyOf": [
-              {},
+              {
+                "$ref": "#/components/schemas/OptionChainOut"
+              },
               {
                 "type": "null"
               }
-            ],
-            "title": "Chain"
+            ]
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionRowOut"
+            },
+            "title": "Conditions",
+            "type": "array"
           },
           "current": {
             "title": "Current",
@@ -4958,32 +5212,46 @@
             "title": "Option Id",
             "type": "string"
           },
-          "preference_checks": {
+          "page": {
             "anyOf": [
-              {},
+              {
+                "$ref": "#/components/schemas/ArtefactOut"
+              },
               {
                 "type": "null"
               }
-            ],
-            "title": "Preference Checks"
+            ]
+          },
+          "preference_checks": {
+            "items": {
+              "$ref": "#/components/schemas/PreferenceCheckOut"
+            },
+            "title": "Preference Checks",
+            "type": "array"
           },
           "ratings": {
             "anyOf": [
-              {},
+              {
+                "$ref": "#/components/schemas/OptionRatingsOut"
+              },
               {
                 "type": "null"
               }
-            ],
-            "title": "Ratings"
+            ]
+          },
+          "schemes": {
+            "items": {
+              "$ref": "#/components/schemas/SchemeRowOut"
+            },
+            "title": "Schemes",
+            "type": "array"
           },
           "sections": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sections"
+            "items": {
+              "$ref": "#/components/schemas/PageSectionOut"
+            },
+            "title": "Sections",
+            "type": "array"
           },
           "state": {
             "enum": [
@@ -4997,6 +5265,13 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "takes": {
+            "items": {
+              "$ref": "#/components/schemas/TakesRowOut"
+            },
+            "title": "Takes",
+            "type": "array"
           }
         },
         "required": [
@@ -5047,6 +5322,60 @@
           "current"
         ],
         "title": "OptionAssessmentStateOut",
+        "type": "object"
+      },
+      "OptionChainOut": {
+        "description": "An option's chain, stacked from the option to the impact.\n\nArgs:\n    boxes: The boxes, from the option to the impact.\n    steps: The steps, in order.\n    leap: The key of the step that is the leap.\n    leap_why: Why it is the leap.\n    form_problems: Form problems the chain kept after its one repair.",
+        "properties": {
+          "boxes": {
+            "items": {
+              "$ref": "#/components/schemas/ChainBoxOut"
+            },
+            "title": "Boxes",
+            "type": "array"
+          },
+          "form_problems": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Form Problems",
+            "type": "array"
+          },
+          "leap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leap"
+          },
+          "leap_why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leap Why"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ChainStepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "boxes",
+          "steps"
+        ],
+        "title": "OptionChainOut",
         "type": "object"
       },
       "OptionDesignOut": {
@@ -5779,6 +6108,45 @@
         "title": "OptionProgressOut",
         "type": "object"
       },
+      "OptionRatingsOut": {
+        "description": "The page's line of ratings, in plain words.",
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "how_sure": {
+            "title": "How Sure",
+            "type": "string"
+          },
+          "in_place_now": {
+            "title": "In Place Now",
+            "type": "string"
+          },
+          "main_condition": {
+            "title": "Main Condition",
+            "type": "string"
+          },
+          "potential_impact": {
+            "title": "Potential Impact",
+            "type": "string"
+          },
+          "tried": {
+            "title": "Tried",
+            "type": "string"
+          }
+        },
+        "required": [
+          "potential_impact",
+          "how_sure",
+          "tried",
+          "in_place_now",
+          "cost",
+          "main_condition"
+        ],
+        "title": "OptionRatingsOut",
+        "type": "object"
+      },
       "OptionRecordOut": {
         "description": "One intervention profile record of a document, under one option (R67).\n\nThe record in its own words, as the extraction wrote it: the source\ndossier's slot shows it in place of findings on an options-scoping task\n(task 046, amendment 3).\n\nArgs:\n    option_id: The option the record is a member of.\n    option_name: That option's name.\n    record_id: The intervention profile record.\n    intervention: The intervention, as the document names it.\n    setting: Where it was delivered, as the document says.\n    unit: What it was tried on (the unit), as the document says.\n    outcome: The outcomes measured, as the document says.\n    study_geography: Where it was studied, as the document says.\n    role: What the document does with the intervention.",
         "properties": {
@@ -6306,6 +6674,49 @@
         "title": "PageMeta",
         "type": "object"
       },
+      "PageSectionOut": {
+        "description": "One section of an option's page.\n\nArgs:\n    key: The section's key.\n    heading: Its heading.\n    summary: Its verified summary, or `null`.\n    block_id: Its block in the page's artefact.\n    paragraphs: For \"What the evidence shows\", the step of each paragraph.",
+        "properties": {
+          "block_id": {
+            "format": "uuid",
+            "title": "Block Id",
+            "type": "string"
+          },
+          "heading": {
+            "title": "Heading",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "paragraphs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceParagraphOut"
+            },
+            "title": "Paragraphs",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "key",
+          "heading",
+          "block_id"
+        ],
+        "title": "PageSectionOut",
+        "type": "object"
+      },
       "Page_ChatTurnOut_": {
         "properties": {
           "data": {
@@ -6665,6 +7076,91 @@
           "where"
         ],
         "title": "PlaceSentenceOut",
+        "type": "object"
+      },
+      "PlacementOut": {
+        "description": "One document judged against one step of the chain.\n\nArgs:\n    document_id: The task's document (task source snapshot).\n    document: Its handle, as the page's citations name it.\n    title: Its title.\n    support: ``strong``, ``weak``, ``mixed``, ``refutes`` or ``not_about``.\n    quote: The words that show it; `null` for ``not_about``.\n    line_from: The first line of the quote in the document, when found.\n    line_to: The last line of the quote.\n    relevance: How directly it tests the step, 0 to 3.\n    relevance_reason: What set the relevance.",
+        "properties": {
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "line_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line From"
+          },
+          "line_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line To"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "relevance": {
+            "title": "Relevance",
+            "type": "integer"
+          },
+          "relevance_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relevance Reason"
+          },
+          "support": {
+            "title": "Support",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "document_id",
+          "document",
+          "support",
+          "relevance"
+        ],
+        "title": "PlacementOut",
         "type": "object"
       },
       "PlanDraft": {
@@ -7314,6 +7810,40 @@
         "title": "PlanUpdatedFrame",
         "type": "object"
       },
+      "PreferenceCheckOut": {
+        "description": "One plan preference checked against the option.\n\nArgs:\n    id: The preference's id in the plan.\n    preference: The preference in the user's words.\n    result: ``met``, ``not_met`` or ``cannot_check``.\n    reason: One sentence of reason.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "preference": {
+            "title": "Preference",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "met",
+              "not_met",
+              "cannot_check"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "preference",
+          "result",
+          "reason"
+        ],
+        "title": "PreferenceCheckOut",
+        "type": "object"
+      },
       "ProfileLineOut": {
         "description": "One line of an option's profile (task 046, R37).\n\nArgs:\n    key: The line: cost, time to set up, time to effect, workforce, who\n        decides, dependencies, coordination or delivery complexity.\n    sentence: The line, in one sentence.\n    mark: `less` \u00b7 `more` when the option stands out on this line against\n        the other options of the list; `null` otherwise, and always for\n        `who_decides` and `dependencies`.",
         "properties": {
@@ -7741,6 +8271,36 @@
         "title": "RelationOut",
         "type": "object"
       },
+      "RowCiteOut": {
+        "description": "One citation of a table row.\n\nArgs:\n    document: The document's handle.\n    task_source_snapshot_id: The task's document.\n    line_from: The first cited line.\n    line_to: The last cited line.",
+        "properties": {
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "line_from": {
+            "title": "Line From",
+            "type": "integer"
+          },
+          "line_to": {
+            "title": "Line To",
+            "type": "integer"
+          },
+          "task_source_snapshot_id": {
+            "format": "uuid",
+            "title": "Task Source Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "task_source_snapshot_id",
+          "line_from",
+          "line_to"
+        ],
+        "title": "RowCiteOut",
+        "type": "object"
+      },
       "RunCreate": {
         "additionalProperties": false,
         "description": "Inbound body for `POST /api/v1/tasks/{id}/runs`.\n\nThe run is created from the task's current approved-ready plan; the\nrequest body carries no fields. `extra=\"forbid\"` rejects any body at\nall beyond `{}`.",
@@ -8073,6 +8633,91 @@
           "status"
         ],
         "title": "RunStatusFrame",
+        "type": "object"
+      },
+      "SchemeCountOut": {
+        "description": "A step's placements counted by scheme: one scheme counts once.\n\nArgs:\n    supporting: Schemes whose documents support the step.\n    mixed: Schemes whose documents are mixed.\n    refuting: Schemes whose documents refute it.\n    no_scheme: Placed documents on no scheme.",
+        "properties": {
+          "mixed": {
+            "default": 0,
+            "title": "Mixed",
+            "type": "integer"
+          },
+          "no_scheme": {
+            "default": 0,
+            "title": "No Scheme",
+            "type": "integer"
+          },
+          "refuting": {
+            "default": 0,
+            "title": "Refuting",
+            "type": "integer"
+          },
+          "supporting": {
+            "default": 0,
+            "title": "Supporting",
+            "type": "integer"
+          }
+        },
+        "title": "SchemeCountOut",
+        "type": "object"
+      },
+      "SchemeRowOut": {
+        "description": "One row of the schemes table (\"Where it has been tried\").",
+        "properties": {
+          "cites": {
+            "items": {
+              "$ref": "#/components/schemas/RowCiteOut"
+            },
+            "title": "Cites",
+            "type": "array"
+          },
+          "comparable_because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparable Because"
+          },
+          "evaluated_by": {
+            "title": "Evaluated By",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          },
+          "scheme": {
+            "title": "Scheme",
+            "type": "string"
+          },
+          "state_now": {
+            "title": "State Now",
+            "type": "string"
+          },
+          "what_was_done": {
+            "title": "What Was Done",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheme",
+          "place",
+          "period",
+          "what_was_done",
+          "state_now",
+          "evaluated_by",
+          "cites"
+        ],
+        "title": "SchemeRowOut",
         "type": "object"
       },
       "ScopeConstraintsDraft": {
@@ -10094,6 +10739,50 @@
         "title": "StatusBasisOut",
         "type": "object"
       },
+      "StepVerdictOut": {
+        "description": "A step's balance: Theory of change's verdict over its placements, with its figures.\n\nArgs:\n    verdict: The verdict key.\n    label: The verdict in words.\n    near_threshold: One more document could change it.\n    total_weight: The documents' total weight.\n    mean_support: The weight-averaged support, -2 to +2.\n    refute_share: The share of the weight that refutes.\n    n_documents: Documents that support or refute the step in any way.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mean_support": {
+            "title": "Mean Support",
+            "type": "number"
+          },
+          "n_documents": {
+            "title": "N Documents",
+            "type": "integer"
+          },
+          "near_threshold": {
+            "title": "Near Threshold",
+            "type": "boolean"
+          },
+          "refute_share": {
+            "title": "Refute Share",
+            "type": "number"
+          },
+          "total_weight": {
+            "title": "Total Weight",
+            "type": "number"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "label",
+          "near_threshold",
+          "total_weight",
+          "mean_support",
+          "refute_share",
+          "n_documents"
+        ],
+        "title": "StepVerdictOut",
+        "type": "object"
+      },
       "TaggedOut": {
         "description": "One scoping plan field with the origin tag the user sees.\n\nArgs:\n    text: The field's content, in plain words.\n    origin: Where it came from.",
         "properties": {
@@ -10116,6 +10805,33 @@
           "origin"
         ],
         "title": "TaggedOut",
+        "type": "object"
+      },
+      "TakesRowOut": {
+        "description": "One line of the \"What it would take\" table.",
+        "properties": {
+          "cites": {
+            "items": {
+              "$ref": "#/components/schemas/RowCiteOut"
+            },
+            "title": "Cites",
+            "type": "array"
+          },
+          "line": {
+            "title": "Line",
+            "type": "string"
+          },
+          "words": {
+            "title": "Words",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "words",
+          "cites"
+        ],
+        "title": "TakesRowOut",
         "type": "object"
       },
       "TaskAgentCompletedEvent": {

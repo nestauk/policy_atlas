@@ -18,6 +18,10 @@ Each decision is stored twice:
   ``lane`` (the first lane, in lane order, whose search returned the
   document) and ``screened`` (``False`` when its batch failed).
 
+A retracted document is excluded as the built screen excludes it, with no
+call: an ``excluded_retracted`` screening row, and ``keep: false`` with
+``retracted: true`` on the assessment.
+
 A batch whose call fails, or that leaves a document out, is tried once more;
 if it still fails its documents are kept (an analyst can ignore a document, not
 find a dropped one) and counted. A decision stored by any generation of the
@@ -47,9 +51,11 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
+from policy_atlas.evidence_search.assess.screen import _is_retracted
 from policy_atlas.options_scoping.assess.inputs import (
     merge_basis,
     option_row,
+    option_scopes,
     option_text,
     refresh_basis_counts,
     scope_documents,
@@ -140,7 +146,11 @@ def document_lanes(
         select(event_log.c.payload)
         .where(event_log.c.task_id == task_id)
         .where(event_log.c.event_type == "search.executed")
-        .where(event_log.c.payload["evidence_scope_id"].astext == str(scope_id))
+        .where(
+            event_log.c.payload["evidence_scope_id"].astext.in_(
+                option_scopes(conn, task_id=task_id, scope_id=scope_id)
+            )
+        )
         .order_by(event_log.c.sequence)
     ).scalars():
         lane = lane_of.get((str(payload.get("backend")), str(payload.get("query")).strip()))
@@ -267,11 +277,25 @@ def option_screen_scope(
     )
 
     decisions: dict[uuid.UUID, dict[str, Any]] = {}
+    # A retracted document is excluded as the built screen excludes it: no call.
+    retracted = {tss_id for tss_id in todo if _is_retracted(metadata.get(tss_id, {}))}
+    for tss_id in retracted:
+        decisions[tss_id] = {
+            "keep": False,
+            "about": None,
+            "worth": None,
+            "why": None,
+            "screened": False,
+            "retracted": True,
+            "lane": lanes.get(tss_id),
+        }
     for tss_id in todo:
         earlier = stored.documents.get(str(tss_id))
+        if tss_id in retracted:
+            continue
         if earlier is not None:
             decisions[tss_id] = {**earlier, "lane": lanes.get(tss_id) or earlier.get("lane")}
-    reused = len(decisions)
+    reused = len(decisions) - len(retracted)
     to_call = [tss_id for tss_id in todo if tss_id not in decisions]
     batches = [
         to_call[start : start + OPTION_SCREEN_BATCH]
@@ -333,13 +357,21 @@ def option_screen_scope(
                 task_source_snapshot_id=tss_id,
                 task_id=task_id,
                 screened_by_run_id=run_id,
-                status="relevant" if decision["keep"] else "not_relevant",
+                status=(
+                    "excluded_retracted"
+                    if decision.get("retracted")
+                    else "relevant"
+                    if decision["keep"]
+                    else "not_relevant"
+                ),
                 screen_basis=(
                     "title_abstract"
                     if _abstract(metadata.get(tss_id, {})) is not None
                     else "title_only"
                 ),
-                screen_decision_confidence=_confidence(decision),
+                screen_decision_confidence=(
+                    1.0 if decision.get("retracted") else _confidence(decision)
+                ),
                 screen_stage=1,
                 screen_generation=0,
                 screened_at=now,
@@ -364,6 +396,7 @@ def option_screen_scope(
         "reused": reused,
         "failed_batches": failed_batches,
         "kept_unscreened": kept_unscreened,
+        "excluded_retracted": len(retracted),
         "usage_totals": usage.payload(),
     }
     log.info(

@@ -540,8 +540,14 @@ def test_an_unattended_longlist_end_opens_the_assessment_of_at_most_ten_options(
 
         assert opened is not None
         rows = _rows(engine, built.task_id)
-        # The shortlist's order: the reader's own place, then the picks by name.
-        assert [row.option_id for row in rows] == [built.options["Youth guarantee"], *extra[:9]]
+        option_of = {row.option_assessment_id: row.option_id for row in rows}
+        # The shortlist's order: the reader's own place, then the picks by name. The rows
+        # share one creation time, so the order is read from the run's own list.
+        assert len(option_of) == 10
+        assert [option_of[i] for i in opened.option_assessment_ids] == [
+            built.options["Youth guarantee"],
+            *extra[:9],
+        ]
         with engine.connect() as conn:
             decisions = [
                 entry["payload"]

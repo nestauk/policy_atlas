@@ -1024,10 +1024,285 @@ class OptionAssessmentStateOut(BaseModel):
     current: bool
 
 
+class AssessmentSearchOut(BaseModel):
+    """One planned search of an assessment.
+
+    Args:
+        source: The source searched (``openalex`` or ``overton``).
+        query: The query as run.
+        why: Why it was planned.
+    """
+
+    source: str
+    query: str
+    why: str | None = None
+
+
+class AssessmentLaneOut(BaseModel):
+    """One lane of an assessment's search plan ("What we searched for").
+
+    Args:
+        lane: ``effects``, ``schemes``, ``here``, ``delivery``, ``against`` or ``relatives``.
+        searches: The lane's searches.
+    """
+
+    lane: str
+    searches: list[AssessmentSearchOut]
+
+
+class AssessmentBasisOut(BaseModel):
+    """What a page rests on.
+
+    Args:
+        searches_planned: Searches the plan named.
+        searches_run: Searches run.
+        documents_found: Documents the searches found.
+        held: Documents kept after the screen.
+        read_in_full: Kept documents read in full.
+        abstract_only: Kept documents read as abstract only.
+        lanes: The search plan, lane by lane.
+    """
+
+    searches_planned: int = 0
+    searches_run: int = 0
+    documents_found: int = 0
+    held: int = 0
+    read_in_full: int = 0
+    abstract_only: int = 0
+    lanes: list[AssessmentLaneOut] = Field(default_factory=list)
+
+
+class ChainBoxOut(BaseModel):
+    """One box of an option's chain, in a Theory of change layer.
+
+    Args:
+        key: The box's key in the chain.
+        layer: ``input``, ``output``, ``outcome_short``, ``outcome_long`` or ``impact``.
+        text: What happens there.
+    """
+
+    key: str
+    layer: str
+    text: str
+
+
+class PlacementOut(BaseModel):
+    """One document judged against one step of the chain.
+
+    Args:
+        document_id: The task's document (task source snapshot).
+        document: Its handle, as the page's citations name it.
+        title: Its title.
+        support: ``strong``, ``weak``, ``mixed``, ``refutes`` or ``not_about``.
+        quote: The words that show it; `null` for ``not_about``.
+        line_from: The first line of the quote in the document, when found.
+        line_to: The last line of the quote.
+        relevance: How directly it tests the step, 0 to 3.
+        relevance_reason: What set the relevance.
+    """
+
+    document_id: uuid.UUID
+    document: str
+    title: str | None = None
+    support: str
+    quote: str | None = None
+    line_from: int | None = None
+    line_to: int | None = None
+    relevance: int
+    relevance_reason: str | None = None
+
+
+class StepVerdictOut(BaseModel):
+    """A step's balance: Theory of change's verdict over its placements, with its figures.
+
+    Args:
+        verdict: The verdict key.
+        label: The verdict in words.
+        near_threshold: One more document could change it.
+        total_weight: The documents' total weight.
+        mean_support: The weight-averaged support, -2 to +2.
+        refute_share: The share of the weight that refutes.
+        n_documents: Documents that support or refute the step in any way.
+    """
+
+    verdict: str
+    label: str
+    near_threshold: bool
+    total_weight: float
+    mean_support: float
+    refute_share: float
+    n_documents: int
+
+
+class SchemeCountOut(BaseModel):
+    """A step's placements counted by scheme: one scheme counts once.
+
+    Args:
+        supporting: Schemes whose documents support the step.
+        mixed: Schemes whose documents are mixed.
+        refuting: Schemes whose documents refute it.
+        no_scheme: Placed documents on no scheme.
+    """
+
+    supporting: int = 0
+    mixed: int = 0
+    refuting: int = 0
+    no_scheme: int = 0
+
+
+class ChainStepOut(BaseModel):
+    """One step of an option's chain: a claim, its documents and its balance.
+
+    Args:
+        key: The step's id, as the page's paragraphs name it.
+        source: The box it leaves.
+        target: The box it leads to.
+        sentence: The claim.
+        known: What is known about it, in plain words.
+        conditions: At most two conditions it depends on.
+        critical: Whether it is the leap (the critical link).
+        verdict: Its balance.
+        by_scheme: Its placements counted by scheme.
+        placements: The documents judged against it.
+    """
+
+    key: str
+    source: str
+    target: str
+    sentence: str
+    known: str = ""
+    conditions: list[str] = Field(default_factory=list)
+    critical: bool
+    verdict: StepVerdictOut
+    by_scheme: SchemeCountOut
+    placements: list[PlacementOut]
+
+
+class OptionChainOut(BaseModel):
+    """An option's chain, stacked from the option to the impact.
+
+    Args:
+        boxes: The boxes, from the option to the impact.
+        steps: The steps, in order.
+        leap: The key of the step that is the leap.
+        leap_why: Why it is the leap.
+        form_problems: Form problems the chain kept after its one repair.
+    """
+
+    boxes: list[ChainBoxOut]
+    steps: list[ChainStepOut]
+    leap: str | None = None
+    leap_why: str | None = None
+    form_problems: list[str] = Field(default_factory=list)
+
+
+class PreferenceCheckOut(BaseModel):
+    """One plan preference checked against the option.
+
+    Args:
+        id: The preference's id in the plan.
+        preference: The preference in the user's words.
+        result: ``met``, ``not_met`` or ``cannot_check``.
+        reason: One sentence of reason.
+    """
+
+    id: str
+    preference: str
+    result: Literal["met", "not_met", "cannot_check"]
+    reason: str
+
+
+class OptionRatingsOut(BaseModel):
+    """The page's line of ratings, in plain words."""
+
+    potential_impact: str
+    how_sure: str
+    tried: str
+    in_place_now: str
+    cost: str
+    main_condition: str
+
+
+class RowCiteOut(BaseModel):
+    """One citation of a table row.
+
+    Args:
+        document: The document's handle.
+        task_source_snapshot_id: The task's document.
+        line_from: The first cited line.
+        line_to: The last cited line.
+    """
+
+    document: str
+    task_source_snapshot_id: uuid.UUID
+    line_from: int
+    line_to: int
+
+
+class SchemeRowOut(BaseModel):
+    """One row of the schemes table ("Where it has been tried")."""
+
+    scheme: str
+    place: str
+    period: str
+    what_was_done: str
+    state_now: str
+    evaluated_by: str
+    comparable_because: str | None = None
+    cites: list[RowCiteOut]
+
+
+class ConditionRowOut(BaseModel):
+    """One row of the conditions table ("Would it work in ...")."""
+
+    condition: str
+    state_here: Literal["in_place", "could_be_arranged", "absent", "not_known"]
+    basis: str
+    cites: list[RowCiteOut]
+
+
+class TakesRowOut(BaseModel):
+    """One line of the "What it would take" table."""
+
+    line: str
+    words: str
+    cites: list[RowCiteOut]
+
+
+class EvidenceParagraphOut(BaseModel):
+    """Which step of the chain one paragraph of "What the evidence shows" is about.
+
+    Args:
+        index: The paragraph's place in the section's block (blank-line separated), from 0.
+        step: The step's key; `null` for a paragraph about no one step.
+    """
+
+    index: int
+    step: str | None = None
+
+
+class PageSectionOut(BaseModel):
+    """One section of an option's page.
+
+    Args:
+        key: The section's key.
+        heading: Its heading.
+        summary: Its verified summary, or `null`.
+        block_id: Its block in the page's artefact.
+        paragraphs: For "What the evidence shows", the step of each paragraph.
+    """
+
+    key: str
+    heading: str
+    summary: str | None = None
+    block_id: uuid.UUID
+    paragraphs: list[EvidenceParagraphOut] = Field(default_factory=list)
+
+
 class OptionAssessmentOut(BaseModel):
     """An option's latest assessment: of its current design version, else of any.
 
-    The page fields are `null` until the option is `assessed`.
+    The page fields are `null` (or empty) until the page is written.
 
     Args:
         option_assessment_id: The assessment.
@@ -1039,12 +1314,15 @@ class OptionAssessmentOut(BaseModel):
         current: Whether that is the option's current design version.
         headline: The page's one-line headline.
         ratings: The page's ratings, in plain words.
-        basis: What the page rests on: searches run, documents found, read in
-            full, read as abstract only.
-        chain: The option's chain, its claims and their placements.
+        basis: What the page rests on, with the search plan by lane.
+        chain: The option's chain, its claims, their placements and balances.
         preference_checks: Each plan preference, met or not, with its reason.
-        sections: The page's sections.
         artefact_id: The page's artefact.
+        page: The page in the shape ``GET /tasks/{task_id}/artefact`` returns.
+        sections: The page's sections, with the step of each evidence paragraph.
+        schemes: The schemes table.
+        conditions: The conditions table.
+        takes: The "What it would take" table.
     """
 
     option_assessment_id: uuid.UUID
@@ -1055,12 +1333,16 @@ class OptionAssessmentOut(BaseModel):
     design_version: int
     current: bool
     headline: str | None = None
-    ratings: Any | None = None
-    basis: Any | None = None
-    chain: Any | None = None
-    preference_checks: Any | None = None
-    sections: Any | None = None
+    ratings: OptionRatingsOut | None = None
+    basis: AssessmentBasisOut | None = None
+    chain: OptionChainOut | None = None
+    preference_checks: list[PreferenceCheckOut] = Field(default_factory=list)
     artefact_id: uuid.UUID | None = None
+    page: ArtefactOut | None = None
+    sections: list[PageSectionOut] = Field(default_factory=list)
+    schemes: list[SchemeRowOut] = Field(default_factory=list)
+    conditions: list[ConditionRowOut] = Field(default_factory=list)
+    takes: list[TakesRowOut] = Field(default_factory=list)
 
 
 class AssessmentsStartedOut(BaseModel):

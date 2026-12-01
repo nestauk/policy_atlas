@@ -2089,6 +2089,28 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
     synthesis = _latest_synthesis(conn, task_id)
     if synthesis is None:
         return None
+    return artefact_from_spec(conn, task_id, synthesis)
+
+
+def artefact_from_spec(
+    conn: Connection, task_id: uuid.UUID, synthesis: Mapping[str, Any]
+) -> ArtefactOut | None:
+    """Materialize one artefact from its section specs, with batched claims and citations.
+
+    The one read of a written output in the artefact shape: the task's latest
+    synthesis (:func:`artefact_out`), and an option's assessment page.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        synthesis: A ``synthesis_result`` row, or the same keys for another
+            written output: ``artefact_id``, ``evidence_scope_id``, ``blocks``
+            (the section specs), ``counts``, ``characterisation_run_id`` and
+            ``grouping_run_id``.
+
+    Returns:
+        The artefact, or ``None`` when its row is missing.
+    """
     artefact_row = (
         conn.execute(select(artefact).where(artefact.c.artefact_id == synthesis["artefact_id"]))
         .mappings()

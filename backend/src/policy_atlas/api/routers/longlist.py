@@ -64,6 +64,7 @@ from policy_atlas.api.longlist_start import (
     opened_run,
 )
 from policy_atlas.api.read_models import repository
+from policy_atlas.api.read_models.assessment import option_assessment_out
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, accessible_task
 from policy_atlas.api.routers.common import effective_limits
 from policy_atlas.api.routers.read_models import _readable
@@ -408,21 +409,8 @@ def get_option_assessment(
     ).get(option_id)
     if row is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL)
-    return OptionAssessmentOut(
-        option_assessment_id=row.option_assessment_id,
-        option_id=row.option_id,
-        state=row.state,
-        failure_reason=row.failure_reason,
-        generation=row.generation,
-        design_version=row.design_version,
-        current=row.design_version == design_version,
-        headline=row.headline,
-        ratings=row.ratings,
-        basis=row.basis,
-        chain=row.chain,
-        preference_checks=row.preference_checks,
-        sections=row.sections,
-        artefact_id=row.artefact_id,
+    return option_assessment_out(
+        conn, task_id=task_id, row=row, current=row.design_version == design_version
     )
 
 

@@ -6,6 +6,9 @@ stored on the scope's intent record under
 baseline's acquire directive carries ``planned_queries: true``, so the built
 search runner runs these queries as written in place of generated ones. A
 scope that already holds a plan makes no call.
+
+:func:`runnable_groups` is the one check, for this plan and an option's, that
+leaves out a query the runner would refuse, so one bad query cannot fail the walk.
 """
 
 from __future__ import annotations
@@ -21,7 +24,11 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import evidence_scope
 from policy_atlas.core.usage import UsageAccumulator
-from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
+from policy_atlas.evidence_search.sourcing.search_loop import (
+    SEARCH_PLAN_KEY,
+    SearchDirectiveError,
+    parse_planned_queries,
+)
 from policy_atlas.options_scoping.baseline.search_plan_prompt import (
     BASELINE_SEARCH_PLAN_MAX_OUTPUT_TOKENS,
     BASELINE_SEARCH_PLAN_PROMPT_VERSION,
@@ -37,6 +44,43 @@ log = structlog.get_logger()
 
 #: The route step of the search plan call.
 BASELINE_SEARCH_PLAN_STEP = "baseline_search_plan"
+
+
+def runnable_groups(groups: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Leave out of a search plan every query the search runner would refuse.
+
+    Each query is put to the runner's own reader
+    (:func:`~policy_atlas.evidence_search.sourcing.search_loop.parse_planned_queries`):
+    one it refuses (empty, too long, an unknown source, a bad year) is left
+    out. A group left with no query stays, empty; a plan left with no query at
+    all is an empty plan, which searches nothing.
+
+    Args:
+        groups: The plan's groups, each with its ``queries``.
+
+    Returns:
+        ``(groups, dropped)``: the groups with only queries the runner takes,
+        and how many were left out.
+    """
+    dropped = 0
+    kept_groups: list[dict[str, Any]] = []
+    for group in groups:
+        kept: list[Any] = []
+        for query in group.get("queries", []):
+            probe = {
+                "search": {"planned_queries": True},
+                SEARCH_PLAN_KEY: {"groups": [{"queries": [query]}]},
+            }
+            try:
+                parse_planned_queries(probe)
+            except SearchDirectiveError:
+                dropped += 1
+                continue
+            kept.append(query)
+        kept_groups.append({**group, "queries": kept})
+    if not any(group["queries"] for group in kept_groups):
+        return [], dropped
+    return kept_groups, dropped
 
 
 def _summary(stored: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -67,7 +111,8 @@ def baseline_search_plan_scope(
         backend: The reads model seam.
 
     Returns:
-        ``groups``, ``queries``, ``covers`` (what each group covers) and
+        ``groups``, ``queries``, ``covers`` (what each group covers),
+        ``queries_dropped`` (refused by the runner's check) and
         ``usage_totals``; ``already_planned`` when a stored plan was found.
 
     Raises:
@@ -117,6 +162,7 @@ def baseline_search_plan_scope(
         }
         for group in outcome.value.groups
     ]
+    groups, dropped = runnable_groups(groups)
     stored = {"prompt_version": BASELINE_SEARCH_PLAN_PROMPT_VERSION, "groups": groups}
     conn.execute(
         evidence_scope.update()
@@ -124,6 +170,6 @@ def baseline_search_plan_scope(
         .where(evidence_scope.c.task_id == task_id)
         .values(context={**scope_context, SEARCH_PLAN_KEY: stored})
     )
-    summary = _summary(stored, usage_totals=usage.payload())
+    summary = _summary(stored, queries_dropped=dropped, usage_totals=usage.payload())
     log.info("baseline_search_plan.stored", groups=summary["groups"], queries=summary["queries"])
     return summary

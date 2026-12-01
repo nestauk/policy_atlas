@@ -231,12 +231,15 @@ LLM_BEARING_COMPONENTS = frozenset(
         "baseline_analysts",
         "baseline_write",
         # One option's assessment: the search plan, the screen, the ledger,
-        # the map and the six papers.
+        # the map, the six papers, the chain, the page and the preferences.
         "option_search_plan",
         "option_screen",
         "scheme_ledger",
         "option_map",
         "option_analysts",
+        "option_claims",
+        "page_write",
+        "option_preferences",
     }
 )
 SPINE_COMPONENTS = frozenset(SPINE)

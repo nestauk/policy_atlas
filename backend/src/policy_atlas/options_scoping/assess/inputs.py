@@ -1,9 +1,10 @@
 """What an option's steps read: the option as text, its status, its documents and its basis.
 
 Every function reads stored rows; nothing is kept in the process between
-steps. The option's documents are the ones its own walk's searches found
-(acquired or seen again on its intent record); the documents it holds are the
-ones of those that passed its screen.
+steps. The option's documents are the ones its walks' searches found (acquired
+or seen again on the intent record of any generation of the same option and
+design version, so a rerun that searches nothing again still finds them); the
+documents it holds are the ones of those that passed its own walk's screen.
 """
 
 from __future__ import annotations
@@ -120,10 +121,43 @@ def longlist_findings(conn: Connection, *, task_id: uuid.UUID, option_id: uuid.U
     return card.render() if card is not None else "The longlist recorded nothing on this option."
 
 
+def option_scopes(conn: Connection, *, task_id: uuid.UUID, scope_id: uuid.UUID) -> list[str]:
+    """The intent records of every generation of the option an option walk assesses.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        scope_id: The option walk's intent record.
+
+    Returns:
+        The intent record ids, as text, of every assessment of the same option
+        and design version that opened a walk, this one included; only
+        ``scope_id`` when no assessment names it.
+    """
+    owner = conn.execute(
+        select(option_assessment.c.option_id, option_assessment.c.design_version)
+        .where(option_assessment.c.task_id == task_id)
+        .where(option_assessment.c.evidence_scope_id == scope_id)
+    ).one_or_none()
+    if owner is None:
+        return [str(scope_id)]
+    scopes = conn.execute(
+        select(option_assessment.c.evidence_scope_id)
+        .where(option_assessment.c.task_id == task_id)
+        .where(option_assessment.c.option_id == owner.option_id)
+        .where(option_assessment.c.design_version == owner.design_version)
+        .where(option_assessment.c.evidence_scope_id.is_not(None))
+    ).scalars()
+    return sorted({str(scope) for scope in scopes} | {str(scope_id)})
+
+
 def scope_documents(
     conn: Connection, *, task_id: uuid.UUID, scope_id: uuid.UUID
 ) -> list[uuid.UUID]:
-    """The documents the walk's searches found: acquired, or already held and seen again.
+    """The documents the option's searches found: acquired, or already held and seen again.
+
+    Read from the walk's own intent record and those of the option's earlier
+    generations (:func:`option_scopes`).
 
     Args:
         conn: Open connection.
@@ -138,7 +172,11 @@ def scope_documents(
         select(event_log.c.payload["task_source_snapshot_id"].astext)
         .where(event_log.c.task_id == task_id)
         .where(event_log.c.event_type.in_(["source.acquired", "source.seen_again"]))
-        .where(event_log.c.payload["evidence_scope_id"].astext == str(scope_id))
+        .where(
+            event_log.c.payload["evidence_scope_id"].astext.in_(
+                option_scopes(conn, task_id=task_id, scope_id=scope_id)
+            )
+        )
         .order_by(event_log.c.sequence)
     ).scalars():
         tss_id = uuid.UUID(raw)
@@ -262,7 +300,11 @@ def refresh_basis_counts(
         .select_from(event_log)
         .where(event_log.c.task_id == task_id)
         .where(event_log.c.event_type == "search.executed")
-        .where(event_log.c.payload["evidence_scope_id"].astext == str(scope_id))
+        .where(
+            event_log.c.payload["evidence_scope_id"].astext.in_(
+                option_scopes(conn, task_id=task_id, scope_id=scope_id)
+            )
+        )
     ).scalar_one()
     held = held_documents(conn, task_id=task_id, scope_id=scope_id)
     full = set(
