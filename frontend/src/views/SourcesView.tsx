@@ -1410,6 +1410,7 @@ export function SourceDossierBody({
   const href = source.url ? safeHref(source.url) : undefined;
   const reference = referenceParts(source);
   const depth = readDepthLabel(source);
+  const depthReason = depth === null ? null : readDepthHint(source);
   const details = [
     ["Publisher", source.publisher],
     ["Record type", source.record_type],
@@ -1449,12 +1450,19 @@ export function SourceDossierBody({
             <StrengthMark tier={source.appraisal_tier} squareClassName="sources-tone" />
           </DetailRow>
         )}
+        {/* The table shows these two reasons on hover only, out of the tab
+            order. Here they are the keyboard's and the touch screen's way to
+            the same words (DESIGN.md § "A value with a reason"). */}
+        {source.appraisal_tier && (
+          <DetailRow label="Why this strength" value={strengthHint(source.appraisal_tier, source.evidence_type)} prose />
+        )}
         {depth !== null && (
           <DetailRow label={STATUS_COLUMN_HEADER}>
             <DepthMark depth={depth} href={fullTextHref(source)} squareClassName="sources-tone" />
             {source.cited && <CitedMark />}
           </DetailRow>
         )}
+        {depthReason !== null && <DetailRow label="Why this status" value={depthReason} prose />}
         {source.year != null && <DetailRow label="Year" value={String(source.year)} />}
         <DetailRow label="Origin" value={source.origin} />
       </dl>
