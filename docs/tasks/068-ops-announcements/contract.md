@@ -554,6 +554,12 @@ the other fixes are in [verification.md](verification.md) § Review findings.
 - **A save that finds its draft gone shows a dialog**, not "Try again": "This draft is
   gone" · "Someone sent or deleted it. Your latest changes are not saved." · "Save as a
   new draft" · "Back to Emails". An opened draft's page title is "Draft".
+- **Three build choices accepted** (verification.md, flagged deviations 5, 6 and 7):
+  - A local ops server has no stand-in mailer; its sending routes answer 503, and the
+    pages are tried against the frontend mock. This replaces "serves local work" in A3.
+  - A failed test send answers 502 with the code `upstream_failed`.
+  - A message field that breaks a rule answers 422 with the code `invalid_message` and
+    the field's name.
 - **Not built, deferred:** a GET on the unsubscribe API address that sends a browser to the
   unsubscribe page (for mail programs without one-click unsubscribe).
 

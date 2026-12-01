@@ -215,7 +215,7 @@ State at the end of the build. "Test" names the main test; "live" needs staging.
 |---|---|---|
 | 1 Contract A1 to E6 | Built, except what the rows below mark | § Diff summary |
 | 2 `make verify`, drift check, infra tests, live checks | Local part holds; **live checks not run** | § Commands run |
-| 3 No unapproved gated change | Holds | By owner ruling: config keys `email.pictures` and `email.reply_to`; table `announcement_draft` with five draft routes and the codes `draft_changed` and `draft_gone`; `from_address` on the list answer; the picture route's own request limit; `ses:SendRawEmail` on the ops role; `draft_version` on the send and `?version=` on the draft delete. By deviation, for the owner's deep review: the 422 code `invalid_message` and the 502 mapping `upstream_failed` (deviations 6 and 7) |
+| 3 No unapproved gated change | Holds | By owner ruling: config keys `email.pictures` and `email.reply_to`; table `announcement_draft` with five draft routes and the codes `draft_changed` and `draft_gone`; `from_address` on the list answer; the picture route's own request limit; `ses:SendRawEmail` on the ops role; `draft_version` on the send and `?version=` on the draft delete. By deviation, accepted by the owner in the review: the 422 code `invalid_message` and the 502 mapping `upstream_failed` (deviations 6 and 7) |
 | 4 No generated file or secret edited by hand | Holds | Generated files only through `make openapi-sync`; § Public safety |
 | 5 No test deleted, skipped or weakened | Holds after the review | The contract verifier read every changed test file. One narrowing found and repaired: the ops gate sweep skips the announcement routes, and their own test lacked two of the sweep's checks (no account row gives 403 and creates nothing; every read answers 200); both are back. Other changes add cases or follow a count (table count 56 to 59, one more mock person). The Codex re-review found no relaxed test in the fixes |
 | 6 Verification recorded | This file | |
@@ -488,9 +488,9 @@ generated API files, the lock file and the task documents.
 | 2 | A line break in the subject is refused | Adopted; now tested at the route (fix 6) |
 | 3 | The claim is one transaction | Adopted. Codex and the security lane found the lock order correct |
 | 4 | `email.pictures` switch | Owner ruling in the build |
-| 5 | No stand-in mailer for a local ops server | Adopted as built; on the deferred list. For the owner's deep review: contract A3 says the in-memory mailer "serves local work" |
-| 6 | A failed test send answers 502 `upstream_failed` | Adopted. The mapping is application-wide; only this route raises a 502. For the owner's deep review |
-| 7 | 422 `invalid_message` with the field name | Adopted. For the owner's deep review |
+| 5 | No stand-in mailer for a local ops server | Adopted as built; on the deferred list. Accepted by the owner (2026-12-01); it replaces "serves local work" in contract A3 |
+| 6 | A failed test send answers 502 `upstream_failed` | Adopted. The mapping is application-wide; only this route raises a 502. Accepted by the owner (2026-12-01) |
+| 7 | 422 `invalid_message` with the field name | Adopted. Accepted by the owner (2026-12-01) |
 | 8 | Privacy text not in this branch | Stands: a merge gate (rubric row 23) |
 | 9 | Deferred list and knowledge at step 8 | Done in this phase |
 | 10 | Picture address checked by prefix | Adopted as built: the input is the operator's own, the text is escaped, and the prefix is the site's own picture path. On the deferred list |
