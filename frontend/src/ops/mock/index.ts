@@ -59,6 +59,8 @@ interface OpsMockState {
   draftChangesOnNextSave: boolean;
   /** The 409 `draft_gone` trigger: the next send from a draft finds it gone. `?mock=draft-gone`. */
   draftGoneOnNextSend: boolean;
+  /** The 404 trigger for a save: the next save finds the draft deleted by someone else. `?mock=draft-gone-on-save`. */
+  draftGoneOnNextSave: boolean;
   /** Answer before the in-memory routes; return undefined to fall through. */
   override?: (method: string, path: string, body: unknown) => Response | undefined;
   /** Every write the pages sent, in order. */
@@ -76,6 +78,7 @@ export const opsMock: OpsMockState = {
   drafts: [],
   draftChangesOnNextSave: false,
   draftGoneOnNextSend: false,
+  draftGoneOnNextSave: false,
   writes: [],
 };
 
@@ -91,6 +94,7 @@ export function resetOpsMock() {
   opsMock.drafts = draftFixtures();
   opsMock.draftChangesOnNextSave = false;
   opsMock.draftGoneOnNextSend = false;
+  opsMock.draftGoneOnNextSave = false;
   opsMock.override = undefined;
   opsMock.writes = [];
 }
@@ -379,7 +383,24 @@ function draftFields(body: Record<string, unknown>) {
   };
 }
 
-function draftRoute(method: string, path: string, body: Record<string, unknown>): Response | undefined {
+/** The 409 a save, a send or a delete gets when the draft moved past the version it carries. */
+function draftChanged({ updated_by_name, updated_at, version }: AnnouncementDraft): Response {
+  return apiError(409, "draft_changed", "someone else saved this draft", { updated_by_name, updated_at, version });
+}
+
+/** The `draftChangesOnNextSave` trigger: another operator (Ana Ruiz) saves the draft first. */
+function anotherOperatorSaves(stored: AnnouncementDraft) {
+  if (!opsMock.draftChangesOnNextSave) return;
+  opsMock.draftChangesOnNextSave = false;
+  Object.assign(stored, {
+    body: `${stored.body}\n\nAna's edit.`,
+    updated_by_name: "Ana Ruiz",
+    updated_at: new Date().toISOString(),
+    version: stored.version + 1,
+  });
+}
+
+function draftRoute(method: string, path: string, body: Record<string, unknown>, query: URLSearchParams): Response | undefined {
   const now = new Date().toISOString();
   if (path === "/api/v1/ops/announcement-drafts") {
     if (method === "GET") {
@@ -396,31 +417,30 @@ function draftRoute(method: string, path: string, body: Record<string, unknown>)
   }
   const one = /^\/api\/v1\/ops\/announcement-drafts\/([^/]+)$/.exec(path);
   if (one === null) return undefined;
+  if (method === "PUT" && opsMock.draftGoneOnNextSave) {
+    opsMock.draftGoneOnNextSave = false;
+    opsMock.drafts = opsMock.drafts.filter((draft) => draft.draft_id !== one[1]);
+  }
   const at = opsMock.drafts.findIndex((draft) => draft.draft_id === one[1]);
   if (at === -1) return apiError(404, "not_found", "resource not found");
   const stored = opsMock.drafts[at];
   if (method === "GET") return json(stored);
   if (method === "DELETE") {
+    if (Number(query.get("version")) !== stored.version) return draftChanged(stored);
     opsMock.drafts.splice(at, 1);
     return new Response(null, { status: 204 });
   }
   if (method === "PUT") {
-    if (opsMock.draftChangesOnNextSave) {
-      opsMock.draftChangesOnNextSave = false;
-      Object.assign(stored, { body: `${stored.body}\n\nAna's edit.`, updated_by_name: "Ana Ruiz", updated_at: now, version: stored.version + 1 });
-    }
-    if (body.version !== stored.version) {
-      const { updated_by_name, updated_at, version } = stored;
-      return apiError(409, "draft_changed", "someone else saved this draft", { updated_by_name, updated_at, version });
-    }
+    anotherOperatorSaves(stored);
+    if (body.version !== stored.version) return draftChanged(stored);
     Object.assign(stored, draftFields(body), { updated_by_name: myName(), updated_at: now, version: stored.version + 1 });
     return json(stored);
   }
   return undefined;
 }
 
-function announcementRoute(method: string, path: string, body: Record<string, unknown>): Response | undefined {
-  const draft = draftRoute(method, path, body);
+function announcementRoute(method: string, path: string, body: Record<string, unknown>, query: URLSearchParams): Response | undefined {
+  const draft = draftRoute(method, path, body, query);
   if (draft !== undefined) return draft;
   if (method === "GET" && path === "/api/v1/ops/announcements") {
     return json({
@@ -460,14 +480,15 @@ function announcementRoute(method: string, path: string, body: Record<string, un
       return apiError(409, "recipients_changed", "the list of recipients changed", now);
     }
     // A send from a draft deletes it; a draft already sent or deleted stops the send.
+    // An older version than the stored one stops it too, as a save would.
     if (typeof body.draft_id === "string") {
       if (opsMock.draftGoneOnNextSend) {
         opsMock.draftGoneOnNextSend = false;
         opsMock.drafts = opsMock.drafts.filter((entry) => entry.draft_id !== body.draft_id);
       }
-      if (!opsMock.drafts.some((entry) => entry.draft_id === body.draft_id)) {
-        return apiError(409, "draft_gone", "the draft was already sent or deleted", null);
-      }
+      const sentDraft = opsMock.drafts.find((entry) => entry.draft_id === body.draft_id);
+      if (sentDraft === undefined) return apiError(409, "draft_gone", "the draft was already sent or deleted", null);
+      if (body.draft_version !== sentDraft.version) return draftChanged(sentDraft);
       opsMock.drafts = opsMock.drafts.filter((entry) => entry.draft_id !== body.draft_id);
     }
     const text = (key: string) => (typeof body[key] === "string" && body[key] !== "" ? (body[key] as string) : null);
@@ -506,7 +527,7 @@ function announcementRoute(method: string, path: string, body: Record<string, un
 }
 
 function route(method: string, path: string, body: Record<string, unknown>, query = new URLSearchParams()): Response {
-  const announcement = announcementRoute(method, path, body);
+  const announcement = announcementRoute(method, path, body, query);
   if (announcement !== undefined) return announcement;
   const ids = (body.user_ids as string[] | undefined) ?? [];
   const now = new Date().toISOString();
@@ -764,7 +785,8 @@ export const mockOpsAuth: AuthApi = {
  * role sees, or `?mock=list-changes` to have the first announcement sent
  * find its list changed (the confirm dialog's 409). `?mock=draft-changed`
  * has the next draft save find another operator's newer version, and
- * `?mock=draft-gone` has the next send from a draft find it gone.
+ * `?mock=draft-gone` has the next send from a draft find it gone;
+ * `?mock=draft-gone-on-save` has the next draft save find it gone.
  */
 export function installOpsMock() {
   resetOpsMock();
@@ -775,6 +797,7 @@ export function installOpsMock() {
   opsMock.listChangesOnNextSend = mock === "list-changes";
   opsMock.draftChangesOnNextSave = mock === "draft-changed";
   opsMock.draftGoneOnNextSend = mock === "draft-gone";
+  opsMock.draftGoneOnNextSave = mock === "draft-gone-on-save";
   (globalThis as typeof globalThis & { __policyAtlasMockAuth?: AuthApi }).__policyAtlasMockAuth = mockOpsAuth;
   const realFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

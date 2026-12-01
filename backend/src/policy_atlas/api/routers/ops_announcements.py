@@ -16,12 +16,11 @@ import binascii
 import uuid
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import fields
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
@@ -109,7 +108,12 @@ def _audience(body: AudienceIn) -> announcements.Audience:
 
 
 def _message(body: AnnouncementMessageIn) -> Message:
-    return Message(**body.model_dump(include={f.name for f in fields(Message)}))
+    """The message, with an empty optional field read as not given (stored as NULL)."""
+    return Message(
+        subject=body.subject, body=body.body,
+        button_label=body.button_label or None, button_url=body.button_url or None,
+        image_url=body.image_url or None, image_alt=body.image_alt or None,
+    )
 
 
 def _suppressed(mailer: Mailer) -> dict[str, Suppressed]:
@@ -263,17 +267,14 @@ def send_announcement(
 ) -> AnnouncementCreatedOut:
     """Record the announcement and its recipients; the sender starts after the commit.
 
-    With a ``draft_id`` the draft is deleted in the same transaction. When it is
-    already gone (another operator sent or deleted it) the answer is 409
-    ``draft_gone`` and nothing is recorded.
+    With a ``draft_id`` the draft is deleted in the same transaction, only at
+    ``draft_version``. When someone saved it since, the answer is 409
+    ``draft_changed``; when it is already gone (another operator sent or
+    deleted it), 409 ``draft_gone``. Nothing is recorded in either case.
     """
-    # The delete waits on a concurrent send of the same draft and then finds no
-    # row, so only one of two sends gets past here.
-    if body.draft_id is not None and conn.execute(
-        delete(announcement_draft)
-        .where(announcement_draft.c.draft_id == body.draft_id)
-        .returning(announcement_draft.c.draft_id)
-    ).first() is None:
+    if body.draft_id is not None and body.draft_version is not None and not _delete_draft(
+        conn, body.draft_id, body.draft_version
+    ):
         raise ApiConflict("draft_gone", "this draft was already sent or deleted")
     try:
         created = announcements.create_announcement(
@@ -411,6 +412,41 @@ def _draft(conn: Connection, draft_id: uuid.UUID, *, lock: bool = False) -> RowM
     return found[0]
 
 
+def _draft_changed(stored: RowMapping) -> ApiConflict:
+    return ApiConflict(
+        "draft_changed", "someone else saved this draft since you opened it",
+        {
+            "updated_by_name": stored["updated_by_name"],
+            "updated_at": stored["updated_at"].isoformat(),
+            "version": stored["version"],
+        },
+    )
+
+
+def _delete_draft(conn: Connection, draft_id: uuid.UUID, version: int) -> bool:
+    """Delete the draft when ``version`` is still the stored one.
+
+    The delete waits on a concurrent save, send or delete of the same draft and
+    then sees its outcome, so a stale copy never removes a newer save.
+
+    Returns:
+        ``True`` when deleted; ``False`` when there is no such draft.
+
+    Raises:
+        ApiConflict: ``draft_changed`` when the draft was saved since ``version``.
+    """
+    if conn.execute(
+        delete(announcement_draft)
+        .where(announcement_draft.c.draft_id == draft_id, announcement_draft.c.version == version)
+        .returning(announcement_draft.c.draft_id)
+    ).first() is not None:
+        return True
+    found = _drafts(conn, draft_id)
+    if found:
+        raise _draft_changed(found[0])
+    return False
+
+
 def _draft_fields(body: AnnouncementDraftIn) -> dict[str, Any]:
     return body.model_dump(mode="json", include=set(AnnouncementDraftIn.model_fields))
 
@@ -461,14 +497,7 @@ def save_draft(
     """
     stored = _draft(conn, draft_id, lock=True)
     if stored["version"] != body.version:
-        raise ApiConflict(
-            "draft_changed", "someone else saved this draft since you opened it",
-            {
-                "updated_by_name": stored["updated_by_name"],
-                "updated_at": stored["updated_at"].isoformat(),
-                "version": stored["version"],
-            },
-        )
+        raise _draft_changed(stored)
     conn.execute(
         update(announcement_draft)
         .where(announcement_draft.c.draft_id == draft_id)
@@ -486,13 +515,12 @@ def save_draft(
 
 
 @router.delete("/announcement-drafts/{draft_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_draft(draft_id: uuid.UUID, request: Request, actor: Actor, conn: Conn) -> Response:
-    """Delete a draft."""
-    if conn.execute(
-        delete(announcement_draft)
-        .where(announcement_draft.c.draft_id == draft_id)
-        .returning(announcement_draft.c.draft_id)
-    ).first() is None:
+def delete_draft(
+    draft_id: uuid.UUID, version: Annotated[int, Query(ge=1)], request: Request, actor: Actor,
+    conn: Conn,
+) -> Response:
+    """Delete a draft at ``version``; 409 ``draft_changed`` when someone saved it since."""
+    if not _delete_draft(conn, draft_id, version):
         raise HTTPException(404, f"no draft {draft_id}")
     audit(request, conn, actor=actor.user_id, action="announcement.draft_delete",
           target=str(draft_id))

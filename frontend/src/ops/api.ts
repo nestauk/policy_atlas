@@ -228,14 +228,21 @@ export function useUploadImage() {
 
 /**
  * Send: on 409 `recipients_changed` the error's `details` is the new preview;
- * with a `draft_id` the server deletes that draft with the send, or answers
- * 409 `draft_gone` and sends nothing.
+ * with a `draft_id` (and the `draft_version` the page last saw) the server
+ * deletes that draft with the send, or answers 409 `draft_changed` for an
+ * older version or `draft_gone`, and sends nothing.
  */
 export function useSendAnnouncement() {
   return useOpsAction(
     (
       client,
-      body: AnnouncementMessage & { kind: AnnouncementKind; audience: Audience; fingerprint: string; draft_id?: string | null },
+      body: AnnouncementMessage & {
+        kind: AnnouncementKind;
+        audience: Audience;
+        fingerprint: string;
+        draft_id?: string | null;
+        draft_version?: number | null;
+      },
     ) => unwrap(client.POST("/api/v1/ops/announcements", { body })),
   );
 }
@@ -256,14 +263,14 @@ export function useAnnouncementDraft(id: string) {
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
     retry: false,
-    refetchOnWindowFocus: false,
   });
 }
 
 /**
  * The draft calls the compose page's autosave makes in its own order:
- * create, save (with the version last seen), read and delete. A save that
- * finds someone else's newer version fails with 409 `draft_changed`.
+ * create, save and delete (each with the version last seen) and read. A save
+ * or delete that finds someone else's newer version fails with 409
+ * `draft_changed`; one that finds the draft gone, with 404.
  */
 export function useDraftCalls() {
   const client = useOpsClient();
@@ -279,8 +286,12 @@ export function useDraftCalls() {
           listChanged,
         ),
       read: (id: string) => unwrap(client.GET("/api/v1/ops/announcement-drafts/{draft_id}", path(id))),
-      remove: (id: string) =>
-        unwrapEmpty(client.DELETE("/api/v1/ops/announcement-drafts/{draft_id}", path(id))).finally(listChanged),
+      remove: (id: string, version: number) =>
+        unwrapEmpty(
+          client.DELETE("/api/v1/ops/announcement-drafts/{draft_id}", {
+            params: { path: { draft_id: id }, query: { version } },
+          }),
+        ).finally(listChanged),
     };
   }, [client, queryClient]);
 }

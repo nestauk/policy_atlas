@@ -10,7 +10,7 @@ import type { AnnouncementKind, AnnouncementResult, RecipientPreview } from "../
 /* The announcement pages' shared words and the email preview (design annex
    § Compose, § Result page, § The email). */
 
-/** How long a `sending` row may still finish before it reads as left in the middle. */
+/** How long a send with people waiting may go without moving before it reads as stopped, and its `sending` rows as left in the middle. */
 export const LIVE_MS = 2 * 60 * 1000;
 
 export const KIND_WORDS: Record<AnnouncementKind, string> = {
@@ -55,8 +55,8 @@ export function leftOutReasons(preview: RecipientPreview): string {
 
 /**
  * One person's result: its mark's colour and its words. `live` says a
- * `sending` row may still finish (the announcement or its retry is under two
- * minutes old); otherwise a stopped server left it, and it reads "Not confirmed".
+ * `sending` row may still finish (the send moved lately); otherwise a stopped
+ * server left it, and it reads "Not confirmed".
  */
 export function resultWords(row: Pick<AnnouncementResult, "status" | "reason" | "overlay">, live: boolean): { colour: ToneColour; words: string } {
   switch (row.status) {
@@ -225,7 +225,7 @@ export function EmailPreview({
             </div>
           ))}
         {buttonLabel !== null && buttonLabel !== "" && (
-          <span className="mt-2 self-start bg-navy px-5 py-3 text-meta font-bold text-white">{buttonLabel}</span>
+          <span className="mt-2 self-start bg-blue px-5 py-3 text-meta font-bold text-white">{buttonLabel}</span>
         )}
         <div className="mt-3 border-t border-line pt-4 text-meta text-grey">
           {kind === "product_update" ? (

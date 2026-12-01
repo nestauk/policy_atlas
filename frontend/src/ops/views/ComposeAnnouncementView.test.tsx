@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -134,6 +134,54 @@ describe("New email", () => {
     expect(toggle).toHaveFocus();
     expect(screen.getByRole("textbox", { name: "Subject" })).toHaveValue("Planned downtime");
   });
+
+  it("brings the form back when the window narrows to one column with the preview expanded", async () => {
+    const twoColumns = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => twoColumns);
+    const { user } = await openCompose();
+    await user.click(screen.getByRole("button", { name: "Expand preview" }));
+    expect(screen.queryByRole("textbox", { name: "Subject" })).toBeNull();
+    twoColumns.matches = false;
+    act(() => void twoColumns.dispatchEvent(new Event("change")));
+    expect(screen.getByRole("textbox", { name: "Subject" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand preview" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("returns focus to See the list when its dialog closes", async () => {
+    const { user } = await openCompose();
+    await composeExample(user);
+    await countLine(79);
+    const opener = screen.getByRole("button", { name: "See the list" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "79 people get this email" });
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+});
+
+describe("New email, the picture", () => {
+  /** A picture already narrow enough, so the resize keeps the file as it is. */
+  const narrowPicture = () =>
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 800, height: 600, close: () => undefined }));
+  const uploads = () => opsMock.writes.filter((write) => write.path === "/api/v1/ops/announcement-images");
+
+  it("refuses a picture still over 1 MB after the resize, without sending it", async () => {
+    narrowPicture();
+    const { user } = await openCompose();
+    const big = new File([new Uint8Array(1024 * 1024 + 1)], "big.png", { type: "image/png" });
+    await user.upload(screen.getByLabelText("Picture (optional)"), big);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The picture must be under 1 MB.");
+    expect(uploads()).toHaveLength(0);
+  });
+
+  it("says the picture must be under 1 MB when the server's request limit refuses it", async () => {
+    narrowPicture();
+    opsMock.override = (_method, path) =>
+      path === "/api/v1/ops/announcement-images" ? new Response("Request Entity Too Large", { status: 413 }) : undefined;
+    const { user } = await openCompose();
+    await user.upload(screen.getByLabelText("Picture (optional)"), new File(["png"], "small.png", { type: "image/png" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The picture must be under 1 MB.");
+  });
 });
 
 describe("New email, bold, italic and links", () => {
@@ -163,6 +211,22 @@ describe("New email, bold, italic and links", () => {
     for (const line of lines) expect(within(preview).getByText(line)).toBeInTheDocument();
     expect(within(preview).queryByRole("link")).toBeNull();
     expect(preview.querySelector("strong, em")).toBeNull();
+  });
+
+  // The same inputs as the server's mail tests: a quote cannot leave the link's address, and tags stay text.
+  it("keeps a link whose address tries to break out with a quote as typed", async () => {
+    const lines = ['[x](https://a.example/"onmouseover="alert(1))', "[site](javascript:alert(1))"];
+    const { preview } = await writeMessage(lines.join("\n\n"));
+    for (const line of lines) expect(within(preview).getByText(line)).toBeInTheDocument();
+    expect(within(preview).queryByRole("link")).toBeNull();
+  });
+
+  it("shows tags and quotes inside bold and a link as text", async () => {
+    const { preview } = await writeMessage('**<b>x</b>** [<i>y</i>](https://a.example/z) **"q" onclick="alert(1)"**');
+    expect(within(preview).getByText("<b>x</b>").tagName).toBe("STRONG");
+    expect(within(preview).getByText('"q" onclick="alert(1)"').tagName).toBe("STRONG");
+    expect(within(preview).getByRole("link", { name: "<i>y</i>" })).toHaveAttribute("href", "https://a.example/z");
+    expect(preview.querySelector("i, [onclick]")).toBeNull();
   });
 
   it("Bold wraps the selection in ** and a second press takes the marks off", async () => {
@@ -208,7 +272,7 @@ describe("New email, shared drafts", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const router = renderOps(path);
-    await screen.findByRole("heading", { name: "New email" });
+    await screen.findByRole("heading", { name: "Draft", level: 1 });
     return { user, router };
   }
   const aSecondLater = () => act(() => vi.advanceTimersByTimeAsync(1000));
@@ -224,6 +288,16 @@ describe("New email, shared drafts", () => {
     expect(subject).toHaveValue("Planned downtime");
     const created = opsMock.writes.filter((write) => write.method === "POST" && write.path === "/api/v1/ops/announcement-drafts");
     expect(created).toHaveLength(1);
+  });
+
+  it("titles an opened draft Draft, and a new email keeps New email after its first change makes it a draft", async () => {
+    renderOps(`/announcements/drafts/${SPRING_DRAFT}`);
+    expect(await screen.findByRole("heading", { name: "Draft", level: 1 })).toBeInTheDocument();
+    cleanup();
+    const { user, router } = await openCompose();
+    await user.type(screen.getByRole("textbox", { name: "Subject" }), "Planned downtime");
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/announcements\/drafts\//));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("New email");
   });
 
   it("creates nothing for a form left untouched", async () => {
@@ -262,6 +336,32 @@ describe("New email, shared drafts", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     expect(opsMock.drafts.find((d) => d.draft_id === SPRING_DRAFT)?.subject).toBe("Spring pilot: week two!");
+  });
+
+  it("when a save finds the draft gone, says so and offers no Try again", async () => {
+    opsMock.draftGoneOnNextSave = true;
+    const { user } = await openWithClock(`/announcements/drafts/${SPRING_DRAFT}`);
+    await user.type(screen.getByRole("textbox", { name: "Subject" }), "!");
+    await aSecondLater();
+    const dialog = await screen.findByRole("dialog", { name: "This draft is gone" });
+    expect(dialog).toHaveAccessibleDescription("Someone sent or deleted it. Your latest changes are not saved.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByText("Could not save the draft.")).toBeNull();
+  });
+
+  it("Save as a new draft creates a draft with the form's text and moves to its address", async () => {
+    opsMock.draftGoneOnNextSave = true;
+    const { user, router } = await openWithClock(`/announcements/drafts/${SPRING_DRAFT}`);
+    await user.type(screen.getByRole("textbox", { name: "Subject" }), "!");
+    await aSecondLater();
+    const dialog = await screen.findByRole("dialog", { name: "This draft is gone" });
+    await user.click(within(dialog).getByRole("button", { name: "Save as a new draft" }));
+    await waitFor(() => expect(router.state.location.pathname).not.toContain(SPRING_DRAFT));
+    expect(router.state.location.pathname).toMatch(/^\/announcements\/drafts\/[0-9a-f-]+$/);
+    const created = opsMock.writes.filter((write) => write.method === "POST" && write.path === "/api/v1/ops/announcement-drafts");
+    expect(created).toHaveLength(1);
+    expect(created[0].body).toMatchObject({ subject: "Spring pilot: week two!" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("says a draft that is gone no longer exists", async () => {
@@ -304,8 +404,49 @@ describe("New email, shared drafts", () => {
     await user.click(within(dialog).getByRole("button", { name: "Send to 79 people" }));
     await screen.findByRole("heading", { name: "What's new: theory of change maps", level: 1 });
     const send = opsMock.writes.find((write) => write.method === "POST" && write.path === "/api/v1/ops/announcements");
-    expect(send?.body).toMatchObject({ draft_id: draftId });
+    expect(send?.body).toMatchObject({ draft_id: draftId, draft_version: expect.any(Number) });
     expect(opsMock.drafts.some((draft) => draft.draft_id === draftId)).toBe(false);
+  });
+
+  /** Open the confirm dialog of the tested example and type its number back. */
+  async function confirmSend(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Check and send" }));
+    const dialog = await screen.findByRole("dialog", { name: /^Send this email to/ });
+    const label = within(dialog).getByText(/^Type .+ to confirm$/).textContent ?? "";
+    await user.type(within(dialog).getByLabelText(label), label.replace(/^Type | to confirm$|,/g, ""));
+    await user.click(within(dialog).getByRole("button", { name: /^Send to/ }));
+  }
+  const sends = () => opsMock.writes.filter((write) => write.method === "POST" && write.path === "/api/v1/ops/announcements");
+
+  it("sends nothing when saving the latest text before the send finds a newer version", async () => {
+    const { user } = await testedExample();
+    // A change the test does not cover (the audience) waits unsaved: its save fails.
+    opsMock.override = (method) => (method === "PUT" ? apiError(503, "unavailable", "try later") : undefined);
+    await user.click(screen.getByRole("radio", { name: "Everyone with an account" }));
+    expect(await screen.findByText("Could not save the draft.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    opsMock.override = undefined;
+    opsMock.draftChangesOnNextSave = true;
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check and send" })).toBeEnabled());
+    await confirmSend(user);
+    expect(await screen.findByRole("dialog", { name: "This draft changed" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /^Send this email to/ })).toBeNull();
+    expect(sends()).toHaveLength(0);
+  });
+
+  it("when the send finds a newer version of the draft, says the draft changed", async () => {
+    const { user } = await testedExample();
+    opsMock.override = (method, path) =>
+      method === "POST" && path === "/api/v1/ops/announcements"
+        ? apiError(409, "draft_changed", "someone else saved this draft", {
+            updated_by_name: "Ana Ruiz",
+            updated_at: new Date().toISOString(),
+            version: 9,
+          })
+        : undefined;
+    await confirmSend(user);
+    const dialog = await screen.findByRole("dialog", { name: "This draft changed" });
+    expect(dialog).toHaveTextContent(/Ana Ruiz saved this draft at \d\d:\d\d\./);
+    expect(screen.queryByRole("dialog", { name: /^Send this email to/ })).toBeNull();
   });
 
   it("when the draft is gone at the send, says nothing was sent and goes back to Emails", async () => {

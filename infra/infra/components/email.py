@@ -123,8 +123,11 @@ class Email(Construct):
             return
 
         from_address = f"updates@{sender_domain}"
+        # The code sends raw email through version 2 of the SES API. AWS's reference
+        # maps that call to both actions and does not say which one a raw send
+        # checks, and every AWS example grants both.
         ops_task_role.add_to_principal_policy(iam.PolicyStatement(
-            actions=["ses:SendEmail"],
+            actions=["ses:SendEmail", "ses:SendRawEmail"],
             resources=[Stack.of(self).format_arn(
                 service="ses", resource="identity", resource_name=sender_domain,
             )],

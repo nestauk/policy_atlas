@@ -1277,6 +1277,9 @@ receives email: a reply goes to `reply_to`.
    - `SendQuota.MaxSendRate` is at least 5 (the sender sends at most 5 emails a second).
    - The identity shows `DkimAttributes.Status` as `SUCCESS`. DKIM is the signature that
      lets a mail server check that an email really comes from our domain.
+   - Look up the parent domain's DMARC record (DMARC is explained in the table above):
+     `dig +short TXT _dmarc.<parent domain>`. The new `_dmarc.<sender domain>` record
+     (`p=none`) replaces the parent's policy for the sender domain.
 2. Deploy the code and the migration with `announcements` and `pictures` false. Stop both
    services, migrate, start, as for every migration (see § 4). This deploy adds the
    DMARC record, because `enabled` is already true.
@@ -1294,8 +1297,10 @@ receives email: a reply goes to `reply_to`.
   server stopped. The server never sends it again, so nobody gets two copies. If it
   matters, send a new announcement to that one person.
 - When the ops server starts, it finishes any send that still has waiting rows.
-- A product update leaves out people who unsubscribed or have not signed in yet. A
-  service notice reaches everyone chosen who is not deactivated.
+- Every announcement leaves out people who are deactivated, people with no email
+  address, and addresses on the suppression list (they bounced or marked our email as
+  spam). A product update also leaves out people who unsubscribed or have not signed
+  in yet. A service notice reaches everyone else who was chosen.
 
 ## 5. Env & secret map
 
@@ -1534,9 +1539,10 @@ the page itself.
     `TxtRecord` in `infra/infra/components/email.py` and deploy.
   - *Schema (last resort):* stop both services, `alembic downgrade a3c9e1f7b2d4`
     through the § 6 tunnel, deploy the image from before this task. The downgrade drops
-    the two tables and with them the record of every announcement, and drops everyone's
-    opt-out and unsubscribe token: links in emails already sent stop working, and after
-    a later upgrade people who unsubscribed are subscribed again. Tested on the test
+    the three tables (`announcement`, `announcement_recipient`, `announcement_draft`):
+    the record of every announcement goes, and so does every unsent draft. It also
+    drops everyone's opt-out and unsubscribe token: links in emails already sent stop
+    working, and after a later upgrade people who unsubscribed are subscribed again. Tested on the test
     database (`tests/core/test_migration_announcements.py`).
 - **Task 064b (firewall and CAPTCHA):** three levels, no data to restore.
   `waf.mode: count` undoes a block without removing anything; `waf.captcha:

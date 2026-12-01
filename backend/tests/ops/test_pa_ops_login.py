@@ -114,6 +114,8 @@ def _assert_refused(statement: str, pa_ops_engine: Engine) -> None:
         # Only the person sets or clears the product-update opt-out.
         "UPDATE app_user SET updates_unsubscribed_at = now()",
         "UPDATE app_user SET unsubscribe_token = gen_random_uuid()",
+        # A recipient row keeps the address it was recorded with.
+        "UPDATE announcement_recipient SET email = email",
     ],
 )
 def test_pa_ops_refuses_ungranted_statements(pa_ops_engine: Engine, statement: str) -> None:
@@ -401,7 +403,7 @@ _EXPECTED_COLUMN_UPDATES: dict[str, set[str]] = {
         "name", "description", "starts_on", "ends_on", "links", "task_quota_per_year",
         "runs_per_user",
     },
-    "announcement_recipient": {"email", "status", "reason", "updated_at"},
+    "announcement_recipient": {"status", "reason", "updated_at"},
 }
 
 

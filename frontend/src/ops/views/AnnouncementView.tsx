@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 
 import { useAuth } from "../../auth";
@@ -37,13 +37,35 @@ export function AnnouncementView() {
   const [retriedAt, setRetriedAt] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
   const [showMessage, setShowMessage] = useState(false);
+  const showMessageRef = useRef<HTMLButtonElement>(null);
 
-  const live = (data: AnnouncementDetail) => Date.now() - Math.max(Date.parse(data.created_at), retriedAt) < LIVE_MS;
-  const detail = useAnnouncement(announcementId, (data) =>
-    data !== undefined && live(data) && data.recipients.some((row) => row.status === "pending" || row.status === "sending")
-      ? REFRESH_MS
-      : false,
-  );
+  // What the page saw of the counts: the last ones, the read that brought them, when they last
+  // moved (0 until they do), and whether a second read has come back.
+  const [seen, setSeen] = useState<{ key: string; readAt: number; movedAt: number; checked: boolean } | null>(null);
+  // A send is live while people wait and it moved lately: since it was created, retried, or its
+  // counts last changed. One opened later than that is read once more before it counts as stopped.
+  const since = (data: AnnouncementDetail) => Math.max(Date.parse(data.created_at), retriedAt, seen?.movedAt ?? 0);
+  const live = (data: AnnouncementDetail) =>
+    data.counts.pending + data.counts.sending > 0 && (Date.now() - since(data) < LIVE_MS || seen?.checked !== true);
+  const detail = useAnnouncement(announcementId, (data) => (data !== undefined && live(data) ? REFRESH_MS : false));
+  if (detail.data !== undefined && detail.dataUpdatedAt !== seen?.readAt) {
+    const key = JSON.stringify(detail.data.counts);
+    const readAt = detail.dataUpdatedAt;
+    setSeen(
+      seen === null
+        ? { key, readAt, movedAt: 0, checked: false }
+        : { key, readAt, movedAt: key === seen.key ? seen.movedAt : readAt, checked: true },
+    );
+  }
+  // Draw the page again when the send stops counting as live, as no read may come then.
+  const liveUntil = detail.data === undefined ? 0 : since(detail.data) + LIVE_MS;
+  const [, setExpired] = useState(0);
+  useEffect(() => {
+    const wait = liveUntil - Date.now();
+    if (wait <= 0) return undefined;
+    const timer = window.setTimeout(() => setExpired(liveUntil), wait);
+    return () => window.clearTimeout(timer);
+  }, [liveUntil]);
   const recipients = detail.data?.recipients;
   const isLive = detail.data !== undefined && live(detail.data);
   const rows = useMemo(
@@ -132,7 +154,7 @@ export function AnnouncementView() {
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <OutlineSwitch label="Show" choices={filters} value={filter} onChange={setFilter} />
-        <button type="button" onClick={() => setShowMessage(true)} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
+        <button ref={showMessageRef} type="button" onClick={() => setShowMessage(true)} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
           Show the message that was sent
         </button>
       </div>
@@ -177,6 +199,7 @@ export function AnnouncementView() {
         <Dialog
           open
           onOpenChange={setShowMessage}
+          returnFocus={() => showMessageRef.current}
           title="The message that was sent"
           footer={
             <Button variant="ghost" onClick={() => setShowMessage(false)}>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 
+import { base64Of } from "../../lib/base64";
 import { formatDate } from "../../lib/dates";
 import { formatCount } from "../../lib/format";
 import { Button } from "../../ui/brand/Button";
@@ -77,17 +78,19 @@ const EMPTY: Draft = {
 const FIELDS = ["subject", "body", "button_label", "button_url", "image_url", "image_alt"] as const;
 type FieldName = (typeof FIELDS)[number] | "form";
 
-/** The audience as the routes take it. A chosen item is "cohort:<id>", "org:<id>" or "user:<id>". */
-function audienceOf(draft: Draft): Audience {
+/** The chosen items as the routes take them, "everyone" as the form has it. A chosen item is "cohort:<id>", "org:<id>" or "user:<id>". */
+function chosenOf(draft: Draft): Audience {
   const ids = (prefix: string) => draft.chosen.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
-  return draft.everyone
-    ? { everyone: true, cohort_ids: [], org_ids: [], user_ids: [] }
-    : { everyone: false, cohort_ids: ids("cohort:"), org_ids: ids("org:"), user_ids: ids("user:") };
+  return { everyone: draft.everyone, cohort_ids: ids("cohort:"), org_ids: ids("org:"), user_ids: ids("user:") };
+}
+
+/** The audience as the routes take it: no chosen items while "everyone" is on. */
+function audienceOf(draft: Draft): Audience {
+  return draft.everyone ? { everyone: true, cohort_ids: [], org_ids: [], user_ids: [] } : chosenOf(draft);
 }
 
 /** The form as the draft routes take it; the chosen items are kept while "everyone" is on. */
 function draftFieldsOf(draft: Draft): DraftFields {
-  const ids = (prefix: string) => draft.chosen.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
   const { kind, subject, body, button_label, button_url, image_url, image_alt } = draft;
   return {
     kind,
@@ -97,7 +100,7 @@ function draftFieldsOf(draft: Draft): DraftFields {
     button_url,
     image_url,
     image_alt,
-    audience: { everyone: draft.everyone, cohort_ids: ids("cohort:"), org_ids: ids("org:"), user_ids: ids("user:") },
+    audience: chosenOf(draft),
   };
 }
 
@@ -122,10 +125,19 @@ function draftOf(saved: AnnouncementDraft): Draft {
 const SAVE_AFTER_MS = 1000;
 
 type SaveStatus = "idle" | "saving" | "saved" | "failed";
+/** How the last save ended: saved, someone else's newer version, the draft gone, or a failure. */
+type SaveOutcome = "saved" | "changed" | "gone" | "failed";
 interface DraftConflict {
   name: string | null;
   at: string;
   version: number;
+}
+
+/** The newer version a 409 `draft_changed` names (from a save, a send or a delete), or null for any other error. */
+function conflictOf(error: unknown): DraftConflict | null {
+  if (!(error instanceof OpsApiError && error.code === "draft_changed")) return null;
+  const details = error.details as { updated_by_name: string | null; updated_at: string; version: number };
+  return { name: details.updated_by_name, at: details.updated_at, version: details.version };
 }
 
 /**
@@ -133,36 +145,43 @@ interface DraftConflict {
  * email creates the draft at once; later changes save a second after the last
  * one. One save is in flight at a time, and the latest form is saved after it.
  * An answer only moves the version on; it never touches the form. A save that
- * finds someone else's newer version stops the saving until the operator
- * chooses (`resume`).
+ * finds someone else's newer version, or finds the draft gone, stops the
+ * saving until the operator chooses (`resume` or `saveAsNew`).
  *
  * Args:
  *   calls: The draft routes.
  *   opened: The draft the page opened, or null for a new email.
- *   report: Where the saver tells the page its status, a conflict and a new draft's id.
+ *   report: Where the saver tells the page its status, a conflict, a gone
+ *     draft and a new draft's id.
  */
 function createSaver(
   calls: ReturnType<typeof useDraftCalls>,
   opened: AnnouncementDraft | null,
-  report: { status: (status: SaveStatus) => void; conflict: (conflict: DraftConflict) => void; created: (id: string) => void },
+  report: {
+    status: (status: SaveStatus) => void;
+    conflict: (conflict: DraftConflict) => void;
+    gone: () => void;
+    created: (id: string) => void;
+  },
 ) {
   const start = opened === null ? EMPTY : draftOf(opened);
   let id = opened?.draft_id ?? null;
   let version = opened?.version ?? 0;
   let saved = JSON.stringify(draftFieldsOf(start));
   let latest = start;
-  let running: Promise<void> | null = null;
+  let running: Promise<SaveOutcome> | null = null;
+  let outcome: SaveOutcome = "saved";
   let paused = false;
   let timer = 0;
 
-  const run = (keepalive = false): Promise<void> => {
+  const run = (keepalive = false): Promise<SaveOutcome> => {
     window.clearTimeout(timer);
     if (running !== null) return running;
     running = (async () => {
       while (!paused) {
         const fields = draftFieldsOf(latest);
         const text = JSON.stringify(fields);
-        if (text === saved) return;
+        if (text === saved) return (outcome = "saved");
         report.status("saving");
         try {
           const answer = id === null ? await calls.create(fields) : await calls.save(id, { ...fields, version }, keepalive);
@@ -174,17 +193,25 @@ function createSaver(
           saved = text;
           report.status("saved");
         } catch (error) {
-          if (error instanceof OpsApiError && error.code === "draft_changed") {
+          const conflict = conflictOf(error);
+          if (conflict !== null) {
             paused = true;
-            const details = error.details as { updated_by_name: string | null; updated_at: string; version: number };
+            outcome = "changed";
             report.status("idle");
-            report.conflict({ name: details.updated_by_name, at: details.updated_at, version: details.version });
+            report.conflict(conflict);
+          } else if (error instanceof OpsApiError && error.status === 404) {
+            paused = true;
+            outcome = "gone";
+            report.status("idle");
+            report.gone();
           } else {
+            outcome = "failed";
             report.status("failed");
           }
-          return;
+          return outcome;
         }
       }
+      return outcome;
     })().finally(() => {
       running = null;
     });
@@ -201,8 +228,18 @@ function createSaver(
       if (id === null) void run();
       else timer = window.setTimeout(() => void run(), SAVE_AFTER_MS);
     },
-    /** Save now what is not saved yet; resolves when nothing is in flight. */
-    flush: (keepalive = false): Promise<void> => (paused ? (running ?? Promise.resolve()) : run(keepalive)),
+    /** Save now what is not saved yet; resolves, once nothing is in flight, with how the saving ended. */
+    flush: (keepalive = false): Promise<SaveOutcome> =>
+      paused ? (running ?? Promise.resolve(outcome)) : run(keepalive),
+    /** The draft is gone: the form becomes a new draft, created at once as a new email's first change is. */
+    saveAsNew() {
+      id = null;
+      version = 0;
+      saved = "";
+      outcome = "saved";
+      paused = false;
+      void run();
+    },
     /** Saving goes on, from `nextVersion` when given; `holds` is the text the server now has, when the form took it. */
     resume(nextVersion?: number, holds?: Draft) {
       if (nextVersion !== undefined) version = nextVersion;
@@ -213,13 +250,15 @@ function createSaver(
       paused = false;
       void run();
     },
-    /** No more saves (sent or deleted); resolves once a save in flight has ended. */
-    stop(): Promise<void> {
+    /** No more saves (sent, deleted, or a choice to wait for); resolves once a save in flight has ended. */
+    async stop(): Promise<void> {
       paused = true;
       window.clearTimeout(timer);
-      return running ?? Promise.resolve();
+      await running;
     },
     id: () => id,
+    /** The version the page last saw, which a send and a delete carry. */
+    version: () => version,
   };
 }
 
@@ -300,14 +339,9 @@ async function shrink(file: File): Promise<Blob> {
   );
 }
 
-function base64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
+/** The server's limit for a picture, after the resize. */
+const PICTURE_MAX_BYTES = 1024 * 1024;
+const PICTURE_TOO_LARGE = "The picture must be under 1 MB.";
 
 const KINDS: ReadonlyArray<{ kind: AnnouncementKind; label: string; sentence: string }> = [
   {
@@ -385,6 +419,8 @@ const MARK_BUTTONS: ReadonlyArray<{ kind: MarkKind; label: string; Icon: typeof 
 ];
 
 const ADD_LABEL = "Add a cohort, an organisation or a person";
+/** Tailwind's `lg`, where the form and the preview sit side by side. */
+const TWO_COLUMNS = "(min-width: 64rem)";
 const SECTION_CLASS = "flex flex-col gap-5 border border-line-2 bg-paper p-6 shadow-paper max-md:p-4";
 
 /**
@@ -446,9 +482,23 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [conflict, setConflict] = useState<DraftConflict | null>(null);
   const [draftId, setDraftId] = useState(opened?.draft_id ?? null);
+  // Why "This draft is gone" shows: the send found it gone, or a save did.
+  const [gone, setGone] = useState<"send" | "save" | null>(null);
   const [saver] = useState(() =>
-    createSaver(calls, opened, { status: setSaveStatus, conflict: setConflict, created: setDraftId }),
+    createSaver(calls, opened, {
+      status: setSaveStatus,
+      conflict: setConflict,
+      gone: () => setGone("save"),
+      created: setDraftId,
+    }),
   );
+  const saveAsNew = () => {
+    setGone(null);
+    saver.saveAsNew();
+  };
+  // The control that opened the dialog showing now, where focus goes back when it closes.
+  const opener = useRef<HTMLElement | null>(null);
+  const returnFocus = () => opener.current;
   useEffect(() => saver.edit(draft), [saver, draft]);
   // A new email's first save gives the page its draft's address, in place (the same form stays mounted).
   const draftPath = draftId === null ? null : `/announcements/drafts/${draftId}`;
@@ -502,8 +552,16 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
     setDeleteFailed(false);
     await saver.stop();
     try {
-      await calls.remove(id);
+      await calls.remove(id, saver.version());
     } catch (error) {
+      const changed = conflictOf(error);
+      if (changed !== null) {
+        // Someone saved after this page last did: the saver stays stopped until the operator chooses.
+        setDeletePending(false);
+        setDeleting(false);
+        setConflict(changed);
+        return;
+      }
       if (!(error instanceof OpsApiError && error.status === 404)) {
         setDeletePending(false);
         setDeleteFailed(true);
@@ -513,12 +571,21 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
     }
     navigate("/announcements");
   };
-  const [gone, setGone] = useState(false);
   const [settling, setSettling] = useState(false);
   // The preview at the email's own width, with the form cards hidden (kept mounted).
   // `moving` is true while the columns ease (the form clips only then and while shut).
   const [expanded, setExpanded] = useState(false);
   const [moving, setMoving] = useState(false);
+  // "Expand preview" shows only at two columns; a window narrowed below that collapses the preview.
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return undefined;
+    const twoColumns = window.matchMedia(TWO_COLUMNS);
+    const onChange = () => {
+      if (!twoColumns.matches) setExpanded(false);
+    };
+    twoColumns.addEventListener("change", onChange);
+    return () => twoColumns.removeEventListener("change", onChange);
+  }, []);
   const asideRef = useRef<HTMLElement>(null);
   const holdAt = useRef(0);
   const toggleExpanded = () => {
@@ -622,11 +689,18 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
     }
     try {
       const blob = await shrink(file);
-      const { url } = await upload.mutateAsync({ content_type: file.type, data_base64: await base64(blob) });
+      // Over the limit even after the resize: the server would refuse it, so it is not sent.
+      if (blob.size > PICTURE_MAX_BYTES) {
+        setPictureError(PICTURE_TOO_LARGE);
+        return;
+      }
+      const { url } = await upload.mutateAsync({ content_type: file.type, data_base64: await base64Of(blob) });
       setPictureSrc(URL.createObjectURL(blob));
       update({ image_url: url });
     } catch (error) {
-      setPictureError(serverSentence(error, [422]) ?? "Could not add the picture. Try again.");
+      // A 413 is the server's request limit, met before its own 1 MB check.
+      const tooLarge = error instanceof OpsApiError && error.status === 413;
+      setPictureError(tooLarge ? PICTURE_TOO_LARGE : (serverSentence(error, [422]) ?? "Could not add the picture. Try again."));
     }
   };
   const removePicture = () => {
@@ -672,7 +746,8 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
 
   return (
     <>
-      <FormHeader back={<PageBackLink to="/announcements">Emails</PageBackLink>} title="New email" />
+      {/* A new email keeps its title when its first change gives it a draft's address: no jump while typing. */}
+      <FormHeader back={<PageBackLink to="/announcements">Emails</PageBackLink>} title={opened === null ? "New email" : "Draft"} />
       {/* The save line and Delete draft keep their room, so the form never moves when they appear. */}
       <div className="mt-1 flex min-h-8 flex-wrap items-center justify-between gap-x-4 text-meta">
         <p aria-live="polite" className="flex flex-wrap items-baseline gap-x-3 text-grey">
@@ -688,7 +763,14 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
           )}
         </p>
         {draftId !== null && (
-          <button type="button" onClick={() => setDeleting(true)} className={cn(QUIET_CONTROL_CLASS, "text-meta")}>
+          <button
+            type="button"
+            onClick={(event) => {
+              opener.current = event.currentTarget;
+              setDeleting(true);
+            }}
+            className={cn(QUIET_CONTROL_CLASS, "text-meta")}
+          >
             Delete draft
           </button>
         )}
@@ -794,7 +876,14 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
                         {`${formatCount(answer.chosen)} chosen.`}
                         {leftOutTotal(answer) > 0 && ` ${formatCount(leftOutTotal(answer))} left out: ${leftOutReasons(answer)}.`}{" "}
                         A person in two groups gets one email.{" "}
-                        <button type="button" onClick={() => setListOpen(true)} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            opener.current = event.currentTarget;
+                            setListOpen(true);
+                          }}
+                          className={cn(QUIET_CONTROL_CLASS, "text-body")}
+                        >
                           See the list
                         </button>
                       </p>
@@ -953,12 +1042,13 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
                 </h2>
                 <p className="text-meta text-grey">From: {fromAddress}</p>
               </div>
+              {/* One column has nothing to widen into, so the toggle shows only at two. */}
               <button
                 type="button"
                 aria-expanded={expanded}
                 aria-controls="ann-preview-pane"
                 onClick={toggleExpanded}
-                className={cn(QUIET_CONTROL_CLASS, "shrink-0 text-meta")}
+                className={cn(QUIET_CONTROL_CLASS, "shrink-0 text-meta max-lg:hidden")}
               >
                 {expanded ? "Collapse preview" : "Expand preview"}
               </button>
@@ -998,7 +1088,10 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
               size="entry"
               disabled={!canSend}
               aria-describedby={!testedNow ? testHelpId : undefined}
-              onClick={() => setConfirming(true)}
+              onClick={(event) => {
+                opener.current = event.currentTarget;
+                setConfirming(true);
+              }}
             >
               Check and send
             </Button>
@@ -1010,6 +1103,7 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
         <Dialog
           open
           onOpenChange={setListOpen}
+          returnFocus={returnFocus}
           title={`${plural(answer.will_get, "person", "people")} get this email`}
           footer={
             <Button variant="ghost" onClick={() => setListOpen(false)}>
@@ -1038,30 +1132,51 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
           who={draft.everyone ? "Everyone with an account" : chosenWords.join(", ")}
           pending={send.isPending || settling}
           error={send.error}
+          returnFocus={returnFocus}
           onClose={() => {
             send.reset();
             setConfirming(false);
           }}
           onSend={async (fingerprint) => {
-            // The draft goes with the send, so its latest text is saved first.
+            // The draft goes with the send, so its latest text is saved first. A save that
+            // found a newer version, found the draft gone or failed sends nothing: the confirm
+            // closes and that save's own dialog or line shows.
             setSettling(true);
-            await saver.flush();
+            const saved = await saver.flush();
             setSettling(false);
+            if (saved !== "saved") {
+              setConfirming(false);
+              return;
+            }
+            const id = saver.id();
             send.mutate(
-              { ...message, kind: draft.kind, audience, fingerprint, draft_id: saver.id() },
+              {
+                ...message,
+                kind: draft.kind,
+                audience,
+                fingerprint,
+                ...(id !== null && { draft_id: id, draft_version: saver.version() }),
+              },
               {
                 onSuccess: ({ announcement_id }) => {
                   void saver.stop();
                   navigate(`/announcements/${announcement_id}`);
                 },
                 onError: (error) => {
+                  const changed = conflictOf(error);
                   if (error instanceof OpsApiError && error.code === "recipients_changed") {
                     setPreview({ key: audienceKey, answer: error.details as RecipientPreview });
+                  } else if (changed !== null) {
+                    // Someone saved after this page last did; the saver waits for the operator's choice.
+                    void saver.stop();
+                    send.reset();
+                    setConfirming(false);
+                    setConflict(changed);
                   } else if (error instanceof OpsApiError && error.code === "draft_gone") {
                     void saver.stop();
                     send.reset();
                     setConfirming(false);
-                    setGone(true);
+                    setGone("send");
                   }
                 },
               },
@@ -1097,6 +1212,7 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
         <Dialog
           open
           onOpenChange={(open) => !open && !deletePending && setDeleting(false)}
+          returnFocus={returnFocus}
           title="Delete this draft?"
           description="Other operators will no longer see it."
           footer={
@@ -1118,13 +1234,31 @@ function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
         </Dialog>
       )}
 
-      {gone && (
+      {gone === "send" && (
         <Dialog
           open
           onOpenChange={(open) => !open && navigate("/announcements")}
           title="This draft is gone"
           description="It was already sent or deleted. Nothing was sent now."
           footer={<Button onClick={() => navigate("/announcements")}>Back to Emails</Button>}
+        />
+      )}
+
+      {/* Escape keeps it open: leaving would drop the unsaved text, so it takes a button. */}
+      {gone === "save" && (
+        <Dialog
+          open
+          onOpenChange={() => undefined}
+          title="This draft is gone"
+          description="Someone sent or deleted it. Your latest changes are not saved."
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => navigate("/announcements")}>
+                Back to Emails
+              </Button>
+              <Button onClick={saveAsNew}>Save as a new draft</Button>
+            </>
+          }
         />
       )}
     </>
@@ -1164,6 +1298,7 @@ function ConfirmDialog({
   who,
   pending,
   error,
+  returnFocus,
   onClose,
   onSend,
 }: {
@@ -1173,6 +1308,7 @@ function ConfirmDialog({
   who: string;
   pending: boolean;
   error: Error | null;
+  returnFocus: () => HTMLElement | null;
   onClose: () => void;
   onSend: (fingerprint: string) => void;
 }) {
@@ -1193,6 +1329,7 @@ function ConfirmDialog({
     <Dialog
       open
       onOpenChange={(open) => !open && onClose()}
+      returnFocus={returnFocus}
       title={`Send this email to ${plural(n, "person", "people")}?`}
       footer={
         <>

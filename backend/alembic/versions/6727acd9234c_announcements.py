@@ -109,10 +109,9 @@ def upgrade() -> None:
     )
     op.execute("GRANT SELECT, INSERT ON announcement TO pa_ops")
     op.execute("GRANT SELECT, INSERT ON announcement_recipient TO pa_ops")
-    # Column-level, like every other ops update grant: the key never changes.
-    op.execute(
-        "GRANT UPDATE (email, status, reason, updated_at) ON announcement_recipient TO pa_ops"
-    )
+    # Column-level, like every other ops update grant: the key and the address
+    # never change.
+    op.execute("GRANT UPDATE (status, reason, updated_at) ON announcement_recipient TO pa_ops")
     op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON announcement_draft TO pa_ops")
 
 

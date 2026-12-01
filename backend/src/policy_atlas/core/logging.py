@@ -71,7 +71,9 @@ def drop_token_from_access_log(record: logging.LogRecord) -> bool:
     The unsubscribe token rides in the query string of the unsubscribe and
     resubscribe addresses, and it is a secret. uvicorn logs each request as
     ``'%s - "%s %s HTTP/%s" %d'`` with ``record.args`` = (client address,
-    method, path with query, HTTP version, status code). When the path, with
+    method, path with query, HTTP version, status code). The query starts at
+    the first ``?``, literal or percent-encoded at any depth (``%3F``,
+    ``%253F``). When the path, with
     its percent-encoding decoded once, lower-cased, repeated slashes made one
     and trailing slashes dropped, ends with ``/unsubscribe`` or
     ``/resubscribe``, this replaces the query part of the third argument before
@@ -87,9 +89,13 @@ def drop_token_from_access_log(record: logging.LogRecord) -> bool:
     """
     args = record.args
     if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
-        path, sep, _query = args[2].partition("?")
+        # The query starts at the first "?", literal or percent-encoded at any
+        # depth ("%3F", "%253F", ...): the line may hold the path decoded once
+        # or encoded again.
+        start = re.search(r"\?|%(?:25)*3f", args[2], re.IGNORECASE)
+        path = args[2][: start.start()] if start else args[2]
         plain = re.sub(r"/+", "/", unquote(path).lower()).rstrip("/")
-        if sep and plain.endswith(_TOKEN_ENDINGS):
+        if start and plain.endswith(_TOKEN_ENDINGS):
             record.args = (*args[:2], f"{path}?token=[removed]", *args[3:])
     return True
 

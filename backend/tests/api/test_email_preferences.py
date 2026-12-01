@@ -186,6 +186,18 @@ def test_access_log_line_holds_no_token(tmp_path: Path, path: str) -> None:
     assert path in line
 
 
+@pytest.mark.parametrize("separator", ["%3F", "%3f", "%253F", "%25253f"])
+def test_access_log_line_holds_no_token_behind_an_encoded_question_mark(
+    tmp_path: Path, separator: str
+) -> None:
+    # An encoded "?" can reach the log decoded once or encoded again.
+    create_app(settings=_settings(tmp_path))
+    token = str(uuid.uuid4())
+    line = _access_line(f"/api/v1/unsubscribe{separator}token={token}")
+    assert token not in line
+    assert "/api/v1/unsubscribe" in line
+
+
 def test_access_log_leaves_other_lines_unchanged(tmp_path: Path) -> None:
     create_app(settings=_settings(tmp_path))
     line = _access_line("/api/v1/tasks?page=2&page_size=5")

@@ -461,12 +461,22 @@ class AnnouncementSendIn(AnnouncementMessageIn):
         draft_id: The draft this send comes from, or ``None``. The draft is
             deleted with the send; when it is already gone the send is refused
             (409 ``draft_gone``) so one draft is never sent twice.
+        draft_version: The draft's version the operator last saw; needed with
+            ``draft_id``. When someone saved the draft since, the send is
+            refused (409 ``draft_changed``).
     """
 
     kind: AnnouncementKind
     audience: AudienceIn
     fingerprint: str = Field(min_length=1, max_length=128)
     draft_id: uuid.UUID | None = None
+    draft_version: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _draft_needs_version(self) -> AnnouncementSendIn:
+        if self.draft_id is not None and self.draft_version is None:
+            raise ValueError("a send from a draft needs the draft's version")
+        return self
 
 
 class AnnouncementDraftIn(BaseModel):

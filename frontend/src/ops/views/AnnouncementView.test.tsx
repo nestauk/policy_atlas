@@ -38,6 +38,9 @@ function detail(recipients: AnnouncementResult[], minutesAgo: number, more: Part
   };
 }
 
+/** A send opened after it last counted as live is read once more before it counts as stopped. */
+const theCheckRead = () => act(() => vi.advanceTimersByTimeAsync(3000));
+
 const resultOf = (name: string) =>
   within(screen.getAllByRole("row").find((element) => element.textContent?.startsWith(name)) as HTMLElement).getAllByRole("cell")[3];
 
@@ -59,9 +62,11 @@ describe("an announcement's result", () => {
       10,
       { suppression_unreadable: true },
     );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     opsMock.override = (method, path) => (method === "GET" && path === PATH ? json(answer) : undefined);
     renderOps(`/announcements/${ID}`);
     await screen.findByRole("heading", { name: "Planned downtime", level: 1 });
+    await theCheckRead();
     expect(screen.getByText(/^Service notice · Sent by Ana Ruiz · .* · To Everyone$/)).toBeInTheDocument();
     expect(screen.getByText("We could not check for bounces just now.")).toBeInTheDocument();
     expect(
@@ -116,14 +121,16 @@ describe("an announcement's result", () => {
   });
 
   it("offers to send to the people a stopped send left waiting, and they turn to sent", async () => {
-    const user = userEvent.setup();
     const stored = opsMock.announcements[0];
     const stoppedAt = new Set(stored.recipients.filter((person) => person.status === "sent").slice(0, 2).map((person) => person.user_id));
     stored.recipients = stored.recipients.map((person) =>
       stoppedAt.has(person.user_id) ? { ...person, status: "pending" as const } : person,
     );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderOps(`/announcements/${stored.announcement_id}`);
     const summary = await screen.findByRole("region", { name: "Result" });
+    await theCheckRead();
     expect(summary).toHaveTextContent(/75 sent.*2 failed.*3 left out.*2 waiting/);
     expect(summary).toHaveTextContent("The send stopped before it reached everyone.");
     expect(within(summary).queryByRole("button", { name: /failed again/ })).toBeNull();
@@ -147,9 +154,11 @@ describe("an announcement's result", () => {
       ],
       10,
     );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     opsMock.override = (method, path) => (method === "GET" && path === PATH ? json(answer) : undefined);
     renderOps(`/announcements/${ID}`);
     await screen.findByRole("heading", { name: "Planned downtime", level: 1 });
+    await theCheckRead();
     expect(screen.getAllByRole("row").slice(1).map((each) => within(each).getAllByRole("cell")[0].textContent)).toEqual([
       "Abe",
       "Eve",
@@ -183,6 +192,77 @@ describe("an announcement's result", () => {
     expect(within(dialog).getByRole("img", { name: "A theory of change map with five linked boxes" })).not.toHaveAttribute("src");
     expect(dialog).toHaveTextContent("Unsubscribe from product updates");
     expect(dialog).toHaveTextContent("Questions? Reply to this email or write to policyatlas@nesta.org.uk.");
+  });
+
+  it("returns focus to Show the message that was sent when its dialog closes", async () => {
+    const user = userEvent.setup();
+    renderOps(`/announcements/${opsMock.announcements[0].announcement_id}`);
+    await screen.findByRole("region", { name: "Result" });
+    const opener = screen.getByRole("button", { name: "Show the message that was sent" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "The message that was sent" });
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+});
+
+describe("an announcement's result, while the send runs", () => {
+  /** The announcement made a minute ago, with `sent` of its 100 people sent and the rest waiting. */
+  const createdAt = () => new Date(Date.now() - 60_000).toISOString();
+  const progress = (sent: number, created_at: string) =>
+    detail(
+      Array.from({ length: 100 }, (_, index) => row(`P${String(index).padStart(3, "0")}`, index < sent ? "sent" : "pending")),
+      0,
+      { created_at },
+    );
+
+  it("stays live past two minutes while the counts keep changing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const created = createdAt();
+    let reads = 0;
+    opsMock.override = (method, path) => {
+      if (method !== "GET" || path !== PATH) return undefined;
+      reads += 1;
+      return json(progress(reads, created));
+    };
+    renderOps(`/announcements/${ID}`);
+    const summary = await screen.findByRole("region", { name: "Result" });
+    for (let step = 0; step < 40; step += 1) await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(reads).toBeGreaterThan(35);
+    expect(summary).toHaveTextContent(/waiting/);
+    expect(summary).not.toHaveTextContent("The send stopped before it reached everyone.");
+    expect(within(summary).queryByRole("button", { name: /still waiting/ })).toBeNull();
+  });
+
+  it("says the send stopped once the counts stayed the same for two minutes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const frozen = progress(10, createdAt());
+    opsMock.override = (method, path) => (method === "GET" && path === PATH ? json(frozen) : undefined);
+    renderOps(`/announcements/${ID}`);
+    const summary = await screen.findByRole("region", { name: "Result" });
+    await act(() => vi.advanceTimersByTimeAsync(55_000));
+    expect(summary).not.toHaveTextContent("The send stopped before it reached everyone.");
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(summary).toHaveTextContent("The send stopped before it reached everyone.");
+    expect(within(summary).getByRole("button", { name: "Send to the 90 still waiting" })).toBeInTheDocument();
+  });
+
+  it("shows no stopped state for a send opened late until a second read finds it still", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const created = new Date(Date.now() - 10 * 60_000).toISOString();
+    let reads = 0;
+    opsMock.override = (method, path) => {
+      if (method !== "GET" || path !== PATH) return undefined;
+      reads += 1;
+      return json(progress(10 + reads, created));
+    };
+    renderOps(`/announcements/${ID}`);
+    const summary = await screen.findByRole("region", { name: "Result" });
+    expect(summary).not.toHaveTextContent("The send stopped before it reached everyone.");
+    await theCheckRead();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(summary).not.toHaveTextContent("The send stopped before it reached everyone.");
   });
 });
 

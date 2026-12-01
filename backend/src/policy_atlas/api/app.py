@@ -554,7 +554,10 @@ def _ops_lifespan(
 
             # Credentials come from the task role; the region is the pool's (or
             # the default when there is none).
-            mailer = SesMailer(ses_client(identity.region), mail_settings)
+            mailer = SesMailer(
+                ses_client(identity.region), mail_settings,
+                reader=ses_client(identity.region, retry=True),
+            )
             app.state.mailer = mailer
             # Finish any send a stop cut short.
             resume_all(engine, mailer, mail_settings)

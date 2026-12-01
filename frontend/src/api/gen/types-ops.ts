@@ -52,7 +52,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Draft
-         * @description Delete a draft.
+         * @description Delete a draft at ``version``; 409 ``draft_changed`` when someone saved it since.
          */
         delete: operations["delete_draft_api_v1_ops_announcement_drafts__draft_id__delete"];
         options?: never;
@@ -97,9 +97,10 @@ export interface paths {
          * Send Announcement
          * @description Record the announcement and its recipients; the sender starts after the commit.
          *
-         *     With a ``draft_id`` the draft is deleted in the same transaction. When it is
-         *     already gone (another operator sent or deleted it) the answer is 409
-         *     ``draft_gone`` and nothing is recorded.
+         *     With a ``draft_id`` the draft is deleted in the same transaction, only at
+         *     ``draft_version``. When someone saved it since, the answer is 409
+         *     ``draft_changed``; when it is already gone (another operator sent or
+         *     deleted it), 409 ``draft_gone``. Nothing is recorded in either case.
          */
         post: operations["send_announcement_api_v1_ops_announcements_post"];
         delete?: never;
@@ -1055,6 +1056,9 @@ export interface components {
          *         draft_id: The draft this send comes from, or ``None``. The draft is
          *             deleted with the send; when it is already gone the send is refused
          *             (409 ``draft_gone``) so one draft is never sent twice.
+         *         draft_version: The draft's version the operator last saw; needed with
+         *             ``draft_id``. When someone saved the draft since, the send is
+         *             refused (409 ``draft_changed``).
          */
         AnnouncementSendIn: {
             audience: components["schemas"]["AudienceIn"];
@@ -1066,6 +1070,8 @@ export interface components {
             button_url?: string | null;
             /** Draft Id */
             draft_id?: string | null;
+            /** Draft Version */
+            draft_version?: number | null;
             /** Fingerprint */
             fingerprint: string;
             /** Image Alt */
@@ -1775,7 +1781,9 @@ export interface operations {
     };
     delete_draft_api_v1_ops_announcement_drafts__draft_id__delete: {
         parameters: {
-            query?: never;
+            query: {
+                version: number;
+            };
             header?: never;
             path: {
                 draft_id: string;

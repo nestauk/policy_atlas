@@ -186,16 +186,20 @@ def build_message(
     return message
 
 
-def ses_client(region: str | None) -> SESV2Client:
-    """Build the SES client the ops server sends with.
+def ses_client(region: str | None, *, retry: bool = False) -> SESV2Client:
+    """Build an SES client for the ops server.
 
-    The client tries each call once: an automatic retry after a lost answer
-    could send a second copy. A refusal for sending too fast (throttling) then
-    reaches the caller as an error instead of being retried. The timeouts are
-    short so a stuck call does not hold up the sender for long.
+    The sending client tries each call once: an automatic retry after a lost
+    answer could send a second copy. A refusal for sending too fast
+    (throttling) then reaches the caller as an error instead of being retried.
+    Reading the suppression list is safe to repeat, and SES allows only one
+    such read a second for the account, so that client retries (the SDK's
+    standard retries). The timeouts are short so a stuck call does not hold up
+    the sender for long.
 
     Args:
         region: The AWS region; ``None`` takes the default.
+        retry: ``True`` for the reading client; never for sending.
 
     Returns:
         The client; credentials come from the environment (the task role).
@@ -204,7 +208,7 @@ def ses_client(region: str | None) -> SESV2Client:
         "sesv2",
         region_name=region,
         config=Config(
-            retries={"total_max_attempts": 1, "mode": "standard"},
+            retries={"mode": "standard", **({} if retry else {"total_max_attempts": 1})},
             connect_timeout=5,
             read_timeout=15,
         ),
@@ -215,11 +219,20 @@ class SesMailer:
     """Sends through Amazon SES (version 2 of its API) as raw email.
 
     Raw, because SES's simple content type cannot carry the unsubscribe headers.
+
+    Args:
+        client: The client that sends; it must not retry.
+        settings: The sender address and site links.
+        reader: The client that reads the suppression list; it may retry.
+            ``None`` reads with ``client``.
     """
 
-    def __init__(self, client: SESV2Client, settings: MailSettings) -> None:
+    def __init__(
+        self, client: SESV2Client, settings: MailSettings, reader: SESV2Client | None = None
+    ) -> None:
         self._client = client
         self._settings = settings
+        self._reader = reader or client
 
     def send(
         self, *, to: str, subject: str, html: str, text: str, headers: Mapping[str, str]
@@ -241,7 +254,7 @@ class SesMailer:
         result: dict[str, Suppressed] = {}
         request: dict[str, Any] = {} if since is None else {"StartDate": since}
         while True:
-            page = self._client.list_suppressed_destinations(**request)
+            page = self._reader.list_suppressed_destinations(**request)
             for entry in page.get("SuppressedDestinationSummaries", []):
                 reason: Literal["bounce", "complaint"] = (
                     "bounce" if entry["Reason"] == "BOUNCE" else "complaint"
@@ -521,7 +534,7 @@ def _check(message: Message, settings: MailSettings) -> None:
     """Apply the field rules; raise :class:`InvalidMessage` on the first broken one."""
     if not message.subject.strip():
         raise InvalidMessage("the subject is empty", field="subject")
-    if "\n" in message.subject or "\r" in message.subject:
+    if message.subject.splitlines() != [message.subject]:
         raise InvalidMessage("the subject must be one line", field="subject")
     if len(message.subject) > SUBJECT_MAX:
         raise InvalidMessage(

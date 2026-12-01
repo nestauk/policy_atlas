@@ -16,7 +16,7 @@ from tests.unit.test_synth import (
 )
 
 SEND_STATEMENT = {
-    "Action": "ses:SendEmail",
+    "Action": ["ses:SendEmail", "ses:SendRawEmail"],
     "Condition": {"StringEquals": {"ses:FromAddress": "updates@v3.policyatlas.uk"}},
     "Effect": "Allow",
     "Resource": {"Fn::Join": ["", [

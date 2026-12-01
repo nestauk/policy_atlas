@@ -464,6 +464,19 @@ describe("People, a long list", () => {
     expect(bodyRows()).toHaveLength(50);
   });
 
+  it("sorts the full list, also the rows not shown yet, and shows the first 50 of the new order", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    await screen.findByText("Person 001", { selector: "span" });
+    const sortByName = screen.getByRole("button", { name: "Sort by name" });
+    await user.click(sortByName);
+    await waitFor(() => expect(sortByName.closest("th")).toHaveAttribute("aria-sort", "ascending"));
+    await user.click(sortByName);
+    await waitFor(() => expect(sortByName.closest("th")).toHaveAttribute("aria-sort", "descending"));
+    expect(bodyRows()).toHaveLength(50);
+    expect(bodyRows().map((each) => within(each).getAllByRole("cell")[1].textContent).slice(0, 2)).toEqual(["Person 120", "Person 119"]);
+  });
+
   it("Select all ticks every match, also past Show more, and shows them all", async () => {
     manyPeople(120);
     const user = await openPeople();

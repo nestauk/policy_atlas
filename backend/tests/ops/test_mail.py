@@ -145,6 +145,13 @@ def test_picture_rules_are_refused(fields: dict[str, Any]) -> None:
         _render(Message(subject="News", body="Hi", **fields))
 
 
+@pytest.mark.parametrize("subject", ["News\u2028more", "News\x0bmore", "News\x85", "News\n"])
+def test_a_subject_with_any_line_break_is_refused(subject: str) -> None:
+    with pytest.raises(InvalidMessage) as refused:
+        _render(Message(subject=subject, body="Hi"))
+    assert refused.value.field == "subject"
+
+
 def test_a_product_update_has_the_unsubscribe_link_headers_and_footer() -> None:
     rendered = _render(Message(subject="News", body="Hi"))
     assert rendered.headers == {
@@ -304,12 +311,15 @@ class _Body:
         yield b'{"message": "internal failure"}'
 
 
-def test_the_ses_client_tries_a_send_once_and_has_timeouts(
+def test_a_send_is_tried_once_and_a_suppression_list_read_is_retried(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setattr("botocore.endpoint.time.sleep", lambda _seconds: None)
     client = ses_client("eu-west-2")
+    reader = ses_client("eu-west-2", retry=True)
+    mailer = SesMailer(client, SETTINGS, reader=reader)
     attempts: list[str] = []
 
     def answer_500(request: Any, **_: Any) -> Any:
@@ -319,11 +329,16 @@ def test_the_ses_client_tries_a_send_once_and_has_timeouts(
 
     client.meta.events.register("before-send.sesv2.SendEmail", answer_500)
     with pytest.raises(ClientError):
-        SesMailer(client, SETTINGS).send(
-            to="ana@example.com", subject="News", html="<p>x</p>", text="x", headers={}
-        )
-
+        mailer.send(to="ana@example.com", subject="News", html="<p>x</p>", text="x", headers={})
     assert len(attempts) == 1
-    config: Any = client.meta.config
-    assert config.connect_timeout <= 10
-    assert config.read_timeout <= 30
+
+    attempts.clear()
+    reader.meta.events.register("before-send.sesv2.ListSuppressedDestinations", answer_500)
+    with pytest.raises(ClientError):
+        mailer.suppressed()
+    assert len(attempts) > 1
+
+    for each in (client, reader):
+        config: Any = each.meta.config
+        assert config.connect_timeout <= 10
+        assert config.read_timeout <= 30

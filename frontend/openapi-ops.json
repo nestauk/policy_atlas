@@ -731,7 +731,7 @@
       },
       "AnnouncementSendIn": {
         "additionalProperties": false,
-        "description": "Body of ``POST /api/v1/ops/announcements``.\n\nArgs:\n    fingerprint: The ``fingerprint`` of the preview the operator confirmed.\n    draft_id: The draft this send comes from, or ``None``. The draft is\n        deleted with the send; when it is already gone the send is refused\n        (409 ``draft_gone``) so one draft is never sent twice.",
+        "description": "Body of ``POST /api/v1/ops/announcements``.\n\nArgs:\n    fingerprint: The ``fingerprint`` of the preview the operator confirmed.\n    draft_id: The draft this send comes from, or ``None``. The draft is\n        deleted with the send; when it is already gone the send is refused\n        (409 ``draft_gone``) so one draft is never sent twice.\n    draft_version: The draft's version the operator last saw; needed with\n        ``draft_id``. When someone saved the draft since, the send is\n        refused (409 ``draft_changed``).",
         "properties": {
           "audience": {
             "$ref": "#/components/schemas/AudienceIn"
@@ -776,6 +776,18 @@
               }
             ],
             "title": "Draft Id"
+          },
+          "draft_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Version"
           },
           "fingerprint": {
             "maxLength": 128,
@@ -2105,7 +2117,7 @@
     },
     "/api/v1/ops/announcement-drafts/{draft_id}": {
       "delete": {
-        "description": "Delete a draft.",
+        "description": "Delete a draft at ``version``; 409 ``draft_changed`` when someone saved it since.",
         "operationId": "delete_draft_api_v1_ops_announcement_drafts__draft_id__delete",
         "parameters": [
           {
@@ -2116,6 +2128,16 @@
               "format": "uuid",
               "title": "Draft Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Version",
+              "type": "integer"
             }
           }
         ],
@@ -2323,7 +2345,7 @@
         ]
       },
       "post": {
-        "description": "Record the announcement and its recipients; the sender starts after the commit.\n\nWith a ``draft_id`` the draft is deleted in the same transaction. When it is\nalready gone (another operator sent or deleted it) the answer is 409\n``draft_gone`` and nothing is recorded.",
+        "description": "Record the announcement and its recipients; the sender starts after the commit.\n\nWith a ``draft_id`` the draft is deleted in the same transaction, only at\n``draft_version``. When someone saved it since, the answer is 409\n``draft_changed``; when it is already gone (another operator sent or\ndeleted it), 409 ``draft_gone``. Nothing is recorded in either case.",
         "operationId": "send_announcement_api_v1_ops_announcements_post",
         "requestBody": {
           "content": {

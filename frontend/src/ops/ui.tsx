@@ -513,15 +513,7 @@ export function useShowMore<T>(rows: readonly T[], resetKey: string, keep?: (row
     setKey(resetKey);
     setLimit(SHOW_MORE_STEP);
   }
-  let count = Math.min(limit, rows.length);
-  if (keep !== undefined) {
-    for (let index = rows.length - 1; index >= count; index -= 1) {
-      if (keep(rows[index])) {
-        count = index + 1;
-        break;
-      }
-    }
-  }
+  const count = Math.max(Math.min(limit, rows.length), keep === undefined ? 0 : rows.findLastIndex(keep) + 1);
   if (count > limit) setLimit(count);
 
   // The list's element, and the row "Show more" asked to focus (a new object per click).
@@ -609,8 +601,9 @@ export const DANGER_CLASS = "bg-red hover:bg-red/90";
  *     anything in the dialog.
  *   describedBy: Instead, the id of a line inside the dialog that says the
  *     consequence (a field's help that sits under its control).
- *   returnFocus: Where focus goes when it closes, when its opener is gone
- *     (a menu item, a row's button); null leaves Radix's return to the opener.
+ *   returnFocus: Where focus goes when it closes: the control that opened
+ *     it, or what stands in for an opener that is gone (a menu item). These
+ *     dialogs have no Radix trigger, so with null focus falls to the page.
  */
 export function Dialog({
   open,

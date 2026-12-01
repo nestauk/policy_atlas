@@ -46,7 +46,7 @@ function DraftsTable({ drafts, myName }: { drafts: AnnouncementDraftSummary[]; m
             <tr>
               <th className={cn(TH_CLASS, "w-80 pl-4")}>Subject</th>
               <th className={cn(TH_CLASS, "w-36")}>Kind</th>
-              <th className={cn(TH_CLASS, "w-72")}>Last edited</th>
+              <th className={TH_CLASS}>Last edited</th>
             </tr>
           </thead>
           <tbody ref={setList}>
@@ -113,21 +113,19 @@ export function AnnouncementsView() {
       />
       <div className="mt-6">
         {withDrafts && (
-          <section aria-labelledby="emails-drafts" className="mb-10">
-            <h2 id="emails-drafts" className={cn(PANE_LABEL_CLASS, "mb-3")}>
-              Drafts
-            </h2>
-            {drafts.isError ? (
-              <FailedLine message="Could not load the drafts." onRetry={() => void drafts.refetch()} />
-            ) : (
-              <DraftsTable drafts={drafts.data} myName={myName} />
-            )}
-          </section>
-        )}
-        {withDrafts && (
-          <h2 className={cn(PANE_LABEL_CLASS, "mb-3")}>
-            Sent
-          </h2>
+          <>
+            <section aria-labelledby="emails-drafts" className="mb-10">
+              <h2 id="emails-drafts" className={cn(PANE_LABEL_CLASS, "mb-3")}>
+                Drafts
+              </h2>
+              {drafts.isError ? (
+                <FailedLine message="Could not load the drafts." onRetry={() => void drafts.refetch()} />
+              ) : (
+                <DraftsTable drafts={drafts.data} myName={myName} />
+              )}
+            </section>
+            <h2 className={cn(PANE_LABEL_CLASS, "mb-3")}>Sent</h2>
+          </>
         )}
         {announcements.isError ? (
           <FailedLine message="Could not load the emails." onRetry={() => void announcements.refetch()} />

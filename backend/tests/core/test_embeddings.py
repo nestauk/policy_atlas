@@ -141,8 +141,8 @@ def test_table_count(conn: Connection) -> None:
     # `intervention_profile_record`; no evidence-search table changed. 49 -> 50:
     # task 054 iteration 3 adds `toc_figure` (C37); 50 -> 51: increment 2 adds
     # `toc_proposal` (C45); 51 -> 52: increment 5 adds `task_upload` (C8).
-    # Task 065 adds four ops and cohort tables; 56 -> 59: announcements add
-    # `announcement`, `announcement_recipient` and `announcement_draft`.
+    # The ops and cohort tables, then the three announcement tables
+    # (`announcement`, `announcement_recipient`, `announcement_draft`).
     assert len(metadata.tables) == 59
 
 
