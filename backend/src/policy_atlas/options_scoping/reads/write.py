@@ -60,7 +60,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
 from policy_atlas.core.hashing import content_hash
-from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.prompt_fields import scrub_nul, scrub_nul_deep
 from policy_atlas.core.schema import (
     addressable_unit,
     annotation,
@@ -138,9 +138,6 @@ def _full_years(text: str) -> str:
         return f"{first}/{second}"
 
     return _YEAR_RANGE.sub(full, text)
-
-
-FlagReason = str
 
 
 class SummaryJudge(Protocol):
@@ -240,16 +237,6 @@ def _clean(text: str) -> str:
     return " ".join(scrub_nul(text).split())
 
 
-def _scrub(value: Any) -> Any:
-    if isinstance(value, str):
-        return scrub_nul(value)
-    if isinstance(value, list):
-        return [_scrub(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _scrub(item) for key, item in value.items()}
-    return value
-
-
 @dataclass(frozen=True)
 class _Cite:
     written: str
@@ -264,14 +251,13 @@ class _Cite:
 @dataclass
 class _Sentence:
     sid: str
-    section: int
     text: str
     kind: str
     written_cites: list[str]
     cites: list[_Cite] = field(default_factory=list)
     dropped: int = 0
     numbers_missing: list[str] = field(default_factory=list)
-    flags: list[FlagReason] = field(default_factory=list)
+    flags: list[str] = field(default_factory=list)
     judge_verdict: str | None = None
     judge_rationale: str | None = None
     weakly_grounded: bool = False
@@ -339,7 +325,8 @@ class WriteResult[W: BaseModel]:
             beside the sections.
         sections: The stored sections, in order.
         counts: ``sentences`` by kind, ``quotes`` (citation rows), ``flagged``,
-            ``repaired``, ``removed_by_repair``, ``cites_dropped``, ``numbers_not_found``,
+            ``repair_asked``, ``repaired``, ``removed_by_repair``, ``cites_dropped``,
+            ``numbers_not_found``,
             ``judge_calls``, ``summaries`` by status.
         usage_totals: Token usage of the writer, the repair and both judges.
     """
@@ -535,7 +522,7 @@ def cited_prose(conn: Connection, block_ids: Collection[uuid.UUID]) -> dict[uuid
     return texts
 
 
-def _layout(section: Section, index: int, counter: list[int]) -> list[_Item]:
+def _layout(section: Section, counter: list[int]) -> list[_Item]:
     def sentence(item: Sentence) -> _Sentence | None:
         text = _clean(item.text)
         if not text:
@@ -543,7 +530,6 @@ def _layout(section: Section, index: int, counter: list[int]) -> list[_Item]:
         counter[0] += 1
         return _Sentence(
             sid=f"S{counter[0]}",
-            section=index,
             text=text,
             kind=item.kind,
             written_cites=[_clean(cite) for cite in item.cites] if item.kind != "own" else [],
@@ -596,13 +582,12 @@ def _envelope(
     intent: str,
     heading: str,
 ) -> dict[str, Any]:
-    chunk_ids = {part.chunk_id for s in judged for cite in s.cites for part in cite.parts}
-    facts = writer.chunk_facts(chunk_ids)
     contents: dict[uuid.UUID, str] = {}
     for s in judged:
         for cite in s.cites:
             for part in cite.parts:
                 contents[part.chunk_id] = writer.chunk_content(cite, part.chunk_id)
+    facts = writer.chunk_facts(contents)
     return build_envelope(
         claims=[
             {
@@ -846,7 +831,7 @@ def _payload(sentence: _Sentence) -> dict[str, Any]:
             judge_prompt_version=JUDGE_PROMPT_VERSION,
             envelope_version=ENVELOPE_VERSION,
         )
-    return cast(dict[str, Any], _scrub(payload))
+    return cast(dict[str, Any], scrub_nul_deep(payload))
 
 
 def _store_block(
@@ -1049,10 +1034,8 @@ def write_sections[W: BaseModel](
     writer = _Writer(conn, task_id=task_id, held=held)
     counter = [0]
     laid_out = [
-        (heading, _layout(section, index, counter))
-        for index, ((_, heading), section) in enumerate(
-            zip(sections, _sections_of(emission), strict=True)
-        )
+        (heading, _layout(section, counter))
+        for (_, heading), section in zip(sections, _sections_of(emission), strict=True)
     ]
     everyone = [s for _, items in laid_out for s in _sentences(items)]
     for sentence in everyone:
@@ -1094,7 +1077,7 @@ def write_sections[W: BaseModel](
             created_at=created_at,
         )
     )
-    stored: list[tuple[str, str, str, uuid.UUID, str]] = []
+    stored: list[tuple[str, str, str, uuid.UUID]] = []
     quotes = 0
     summary_jobs: list[tuple[int, str, dict[str, Any]]] = []
     written = _sections_of(emission)
@@ -1110,7 +1093,7 @@ def write_sections[W: BaseModel](
         )
         quotes += count
         role = "key_findings" if key == "key_findings" else "standard"
-        stored.append((key, heading, role, block_id, prose))
+        stored.append((key, heading, role, block_id))
         summary = _clean(written[index].summary or "")
         if summary:
             summary_jobs.append(
@@ -1119,7 +1102,7 @@ def write_sections[W: BaseModel](
     passed = _judge_summaries(summary_judge, summary_jobs, usage)
     summaries = {index: summary for index, summary, _ in summary_jobs}
     result_sections: list[WrittenSection] = []
-    for index, (key, heading, role, block_id, _) in enumerate(stored):
+    for index, (key, heading, role, block_id) in enumerate(stored):
         status = None if index not in summaries else ("verified" if passed[index] else "failed")
         verified = summaries[index] if status == "verified" else None
         if status is not None:

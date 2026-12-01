@@ -1,12 +1,8 @@
-import type { components } from "../../api/gen/types";
 import { scrub } from "../../lib/scrub";
 import { cn } from "../../ui/brand/cn";
 import { optionStatusLines } from "../../ui/brand/measures";
 
-type StatusFields = Pick<
-  components["schemas"]["OptionSummaryOut"],
-  "status" | "status_basis" | "status_also_in" | "would_be_new"
->;
+type StatusFields = Parameters<typeof optionStatusLines>[0];
 
 /**
  * An option's status against the measures already in place, after its

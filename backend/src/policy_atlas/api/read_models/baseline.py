@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import Table, func, select
@@ -18,7 +17,10 @@ from policy_atlas.api.contract.baseline import (
     MeasureEventIO,
 )
 from policy_atlas.api.contract.read_models import ThemeSourceOut
-from policy_atlas.api.read_models.repository import _theme_sources_for_task_source_snapshots
+from policy_atlas.api.read_models.repository import (
+    _theme_sources_for_task_source_snapshots,
+    _uuid_members,
+)
 from policy_atlas.core.schema import (
     baseline_driver,
     baseline_measure,
@@ -27,16 +29,6 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.options_scoping.baseline.measures import check_in_open
 from policy_atlas.options_scoping.baseline.short_form import stored_baseline
-
-
-def _ids(values: Iterable[object]) -> list[uuid.UUID]:
-    out: list[uuid.UUID] = []
-    for value in values:
-        try:
-            out.append(uuid.UUID(str(value)))
-        except ValueError:
-            continue
-    return out
 
 
 def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
@@ -71,12 +63,12 @@ def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
     every = {
         source
         for row in (*measures, *drivers, *powers)
-        for source in _ids(row.sources)
+        for source in _uuid_members(row.sources)
     }
     titles = _theme_sources_for_task_source_snapshots(conn, task_id, every)
 
-    def sources(values: Iterable[object]) -> list[ThemeSourceOut]:
-        return [titles[source] for source in _ids(values) if source in titles]
+    def sources(values: Any) -> list[ThemeSourceOut]:
+        return [titles[source] for source in _uuid_members(values) if source in titles]
 
     full = document_read.c.content["text_kind"].astext == "full text"
     read, in_full = conn.execute(
@@ -115,7 +107,7 @@ def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
                 name=d.name,
                 evidence=d.evidence,
                 size=d.size,
-                measure_ids=_ids(d.measures),
+                measure_ids=_uuid_members(d.measures),
                 sources=sources(d.sources),
             )
             for d in drivers

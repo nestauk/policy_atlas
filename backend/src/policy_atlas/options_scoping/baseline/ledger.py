@@ -278,6 +278,20 @@ class LedgerEntry:
     row: Any
 
 
+def ids_of_labels(measure_ids: dict[str, str], labels: Sequence[str]) -> list[str]:
+    """Each labelled measure's id once, in order; a label of no measure is skipped.
+
+    Args:
+        measure_ids: Measure id by ledger label (``M001`` ...).
+        labels: The labels a model gave, in any case, with or without spaces.
+
+    Returns:
+        The ids.
+    """
+    keys = (label.strip().upper() for label in labels)
+    return list(dict.fromkeys(measure_ids[key] for key in keys if key in measure_ids))
+
+
 def load_ledger(
     conn: Connection,
     *,

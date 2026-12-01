@@ -29,7 +29,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import baseline_power, option
 from policy_atlas.core.usage import UsageAccumulator
-from policy_atlas.options_scoping.baseline.ledger import load_ledger, parse_date
+from policy_atlas.options_scoping.baseline.ledger import ids_of_labels, load_ledger, parse_date
 from policy_atlas.options_scoping.baseline.short_form import (
     measure_changed_by_user,
     stored_baseline,
@@ -176,13 +176,7 @@ def mark_status(
             "date": when if parse_date(when) is not None else None,
             "phrase": _optional(item.phrase),
             "home_government": scrub_nul(item.home_government).strip(),
-            "measures": list(
-                dict.fromkeys(
-                    measure_ids[m.strip().upper()]
-                    for m in item.matched_measures
-                    if m.strip().upper() in measure_ids
-                )
-            ),
+            "measures": ids_of_labels(measure_ids, item.matched_measures),
         }
         conn.execute(
             option.update()

@@ -1379,7 +1379,7 @@ export function AnnotatedProse({
     </p>
   ));
 
-  // Key-findings bullets (028 fork B): prose whose non-empty lines all start
+  // Key-findings bullets: prose whose non-empty lines all start
   // "- " renders as a list.
   const lines = block.prose.split("\n").filter((line) => line.trim() !== "");
   const isBulleted = lines.length > 0 && lines.every((line) => line.trimStart().startsWith("- "));
@@ -3927,6 +3927,7 @@ function ArtefactReport() {
   );
   const renderSection = ({ section, index }: { section: SectionLike; index: number }) => {
     const id = sectionAnchor(section.title, index);
+    const list = baseline ? sectionList(section.title) : null;
     return section.role === "case_studies" ? (
       <CaseStudiesSection
         key={`section:${id}`}
@@ -3949,9 +3950,7 @@ function ArtefactReport() {
         {sectionBlocks(section)}
         {/* The baseline's measures and changes are drawn from its stored
             list, after the section's prose. */}
-        {baseline && sectionList(section.title) !== null && (
-          <BaselineMeasures taskId={taskId} list={sectionList(section.title) ?? "in_force"} onOpenSource={openDossier} />
-        )}
+        {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
       </SectionDisclosure>
     );
   };

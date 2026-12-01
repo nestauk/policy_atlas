@@ -901,8 +901,8 @@ def _scoping_scope_fields(plan: Any) -> dict[str, Any]:
     """Compile a scoping plan's intent record.
 
     The intent text is deterministic — compiled from the plan by
-    ``options_scoping.baseline.intent_prompt.compile_intent``, never written by a model (contract
-    § Model route) — and the context carries the four fields the baseline's
+    ``options_scoping.baseline.intent_prompt.compile_intent``, never written by a model —
+    and the context carries the four fields the baseline's
     screening and section writing read back.
 
     Args:

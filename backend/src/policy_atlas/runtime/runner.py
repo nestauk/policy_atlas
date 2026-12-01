@@ -359,8 +359,8 @@ class RunnerBackends:
         longlist: Optional model seam for the options-scoping ``longlist``
             step; ``None`` lets the harness resolve the
             deterministic ``StubLonglistBackend``.
-        reads: Optional model seam for the options-scoping ``first_read``
-            step; ``None`` lets the harness resolve ``StubReadsBackend``.
+        reads: Optional model seam for the options-scoping reads and the
+            baseline chain; ``None`` lets the harness resolve ``StubReadsBackend``.
         toc: Optional model seam for every theory-of-change step;
             ``None`` lets the harness resolve ``StubTocBackend``.
         queue: The full-text ingest queue client. ``None`` lets the

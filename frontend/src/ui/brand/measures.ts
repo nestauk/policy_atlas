@@ -10,7 +10,7 @@
 import type { components } from "../../api/gen/types";
 import { formatPartialDate } from "../../lib/dates";
 import { formatCount } from "../../lib/format";
-import { countOf } from "../../lib/vocabulary";
+import { countOf, joinAnd } from "../../lib/vocabulary";
 import { withFullStop } from "./reference";
 
 export type MeasureState = NonNullable<components["schemas"]["BaselineMeasureOut"]["state"]>;
@@ -116,10 +116,6 @@ export interface StatusLine {
   quiet?: boolean;
 }
 
-function listWords(items: readonly string[]): string {
-  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
-
 /**
  * An option's status against the measures in place, as the longlist row and
  * the option card show it: the status line, then what would be new, then
@@ -158,7 +154,7 @@ export function optionStatusLines(
   const added = option.would_be_new?.trim() ?? "";
   if (status !== "none_found" && added !== "") lines.push({ lead: "Would be new", text: withFullStop(added) });
   const elsewhere = (option.status_also_in ?? []).filter((place) => place.trim() !== "");
-  if (elsewhere.length > 0) lines.push({ lead: null, text: `Also in place in ${listWords(elsewhere)}.` });
+  if (elsewhere.length > 0) lines.push({ lead: null, text: `Also in place in ${joinAnd(elsewhere)}.` });
   return lines;
 }
 
