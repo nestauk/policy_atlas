@@ -25,10 +25,13 @@ from policy_atlas.core.schema import (
     baseline_driver,
     baseline_measure,
     baseline_power,
+    capability_run,
     document_read,
 )
 from policy_atlas.options_scoping.baseline.measures import check_in_open
 from policy_atlas.options_scoping.baseline.short_form import stored_baseline
+from policy_atlas.options_scoping.reads.first_read import chosen_documents
+from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 
 
 def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
@@ -70,12 +73,28 @@ def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
     def sources(values: Any) -> list[ThemeSourceOut]:
         return [titles[source] for source in _uuid_members(values) if source in titles]
 
-    full = document_read.c.content["text_kind"].astext == "full text"
-    read, in_full = conn.execute(
-        select(func.count(), func.count().filter(full))
+    # The first reads of the documents this baseline's scope chose: a retry walk
+    # skips documents already read, so their reads keep an earlier walk's id.
+    scope_id = conn.execute(
+        select(capability_run.c.evidence_scope_id).where(
+            capability_run.c.capability_run_id == baseline.walk_id
+        )
+    ).scalar_one()
+    chosen = chosen_documents(
+        conn, task_id=task_id, scope_id=scope_id, limit=BASELINE_READ_LIMIT
+    )
+    latest = (
+        select(document_read.c.content)
         .where(document_read.c.task_id == task_id)
-        .where(document_read.c.capability_run_id == baseline.walk_id)
         .where(document_read.c.purpose == "first_read")
+        .where(document_read.c.task_source_snapshot_id.in_(chosen))
+        .distinct(document_read.c.task_source_snapshot_id)
+        .order_by(document_read.c.task_source_snapshot_id, document_read.c.created_at.desc())
+        .subquery()
+    )
+    full = latest.c.content["text_kind"].astext == "full text"
+    read, in_full = conn.execute(
+        select(func.count(), func.count().filter(full)).select_from(latest)
     ).one()
 
     return BaselineOut(

@@ -7,11 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.continuation import answer_check_in
-from policy_atlas.core.schema import baseline_measure, option
+from policy_atlas.core.schema import baseline_measure, capability_run, document_read, option
 from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.status.status import mark_status
@@ -149,6 +149,18 @@ def test_add_and_remove_work_and_a_removed_measure_leaves_the_short_form(
             assert added.status_code == 201, added.text
             assert added.json()["origin"] == "user"
             assert added.json()["changed_from"] is None
+            # The screen always sends events; empty or not, they are stored as sent.
+            for name, events in (
+                ("Youth jobs fund", []),
+                ("Skills bootcamps", [{"date": "2024-04", "marks": "started"}]),
+            ):
+                with_events = client.post(
+                    _url(task_id),
+                    headers=owner,
+                    json={"name": name, "state": "in_force", "events": events},
+                )
+                assert with_events.status_code == 201, with_events.text
+                assert _row(engine, uuid.UUID(with_events.json()["measure_id"])).events == events
 
             removed = client.delete(_url(task_id, kickstart), headers=owner)
             assert removed.status_code == 204, removed.text
@@ -162,6 +174,8 @@ def test_add_and_remove_work_and_a_removed_measure_leaves_the_short_form(
             assert [(m["name"], m["removed"]) for m in measures] == [
                 ("Kickstart", True),
                 ("Youth hubs", False),
+                ("Youth jobs fund", False),
+                ("Skills bootcamps", False),
             ]
         with engine.connect() as conn:
             short = baseline_short_form(conn, task_id)
@@ -202,5 +216,37 @@ def test_a_correction_is_refused_after_the_check_in_is_answered(
             assert _row(engine, measure_id).state == "in_force"
             read = client.get(f"/api/v1/tasks/{task_id}/baseline", headers=owner)
             assert read.json()["correctable"] is False
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_the_basis_counts_first_reads_stored_under_an_earlier_walk(
+    engine: Engine, tmp_path: Path
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        with api_client(tmp_path) as (client, owner, _other):
+            task_id, walk_id, _check_in, _plan = _park_at_gate(engine)
+            _own(engine, task_id, owner)
+            # A retry walk skips documents already read, so their reads keep the
+            # earlier walk's id.
+            earlier = uuid.uuid4()
+            with engine.begin() as conn:
+                walk = conn.execute(
+                    select(capability_run).where(capability_run.c.capability_run_id == walk_id)
+                ).one()
+                conn.execute(
+                    capability_run.insert().values(
+                        {**walk._asdict(), "capability_run_id": earlier, "status": "failed"}
+                    )
+                )
+                conn.execute(
+                    update(document_read)
+                    .where(document_read.c.capability_run_id == walk_id)
+                    .values(capability_run_id=earlier)
+                )
+            read = client.get(f"/api/v1/tasks/{task_id}/baseline", headers=owner)
+            assert read.status_code == 200, read.text
+            assert read.json()["basis"] == {"documents_read": 2, "in_full": 2, "abstract_only": 0}
     finally:
         _cleanup(engine, task_id)

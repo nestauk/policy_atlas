@@ -571,9 +571,12 @@ def _scoping_node(name: str) -> Any:
                 judge=state["grounding_judge_backend"],
                 summary_judge=state["synthesis_backend"],
             )
-        if name in ("baseline_analysts", "measures_ledger") or name in _STATE_MOVING_STEPS:
-            # Each finished paper or part ledger commits on its own, so a
-            # failed call leaves the others' work for the rerun; an option's
+        if (
+            name in ("first_read", "baseline_analysts", "measures_ledger")
+            or name in _STATE_MOVING_STEPS
+        ):
+            # Each finished read, paper or part ledger commits on its own, so a
+            # failed step leaves the others' work for the rerun; an option's
             # state move shows while its step runs.
             sources_fn = functools.partial(sources_fn, connect=state["ingest_connect"])
         return _run_scope_component(state, ScopeContext, sources_fn)

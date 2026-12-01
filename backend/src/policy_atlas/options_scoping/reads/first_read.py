@@ -7,14 +7,16 @@ document that already has a first read in this task is skipped, so a rerun
 makes no second read. Each note's quote is checked against the text sent with
 the shared ``QuoteMatcher``; a note whose quote is not found is removed and
 counted. The read is stored as one ``document_read`` row and the card on the
-task's document row. A failed call for one document is counted and logged; it
-does not fail the step.
+task's document row, in a short transaction of its own when the caller gives
+one, so reads already made outlast a failure of the step. A failed call for one
+document is counted and logged; it does not fail the step.
 """
 
 from __future__ import annotations
 
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -26,6 +28,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import liveness, tracing
+from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import (
     document_read,
@@ -192,11 +195,13 @@ def first_read_scope(
     backend: ReadsBackend,
     limit: int = BASELINE_READ_LIMIT,
     focus: str = CURRENT_SITUATION,
+    connect: ConnectFactory | None = None,
 ) -> dict[str, Any]:
     """Give every document of the scope that passed the screen one first read.
 
     Args:
-        conn: The component's connection; every write happens on it.
+        conn: The component's connection; every write happens on it unless
+            ``connect`` is given.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
@@ -204,6 +209,9 @@ def first_read_scope(
         limit: The most documents read, best screen result first (documents
             already read count toward it).
         focus: What the analyst is working on, for the prompt.
+        connect: Opens one short committed transaction. Given, each read and
+            its card commit on their own, so they outlast a failure of the
+            step. ``None`` writes everything on ``conn``.
 
     Returns:
         Counts: ``documents`` (the chosen set), ``read`` (new reads stored),
@@ -281,35 +289,35 @@ def first_read_scope(
                 log.warning(
                     "first_read.document_failed",
                     task_source_snapshot_id=str(job.tss_id),
-                    title=title,
                 )
                 progress()
                 continue
             content = _content(job, outcome.value)
             quotes_removed += content["quotes_removed"]
             now = datetime.now(UTC)
-            conn.execute(
-                document_read.insert().values(
-                    document_read_id=uuid.uuid4(),
-                    task_id=task_id,
-                    task_source_snapshot_id=job.tss_id,
-                    purpose="first_read",
-                    step=FIRST_READ_STEP,
-                    prompt_version=FIRST_READ_PROMPT_VERSION,
-                    line_policy=LINE_POLICY,
-                    line_from=1,
-                    line_to=job.sent,
-                    content=content,
-                    capability_run_id=capability_run_id,
-                    created_at=now,
+            with connect() if connect is not None else nullcontext(conn) as db:
+                db.execute(
+                    document_read.insert().values(
+                        document_read_id=uuid.uuid4(),
+                        task_id=task_id,
+                        task_source_snapshot_id=job.tss_id,
+                        purpose="first_read",
+                        step=FIRST_READ_STEP,
+                        prompt_version=FIRST_READ_PROMPT_VERSION,
+                        line_policy=LINE_POLICY,
+                        line_from=1,
+                        line_to=job.sent,
+                        content=content,
+                        capability_run_id=capability_run_id,
+                        created_at=now,
+                    )
                 )
-            )
-            conn.execute(
-                task_source_snapshot.update()
-                .where(task_source_snapshot.c.task_id == task_id)
-                .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
-                .values(card=content["card"])
-            )
+                db.execute(
+                    task_source_snapshot.update()
+                    .where(task_source_snapshot.c.task_id == task_id)
+                    .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
+                    .values(card=content["card"])
+                )
             read += 1
             progress()
 

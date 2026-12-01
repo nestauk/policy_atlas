@@ -519,7 +519,7 @@ def apply_merge(
     )
 
     def claim(row_id: str) -> int | None:
-        index = index_of.get(row_id.strip())
+        index = index_of.get(row_id.strip().upper())
         if index is None:
             counts["unknown_ids"] += 1
             return None

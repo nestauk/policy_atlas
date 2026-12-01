@@ -52,7 +52,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import run_analyst
 from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
 from policy_atlas.options_scoping.reads.handles import document_handle
-from policy_atlas.options_scoping.reads.limits import ANALYST_CALLS_PER_TURN
+from policy_atlas.options_scoping.reads.limits import ANALYST_CALLS_PER_TURN, READ_LINES_MAX
 from policy_atlas.options_scoping.reads.reads_backend import (
     AnalystTurn,
     OpenAIReadsBackend,
@@ -315,6 +315,29 @@ def test_a_number_not_in_the_cited_lines_is_flagged(conn: Connection) -> None:
     assert payload["numbers_not_found"] == ["15"]
 
 
+def test_a_cite_wider_than_one_line_read_is_dropped(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    lines = ["Fares rose by 12 percent in 2023."] + [
+        f"Line {n}." for n in range(2, READ_LINES_MAX + 2)
+    ]
+    handle = document_handle(_document(conn, task_id, walk, lines))
+    text = "Fares rose by 12 percent in 2023."
+    wide, widest_kept = f"{handle} L1-{READ_LINES_MAX + 1}", f"{handle} L1-{READ_LINES_MAX}"
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence(text, "sourced", [wide, widest_kept])]
+            )
+        }
+    )
+
+    _write(conn, task_id, walk, backend)
+
+    _, payload = _payloads(conn)[text]
+    assert payload["cites_dropped"] == 1
+
+
 def _repair_input(backend: StubReadsBackend) -> list[dict[str, Any]]:
     (messages,) = [m for step, m in backend.structured_calls if step == "baseline_write_repair"]
     items: list[dict[str, Any]] = json.loads(
@@ -526,6 +549,24 @@ def test_a_writer_answer_with_the_wrong_sections_is_asked_for_once_more(
         _write(conn, task_id, walk, backend)
 
     assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
+
+
+def test_a_section_after_the_first_with_no_summary_is_asked_for_once_more_then_counted(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    reply = _baseline([_sentence("About it.", "own", [])])
+    reply.sections[2].summary = None
+    backend = StubReadsBackend(answers={"baseline_write": lambda _m: reply})
+
+    _write(conn, task_id, walk, backend)
+
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
+    assert _summary_counts(conn)["missing"] == 1
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    assert (stored.sections[2].summary, stored.sections[2].summary_status) == (None, None)
 
 
 def _missing(sentence: str, lines: str) -> list[str]:
@@ -870,7 +911,7 @@ def test_the_merge_joins_and_drops_part_rows_by_id_and_stores_the_unions(
                 },
             ],
             "drops": [{"row": "R010", "why": "A study."}, {"row": "R011", "why": "News."}],
-            "state_fixes": [{"row": "R020", "state": "ended"}],
+            "state_fixes": [{"row": "r020", "state": "ended"}],
         }
     )
     backend = StubReadsBackend(
@@ -1019,12 +1060,9 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
             values = {**values, "drivers": []}
         return {"paper": wire.model_validate(values), "tool_calls": []}
 
+    backend = StubReadsBackend(analyst=analyst)
     baseline_analysts_scope(
-        conn,
-        task_id=task_id,
-        run_id=walk.run_id,
-        context=_context(walk),
-        backend=StubReadsBackend(analyst=analyst),
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
     )
 
     rows = {
@@ -1040,6 +1078,14 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
     assert rows["Not a measure"].removed is True
     assert rows["Levy"].state == "announced"
     assert rows["Youth Guarantee"].removed is False
+    # The last analyst, briefed after the corrections, sees the corrected ledger.
+    contested = next(
+        str(opening[-1]["content"])
+        for _, opening, _ in backend.analyst_calls
+        if f"YOUR QUESTION: {BASELINE_PAPER_QUESTIONS['contested']}" in str(opening[-1]["content"])
+    )
+    assert '"name": "Youth Guarantee"' in contested
+    assert '"name": "Not a measure"' not in contested
 
 
 def test_only_the_in_place_analyst_gets_the_whole_ledger_and_each_card_is_one_sentence(

@@ -7,8 +7,9 @@ add (``option.would_be_new``) and the basis of the mark (``option.status_basis``
 where, date, phrase, home government and the matched measures). The model sees
 the stored powers, the stored measures that are not removed (ids ``M001`` ...,
 a user's change marked) and the options (ids ``O001`` ...). An id in the answer
-that names no given option is dropped; an option the answer leaves out stays
-unmarked. A failed call marks nothing and is logged and counted: the status
+that names no given option is dropped; an answer that leaves an option out is
+asked for once more, and an option the last answer leaves out stays unmarked
+and counted. A failed call marks nothing and is logged and counted: the status
 never fails the longlist, and it never blocks shortlisting.
 
 The verb *add* calls :func:`mark_status` for its one option.
@@ -76,12 +77,13 @@ def mark_status(
 
     Returns:
         Counts: ``options`` (sent), ``marked``, ``dropped`` (answer ids that
-        named no given option, or named one twice), ``failed`` (1 when the call
-        failed after its retry), ``no_baseline`` (1 when the task has none), and
+        named no given option, or named one twice), ``unmarked`` (options the
+        answer left out, or every option sent when the call failed), ``failed``
+        (1 when the call failed after its retry), ``no_baseline`` (1 when the task has none), and
         ``usage_totals``.
     """
     counts: dict[str, Any] = {
-        "options": 0, "marked": 0, "dropped": 0, "failed": 0, "no_baseline": 0
+        "options": 0, "marked": 0, "unmarked": 0, "dropped": 0, "failed": 0, "no_baseline": 0
     }
     baseline = stored_baseline(conn, task_id)
     if baseline is None:
@@ -154,7 +156,11 @@ def mark_status(
             max_output_tokens=LONGLIST_STATUS_MAX_OUTPUT_TOKENS,
             prompt_version=LONGLIST_STATUS_PROMPT_VERSION,
         ),
-        lambda wire: wire,
+        # An answer that leaves an option out is asked for once more.
+        lambda wire: (
+            wire if set(labels) <= {item.id.strip().upper() for item in wire.options} else None
+        ),
+        final_check=lambda wire: wire,
         event="longlist_status",
     )
     for call_usage in outcome.usages:
@@ -162,7 +168,7 @@ def mark_status(
     counts["usage_totals"] = usage.payload()
     if outcome.value is None:
         log.warning("longlist_status.failed", task_id=str(task_id), options=len(rows))
-        return {**counts, "failed": 1}
+        return {**counts, "failed": 1, "unmarked": len(rows)}
     seen: set[str] = set()
     for item in outcome.value.options:
         label = item.id.strip().upper()
@@ -192,6 +198,7 @@ def mark_status(
             )
         )
         counts["marked"] += 1
+    counts["unmarked"] = len(rows) - counts["marked"]
     log.info(
         "longlist_status.marked",
         **{k: v for k, v in counts.items() if k != "usage_totals"},

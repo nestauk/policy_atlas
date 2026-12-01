@@ -6,9 +6,10 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from openai.types.chat import ChatCompletionMessageParam
 from sqlalchemy import select
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.inference import StubEchoProvider
 from policy_atlas.core.openai_client import AnswerCutOff
@@ -30,6 +31,7 @@ from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
 from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
 from tests.runtime.test_baseline_gate import scoping_plan
+from tests.runtime.test_runner import _cleanup
 
 # --- numbered lines -----------------------------------------------------------
 
@@ -262,6 +264,40 @@ def test_a_second_run_makes_no_second_first_read(conn: Connection) -> None:
     assert (second["read"], second["already_read"]) == (0, 1)
 
 
+def test_a_first_read_outlasts_a_later_failure_of_the_step(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        with engine.begin() as conn:
+            task_id, walk = _scoping_walk(conn)
+            tss_id = _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+        backend = StubReadsBackend(lambda _messages: _wire([]))
+        context = ScopeContext(scope_id=walk.scope_id, intent="baseline", context={})
+
+        with pytest.raises(RuntimeError), engine.begin() as conn:
+            first_read_scope(
+                conn,
+                task_id=task_id,
+                run_id=walk.run_id,
+                context=context,
+                backend=backend,
+                connect=engine.begin,
+            )
+            raise RuntimeError("the step failed after the reads")
+
+        with engine.connect() as conn:
+            assert len(_reads(conn, task_id, "first_read")) == 1
+            card = conn.execute(
+                select(task_source_snapshot.c.card).where(
+                    task_source_snapshot.c.task_source_snapshot_id == tss_id
+                )
+            ).scalar_one()
+            assert card == "A council report on bus fares."
+            rerun = _first_read(conn, task_id, walk, backend)
+        assert (rerun["read"], rerun["already_read"]) == (0, 1)
+    finally:
+        _cleanup(engine, task_id)
+
+
 def test_a_failed_call_is_counted_and_the_other_documents_are_read(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
     _document_row(conn, task_id, walk, ["This document cannot be read."])
@@ -367,6 +403,15 @@ def test_search_finds_a_phrase_across_a_line_break_with_the_lines_around_it(
     (hit,) = result["hits"]
     assert (hit["document"], hit["line"]) == (document_handle(own), 2)
     assert hit["lines"] == "1| Intro.\n2| The bus\n3| fare cap held.\n4| End."
+
+
+def test_search_refuses_too_few_letters_and_too_many_words(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["The bus fare cap held."])
+    tools = _tools(conn, task_id, {own})
+
+    assert "error" in tools.search_text("e")
+    assert "error" in tools.search_text("a b c d e f g h i")
 
 
 def test_notes_of_a_document_with_no_first_read_are_its_numbered_abstract(
