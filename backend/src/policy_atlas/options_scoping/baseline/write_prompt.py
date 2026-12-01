@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
 
-BASELINE_WRITE_PROMPT_VERSION = "baseline_write_v1"
+BASELINE_WRITE_PROMPT_VERSION = "baseline_write_v2"
 BASELINE_WRITE_MAX_OUTPUT_TOKENS = 32_000
 
 #: The baseline's sections, in order: key, then heading.
@@ -87,8 +87,9 @@ The sections, in this order, with these keys:
    dates. A start date that is not confirmed is said to be not confirmed.
 9. working: what has been evaluated and what was found.
 10. contested: where views differ and what each rests on.
-11. not_known: the gaps, including measures or dates that could not be
-    confirmed, each as something that could be checked.
+11. not_known: the five to eight gaps that matter most, including measures
+    or dates that could not be confirmed, each as a question that evidence
+    could answer, with one sentence on why it matters.
 
 Write every section, and no others. Usually 3,000 to 6,000 words in all.
 Where the "in_place" paper and the ledger differ, the ledger given here is

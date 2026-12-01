@@ -6,7 +6,10 @@ writer returns a wire with ``sections: list[Section]``
 (:mod:`~policy_atlas.options_scoping.reads.written_prompt`). Then:
 
 1. The section keys must be exactly the expected list, in order; otherwise one
-   more call (``call_with_retry``), then the step fails.
+   more call (``call_with_retry``), then the step fails. A call that failed
+   (a timeout, a lost connection) is not sent again here: the client has
+   already retried it, and the runner reruns the failed step once. The repair
+   call follows the same rule.
 2. Each citation (``D3F9A2C1 L120-134``) is resolved to the document and to
    the chunks its lines touch. A citation that does not resolve is dropped. A
    ``sourced`` or ``counted`` sentence left with no citation fails.
@@ -16,9 +19,11 @@ writer returns a wire with ``sections: list[Section]``
    ``sourced`` and ``counted`` sentences only, reading the cited chunks' text.
    ``own`` sentences are stored but never sent; the judge's list of uncited
    assertions is not stored.
-5. One repair call for every failed sentence, with its cited lines; steps 2 to
-   4 run again on the repaired sentences only. What still fails is stored and
-   flagged.
+5. One repair call for every failed sentence, with its cited lines and the
+   text of the sentences just before and after it in its section; steps 2 to
+   4 run again on the repaired sentences only. A sentence the repair returns
+   with empty text is removed (its place closed up) and counted
+   (``removed_by_repair``). What still fails is stored and flagged.
 6. Stored as one ``artefact`` with one ``block`` for each section: each
    sentence is a span. A ``sourced`` or ``counted`` sentence carries a
    ``citation`` annotation with one ``citation`` row for each chunk its cited
@@ -44,6 +49,7 @@ from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol, cast
 
 import structlog
@@ -102,10 +108,37 @@ _CITE = re.compile(r"^\s*(D[0-9A-F]{8})\s+L(\d+)(?:\s*[-–—]\s*L?(\d+))?\s*$"
 
 # A number as a writer writes it: digits with optional thousands commas and
 # decimals, not inside a word or a code ("PM2", "B12"), not an ordinal ("2nd").
+# The lookahead also refuses a following digit, so a refused ordinal ("95th")
+# cannot match its leading digits ("9") instead. A year range (``2016/2017``,
+# after :func:`_full_years`) is one number.
 _NUMBER = re.compile(
-    r"(?<![A-Za-z0-9.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!st\b|nd\b|rd\b|th\b)"
+    r"(?<![A-Za-z0-9.,])(?:(?:19|20)\d{2}/(?:19|20)\d{2}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+    r"(?![0-9]|[.,][0-9]|st\b|nd\b|rd\b|th\b)"
 )
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+# Thousands set apart by spaces ("129 893"), also across a wrapped line.
+_SPACED_THOUSANDS = re.compile(r"(?<![\d.])\d{1,3}(?:[ \u00a0\u2009\u202f\n]{1,2}\d{3})+(?![\d.])")
+_MIDDLE_DOT = re.compile(r"(?<=\d)·(?=\d)")
+# A year range: "2016/17" or "2016/2017", or an academic or financial year
+# written "2022-23"; "2008-2012" stays two years.
+_YEAR_RANGE = re.compile(r"(?<![\d.])((?:19|20)\d{2})(?:/(\d{4}|\d{2})|[-–](\d{2}))(?!\d)")
+# A year-group name: its number is a label, not a figure ("Year 6", "Primary 1").
+_YEAR_GROUP = re.compile(r"\b(Year|Primary|P|Reception) ?\d{1,2}(?!\d|[.,]\d)")
+_ANY_NUMBER = re.compile(r"(?<![0-9.])\d+(?:\.\d+)?(?![0-9])")
+
+
+def _full_years(text: str) -> str:
+    """Write every year range in full: ``2016/17`` and ``2016-17`` become ``2016/2017``."""
+
+    def full(match: re.Match[str]) -> str:
+        first, second = match.group(1), match.group(2) or match.group(3)
+        if len(second) == 2:
+            century = int(first[:2]) + (1 if int(second) < int(first[2:]) else 0)
+            second = f"{century}{second}"
+        return f"{first}/{second}"
+
+    return _YEAR_RANGE.sub(full, text)
+
 
 FlagReason = str
 
@@ -129,7 +162,7 @@ def _sections_of(reply: BaseModel) -> list[Section]:
 
 
 class WriteFailed(RuntimeError):
-    """The writer gave no reply with the expected sections, after its retry."""
+    """The writer call failed, or gave no reply with the expected sections after its retry."""
 
 
 def numbers_in(text: str) -> list[str]:
@@ -139,7 +172,10 @@ def numbers_in(text: str) -> list[str]:
     percent sign or a currency sign is not part of the number (``12%`` checks
     ``12``); a scale word stays a word (``1.2 million`` checks ``1.2``, so the
     cited lines must give ``1.2`` too); an ordinal (``2nd``) and digits inside a
-    word or code (``PM2``) are not numbers.
+    word or code (``PM2``) are not numbers. A middle-dot decimal (``1·002``) is
+    read as ``1.002``; a year range is one number written in full (``2016/17``
+    checks ``2016/2017``); the number of a year-group name (``Year 6``,
+    ``Primary 1``, ``P1``, ``Reception 2``) is a label and is not checked.
 
     Args:
         text: The sentence.
@@ -147,6 +183,8 @@ def numbers_in(text: str) -> list[str]:
     Returns:
         Each number once, in order.
     """
+    text = _full_years(_MIDDLE_DOT.sub(".", text))
+    text = _YEAR_GROUP.sub(lambda match: match.group(1), text)
     found: list[str] = []
     for match in _NUMBER.finditer(text):
         number = match.group(0).replace(",", "")
@@ -162,12 +200,40 @@ def number_in_text(number: str, text: str) -> bool:
         number: A number from :func:`numbers_in`.
         text: The cited lines.
 
+    The text's own number forms count: spaced thousands (``129 893``, also
+    across a wrapped line), a middle-dot decimal and a short or full year
+    range. A number with decimals is also found where the text gives the same
+    value with fewer places (``10.0`` against ``10``) or more places that round
+    to it (``0.96`` against ``0.961``). A whole number is never found by
+    rounding (``24`` is not found in ``24.1``).
+
     Returns:
-        True when the text gives the number exactly (``12`` is not found in
-        ``12.5`` or ``120``).
+        True when the text gives the number (``12`` is not found in ``12.5``
+        or ``120``).
     """
-    plain = _THOUSANDS.sub("", text)
-    return re.search(rf"(?<![0-9.]){re.escape(number)}(?![0-9]|\.[0-9])", plain) is not None
+    plain = _MIDDLE_DOT.sub(".", _THOUSANDS.sub("", text))
+    if "/" in number:
+        plain = _full_years(plain)  # a range checks ranges; a lone year keeps its old reading
+    joined = _SPACED_THOUSANDS.sub(lambda match: re.sub(r"\s", "", match.group(0)), plain)
+    exact = re.compile(rf"(?<![0-9.]){re.escape(number)}(?![0-9]|\.[0-9])")
+    if any(exact.search(form) for form in (plain, joined)):
+        return True
+    if "." not in number or "/" in number:
+        return False
+    wanted = Decimal(number)
+    places = len(number.split(".")[1])
+    for form in (plain, joined):
+        for match in _ANY_NUMBER.finditer(form):
+            given = match.group(0)
+            given_places = len(given.split(".")[1]) if "." in given else 0
+            if given_places < places and Decimal(given) == wanted:
+                return True  # the sentence pads the lines' figure: 10.0 for 10
+            quantum = Decimal(1).scaleb(-places)
+            if given_places > places and (
+                Decimal(given).quantize(quantum, rounding=ROUND_HALF_UP) == wanted
+            ):
+                return True  # the sentence rounds the lines' figure: 0.96 for 0.961
+    return False
 
 
 def _clean(text: str) -> str:
@@ -273,7 +339,7 @@ class WriteResult[W: BaseModel]:
             beside the sections.
         sections: The stored sections, in order.
         counts: ``sentences`` by kind, ``quotes`` (citation rows), ``flagged``,
-            ``repaired``, ``cites_dropped``, ``numbers_not_found``,
+            ``repaired``, ``removed_by_repair``, ``cites_dropped``, ``numbers_not_found``,
             ``judge_calls``, ``summaries`` by status.
         usage_totals: Token usage of the writer, the repair and both judges.
     """
@@ -656,15 +722,37 @@ def _why(sentence: _Sentence) -> str:
     return " ".join(reasons)
 
 
+def _neighbours(items: Sequence[_Item]) -> dict[str, tuple[str | None, str | None]]:
+    """Each sentence's id to the text of the sentences before and after it in its section."""
+    order = _sentences(items)
+    return {
+        s.sid: (
+            order[i - 1].text if i else None,
+            order[i + 1].text if i + 1 < len(order) else None,
+        )
+        for i, s in enumerate(order)
+    }
+
+
+def _drop(items: list[_Item], removed: Collection[str]) -> None:
+    """Take the removed sentences out of a section, and any bullet or item left empty."""
+    for item in items:
+        item.groups = [
+            kept for group in item.groups if (kept := [s for s in group if s.sid not in removed])
+        ]
+    items[:] = [item for item in items if item.groups]
+
+
 def _repair(
     writer: _Writer,
     failed: Sequence[_Sentence],
     *,
+    neighbours: dict[str, tuple[str | None, str | None]],
     backend: ReadsBackend,
     step: str,
     usage: UsageAccumulator,
-) -> set[str]:
-    """Step 5's one call; returns the ids of the sentences it changed."""
+) -> tuple[set[str], set[str]]:
+    """Step 5's one call; returns the ids it changed and the ids it emptied."""
     payload = [
         {
             "id": s.sid,
@@ -673,6 +761,8 @@ def _repair(
             "cites": s.written_cites,
             "why": _why(s),
             "cited_lines": [{"cite": cite.written, "lines": cite.lines} for cite in s.cites],
+            "before": neighbours[s.sid][0],
+            "after": neighbours[s.sid][1],
         }
         for s in failed
     ]
@@ -689,19 +779,24 @@ def _repair(
             prompt_version=WRITTEN_REPAIR_PROMPT_VERSION,
         ),
         lambda wire: wire,
+        retry_errors=False,
         event="written_repair",
     )
     for call_usage in outcome.usages:
         usage.add(call_usage)
     if outcome.value is None:
         log.warning("written.repair_failed", sentences=len(failed))
-        return set()
+        return set(), set()
     by_id = {s.sid: s for s in failed}
     changed: set[str] = set()
+    removed: set[str] = set()
     for item in outcome.value.repaired:
         sentence = by_id.get(item.id)
+        if sentence is None or item.id in changed or item.id in removed:
+            continue
         text = _clean(item.sentence.text)
-        if sentence is None or item.id in changed or not text:
+        if not text:
+            removed.add(item.id)
             continue
         sentence.text = text
         sentence.kind = item.sentence.kind
@@ -713,7 +808,7 @@ def _repair(
         sentence.weakly_grounded = False
         writer.check_citations(sentence)
         changed.add(item.id)
-    return changed
+    return changed, removed
 
 
 def _payload(sentence: _Sentence) -> dict[str, Any]:
@@ -920,8 +1015,8 @@ def write_sections[W: BaseModel](
         The stored artefact, its sections and its counts.
 
     Raises:
-        WriteFailed: If no reply had the expected sections in order (and
-            passed ``check``).
+        WriteFailed: If the writer call failed, or no reply had the expected
+            sections in order (and passed ``check``).
     """
     expected = [key for key, _ in sections]
     usage = UsageAccumulator()
@@ -940,12 +1035,15 @@ def write_sections[W: BaseModel](
             prompt_version=prompt_version,
         ),
         well_formed,
+        retry_errors=False,
         event="written",
     )
     for call_usage in outcome.usages:
         usage.add(call_usage)
     if outcome.value is None:
-        raise WriteFailed(f"the {step} reply did not hold the sections {expected} in order")
+        raise WriteFailed(
+            f"the {step} call failed, or its reply did not hold the sections {expected} in order"
+        )
     emission = outcome.value
 
     writer = _Writer(conn, task_id=task_id, held=held)
@@ -963,8 +1061,23 @@ def write_sections[W: BaseModel](
 
     failed = [s for s in everyone if s.checked and s.flags]
     repaired: set[str] = set()
+    removed: set[str] = set()
     if failed:
-        repaired = _repair(writer, failed, backend=backend, step=repair_step, usage=usage)
+        neighbours = {
+            sid: pair for _, items in laid_out for sid, pair in _neighbours(items).items()
+        }
+        repaired, removed = _repair(
+            writer,
+            failed,
+            neighbours=neighbours,
+            backend=backend,
+            step=repair_step,
+            usage=usage,
+        )
+        if removed:
+            for _, items in laid_out:
+                _drop(items, removed)
+            everyone = [s for s in everyone if s.sid not in removed]
         if repaired:
             judge_calls += _judge(
                 writer, judge, laid_out, only=repaired, intent=intent, usage=usage
@@ -1029,6 +1142,7 @@ def write_sections[W: BaseModel](
         "flagged": sum(1 for s in everyone if s.checked and s.flags),
         "repaired": len(repaired),
         "repair_asked": len(failed),
+        "removed_by_repair": len(removed),
         "cites_dropped": sum(s.dropped for s in everyone),
         "numbers_not_found": sum(len(s.numbers_missing) for s in everyone),
         "judge_calls": judge_calls,

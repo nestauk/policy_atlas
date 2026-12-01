@@ -297,6 +297,7 @@ class OpenAIReadsBackend:
             reasoning_effort=route().effort_for(step),
             timeout_s=route().timeout_for(step),
             prompt_cache=cache_mode_for(step),
+            stream=route().streams(step),
             max_output_tokens=max_output_tokens,
             usage_event=f"{step}.usage",
             label=step,
@@ -531,7 +532,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
             }
         )
     if step in ("baseline_write_repair", "page_write_repair", "scoping_report_repair"):
-        sentences = _data_after(messages, "the cited lines):")
+        sentences = _data_after(messages, "before and after it):")
         return WrittenRepairWire.model_validate(
             {
                 "repaired": [

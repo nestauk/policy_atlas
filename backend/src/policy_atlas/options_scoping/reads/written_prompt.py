@@ -68,8 +68,11 @@ class Section(BaseModel):
     summary: str | None = Field(
         description=(
             "One or two sentences that carry the section's main point, for a "
-            "reader who leaves it closed. Null for the first section (the key "
-            "findings)."
+            "reader who leaves it closed. Say only what the section's "
+            "sentences say: no ranking ('the strongest'), comparison ('more "
+            "than'), explanation or consequence that the section does not "
+            "itself state, and keep every 'not known' or 'not confirmed' it "
+            "gives. Null for the first section (the key findings)."
         )
     )
     paragraphs: list[Paragraph]
@@ -80,8 +83,12 @@ WRITING_RULES = """\
 How to write.
 - Plain and direct, about the world and not about your sources or how you
   worked. Never refer to how the text was made: no "papers", "ledger",
-  "notes", "records", "the documents held", "not verified here", counts of
-  documents read, or the search. For an absence, write "We found no ...".
+  "notes", "records", "the documents held", "abstract only", "not verified
+  here", counts of documents read, or the search. Do not tell the reader what
+  a document is or what its table reports: say what is the case and cite it.
+  For an absence, write "We found no ..." once, where it matters most. Never
+  tell the reader what to do ("check", "recheck", "confirm"): a gap is stated
+  as a question that evidence could answer.
 - Every sentence has a kind. "sourced": it reports what cited documents say;
   it carries its citations in "cites". "counted": it gives a count of schemes
   or documents; it cites the passages counted. "own": your colleagues' reading
@@ -91,16 +98,29 @@ How to write.
   "Own reading:" is own: drop the label and keep the sentence plain.
 - One claim, one sentence, its own citations. Do not join a sourced fact and
   your own judgement in one sentence: write two.
+- Every sentence stands alone: it names its place, the period, the group
+  (ages, year group) and the unit, also when the sentence before it did. No
+  "respectively", "the study" or "that comparison" pointing back at another
+  sentence. Do not say the same fact twice.
+- A statement that a measure exists, or when it started, is sourced: cite the
+  passage the papers give for it. A figure you work out yourself (a
+  difference, a ratio) is an own sentence that names the two cited figures it
+  comes from.
 - A sourced sentence can only cite a passage with line numbers. If a paper
   gives a statement without lines, use it only if you can cite another
   passage for it; otherwise leave it out or write what you can stand behind
   as an own sentence, without the figure.
 - Numbers carry their meaning: place, period, comparison, price year for
-  money, and whether measured, forecast or modelled. Copy figures exactly. Do
-  not multiply or add figures that are in different units.
+  money, and whether measured, forecast or modelled. Copy figures exactly, in
+  the form the cited lines give them (a year group, an age band, a date, the
+  number of decimal places). A document's own year of publication is not a
+  figure to put in a sourced sentence unless the cited lines give it. Do not
+  multiply or add figures that are in different units.
 - Past tense for what studies found. "Not tested" is never written as "does
-  not work". "Not known", "not confirmed" and "abstract only" are said plainly
-  where they apply.
+  not work". "Not known" and "not confirmed" are said plainly where they
+  apply. A start date set in a law or in regulations that have been made is
+  in force once it has passed, unless a later document says otherwise; "not
+  confirmed" is for a start that rests only on a statement of intent.
 - Use what the papers say. Do not add findings they do not contain. Keep
   their depth: the key findings stay short; every other section takes the
   space its substance needs. Do not pad a thin section: say precisely what is

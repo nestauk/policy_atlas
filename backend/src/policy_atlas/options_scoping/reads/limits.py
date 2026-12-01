@@ -29,8 +29,13 @@ SEARCH_CONTEXT_LINES = 2
 READ_LINES_MAX = 300
 
 #: Tool calls one analyst may make; the turn after the last asks for the paper.
-#: Every call a turn asks for runs, so the last turn may pass this by a few.
+#: Calls a turn asks for beyond this limit are not run, so the last turn may pass
+#: it by at most one turn's calls.
 ANALYST_TOOL_CALLS = 120
+#: Tool calls run from one analyst turn; the rest come back to the model as not
+#: run. After a turn of 20 or more calls the provider read nothing from its
+#: prompt cache on the next turn, so a turn stays below that.
+ANALYST_CALLS_PER_TURN = 16
 #: Model turns one analyst may take (each resends the whole history); the last
 #: asks for the paper.
 ANALYST_TURNS = 40

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from policy_atlas.options_scoping.baseline.ledger_prompt import MeasureRow, MeasureState
 from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
 
-BASELINE_ANALYST_PROMPT_VERSION = "baseline_analyst_v1"
+BASELINE_ANALYST_PROMPT_VERSION = "baseline_analyst_v2"
 
 BaselinePaperKind = Literal["now", "drivers", "in_place", "outlook", "contested"]
 
@@ -136,8 +136,11 @@ BASELINE_PAPER_QUESTIONS: dict[BaselinePaperKind, str] = {
         "government that acts on the problem, not only the lead department. "
         "For each nation or tier, say what it can decide for itself and what "
         "is reserved to another government. Set out what has been announced, "
-        "consulted on, delayed or dropped, with dates. A start date that no "
-        "later document confirms stays 'not confirmed'. Return your "
+        "consulted on, delayed or dropped, with dates. A start date set in a "
+        "law or in regulations that have been made counts as started once it "
+        "has passed, unless a later document says it was delayed or revoked. "
+        "A start that rests only on a statement of intent, with no later "
+        "document, stays 'not confirmed'. Return your "
         "corrections to the ledger and the powers as rows too; a row you do "
         "not mention stays as it is."
     ),

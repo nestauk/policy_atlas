@@ -24,6 +24,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.core.schema import (
     annotation,
+    block,
     evidence_scope,
     option,
     source_screening_result,
@@ -48,6 +49,7 @@ from policy_atlas.options_scoping.reads.reads_backend import (
     _stub_option_step,
     stub_option_page,
 )
+from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
 from policy_atlas.runtime.runner import COMPONENT_RETRY_CAP
 from policy_atlas.theory_of_change.check.grade import DocAppraisal, Judgement, link_verdict
 from policy_atlas.theory_of_change.graph import chain_from_json, check_graph
@@ -312,6 +314,43 @@ def test_every_chain_step_has_an_evidence_paragraph_that_stores_its_step(
     steps = [paragraph["step"] for paragraph in evidence["paragraphs"]]
     assert sorted(steps) == sorted(link["key"] for link in row.chain["links"])
     assert [p["index"] for p in evidence["paragraphs"]] == list(range(len(steps)))
+
+
+def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_their_steps(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        wire = stub_option_page(messages)
+        assert isinstance(wire, OptionPageWire)
+        (evidence,) = [section for section in wire.sections if section.key == "evidence"]
+        (failing,) = [p for p in evidence.paragraphs if p.step == "s2"]
+        failing.sentences[0].kind = "sourced"  # no citation: it fails and goes to repair
+        return wire
+
+    def repair(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        return WrittenRepairWire.model_validate(
+            {
+                "repaired": [
+                    {"id": item["id"], "sentence": {"text": "", "kind": "own", "cites": []}}
+                    for item in _data_after(messages, "before and after it):")
+                ]
+            }
+        )
+
+    backend = _Chained(answers={"page_write": page, "page_write_repair": repair})
+    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+
+    row = _row(engine, option_id)
+    (evidence,) = [section for section in row.sections if section["key"] == "evidence"]
+    steps = [paragraph["step"] for paragraph in evidence["paragraphs"]]
+    with engine.connect() as conn:
+        prose = conn.execute(
+            select(block.c.content).where(block.c.block_id == uuid.UUID(evidence["block_id"]))
+        ).scalar_one()
+    expected = sorted(link["key"] for link in row.chain["links"] if link["key"] != "s2")
+    assert sorted(steps) == expected
+    assert [p["index"] for p in evidence["paragraphs"]] == list(range(len(steps)))
+    assert prose.split("\n\n") == [f"Stub step {step}." for step in steps]
 
 
 def test_a_page_that_misses_a_step_is_refused(

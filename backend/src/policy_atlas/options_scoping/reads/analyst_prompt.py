@@ -17,7 +17,7 @@ from typing import Literal
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
-ANALYST_PROMPT_VERSION = "analyst_v2"
+ANALYST_PROMPT_VERSION = "analyst_v3"
 ANALYST_MAX_OUTPUT_TOKENS = 16_000
 
 #: What the model reads about each tool.
@@ -93,8 +93,8 @@ is what the newest reliable document shows, and an older document that says
 something "will" happen does not show that it did. Stop when further reading
 would not change the paper.
 
-Work in few, full turns. You can make many tool calls in one turn: ask for
-the notes of every document you want to look at, or several searches, at
+Work in few, full turns. You can make up to 15 tool calls in one turn: ask
+for the notes of the documents you want to look at, or several searches, at
 once. When you open a text, read a whole passage (a section, up to 300 lines)
 and not a few lines at a time. Every turn costs the same whether it asks for
 one thing or ten.

@@ -18,7 +18,7 @@ from typing import Literal
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
-MEASURES_LEDGER_PROMPT_VERSION = "measures_ledger_v3"
+MEASURES_LEDGER_PROMPT_VERSION = "measures_ledger_v4"
 MEASURES_LEDGER_MAX_OUTPUT_TOKENS = 16_000
 
 MeasureState = Literal[
@@ -156,8 +156,13 @@ Guidelines.
 - The state agrees with the events and with today's date. A measure with a
   confirmed start and no later pause or end is "in_force". A document written
   after the planned start that treats the measure as operating confirms the
-  start. A measure whose only support says it will start is "announced", also
-  when that date has passed: the start is then not confirmed.
+  start.
+  A start date set in a law or in regulations that have been made counts as
+  started once that date has passed, unless a later document says it was
+  delayed or revoked: the making of the law is the confirmation.
+  A measure whose only support is a statement of intent (a plan, a
+  consultation, an announcement) that it will start is "announced", also when
+  that date has passed: the start is then not confirmed.
 - A measure whose newest support is more than about five years old is
   "not_clear", unless it is a law or a tax, which stays in force until it is
   repealed.
@@ -194,8 +199,11 @@ Guidelines.
   own date is its own measure).
 - For a join, give the state that the newest support shows. The state agrees
   with the events and with today's date: a measure with a confirmed start and
-  no later pause or end is "in_force"; a measure whose only support says it
-  will start is "announced", also when that date has passed. Where the rows
+  no later pause or end is "in_force"; a start date set in a law or in
+  regulations that have been made counts as started once it has passed,
+  unless a later document says it was delayed or revoked; a measure whose
+  only support is a statement of intent that it will start is "announced",
+  also when that date has passed. Where the rows
   disagree, say so in "unsure". When one row, from a document written after
   the planned start, treats the measure as operating, it is "in_force": a
   newer document that says it is running outweighs older ones that say it

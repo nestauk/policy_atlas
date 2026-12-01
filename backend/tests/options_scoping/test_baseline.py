@@ -23,6 +23,7 @@ from policy_atlas.core.schema import (
     evidence_scope,
     scoping_paper,
     source_snapshot,
+    synthesis_result,
     task_source_snapshot,
 )
 from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
@@ -49,12 +50,15 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import run_analyst
 from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
 from policy_atlas.options_scoping.reads.handles import document_handle
+from policy_atlas.options_scoping.reads.limits import ANALYST_CALLS_PER_TURN
 from policy_atlas.options_scoping.reads.reads_backend import (
     AnalystTurn,
     OpenAIReadsBackend,
     StubReadsBackend,
 )
+from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
 from policy_atlas.options_scoping.reads.tools import DocumentTools
+from policy_atlas.options_scoping.reads.write import WriteFailed, number_in_text, numbers_in
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
 from policy_atlas.runtime.steering import PausePoint
@@ -306,6 +310,174 @@ def test_a_number_not_in_the_cited_lines_is_flagged(conn: Connection) -> None:
     assert payload["flagged"] is True
     assert payload["flags"] == ["numbers"]
     assert payload["numbers_not_found"] == ["15"]
+
+
+def _repair_input(backend: StubReadsBackend) -> list[dict[str, Any]]:
+    (messages,) = [m for step, m in backend.structured_calls if step == "baseline_write_repair"]
+    items: list[dict[str, Any]] = json.loads(
+        str(messages[-1]["content"]).split("before and after it):", 1)[1]
+    )
+    return items
+
+
+def test_the_repair_is_shown_each_failed_sentences_neighbours(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    failing = _sentence("Fares stubunsupported tripled.", "sourced", [f"{document_handle(doc)} L1"])
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [
+                    _sentence("Fares matter.", "own", []),
+                    failing,
+                    _sentence("So do buses.", "own", []),
+                ]
+            )
+        }
+    )
+
+    _write(conn, task_id, walk, backend)
+
+    (item,) = _repair_input(backend)
+    assert (item["before"], item["after"]) == ("Fares matter.", "So do buses.")
+
+
+def test_a_sentence_repaired_to_empty_text_is_removed_and_counted(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    cite = f"{document_handle(doc)} L1"
+    failing = "Fares stubunsupported tripled."
+
+    def repair(messages: list[ChatCompletionMessageParam]) -> WrittenRepairWire:
+        del messages
+        return WrittenRepairWire.model_validate(
+            {
+                "repaired": [
+                    {"id": "S3", "sentence": {"text": " ", "kind": "sourced", "cites": [cite]}}
+                ]
+            }
+        )
+
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [
+                    _sentence("Fares rose by 12 percent in 2023.", "sourced", [cite]),
+                    _sentence(failing, "sourced", [cite]),
+                    _sentence("So do buses.", "own", []),
+                ]
+            ),
+            "baseline_write_repair": repair,
+        }
+    )
+
+    summary = _write(conn, task_id, walk, backend)
+
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    assert stored.sections[1].blocks[0].prose == "Fares rose by 12 percent in 2023. So do buses."
+    assert failing not in _payloads(conn)
+    assert summary["flagged"] == 0
+    (row,) = conn.execute(select(synthesis_result.c.counts)).all()
+    assert row.counts["removed_by_repair"] == 1
+
+
+def test_a_writer_call_that_fails_in_transport_is_not_sent_again_by_the_step(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+
+    def timeout(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+        raise openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
+
+    backend = StubReadsBackend(answers={"baseline_write": timeout})
+
+    with pytest.raises(WriteFailed):
+        _write(conn, task_id, walk, backend)
+
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"]
+
+
+def test_a_writer_answer_with_the_wrong_sections_is_asked_for_once_more(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    wrong = _baseline([_sentence("About it.", "own", [])]).model_copy(update={"sections": []})
+    backend = StubReadsBackend(answers={"baseline_write": lambda _m: wrong})
+
+    with pytest.raises(WriteFailed):
+        _write(conn, task_id, walk, backend)
+
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
+
+
+def _missing(sentence: str, lines: str) -> list[str]:
+    return [n for n in numbers_in(sentence) if not number_in_text(n, lines)]
+
+
+@pytest.mark.parametrize(
+    ("sentence", "lines"),
+    [
+        (
+            "A study of 129,893 children found a 2% rise per 100,000 people.",
+            "Categorical variables (n 129 893)\nfor each ten outlets (per 100\n000 population),"
+            " there was a 2 % higher level",
+        ),
+        ("The odds ratio was 1.002.", "density of fast food outlets OR 1·002 (95 % CI"),
+        (
+            "Halving meant 4.8% at ages 4–5 and 10.0% at ages 10–11.",
+            "reduce levels to 4.8% in 4 to 5 year olds, and 10% in 10 to 11 year olds",
+        ),
+        ("The change was −0.96 percentage points in Year 6.", "| Treat*Post | −0.961 (0.981) |"),
+        (
+            "Spending fell 53% between 2010/11 and 2016/17, in 2018/19 prices.",
+            "Between 2010/2011 and 2016/2017, spending decreased by 53% (2018/2019 prices)",
+        ),
+        ("Spending fell between 2010/2011 and 2016/2017.", "Between 2010/11 and 2016/17"),
+        ("In Wales in 2022/23, 11.4% had obesity.", "The Programme 2022-23 shows 11.4%"),
+        (
+            "The gap reached 16.1 points in Year 6 in 2023/24, wider than in 2007/08.",
+            "16.1 for children aged 10–11 years in 2023/24, having increased since 2007/08.",
+        ),
+        ("Primary 1 and Reception 2 prevalence was 16%.", "at risk of obesity (16%)"),
+    ],
+)
+def test_the_number_check_reads_the_forms_the_cited_lines_write(
+    sentence: str, lines: str
+) -> None:
+    assert _missing(sentence, lines) == []
+
+
+@pytest.mark.parametrize(
+    ("sentence", "lines", "missing"),
+    [
+        (
+            "The model estimated £8.7 billion in losses.",
+            "was £6 (5.9–6.1) billion (£3.5 (3.4–3.5) billion discounted)",
+            ["8.7"],
+        ),
+        (
+            "It rose from 24% to 29% in the lowest fifth while remaining about 13% in the highest.",
+            "28.7% (22.5, 34.9) and 29.5% (24.1, 34.9) of those in the lowest; 13.9% (12.9, 15.4)",
+            ["24", "29", "13"],
+        ),
+        ("The change was 0.97 points.", "| Treat*Post | −0.961 (0.981) |", ["0.97"]),
+        ("Spending fell in 2016/17.", "Spending fell in 2016 and 2017.", ["2016/2017"]),
+    ],
+)
+def test_the_number_check_still_flags_a_figure_the_lines_do_not_give(
+    sentence: str, lines: str, missing: list[str]
+) -> None:
+    assert _missing(sentence, lines) == missing
+
+
+def test_an_ordinal_gives_no_number_not_even_its_leading_digits() -> None:
+    assert numbers_in("at or above the 95th centile, the 2nd and the 103rd") == []
+    assert numbers_in("the 12th of 300 cases in 2023.") == ["300", "2023"]
 
 
 def test_the_read_model_gives_a_sentences_flags_and_the_baselines_time(
@@ -964,23 +1136,25 @@ def _analyst_tools(conn: Connection) -> DocumentTools:
     )
 
 
-def test_every_tool_call_of_one_turn_runs_and_counts_against_the_call_limit(
+def test_a_turn_runs_its_first_calls_up_to_the_per_turn_cap_and_reports_the_rest_not_run(
     conn: Connection,
 ) -> None:
     finals: list[str | None] = []
+    asked = ANALYST_CALLS_PER_TURN + 4
 
     result = run_analyst(
         step="baseline_analyst",
         brief="YOUR QUESTION: Where does it stand?",
         wire=AnalystPaperWire,
         tools=_analyst_tools(conn),
-        backend=StubReadsBackend(analyst=_paper_or_calls(10, finals)),
+        backend=StubReadsBackend(analyst=_paper_or_calls(asked, finals)),
         prompt_version="baseline_analyst_v1",
-        tool_call_limit=10,
+        tool_call_limit=asked,
     )
 
-    assert result.tool_call_counts == {"catalogue": 10}
-    assert result.rejected_tool_calls == 0
+    assert ANALYST_CALLS_PER_TURN == 16
+    assert result.tool_call_counts == {"catalogue": ANALYST_CALLS_PER_TURN}
+    assert result.rejected_tool_calls == 4
     assert result.tool_calls_ran_out is True
     assert finals == [None, ANALYST_LAST_TURN]
 

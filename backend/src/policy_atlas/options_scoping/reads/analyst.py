@@ -4,7 +4,9 @@ An analyst opens with the shared analyst prompt and the caller's brief, then
 works as a tool loop (the shared ``run_tool_loop``) over the documents the
 caller holds: a document's notes, a word search, a line read, the catalogue.
 It ends by emitting its paper, checked against the wire model the caller
-passes. Every tool call of a turn runs. After
+passes. The first
+:data:`~policy_atlas.options_scoping.reads.limits.ANALYST_CALLS_PER_TURN` tool
+calls of a turn run; the rest come back to the model as not run. After
 :data:`~policy_atlas.options_scoping.reads.limits.ANALYST_TOOL_CALLS` tool calls,
 or on turn :data:`~policy_atlas.options_scoping.reads.limits.ANALYST_TURNS`, one
 last turn offers no tools and asks for the paper from what was read; the result
@@ -35,7 +37,11 @@ from policy_atlas.options_scoping.reads.analyst_prompt import (
     AnalystPaperWire,
     build_analyst_messages,
 )
-from policy_atlas.options_scoping.reads.limits import ANALYST_TOOL_CALLS, ANALYST_TURNS
+from policy_atlas.options_scoping.reads.limits import (
+    ANALYST_CALLS_PER_TURN,
+    ANALYST_TOOL_CALLS,
+    ANALYST_TURNS,
+)
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 
@@ -172,7 +178,7 @@ def run_analyst[P: AnalystPaperWire](
         tools=mapping,
         turn_cap=turn_limit,
         emit_label="emit_paper",
-        calls_per_turn=tool_call_limit,
+        calls_per_turn=ANALYST_CALLS_PER_TURN,
     )
     emission = loop["emission"]
     if not isinstance(emission, AnalystPaperWire):
