@@ -102,7 +102,7 @@ def test_every_option_gets_a_status_and_an_in_place_one_keeps_its_measure_and_da
     assert "Employment support" in str(messages[-1]["content"])
 
 
-def test_an_option_the_answer_omits_stays_unmarked_and_a_failed_call_marks_nothing(
+def test_an_option_the_answer_omits_is_asked_once_more_then_stays_unmarked_and_counted(
     conn: Connection,
 ) -> None:
     walk = _Walk(conn)
@@ -114,7 +114,10 @@ def test_an_option_the_answer_omits_stays_unmarked_and_a_failed_call_marks_nothi
         first = _options_sent(messages)[0]
         return LonglistStatusWire.model_validate({"options": [_status(id=first["id"])]})
 
-    assert _run(walk, StubReadsBackend(answers={"longlist_status": only_the_first}))["marked"] == 1
+    backend = StubReadsBackend(answers={"longlist_status": only_the_first})
+    summary = _run(walk, backend)
+    assert len(backend.structured_calls) == 2
+    assert (summary["marked"], summary["unmarked"]) == (1, 1)
     assert walk.options()["Wage subsidies"].status is None
 
     def down(messages: list[ChatCompletionMessageParam]) -> BaseModel:

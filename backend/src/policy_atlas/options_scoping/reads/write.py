@@ -11,7 +11,8 @@ writer returns a wire with ``sections: list[Section]``
    already retried it, and the runner reruns the failed step once. The repair
    call follows the same rule.
 2. Each citation (``D3F9A2C1 L120-134``) is resolved to the document and to
-   the chunks its lines touch. A citation that does not resolve is dropped. A
+   the chunks its lines touch. A citation that does not resolve, or spans more
+   lines than one ``read_lines`` call returns, is dropped. A
    ``sourced`` or ``counted`` sentence left with no citation fails.
 3. Number check, by code: every number in a ``sourced`` sentence must appear in
    its cited lines (see :func:`numbers_in` and :func:`number_in_text`).
@@ -85,6 +86,7 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
 from policy_atlas.evidence_search.synthesis.section_prompt import SummaryJudgeWire
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.handles import document_handle, resolve_handle
+from policy_atlas.options_scoping.reads.limits import READ_LINES_MAX
 from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
     ChunkPart,
@@ -110,7 +112,7 @@ log = structlog.get_logger()
 #: Judge and summary-judge calls one write makes at once.
 JUDGE_WIDTH = 12
 
-_CITE = re.compile(r"^\s*(D[0-9A-F]{8})\s+L(\d+)(?:\s*[-–—]\s*L?(\d+))?\s*$", re.I)
+_CITE = re.compile(r"^\s*(D[0-9A-F]{8})\s+L(\d{1,7})(?:\s*[-–—]\s*L?(\d{1,7}))?\s*$", re.I)
 
 # A number as a writer writes it: digits with optional thousands commas and
 # decimals, not inside a word or a code ("PM2", "B12"), not an ordinal ("2nd").
@@ -330,7 +332,8 @@ class WriteResult[W: BaseModel]:
             ``repair_asked``, ``repaired``, ``removed_by_repair``, ``cites_dropped``,
             ``numbers_not_found``,
             ``judge_calls``, ``summaries`` by status (``verified``, ``failed``) with
-            ``repair_asked`` and ``repaired`` for the summary repair.
+            ``repair_asked`` and ``repaired`` for the summary repair, and
+            ``missing`` (sections after the first written with no summary).
         usage_totals: Token usage of the writer, both repairs and both judges.
     """
 
@@ -365,6 +368,8 @@ class _Writer:
         handle = match.group(1).upper()
         first = int(match.group(2))
         last = int(match.group(3) or match.group(2))
+        if last - first + 1 > READ_LINES_MAX:
+            return None
         if handle not in self._handles:
             self._handles[handle] = resolve_handle(
                 self.conn, task_id=self.task_id, handle=handle, held=self.held
@@ -952,14 +957,21 @@ def write_sections[W: BaseModel](
 
     Raises:
         WriteFailed: If the writer call failed, or no reply had the expected
-            sections in order.
+            sections in order. A first reply in which a section after the
+            first has no summary is asked for once more; the last reply is
+            kept without it.
     """
     expected = [key for key, _ in sections]
     usage = UsageAccumulator()
 
-    def check(reply: W) -> W | None:
+    def in_order(reply: W) -> W | None:
         keys = [section.key for section in _sections_of(reply)]
         return reply if keys == expected else None
+
+    def check(reply: W) -> W | None:
+        # Every section but the first (the key findings) carries a summary.
+        later = _sections_of(reply)[1:]
+        return in_order(reply) if all(_clean(s.summary or "") for s in later) else None
 
     outcome = call_with_retry(
         step,
@@ -971,6 +983,7 @@ def write_sections[W: BaseModel](
             prompt_version=prompt_version,
         ),
         check,
+        final_check=in_order,
         retry_errors=False,
         event="written",
     )
@@ -1118,6 +1131,7 @@ def write_sections[W: BaseModel](
             "failed": sum(1 for s in result_sections if s.summary_status == "failed"),
             "repair_asked": len(to_repair),
             "repaired": summary_repaired,
+            "missing": sum(1 for index in range(1, len(stored)) if index not in summaries),
         },
     }
     log.info("written.stored", step=step, artefact_id=str(artefact_id), **counts)

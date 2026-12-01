@@ -557,6 +557,8 @@ def baseline_analysts_scope(
             kind: stored[kind].content for kind in BASELINE_FIRST_PAPERS if kind in stored
         }
         texts.update({kind: made_result.paper.paper_markdown for kind, made_result in made.items()})
+        # Briefed with the ledger as the in_place paper corrected it, as a rerun would be.
+        entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
         analyse(
             BASELINE_LAST_PAPER,
             brief(BASELINE_LAST_PAPER, papers_text(texts, BASELINE_FIRST_PAPERS)),

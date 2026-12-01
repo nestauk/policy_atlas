@@ -45,7 +45,10 @@ from policy_atlas.options_scoping.reads.handles import document_handle, resolve_
 from policy_atlas.options_scoping.reads.limits import (
     READ_LINES_MAX,
     SEARCH_CONTEXT_LINES,
+    SEARCH_DOCUMENT_LIMIT,
     SEARCH_HIT_LIMIT,
+    SEARCH_MAX_WORDS,
+    SEARCH_MIN_LETTERS,
 )
 from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
@@ -293,6 +296,11 @@ class DocumentTools:
         tokens = str(words).split()
         if not tokens:
             return {"error": "Give a word or phrase to search for."}
+        # A one-letter search matches every document and would load them all.
+        if sum(len(token) for token in tokens) < SEARCH_MIN_LETTERS:
+            return {"error": f"Give at least {SEARCH_MIN_LETTERS} letters to search for."}
+        if len(tokens) > SEARCH_MAX_WORDS:
+            return {"error": f"Search for at most {SEARCH_MAX_WORDS} words at a time."}
         if not self.held:
             return {"words": words, "hits": [], "total": 0}
         tss = task_source_snapshot
@@ -310,7 +318,9 @@ class DocumentTools:
             query = query.where(chunk.c.content.ilike(f"%{_like_escape(token)}%", escape="\\"))
         pattern = re.compile(r"\s+".join(re.escape(t) for t in tokens), re.IGNORECASE)
         with self._conn() as conn:
-            ids = list(conn.execute(query).scalars())
+            ids = list(conn.execute(query.limit(SEARCH_DOCUMENT_LIMIT + 1)).scalars())
+            too_many = len(ids) > SEARCH_DOCUMENT_LIMIT
+            ids = ids[:SEARCH_DOCUMENT_LIMIT]
             documents = load_documents(conn, task_id=self.task_id, task_source_snapshot_ids=ids)
         hits: list[dict[str, Any]] = []
         for tss_id in sorted(documents, key=document_handle):
@@ -326,7 +336,12 @@ class DocumentTools:
         result: dict[str, Any] = {
             "words": words, "hits": hits[:SEARCH_HIT_LIMIT], "total": len(hits)
         }
-        if len(hits) > SEARCH_HIT_LIMIT:
+        if too_many:
+            result["note"] = (
+                f"More than {SEARCH_DOCUMENT_LIMIT} documents contain these words; "
+                "only some were searched. Search for more particular words."
+            )
+        elif len(hits) > SEARCH_HIT_LIMIT:
             result["note"] = (
                 f"Showing the first {SEARCH_HIT_LIMIT} of {len(hits)} hits. "
                 "Search for more particular words to see the others."

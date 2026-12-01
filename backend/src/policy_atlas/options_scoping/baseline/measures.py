@@ -165,13 +165,12 @@ def add_measure(conn: Connection, *, task_id: uuid.UUID, values: Mapping[str, An
             baseline_measure_id=measure_id,
             task_id=task_id,
             capability_run_id=walk,
-            events=[],
             sources=[],
             origin="user",
             removed=False,
             created_at=now,
             updated_at=now,
-            **changes,
+            **{"events": [], **changes},
         )
     )
     return measure_id

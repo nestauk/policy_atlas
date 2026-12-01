@@ -23,6 +23,10 @@ FIRST_READ_MAX_LINES = 3_000
 
 #: Hits one ``search_text`` call returns; the result says when there were more.
 SEARCH_HIT_LIMIT = 40
+#: Fewest letters a search may give, most words, and most documents it loads.
+SEARCH_MIN_LETTERS = 3
+SEARCH_MAX_WORDS = 8
+SEARCH_DOCUMENT_LIMIT = 200
 #: Lines shown on each side of a search hit.
 SEARCH_CONTEXT_LINES = 2
 #: The most lines one ``read_lines`` call returns.
