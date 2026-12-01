@@ -297,6 +297,7 @@ class OpenAIReadsBackend:
             reasoning_effort=route().effort_for(step),
             timeout_s=route().timeout_for(step),
             prompt_cache=cache_mode_for(step),
+            stream=route().streams(step),
             max_output_tokens=max_output_tokens,
             usage_event=f"{step}.usage",
             label=step,

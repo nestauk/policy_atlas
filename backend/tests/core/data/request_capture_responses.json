@@ -271,15 +271,16 @@
     "effort": "medium"
    },
    "store": false,
+   "stream": true,
    "text": "7f614eb0ae939b43"
   },
   "path": "/openai/v1/responses",
   "step": "baseline_write",
   "timeout": {
-   "connect": 1500.0,
-   "pool": 1500.0,
-   "read": 1500.0,
-   "write": 1500.0
+   "connect": 600.0,
+   "pool": 600.0,
+   "read": 600.0,
+   "write": 600.0
   },
   "variant": ""
  },

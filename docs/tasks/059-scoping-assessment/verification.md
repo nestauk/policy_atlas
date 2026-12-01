@@ -103,6 +103,82 @@ Reference check against the 53 UK measures (on the ledger recovered from the tra
 merged): 29 held (55%; 34 with uncertain matches), 17 with the right state (32%). 10 of the
 19 missing are Northern Ireland's.
 
+### Live baseline 2 (2026-12-01): stopped in the analysts at the spend cap
+
+Files: `research/build/live-baseline-2/` (gitignored). Task
+`b692ec92-de99-4b87-af94-2bd1461ae8f8`. The fixes from run 1 held: 52 and 11 planned
+queries ran exactly; 418 of 419 screened-in documents were read (257 in full); the ledger
+built (421 part rows, 50 joins, 308 stored measures). The run was stopped 15 minutes into
+`baseline_analysts` at 10.12 US dollars: 45 analyst calls cost 8.48 US dollars, because
+only 0.4% of 8.4 million input tokens were read from the prompt cache.
+
+Faults found and what was done:
+
+1. The analyst step used the cache mode meant for one-shot calls, so each turn paid full
+   price for the whole history. It now uses the mode of the other tool loops. A three-turn
+   live probe: cached share of turns 2 and 3 went from 1.9% to 52.7% on the same brief.
+2. The shared tool loop ran at most 6 tool calls a turn; the analysts asked for 10 to 19.
+   The analyst loop now runs them all, and has its own limit of 40 turns.
+3. The brief was 95,000 tokens. It is now about 40,000 (67,000 for the analyst that
+   corrects the ledger).
+4. 113 of 308 ledger rows were local projects and 60 "in force" rows had no support newer
+   than 2019. The part prompt now lists a local scheme only when it is a formal rule and
+   marks stale non-statutory measures "not clear".
+
+### Live baseline 3 (2026-12-01): reached the check-in
+
+Files: `research/build/live-baseline-3/` (gitignored). Task
+`0b880337-27fe-43d0-b8fe-d31f3658133f`, walk `32c8d62b-bb7b-4012-a148-a7a11ea34dbf`.
+The walk paused at the baseline check-in after 5,652 s (94 minutes); 5.90 US dollars.
+
+| Step | Wall s | Model calls | Completed calls, median / max s | Failed or timed out | US dollars |
+|---|---:|---|---|---|---:|
+| Task Agent | – | 6 | 3.4 / 5.2 | 0 | 0.07 |
+| baseline_search_plan | 19 | 1 | 19.2 | 0 | 0.01 |
+| acquire | 105 | 0 | – | – | 0 |
+| screen_abstract | 19 | 502 | 1.2 / 3.5 | 0 | 0.07 |
+| classify | 26 | 445 | 1.1 / 4.3 | 1 timed out | 0.09 |
+| appraise | 1 | 0 | – | – | 0 |
+| ingest_full_text | 620 | 0 | – | – | 0 |
+| first_read | 429 | 445 | 6.2 / 42.5 | 1 timed out | 0.90 |
+| measures_ledger | 128 | 16 parts, 1 merge | parts 41.3 / 51.7; merge 34.3 | 0 | 0.73 |
+| baseline_analysts | 337 | 34 | 6.6 / 97.7 | 3 connection errors, retried | 3.42 |
+| baseline_write | 3,966 | writer 3 attempts, 1 repair, 20 judge, 10 summary judge | writer 1,007.5 | writer: 1 timed out at 1,500 s, 1 connection error at 1,183 s | 0.61 |
+
+The writer's two failed attempts recorded no usage, so their cost, if billed, is missing.
+Peak of model calls at one time: 48.
+
+Counts: 24 search groups, 48 queries (all ran as planned); 1,550 candidates, 470 acquired,
+444 passed the screen, all 444 read (277 in full, 167 as abstract only), 203 quotes removed
+in 109 reads. Ledger: 437 part rows, 78 joins and 1 drop, 259 rows after the merge; the
+`in_place` analyst's 21 changes, 10 joins, 7 removals and 2 additions left 239 measures
+(110 in force, 89 not clear, 27 announced, 10 ended, 3 consulted on); 32 are local (run 2:
+113). 10 drivers, 9 with a size; 10 powers rows. Analysts: 5 to 8 turns each, 84 to 118
+tool calls, up to 37 in one turn, papers of 1,970 to 3,428 words, none ran out of calls or
+turns; cached share of input 42% to 82% (60% overall).
+
+The written baseline: 5,071 words; all 11 sections in order; 270 sentences (160 sourced,
+110 own, none counted); 212 citations of 57 documents; 55 sentences sent to repair, all
+repaired; 4 sentences flagged (3 by the judge, 1 by the number check, the last a false
+flag on "95th"); 5 of 10 section summaries passed the summary judge.
+
+Reference check against the 53 UK measures (stored, corrected ledger): 30 held (57%; 72%
+with uncertain matches); 18 with the right state (34%). 11 held measures have the wrong
+state, mostly measures in force that the ledger and the text call "not confirmed" because
+the documents give a commencement date and no later document says it happened.
+
+Faults found (fixes in progress at the time of writing):
+
+1. The writer call is too slow and fragile as one unstreamed request (about 18 output
+   tokens a second on the successful attempt; two failed attempts).
+2. A commencement date set in made regulations is treated as an unconfirmed announcement.
+3. "What is not known" reads as instructions to the reader; a few sentences describe the
+   documents, not the world.
+4. Repaired sentences lose their place, period or unit, and one repair duplicated its
+   neighbour.
+5. Half the section summaries failed their check.
+6. One analyst's first three turns read nothing from the cache.
+
 ## End-to-end command
 
 To fill.

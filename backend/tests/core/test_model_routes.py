@@ -181,7 +181,7 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "measures_ledger_part": 240.0,
     "measures_ledger_merge": 900.0,
     "baseline_analyst": 240.0,
-    "baseline_write": 1500.0,
+    "baseline_write": 600.0,
     "baseline_write_repair": 600.0,
     "chat_title": 20.0,
 }
@@ -725,3 +725,15 @@ def test_first_content_s_is_optional_and_a_route_may_override_it(tmp_path: Path)
         "toc_draft",
         "toc_report",
     ]
+
+
+def test_stream_is_optional_true_or_false_and_set_on_the_baseline_writer(tmp_path: Path) -> None:
+    streamed = MINIMAL.replace("timeout_s = 120 }", "timeout_s = 120, stream = true }")
+    route = load_route(_write(tmp_path, "r.toml", streamed), "r", {})
+    assert route.streams("synthesis") is True
+    assert route.streams("screen") is False
+    bad = streamed.replace("stream = true", 'stream = "yes"')
+    with pytest.raises(RuntimeError, match="'stream' must be true or false"):
+        load_route(_write(tmp_path, "bad.toml", bad), "r", {})
+    committed = load_route(ROUTE_FILE, "bedrock", {})
+    assert [step for step in committed.steps if committed.streams(step)] == ["baseline_write"]

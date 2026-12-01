@@ -36,6 +36,12 @@
 # that sets nothing keeps them. Streamed chat is the exception to the retry:
 # its timeout bounds the wait between chunks, and it is never tried twice.
 #
+# stream = true (optional) sends a step's one-shot structured call as a stream and
+# gathers the answer. A long answer then keeps the connection busy while it is
+# written, and timeout_s bounds the wait between two pieces of the answer instead
+# of the whole call, so a request that goes silent is given up early and tried
+# again. The answer is parsed and checked exactly as the ordinary call's is.
+#
 # first_content_s (optional, streamed steps only) is how many seconds a streamed
 # call may wait for the first words of its answer before the app gives up on the
 # stream and makes the step's ordinary call instead. A route's step table may
@@ -127,7 +133,7 @@ baseline_search_plan = { tier = "standard", reasoning_effort = "medium", timeout
 measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 240 }
 measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
 baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 240 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
-baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 1500 }
+baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed: timeout_s is the longest wait between pieces; probes saw one pause of about 225 s mid-answer
 baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle
