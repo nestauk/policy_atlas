@@ -2596,12 +2596,13 @@ function startMockAssessments(): Response {
   if (places.length > MOCK_ASSESS_LIMIT) return mockConflict("too_many_options", "The shortlist holds more than 10 options.");
   const toAssess = places.filter((card) => !(card.assessment?.state === "assessed" && card.assessment.current));
   if (toAssess.length === 0) return mockConflict("nothing_to_assess", "Every shortlisted option is already assessed.");
+  const runId = crypto.randomUUID();
   for (const card of toAssess) {
-    card.assessment = { state: "queued", failure_reason: null, current: true };
+    card.assessment = { state: "queued", failure_reason: null, current: true, capability_run_id: runId };
     mockAssessHeld.delete(card.option_id);
   }
   const walk: RunOut = {
-    capability_run_id: crypto.randomUUID(),
+    capability_run_id: runId,
     task_id: MOCK_TASK_ID,
     plan_id: MOCK_PLAN_ID,
     plan_version: mockScopingPlanVersion,
@@ -2631,7 +2632,7 @@ async function mockAssessWalk(walkId: string, emit: (frame: SseFrame) => void, n
   const total = optionIds.length;
   const setState = (optionId: string, patch: { state: components["schemas"]["OptionAssessmentStateOut"]["state"]; failure_reason?: string | null }) => {
     const card = mockLonglistOptionCards[optionId];
-    if (card !== undefined) card.assessment = { current: true, failure_reason: null, ...patch };
+    if (card !== undefined) card.assessment = { current: true, failure_reason: null, capability_run_id: walkId, ...patch };
   };
   let done = 0;
   let assessed = 0;

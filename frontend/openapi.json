@@ -5286,8 +5286,20 @@
         "type": "object"
       },
       "OptionAssessmentStateOut": {
-        "description": "The state of an option's latest assessment, as lists and cards show it.\n\nArgs:\n    state: Where the assessment stands.\n    failure_reason: Why it failed, in plain words; `null` unless `failed`.\n    current: Whether it is of the option's current design version.",
+        "description": "The state of an option's latest assessment, as lists and cards show it.\n\nArgs:\n    state: Where the assessment stands.\n    failure_reason: Why it failed, in plain words; `null` unless `failed`.\n    current: Whether it is of the option's current design version.\n    capability_run_id: The assessment run (the parent walk) that made\n        it; `null` when that run is not known.",
         "properties": {
+          "capability_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capability Run Id"
+          },
           "current": {
             "title": "Current",
             "type": "boolean"

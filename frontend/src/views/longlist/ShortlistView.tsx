@@ -37,12 +37,6 @@ type LonglistOut = components["schemas"]["LonglistOut"];
 type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
 type RunOut = components["schemas"]["RunOut"];
 
-/** The options each task's last Assess click sent, by its run: the summaries
- *  do not say which run made an assessment, so a run started on this page
- *  lists exactly its own options. After a reload the card falls back to the
- *  shortlist's current assessments. */
-const RUN_OPTIONS = new Map<string, { runId: string; optionIds: string[] }>();
-
 /** A number from one of a walk's stage summaries, when it gave one. */
 function stageNumber(run: RunOut | null, stage: string, key: string): number | null {
   const value = run?.stages?.findLast((entry) => entry.stage === stage)?.summary?.[key];
@@ -148,11 +142,9 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
 
   // The assessment run: working while any option's assessment is being made.
   const assessing = startAssess.isPending || (walkActive && options.some((option) => isAssessing(option.assessment)));
-  const remembered = RUN_OPTIONS.get(taskId);
-  const ownRun = remembered !== undefined && (assessing || newest?.capability_run_id === remembered.runId);
-  const runOptions = ownRun
-    ? remembered.optionIds.flatMap((id) => options.filter((option) => option.option_id === id))
-    : options.filter((option) => option.assessment?.current === true && (holdsPlace(option) || isAssessing(option.assessment)));
+  // The run the card follows: the newest assessment walk, or the one just started.
+  const assessRunId = newest?.purpose === "assessment" ? newest.capability_run_id : (startAssess.data?.capability_run_id ?? null);
+  const runOptions = assessRunId === null ? [] : options.filter((option) => option.assessment?.capability_run_id === assessRunId);
   const lastRunAssessed = !walkActive && newest !== null && newest.purpose === "assessment" && newest.status !== "running" && newest.status !== "paused";
   const runFailed = runOptions.filter((option) => option.assessment?.state === "failed").length;
   const runDone = {
@@ -167,10 +159,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const assessOver = Math.max(0, placed.length - ASSESS_LIMIT);
   const showAssess = assessing || placed.length === 0 || toAssess.length > 0;
   const assessOff = assessing ? null : assessOver > 0 ? assessLimitLine(assessOver) : walkActive ? "A walk is running." : null;
-  const startAssessRun = () => {
-    const optionIds = (firstAssess ? placed : toAssess).map((option) => option.option_id);
-    startAssess.mutate(undefined, { onSuccess: (started) => RUN_OPTIONS.set(taskId, { runId: started.capability_run_id, optionIds }) });
-  };
+  const startAssessRun = () => startAssess.mutate();
 
   const provenance = shortlist.provenance ?? {};
   const linesCut = numberOf(provenance.document_lines_cut);
@@ -291,7 +280,13 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
       )}
 
       {!publicView && (assessing || lastRunAssessed) && runOptions.length > 0 && (
-        <AssessProgress taskId={taskId} options={runOptions} running={assessing} done={runDone} />
+        <AssessProgress
+          taskId={taskId}
+          options={runOptions}
+          running={assessing}
+          done={runDone}
+          reportReady={placed.filter((option) => isAssessedNow(option.assessment)).length >= 2}
+        />
       )}
 
       {addedByYou.length > 0 && (
@@ -425,7 +420,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
           )}
           {startAssess.isError && (
             <p role="alert" className="mt-2 text-body text-red">
-              {actionFailedNotice(startAssess.error, "Policy Atlas couldn't start. Try again.")}
+              {actionFailedNotice(startAssess.error, "Policy Atlas couldn't start. Try again.", assessOver > 0 ? { too_many_options: assessLimitLine(assessOver) } : {})}
             </p>
           )}
         </div>

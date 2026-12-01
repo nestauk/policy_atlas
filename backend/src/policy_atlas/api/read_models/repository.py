@@ -140,7 +140,7 @@ from policy_atlas.evidence_search.extract.quote_verify import build_basis, locat
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     NOT_READ_YET_REASONS as _NOT_READ_YET_REASONS,
 )
-from policy_atlas.options_scoping.assess.store import latest_assessments
+from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_IDS_KEY, latest_assessments
 from policy_atlas.options_scoping.labels import DocumentLabels, labels_for_snapshots
 from policy_atlas.options_scoping.longlist.coverage import (
     ROLE_BUCKETS,
@@ -192,6 +192,7 @@ from policy_atlas.runtime.capability_registry import (
     validate_plan,
 )
 from policy_atlas.runtime.scoping_plan import (
+    ASSESSMENT_PURPOSE,
     PROFILE_LINE_KEYS,
     ScopingPlan,
     longlist_inputs,
@@ -4054,6 +4055,7 @@ def _option_summary_fields(
     where_country: str | None = None,
     measure_names: Mapping[str, str] | None = None,
     assessment: Any | None = None,
+    assessment_runs: Mapping[str, uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     maturity = maturity_of(coverage, where_country=where_country, today_year=date.today().year)
     return {
@@ -4094,11 +4096,35 @@ def _option_summary_fields(
                 state=assessment.state,
                 failure_reason=assessment.failure_reason,
                 current=assessment.design_version == row.design_version,
+                capability_run_id=(assessment_runs or {}).get(str(assessment.option_assessment_id)),
             )
             if assessment is not None
             else None
         ),
     }
+
+
+def _assessment_runs(conn: Connection, task_id: uuid.UUID) -> dict[str, uuid.UUID]:
+    """Each assessment row's run: the parent walk whose intent record lists it.
+
+    The row itself holds its option walk only once that walk opens, so the
+    parent is read from the run's intent record, which lists every row it
+    queued.
+    """
+    found: dict[str, uuid.UUID] = {}
+    for run_id, context in conn.execute(
+        select(capability_run.c.capability_run_id, evidence_scope.c.context)
+        .join(
+            evidence_scope,
+            evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id,
+        )
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(evidence_scope.c.purpose == ASSESSMENT_PURPOSE)
+    ).tuples():
+        for value in _string_list(_as_mapping(context).get(OPTION_ASSESSMENT_IDS_KEY)):
+            found[value] = run_id
+    return found
 
 
 def _measure_names(conn: Connection, rows: Iterable[Any]) -> dict[str, str]:
@@ -4644,6 +4670,7 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
     assessments = latest_assessments(
         conn, task_id=task_id, design_versions={row.option_id: row.design_version for row in rows}
     )
+    assessment_runs = _assessment_runs(conn, task_id) if assessments else {}
 
     def coverage_of(oid: uuid.UUID) -> Mapping[str, Any]:
         search = searches.get(oid)
@@ -4675,6 +4702,7 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
                 where_country=where_country,
                 measure_names=measure_names,
                 assessment=assessments.get(oid),
+                assessment_runs=assessment_runs,
             )
         )
         for oid in [*themed, *unthemed]
@@ -5267,6 +5295,7 @@ def option_out(conn: Connection, task_id: uuid.UUID, option_id: uuid.UUID) -> Op
             assessment=latest_assessments(
                 conn, task_id=task_id, design_versions={option_id: row.design_version}
             ).get(option_id),
+            assessment_runs=_assessment_runs(conn, task_id),
         ),
         design=design,
         design_features=list(design.design_features),

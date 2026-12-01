@@ -4864,8 +4864,12 @@ export interface components {
          *         state: Where the assessment stands.
          *         failure_reason: Why it failed, in plain words; `null` unless `failed`.
          *         current: Whether it is of the option's current design version.
+         *         capability_run_id: The assessment run (the parent walk) that made
+         *             it; `null` when that run is not known.
          */
         OptionAssessmentStateOut: {
+            /** Capability Run Id */
+            capability_run_id?: string | null;
             /** Current */
             current: boolean;
             /** Failure Reason */

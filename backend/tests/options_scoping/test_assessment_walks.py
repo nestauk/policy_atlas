@@ -223,6 +223,8 @@ def test_a_start_assesses_the_shortlisted_options_with_no_finished_assessment(
             if str(row.option_assessment_id) in started.json()["option_assessment_ids"]
         }
         assert opened == {(mentoring, 2, 1, "queued"), (package, 1, 1, "queued")}
+        card = client.get(f"/api/v1/tasks/{built.task_id}/options/{package}", headers=owner.headers)
+        assert card.json()["assessment"]["capability_run_id"] == started.json()["capability_run_id"]
         end_walks(engine, built.task_id)
 
 
@@ -331,6 +333,7 @@ def test_an_option_off_the_shortlist_keeps_its_assessment_and_its_read(
             "state": "assessed",
             "failure_reason": None,
             "current": True,
+            "capability_run_id": None,
         }
 
 

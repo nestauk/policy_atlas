@@ -1017,11 +1017,14 @@ class OptionAssessmentStateOut(BaseModel):
         state: Where the assessment stands.
         failure_reason: Why it failed, in plain words; `null` unless `failed`.
         current: Whether it is of the option's current design version.
+        capability_run_id: The assessment run (the parent walk) that made
+            it; `null` when that run is not known.
     """
 
     state: AssessmentState
     failure_reason: str | None = None
     current: bool
+    capability_run_id: uuid.UUID | None = None
 
 
 class AssessmentSearchOut(BaseModel):

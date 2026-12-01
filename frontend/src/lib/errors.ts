@@ -51,8 +51,9 @@ export const conflictSentences: Record<ConflictCode, string> = {
   nothing_to_propose: "Every included option already has a place or was set aside. There is nothing left to propose.",
   not_included: "Only an included option can be on the shortlist.",
   // Assess's refusals.
-  too_many_options: "The shortlist holds more options than one assessment takes. Take some off the shortlist.",
-  nothing_to_assess: "Every shortlisted option is already assessed. There is nothing new to assess.",
+  // The shortlist says how many to take off (`assessLimitLine`); this is the line without the number.
+  too_many_options: "You can assess up to 10 options. Take some off the shortlist.",
+  nothing_to_assess: "Every shortlisted option is already assessed.",
   // Per-user caps and the check-in confirmation window.
   // No numbers here: the limits are server settings (RUNS_PER_USER,
   // TASK_QUOTA_PER_YEAR) and the quota banner reads its number from `/me`.

@@ -109,23 +109,27 @@ function ProgressLine({ taskId, option }: { taskId: string; option: OptionSummar
  *   options: The run's options, in shortlist order.
  *   running: The run is still working.
  *   done: How the run ended, once it has: options assessed, in the run, failed.
+ *   reportReady: Two or more options are assessed, so "Open the report" leads somewhere.
  */
 export function AssessProgress({
   taskId,
   options,
   running,
   done,
+  reportReady,
 }: {
   taskId: string;
   options: OptionSummaryOut[];
   running: boolean;
   done: { assessed: number; total: number; failed: number };
+  /** Two or more options are assessed, so a report exists to open. */
+  reportReady: boolean;
 }) {
   if (!running) {
     return (
       <Card role="status" className="mt-8 px-5 py-4">
         <p className="text-body text-ink">{assessedLine(done.assessed, done.total, done.failed)}</p>
-        {done.assessed > 0 && (
+        {reportReady && (
           <Link to={`/tasks/${taskId}/result?view=report`} className={cn(LINK_CLASS, "mt-1.5 inline-block text-body")}>
             {OPEN_REPORT}
           </Link>

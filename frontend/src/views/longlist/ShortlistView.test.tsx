@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MOCK_OPTION_ID_NO_IN_SCOPE, mockLonglist } from "../../mock/fixtures";
 import { ShortlistView } from "./ShortlistView";
 import { CARD_FROM_SHORTLIST } from "./OptionCard";
+import { assessedLine } from "../../ui/brand/assessment";
+import { holdsPlace } from "./longlistPresentation";
 import { PublicViewProvider } from "../publicView";
 import { RISK_APPETITE_LABELS } from "../workspace/planVocabulary";
 import {
@@ -368,7 +370,7 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     assessError = { code: "too_many_options" };
     renderShortlist();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The shortlist holds more options than one assessment takes. Take some off the shortlist.",
+      "You can assess up to 10 options. Take some off the shortlist.",
     );
   });
 
@@ -385,12 +387,16 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
   });
 
   it("during a run: Assessing, off, and the progress card with each option's state in words", () => {
-    renderShortlist({ active_run: { capability_run_id: "walk", status: "running", started_at: "2026-01-01T00:00:00Z" } }, (longlist) => {
-      for (const option of longlist.options!) {
-        if (option.option_id === MOCK_OPTION_ID_ADDED_BY_YOU) option.assessment = { state: "reading", current: true, failure_reason: null };
-        if (option.option_id === MOCK_OPTION_ID_PACKAGE) option.assessment = { state: "assessed", current: true, failure_reason: null };
-      }
-    });
+    renderShortlist(
+      { active_run: { capability_run_id: "walk", status: "running", started_at: "2026-01-01T00:00:00Z" } },
+      (longlist) => {
+        for (const option of longlist.options!) {
+          if (option.option_id === MOCK_OPTION_ID_ADDED_BY_YOU) option.assessment = { state: "reading", current: true, failure_reason: null, capability_run_id: "walk" };
+          if (option.option_id === MOCK_OPTION_ID_PACKAGE) option.assessment = { state: "assessed", current: true, failure_reason: null, capability_run_id: "walk" };
+        }
+      },
+      [{ purpose: "assessment", status: "running", capability_run_id: "walk" }],
+    );
     expect(screen.getByRole("button", { name: "Assessing" })).toBeDisabled();
     const card = screen.getByRole("heading", { name: "Assessing 2 options" }).parentElement!;
     expect(within(card).getByText("Reading 24 documents")).toBeInTheDocument();
@@ -404,7 +410,9 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     renderShortlist(
       {},
       (longlist) => {
-        for (const option of longlist.options!) option.assessment = { state: "assessed", current: true, failure_reason: null };
+        for (const option of longlist.options!) {
+          if (holdsPlace(option)) option.assessment = { state: "assessed", current: true, failure_reason: null, capability_run_id: "walk" };
+        }
       },
       [{ purpose: "assessment", status: "succeeded", capability_run_id: "walk" }],
     );
@@ -421,9 +429,9 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
       (longlist) => {
         for (const option of longlist.options!) {
           if (option.option_id === MOCK_OPTION_ID_ADDED_BY_YOU) {
-            option.assessment = { state: "failed", current: true, failure_reason: "the page was too long to write in one go" };
+            option.assessment = { state: "failed", current: true, failure_reason: "the page was too long to write in one go", capability_run_id: "walk" };
           }
-          if (option.option_id === MOCK_OPTION_ID_PACKAGE) option.assessment = { state: "assessed", current: true, failure_reason: null };
+          if (option.option_id === MOCK_OPTION_ID_PACKAGE) option.assessment = { state: "assessed", current: true, failure_reason: null, capability_run_id: "walk" };
         }
       },
       [{ purpose: "assessment", status: "degraded", capability_run_id: "walk" }],
@@ -431,6 +439,25 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(screen.getByText("The assessment did not finish: the page was too long to write in one go.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Assess 1 more" })).toBeEnabled();
     expect(screen.getByText("1 of 2 options assessed. One did not finish.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open the report" })).not.toBeInTheDocument();
+  });
+
+  it("the progress card lists only the options of its own run", () => {
+    renderShortlist(
+      {},
+      (longlist) => {
+        for (const option of longlist.options!) {
+          if (option.option_id === MOCK_OPTION_ID_ADDED_BY_YOU) option.assessment = { state: "assessed", current: true, failure_reason: null, capability_run_id: "earlier" };
+          if (option.option_id === MOCK_OPTION_ID_PACKAGE) option.assessment = { state: "failed", current: true, failure_reason: null, capability_run_id: "walk" };
+        }
+      },
+      [{ purpose: "assessment", status: "degraded", capability_run_id: "walk" }],
+    );
+    expect(screen.getByText("0 of 1 option assessed. One did not finish.")).toBeInTheDocument();
+  });
+
+  it("says how many did not finish in a word", () => {
+    expect(assessedLine(7, 10, 3)).toBe("7 of 10 options assessed. Three did not finish.");
   });
 
   it("links back to the longlist instead of repeating it", async () => {
