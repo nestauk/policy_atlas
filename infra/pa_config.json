@@ -13,7 +13,7 @@
                 "from_name": "Policy Atlas",
                 "announcements": false,
                 "pictures": false,
-                "reply_to": "discoveryhub@nesta.org.uk"
+                "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {
                 "cpu": 2048,
@@ -60,7 +60,7 @@
                 "from_name": "Policy Atlas",
                 "announcements": false,
                 "pictures": false,
-                "reply_to": "discoveryhub@nesta.org.uk"
+                "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {
                 "cpu": 2048,

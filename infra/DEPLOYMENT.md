@@ -1251,7 +1251,7 @@ in the `email` block of `infra/pa_config.json` turn the parts on:
 
 ```json
 "email": {"enabled": true, "announcements": false, "pictures": false,
-          "reply_to": "discoveryhub@nesta.org.uk", "...": "..."}
+          "reply_to": "policyatlas@nesta.org.uk", "...": "..."}
 ```
 
 | Key | What it does |

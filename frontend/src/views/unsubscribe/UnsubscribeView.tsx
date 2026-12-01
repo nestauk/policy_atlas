@@ -8,7 +8,7 @@ import { LINK_CLASS, PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
 import { NavLogo } from "../../ui/brand/Nav";
 
 /** Where a person writes when their link does not work. */
-const CONTACT_ADDRESS = "discoveryhub@nesta.org.uk";
+const CONTACT_ADDRESS = "policyatlas@nesta.org.uk";
 
 const SERVICE_EMAIL_LINE =
   "We still email you when there is something you must know about your account, for example planned downtime.";

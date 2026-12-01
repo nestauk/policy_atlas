@@ -52,7 +52,7 @@ OPS_ENVIRONMENT_NAMES = {
 # Set on the ops container only when email.announcements is true.
 ANNOUNCEMENT_ENVIRONMENT = {
     "ANNOUNCEMENT_FROM_ADDRESS": "Policy Atlas <updates@v3.policyatlas.uk>",
-    "ANNOUNCEMENT_REPLY_TO": "discoveryhub@nesta.org.uk",
+    "ANNOUNCEMENT_REPLY_TO": "policyatlas@nesta.org.uk",
     "PUBLIC_SITE_URL": "https://v3.policyatlas.uk",
     "PUBLIC_API_URL": "https://api.v3.policyatlas.uk",
     "ANNOUNCEMENT_IMAGE_BUCKET": None,

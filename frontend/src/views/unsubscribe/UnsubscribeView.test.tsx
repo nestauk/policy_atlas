@@ -83,9 +83,9 @@ describe("Unsubscribe page", () => {
     render(<UnsubscribeView />);
 
     expect(screen.getByRole("heading", { name: BAD_LINK })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "discoveryhub@nesta.org.uk" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "policyatlas@nesta.org.uk" })).toHaveAttribute(
       "href",
-      "mailto:discoveryhub@nesta.org.uk",
+      "mailto:policyatlas@nesta.org.uk",
     );
     expect(screen.queryByRole("button", { name: "Unsubscribe" })).not.toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -99,9 +99,9 @@ describe("Unsubscribe page", () => {
     await user.click(screen.getByRole("button", { name: "Unsubscribe" }));
 
     expect(await screen.findByRole("heading", { name: BAD_LINK })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "discoveryhub@nesta.org.uk" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "policyatlas@nesta.org.uk" })).toHaveAttribute(
       "href",
-      "mailto:discoveryhub@nesta.org.uk",
+      "mailto:policyatlas@nesta.org.uk",
     );
   });
 
