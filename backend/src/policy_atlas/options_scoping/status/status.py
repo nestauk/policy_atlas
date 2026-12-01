@@ -1,6 +1,6 @@
 """The ``longlist_status`` step: each option against the baseline's measures.
 
-One call (``longlist_status_v2``) marks every option of the task that has no
+One call (``longlist_status_v3``) marks every option of the task that has no
 status yet: its status for the home government, the other places it is in
 force (``option.status_also_in``), one sentence on what choosing it could still
 add (``option.would_be_new``) and the basis of the mark (``option.status_basis``:

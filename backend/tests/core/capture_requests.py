@@ -147,7 +147,9 @@ from policy_atlas.options_scoping.reads.analyst_prompt import build_analyst_mess
 from policy_atlas.options_scoping.reads.first_read_prompt import build_first_read_messages
 from policy_atlas.options_scoping.reads.reads_backend import OpenAIReadsBackend
 from policy_atlas.options_scoping.reads.repair_prompt import (
+    SummaryRepairWire,
     WrittenRepairWire,
+    build_summary_repair_messages,
     build_written_repair_messages,
 )
 from policy_atlas.options_scoping.scoping_backend import OpenAILonglistBackend
@@ -818,6 +820,11 @@ ENTRIES: tuple[Entry, ...] = (
         step="baseline_write_repair",
         messages=build_written_repair_messages(sentences_json="[]"),
         wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("baseline_write_repair", "summary", lambda: _reads().structured(
+        step="baseline_write_repair",
+        messages=build_summary_repair_messages(summaries_json="[]"),
+        wire=SummaryRepairWire, max_output_tokens=8_000, prompt_version="v1",
     )),
     Entry("longlist_status", "", lambda: _reads().structured(
         step="longlist_status",

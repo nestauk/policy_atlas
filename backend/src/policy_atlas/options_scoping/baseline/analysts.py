@@ -39,7 +39,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.core.prompt_fields import scrub_nul
+from policy_atlas.core.prompt_fields import scrub_nul, scrub_nul_deep
 from policy_atlas.core.schema import (
     baseline_driver,
     baseline_measure,
@@ -224,7 +224,7 @@ def store_paper(
     Returns:
         The new ``scoping_paper_id``.
     """
-    meta = json.loads(scrub_nul(json.dumps(result.meta(), ensure_ascii=False)))
+    meta = scrub_nul_deep(result.meta())
     paper_id = uuid.uuid4()
     conn.execute(
         scoping_paper.insert().values(

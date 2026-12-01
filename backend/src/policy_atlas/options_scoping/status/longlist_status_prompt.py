@@ -1,4 +1,4 @@
-"""The longlist status: each option against the measures ledger (``longlist_status_v2``).
+"""The longlist status: each option against the measures ledger (``longlist_status_v3``).
 
 One call marks every longlist option against the baseline's measures, so that
 a policy maker is not offered as new something that already exists: its status
@@ -17,7 +17,7 @@ from typing import Literal
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
-LONGLIST_STATUS_PROMPT_VERSION = "longlist_status_v2"
+LONGLIST_STATUS_PROMPT_VERSION = "longlist_status_v3"
 LONGLIST_STATUS_MAX_OUTPUT_TOKENS = 8_000
 
 
@@ -125,6 +125,12 @@ Guidelines.
   fund or deliver, or a programme that reaches some of the group is "in
   place in part". If you can name something real that the option would still
   add, the status is not "in place".
+- An option to extend, widen, strengthen or make mandatory something that
+  exists matches the measure that exists, and is "in place in part": never
+  "none found" and never "in place".
+- Check each answer against its own last field: if "would be new" names
+  something the option would add to a measure you matched, the status is "in
+  place in part".
 - An option that joins several things (food and activity, say) is matched
   part by part: a measure in force that does one part makes it "in place in
   part".

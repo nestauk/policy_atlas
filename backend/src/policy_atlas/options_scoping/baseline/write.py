@@ -47,7 +47,10 @@ from policy_atlas.options_scoping.reads.first_read import chosen_documents
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.options_scoping.reads.repair_prompt import WRITTEN_REPAIR_PROMPT_VERSION
+from policy_atlas.options_scoping.reads.repair_prompt import (
+    SUMMARY_REPAIR_PROMPT_VERSION,
+    WRITTEN_REPAIR_PROMPT_VERSION,
+)
 from policy_atlas.options_scoping.reads.write import SummaryJudge, write_sections
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 
@@ -178,6 +181,7 @@ def baseline_write_scope(
                 "prompt_versions": {
                     "writer": BASELINE_WRITE_PROMPT_VERSION,
                     "repair": WRITTEN_REPAIR_PROMPT_VERSION,
+                    "summary_repair": SUMMARY_REPAIR_PROMPT_VERSION,
                     "judge": JUDGE_PROMPT_VERSION,
                 },
                 "steps": {"writer": BASELINE_WRITE_STEP, "repair": BASELINE_REPAIR_STEP},
