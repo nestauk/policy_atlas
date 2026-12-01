@@ -22,3 +22,6 @@ OPTION_DOCUMENT_LIMIT = 150
 #: Seconds the parent walk waits for one round of option walks (one pool width).
 #: The whole wait is ``ceil(options / ASSESS_WIDTH)`` rounds.
 ASSESS_WAIT_PER_ROUND_S = 5400.0
+
+#: Documents (titles and abstracts) sent in one option screen call.
+OPTION_SCREEN_BATCH = 25

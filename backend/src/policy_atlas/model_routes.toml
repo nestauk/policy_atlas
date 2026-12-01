@@ -129,6 +129,13 @@ measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeou
 baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 900 }
 baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 1500 }
 baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+# One option's assessment. Starting timeouts, to be set from staging timings:
+# the analyst's 900 s is for one turn request of its tool loop, not the whole loop.
+option_search_plan = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+option_screen = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }
+scheme_ledger = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+option_map = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 900 }
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle
 # tier). Effort as the branch sent it: "none" on Terra (the judge was measured at it;

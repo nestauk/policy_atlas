@@ -88,6 +88,26 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
     OpenAIGroundingJudgeBackend,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
+from policy_atlas.options_scoping.assess.analyst_prompt import (
+    HappenedPaperWire,
+    build_option_analyst_brief,
+)
+from policy_atlas.options_scoping.assess.map_prompt import (
+    OptionMapWire,
+    build_option_map_messages,
+)
+from policy_atlas.options_scoping.assess.scheme_ledger_prompt import (
+    SchemeLedgerWire,
+    build_scheme_ledger_messages,
+)
+from policy_atlas.options_scoping.assess.screen_prompt import (
+    OptionScreenWire,
+    build_option_screen_messages,
+)
+from policy_atlas.options_scoping.assess.search_plan_prompt import (
+    OptionSearchPlanWire,
+    build_option_search_plan_messages,
+)
 from policy_atlas.options_scoping.baseline.analyst_prompt import InPlacePaperWire
 from policy_atlas.options_scoping.baseline.ledger_prompt import (
     MeasuresLedgerWire,
@@ -787,6 +807,54 @@ ENTRIES: tuple[Entry, ...] = (
             options_json='[{"id": "O001", "name": "Housing First", "description": "Housing."}]',
         ),
         wire=LonglistStatusWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    # One option's assessment
+    Entry("option_search_plan", "", lambda: _reads().structured(
+        step="option_search_plan",
+        messages=build_option_search_plan_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            option="Housing First. Homes first, then support.", status="Not yet checked.",
+            longlist_findings="## Housing First", baseline="No baseline sections.",
+        ),
+        wire=OptionSearchPlanWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("option_screen", "", lambda: _reads().structured(
+        step="option_screen",
+        messages=build_option_screen_messages(
+            question="What reduces rough sleeping?", where="England",
+            option="Housing First.", mechanism="Homes first.", relatives_json="[]",
+            documents_json='[{"id": "D00000001", "title": "Housing First evaluation"}]',
+        ),
+        wire=OptionScreenWire, max_output_tokens=6_000, prompt_version="v1",
+    )),
+    Entry("scheme_ledger", "", lambda: _reads().structured(
+        step="scheme_ledger",
+        messages=build_scheme_ledger_messages(
+            option="Housing First.", mechanism="Homes first.", relatives_json="[]",
+            records_json="[]",
+        ),
+        wire=SchemeLedgerWire, max_output_tokens=16_000, prompt_version="v1",
+    )),
+    Entry("option_map", "", lambda: _reads().structured(
+        step="option_map",
+        messages=build_option_map_messages(
+            question="What reduces rough sleeping?", where="England",
+            option="Housing First.", catalogue_json="[]",
+        ),
+        wire=OptionMapWire, max_output_tokens=12_000, prompt_version="v1",
+    )),
+    Entry("option_analyst", "", lambda: _reads().analyst_turn(
+        step="option_analyst",
+        opening=build_analyst_messages(brief=build_option_analyst_brief(
+            kind="happened", question="What reduces rough sleeping?", where="England",
+            today="2026-11-30", option="Housing First.", mechanism="Homes first.",
+            status="Not yet checked.", baseline="No baseline sections.",
+            counts="0 documents held.", ledger_json="{}", map_json="{}",
+        )),
+        transcript=[],
+        wire=HappenedPaperWire,
+        final_message=None,
+        prompt_version="v1",
     )),
     # Theory of change
     Entry("toc_draft", "", lambda: _toc().draft(plan=_PLAN, existing_theory=None)),

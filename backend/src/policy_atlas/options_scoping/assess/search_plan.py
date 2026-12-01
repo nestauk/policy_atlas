@@ -1,38 +1,107 @@
-"""The ``option_search_plan`` step of an option's assessment (a stub for now).
+"""The ``option_search_plan`` step: one call plans the option's searches in six lanes.
 
-What the real step will do: one call reads the option's design, the plan, the
-longlist's status and the baseline's short form, and plans searches in six
-lanes. The plan is stored on ``option_assessment.search_plan`` and on the
-option walk's intent record (``search_plan``), where ``acquire`` runs it as
-written (its directive carries ``planned_queries: true``).
+The call reads the plan's question and place, the option's design, how it
+relates to what is in place (from its status), what the longlist recorded
+about it and the baseline's short form. The whole answer (the mechanism, the
+lanes, the schemes named from memory and the relatives) is stored on
+``option_assessment.search_plan``. The queries go on the option walk's intent
+record (``search_plan``), one group for each lane, where ``acquire`` runs them
+as written (its directive carries ``planned_queries: true``).
 
-Until it is built, the step moves the assessment to ``searching`` and stores a
-marker plan with no query, so ``acquire`` searches nothing and the walk runs to
-its end. It already proves the rerun seam: a plan stored by any generation of
-the same option and design version is used again, not made again.
+A plan stored by any generation of the same option and design version is used
+again with no call. An answer that leaves out a lane is malformed: it is tried
+once more, then the step fails.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Any
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
+from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import evidence_scope, option_assessment
+from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
+from policy_atlas.options_scoping.assess.inputs import (
+    longlist_findings,
+    option_row,
+    option_text,
+    status_text,
+)
+from policy_atlas.options_scoping.assess.search_plan_prompt import (
+    LANES,
+    OPTION_SEARCH_PLAN_MAX_OUTPUT_TOKENS,
+    OPTION_SEARCH_PLAN_PROMPT_VERSION,
+    OptionSearchPlanWire,
+    build_option_search_plan_messages,
+)
 from policy_atlas.options_scoping.assess.store import (
     assessment_for_step,
     move_state,
     stored_for_option,
 )
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
 
-#: The marker plan the stub stores: no group, so no query.
-STUB_SEARCH_PLAN: dict[str, Any] = {"prompt_version": "not_built", "groups": []}
+log = structlog.get_logger()
+
+#: The route step of the option search plan call.
+OPTION_SEARCH_PLAN_STEP = "option_search_plan"
+
+
+def scrubbed(value: Any) -> Any:
+    """Strip NUL bytes from every string of a JSON-ready value.
+
+    Args:
+        value: A model answer dumped to JSON-ready values.
+
+    Returns:
+        The same value with every string scrubbed.
+    """
+    if isinstance(value, str):
+        return scrub_nul(value)
+    if isinstance(value, list):
+        return [scrubbed(item) for item in value]
+    if isinstance(value, dict):
+        return {key: scrubbed(item) for key, item in value.items()}
+    return value
+
+
+def _all_lanes(wire: OptionSearchPlanWire) -> OptionSearchPlanWire | None:
+    return wire if {lane.lane for lane in wire.lanes} >= set(LANES) else None
+
+
+def planned_groups(search_plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The stored plan's queries as the search runner takes them: one group for each lane.
+
+    Args:
+        search_plan: ``option_assessment.search_plan``.
+
+    Returns:
+        ``[{"lane", "covers", "queries": [...]}]`` in the order of :data:`LANES`.
+    """
+    return [
+        {
+            "lane": name,
+            "covers": name,
+            "queries": [
+                search["search"]
+                for lane in search_plan.get("lanes", [])
+                if lane.get("lane") == name
+                for search in lane.get("searches", [])
+            ],
+        }
+        for name in LANES
+    ]
 
 
 def option_search_plan_scope(
@@ -44,11 +113,7 @@ def option_search_plan_scope(
     backend: ReadsBackend,
     connect: ConnectFactory,
 ) -> dict[str, Any]:
-    """Move the assessment to ``searching`` and store the option's search plan.
-
-    A plan stored by an earlier generation is reused; otherwise the marker
-    plan is made. Either way it is written on this row and on the walk's
-    intent record.
+    """Move the assessment to ``searching``, plan the option's searches and store the plan.
 
     Args:
         conn: The step's connection; the plan commits with the step.
@@ -59,10 +124,12 @@ def option_search_plan_scope(
         connect: Opens one short committed transaction (the state move).
 
     Returns:
-        ``queries`` (0), ``made`` (1 when this run made the plan, 0 when it
-        reused one) and ``reason: not_built``.
+        ``queries`` (planned), ``lanes``, ``made`` (1 when this run made the
+        plan, 0 when it reused one) and ``usage_totals``.
+
+    Raises:
+        RuntimeError: If the call fails, or leaves out a lane, after its retry.
     """
-    del run_id, backend
     row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(
         connect, task_id=task_id, option_assessment_id=row.option_assessment_id, state="searching"
@@ -70,13 +137,49 @@ def option_search_plan_scope(
     stored = stored_for_option(
         conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
     )
-    plan = stored.search_plan if stored.search_plan is not None else STUB_SEARCH_PLAN
+    usage = UsageAccumulator()
+    plan: dict[str, Any]
+    if stored.search_plan is not None:
+        plan = dict(stored.search_plan)
+    else:
+        scoping_plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        option = option_row(conn, task_id=task_id, option_id=row.option_id)
+        messages = build_option_search_plan_messages(
+            question=scoping_plan.question,
+            where=scoping_plan.where.text,
+            today=date.today().isoformat(),
+            option=option_text(option),
+            status=status_text(option),
+            longlist_findings=longlist_findings(conn, task_id=task_id, option_id=row.option_id),
+            baseline=baseline_short_form(conn, task_id),
+        )
+        outcome = call_with_retry(
+            OPTION_SEARCH_PLAN_STEP,
+            lambda: backend.structured(
+                step=OPTION_SEARCH_PLAN_STEP,
+                messages=messages,
+                wire=OptionSearchPlanWire,
+                max_output_tokens=OPTION_SEARCH_PLAN_MAX_OUTPUT_TOKENS,
+                prompt_version=OPTION_SEARCH_PLAN_PROMPT_VERSION,
+            ),
+            _all_lanes,
+            event="option_search_plan",
+        )
+        for call_usage in outcome.usages:
+            usage.add(call_usage)
+        if outcome.value is None:
+            raise RuntimeError("the option search plan call failed or left out a lane")
+        plan = {
+            "prompt_version": OPTION_SEARCH_PLAN_PROMPT_VERSION,
+            **scrubbed(outcome.value.model_dump(mode="json")),
+        }
     conn.execute(
         option_assessment.update()
         .where(option_assessment.c.task_id == task_id)
         .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
         .values(search_plan=plan)
     )
+    groups = planned_groups(plan)
     scope_context = conn.execute(
         select(evidence_scope.c.context)
         .where(evidence_scope.c.evidence_scope_id == context.scope_id)
@@ -86,6 +189,18 @@ def option_search_plan_scope(
         evidence_scope.update()
         .where(evidence_scope.c.evidence_scope_id == context.scope_id)
         .where(evidence_scope.c.task_id == task_id)
-        .values(context={**scope_context, SEARCH_PLAN_KEY: plan})
+        .values(
+            context={
+                **scope_context,
+                SEARCH_PLAN_KEY: {"prompt_version": plan.get("prompt_version"), "groups": groups},
+            }
+        )
     )
-    return {"queries": 0, "made": int(stored.search_plan is None), "reason": "not_built"}
+    summary = {
+        "queries": sum(len(group["queries"]) for group in groups),
+        "lanes": len(groups),
+        "made": int(stored.search_plan is None),
+        "usage_totals": usage.payload(),
+    }
+    log.info("option_search_plan.stored", queries=summary["queries"], made=summary["made"])
+    return summary

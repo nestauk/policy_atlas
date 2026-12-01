@@ -23,7 +23,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from typing import Any, NotRequired, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict, get_args, get_origin
 
 from langfuse import Langfuse
 from openai.lib._parsing._completions import type_to_response_format_param
@@ -441,7 +441,7 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
 
 
 def _stub_paper[P: AnalystPaperWire](wire: type[P]) -> P:
-    """A paper that fits ``wire``: the shared fields filled, every added list empty."""
+    """A paper that fits ``wire``: added lists empty, choices their first, texts "Stub."."""
     values: dict[str, Any] = {
         "paper_markdown": "Stub paper.",
         "how_sure": "Stub.",
@@ -450,8 +450,14 @@ def _stub_paper[P: AnalystPaperWire](wire: type[P]) -> P:
         "used_from_notes": [],
         "reading_cut_short": "no",
     }
-    for name in wire.model_fields:
-        values.setdefault(name, [])
+    for name, field in wire.model_fields.items():
+        origin = get_origin(field.annotation)
+        if origin is list:
+            values.setdefault(name, [])
+        elif origin is Literal:
+            values.setdefault(name, get_args(field.annotation)[0])
+        else:
+            values.setdefault(name, "Stub.")
     return wire.model_validate(values)
 
 
@@ -561,6 +567,58 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
                 ]
             }
         )
+    return _stub_option_step(step, messages)
+
+
+def _stub_option_step(step: str, messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    """The stub's answer for each structured step of an option's assessment."""
+    from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
+    from policy_atlas.options_scoping.assess.scheme_ledger_prompt import SchemeLedgerWire
+    from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
+    from policy_atlas.options_scoping.assess.search_plan_prompt import (
+        LANES,
+        OptionSearchPlanWire,
+    )
+
+    if step == "option_search_plan":
+        return OptionSearchPlanWire.model_validate(
+            {
+                "mechanism": "A stub mechanism.",
+                "lanes": [
+                    {
+                        "lane": lane,
+                        "searches": [
+                            {
+                                "search": {
+                                    "source": "openalex",
+                                    "query": f"stub {lane}",
+                                    "government_sources_only": False,
+                                    "from_year": None,
+                                },
+                                "why": "Stub.",
+                            }
+                        ],
+                    }
+                    for lane in LANES
+                ],
+                "named_schemes": [],
+                "relatives": [],
+            }
+        )
+    if step == "option_screen":
+        documents = _data_after(messages, "the lane\nthat found it):")
+        return OptionScreenWire.model_validate(
+            {
+                "decisions": [
+                    {"id": item["id"], "keep": True, "about": "option", "worth": 2, "why": "Stub."}
+                    for item in documents
+                ]
+            }
+        )
+    if step == "scheme_ledger":
+        return SchemeLedgerWire(schemes=[], named_not_held=[], unsure=[])
+    if step == "option_map":
+        return OptionMapWire(questions=[], core=[], splits=[], thin=[])
     raise RuntimeError(f"no stub answer for step {step!r}")
 
 
@@ -580,7 +638,8 @@ class StubReadsBackend:
     raised exception fails the call), else with one note quoting the first
     numbered line it was sent, the card ``"Stub card."`` and one outline part.
     ``structured`` answers with ``answers[step](messages)`` when given, else
-    with a small valid answer for each step of the baseline chain.
+    with a small valid answer for each step of the baseline chain and of an
+    option's assessment (the option screen keeps every document).
     ``analyst_turn`` answers with ``analyst(...)`` when given, else emits a
     paper at once. Every call is recorded under a lock: first reads in
     :attr:`calls`, structured calls as ``(step, messages)`` in

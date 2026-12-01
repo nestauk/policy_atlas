@@ -218,6 +218,12 @@ SITES: tuple[Site, ...] = (
     Site("baseline_analyst", "baseline_analyst", 900, READS),
     Site("baseline_write", "baseline_write", 1500, READS),
     Site("baseline_write_repair", "baseline_write_repair", 600, READS),
+    # One option's assessment (reads_backend.py structured and analyst_turn)
+    Site("option_search_plan", "option_search_plan", 300, READS),
+    Site("option_screen", "option_screen", 120, READS),
+    Site("scheme_ledger", "scheme_ledger", 600, READS),
+    Site("option_map", "option_map", 600, READS),
+    Site("option_analyst", "option_analyst", 900, READS),
     # The longlist status (reads_backend.py structured)
     Site("longlist_status", "longlist_status", 300, READS),
     # --- Theory of change: one client, the timeout read from the route file;

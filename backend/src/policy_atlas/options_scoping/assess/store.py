@@ -158,6 +158,8 @@ class StoredForOption:
         chain: The chain and its placements.
         artefact_id: The written page.
         papers: The newest ``scoping_paper`` row of each kind.
+        documents: The screen's decision on each document (``basis.documents``),
+            keyed by ``task_source_snapshot_id``, the newest of each.
     """
 
     option_assessment_ids: list[uuid.UUID] = field(default_factory=list)
@@ -167,6 +169,7 @@ class StoredForOption:
     chain: Any | None = None
     artefact_id: uuid.UUID | None = None
     papers: dict[str, Row[Any]] = field(default_factory=dict)
+    documents: dict[str, Any] = field(default_factory=dict)
 
 
 def stored_for_option(
@@ -175,9 +178,9 @@ def stored_for_option(
     """Read what any generation of an option's assessment already stored.
 
     The seam every option step starts from: a rerun finds the earlier search
-    plan, scheme ledger, map, papers, chain and page, and makes only what is
-    missing. The documents and their first reads are the task's own rows and
-    need no lookup here.
+    plan, screen decisions, scheme ledger, map, papers, chain and page, and
+    makes only what is missing. The documents and their first reads are the
+    task's own rows and need no lookup here.
 
     Args:
         conn: Open connection.
@@ -214,6 +217,9 @@ def stored_for_option(
             .order_by(scoping_paper.c.created_at)
         ):
             papers[paper.kind] = paper  # the newest of each kind wins
+    documents: dict[str, Any] = {}
+    for row in rows:
+        documents.update((row.basis or {}).get("documents", {}))
     return StoredForOption(
         option_assessment_ids=ids,
         search_plan=newest("search_plan"),
@@ -222,6 +228,7 @@ def stored_for_option(
         chain=newest("chain"),
         artefact_id=newest("artefact_id"),
         papers=papers,
+        documents=documents,
     )
 
 
