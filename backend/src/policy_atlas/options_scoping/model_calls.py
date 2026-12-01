@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import structlog
+from pydantic import ValidationError
 
 from policy_atlas.core.usage import TokenUsage, UsageResult
 
@@ -38,6 +39,7 @@ def call_with_retry[R, T](
     check: Callable[[R], T | None],
     *,
     final_check: Callable[[R], T | None] | None = None,
+    retry_errors: bool = True,
     event: str,
 ) -> CallOutcome[T]:
     """Make one model call and one retry; never raises.
@@ -53,6 +55,11 @@ def call_with_retry[R, T](
         final_check: When given, checks the LAST attempt in place of ``check``
             (a looser test: an answer ``check`` would refuse is still kept if
             ``final_check`` accepts it on the final attempt).
+        retry_errors: When False, only an answer that arrived and was refused
+            (by ``check``, or because it does not fit its model) is tried
+            again; a call that failed for any other reason (a timeout, a lost
+            connection, which the client has already retried) ends the
+            attempts.
         event: The log event prefix (``"<event>.call_failed"``,
             ``"<event>.call_malformed"``).
 
@@ -67,6 +74,8 @@ def call_with_retry[R, T](
             log.warning(
                 f"{event}.call_failed", call=name, attempt=attempt, error_type=type(exc).__name__
             )
+            if not retry_errors and not isinstance(exc, ValidationError):
+                return CallOutcome(name=name, value=None, attempts=attempt, usages=usages)
             continue
         usages.append(usage)
         last = attempt == CALL_ATTEMPTS

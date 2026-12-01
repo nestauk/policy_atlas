@@ -526,7 +526,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
             }
         )
     if step == "baseline_write_repair":
-        sentences = _data_after(messages, "the cited lines):")
+        sentences = _data_after(messages, "before and after it):")
         return WrittenRepairWire.model_validate(
             {
                 "repaired": [
