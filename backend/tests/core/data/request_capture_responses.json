@@ -304,10 +304,10 @@
   "path": "/openai/v1/responses",
   "step": "baseline_write_repair",
   "timeout": {
-   "connect": 600.0,
-   "pool": 600.0,
-   "read": 600.0,
-   "write": 600.0
+   "connect": 180.0,
+   "pool": 180.0,
+   "read": 180.0,
+   "write": 180.0
   },
   "variant": ""
  },
@@ -331,10 +331,10 @@
   "path": "/openai/v1/responses",
   "step": "baseline_write_repair",
   "timeout": {
-   "connect": 600.0,
-   "pool": 600.0,
-   "read": 600.0,
-   "write": 600.0
+   "connect": 180.0,
+   "pool": 180.0,
+   "read": 180.0,
+   "write": 180.0
   },
   "variant": "summary"
  },
@@ -1501,7 +1501,7 @@
  {
   "body": {
    "input": [
-    "system:1b682d71216e76d9",
+    "system:c005dd5e53df9016",
     "user:8419fe8aa70937f0"
    ],
    "max_output_tokens": 32000,
@@ -1546,10 +1546,10 @@
   "path": "/openai/v1/responses",
   "step": "page_write_repair",
   "timeout": {
-   "connect": 600.0,
-   "pool": 600.0,
-   "read": 600.0,
-   "write": 600.0
+   "connect": 180.0,
+   "pool": 180.0,
+   "read": 180.0,
+   "write": 180.0
   },
   "variant": ""
  },
@@ -1628,10 +1628,10 @@
   "path": "/openai/v1/responses",
   "step": "scoping_report_repair",
   "timeout": {
-   "connect": 600.0,
-   "pool": 600.0,
-   "read": 600.0,
-   "write": 600.0
+   "connect": 180.0,
+   "pool": 180.0,
+   "read": 180.0,
+   "write": 180.0
   },
   "variant": ""
  },

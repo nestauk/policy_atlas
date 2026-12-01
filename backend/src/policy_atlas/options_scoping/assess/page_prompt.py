@@ -1,4 +1,4 @@
-"""The assessment page of one option (``option_page_v2``).
+"""The assessment page of one option (``option_page_v3``).
 
 One call writes the page from the six working papers, the scheme ledger, the
 chain and the balance of each step: a headline, a line of ratings in plain
@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
 
-OPTION_PAGE_PROMPT_VERSION = "option_page_v2"
+OPTION_PAGE_PROMPT_VERSION = "option_page_v3"
 OPTION_PAGE_MAX_OUTPUT_TOKENS = 32_000
 
 #: The page's sections, in order: key, then heading. The heading of ``tried``
@@ -207,6 +207,9 @@ The sections, in this order, with these keys:
    evidence itself ("The one evaluation that supports this step measured
    girls in one year group, not all children"). Do not mention the count,
    the balance or "our judgement".
+   The ids of the steps ("s3") are for the "step" field only: in a sentence,
+   say what the step is ("the step from lower sugar purchases to lower
+   energy intake"), never its id.
 7. views: who argues what and what each view rests on; the case against; what
    could go wrong and who would lose. Views of interested parties are
    attributed by name.

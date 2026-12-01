@@ -194,7 +194,7 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "measures_ledger_merge": 900.0,
     "baseline_analyst": 480.0,
     "baseline_write": 600.0,
-    "baseline_write_repair": 600.0,
+    "baseline_write_repair": 180.0,
     "option_search_plan": 300.0,
     "option_screen": 120.0,
     "scheme_ledger": 600.0,
@@ -203,10 +203,10 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "option_chain_repair": 300.0,
     "option_placement": 300.0,
     "page_write": 600.0,
-    "page_write_repair": 600.0,
+    "page_write_repair": 180.0,
     "option_preferences": 300.0,
     "scoping_report": 600.0,
-    "scoping_report_repair": 600.0,
+    "scoping_report_repair": 180.0,
     "chat_title": 20.0,
 }
 

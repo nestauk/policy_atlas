@@ -134,7 +134,7 @@ measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout
 measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
 baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
 baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed: timeout_s is the longest wait between pieces; probes saw one pause of about 225 s mid-answer
-baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
 # One option's assessment. Starting timeouts, to be set from staging timings:
 # the analyst's 900 s is for one turn request of its tool loop, not the whole loop.
 option_search_plan = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
@@ -145,11 +145,11 @@ option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480
 option_chain_repair = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 option_placement = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 page_write = { tier = "standard", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
-page_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+page_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
 option_preferences = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
 # The report over the assessed options: one call on the top model (a starting timeout).
 scoping_report = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
-scoping_report_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+scoping_report_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle
 # tier). Effort as the branch sent it: "none" on Terra (the judge was measured at it;
