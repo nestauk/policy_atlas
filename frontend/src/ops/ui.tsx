@@ -1,9 +1,10 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "../ui/brand/Button";
 import { cn } from "../ui/brand/cn";
 import { InfoHint } from "../ui/brand/InfoHint";
+import { ListFootRow, ShowMore } from "../ui/brand/list/ListFoot";
 import { SortArrow, type SortOrder } from "../ui/brand/SortableColumnHeader";
 import { ChevronIcon, MoreIcon, SearchIcon, iconButtonClass, ICON_ROW } from "../ui/brand/icons";
 import { CAPTION_LABEL_CLASS, PANE_LABEL_CLASS } from "../ui/brand/label";
@@ -482,6 +483,78 @@ export const TD_CLASS = "border-t border-line px-3 py-3 align-top text-meta text
 /** A figures column: right-aligned, one line. Wrap the value in `Figures` so
  *  only its digits take tabular figures (they widen the spaces too). */
 export const FIGURE_CLASS = "whitespace-nowrap text-right";
+
+/** How many rows a long ops list shows at first, and how many more each "Show more" adds. */
+export const SHOW_MORE_STEP = 50;
+
+const FOCUSABLE = "a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex='-1'])";
+
+/**
+ * The rows a long ops list shows: the first 50, then 50 more each "Show
+ * more". The server still sends every row, so search, filters and sort run on
+ * the full list before this takes its slice.
+ *
+ * Args:
+ *   rows: The rows after search, filters and sort.
+ *   resetKey: Changes when the search, a filter or the sort changes; the
+ *     list then goes back to its first 50.
+ *   keep: A row that must stay in sight (a ticked one). The list grows to
+ *     reach the last such row, and stays that long until `resetKey` changes.
+ *
+ * Returns:
+ *   `shown`, the rows to draw; `hasMore`; `showMore` and `showAll`; and
+ *   `setList`, the ref for the element whose children are the rows. After "Show
+ *   more", focus moves to the first row that arrived, as on the Tasks list.
+ */
+export function useShowMore<T>(rows: readonly T[], resetKey: string, keep?: (row: T) => boolean) {
+  const [limit, setLimit] = useState(SHOW_MORE_STEP);
+  const [key, setKey] = useState(resetKey);
+  if (key !== resetKey) {
+    setKey(resetKey);
+    setLimit(SHOW_MORE_STEP);
+  }
+  let count = Math.min(limit, rows.length);
+  if (keep !== undefined) {
+    for (let index = rows.length - 1; index >= count; index -= 1) {
+      if (keep(rows[index])) {
+        count = index + 1;
+        break;
+      }
+    }
+  }
+  if (count > limit) setLimit(count);
+
+  // The list's element, and the row "Show more" asked to focus (a new object per click).
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ from: number } | null>(null);
+  useEffect(() => {
+    const row = focusRequest === null ? undefined : container?.children[focusRequest.from];
+    if (!(row instanceof HTMLElement)) return;
+    let target = row.querySelector<HTMLElement>(FOCUSABLE);
+    if (target === null) {
+      // A row with nothing to press takes focus itself, so reading goes on from there.
+      row.setAttribute("tabindex", "-1");
+      target = row;
+    }
+    target.focus();
+  }, [focusRequest, container]);
+
+  return {
+    shown: rows.slice(0, count),
+    hasMore: count < rows.length,
+    showMore: () => {
+      setFocusRequest({ from: count });
+      setLimit(count + SHOW_MORE_STEP);
+    },
+    showAll: () => setLimit(Number.POSITIVE_INFINITY),
+    setList: setContainer,
+  };
+}
+
+/** "Show more" under a long ops list, on the main app's list foot; nothing once every row shows. */
+export function ShowMoreFoot({ more }: { more: { hasMore: boolean; showMore: () => void } }) {
+  return more.hasMore ? <ListFootRow start={<ShowMore loading={false} onShowMore={more.showMore} />} /> : null;
+}
 
 /**
  * A list with no rows: the label inside the table's frame, under its

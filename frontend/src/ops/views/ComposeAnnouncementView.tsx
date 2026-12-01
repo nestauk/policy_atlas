@@ -1,36 +1,54 @@
-import { useEffect, useId, useMemo, useRef, useState, type InputHTMLAttributes } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
 
 import { formatDate } from "../../lib/dates";
 import { formatCount } from "../../lib/format";
-import { rememberedKey } from "../../lib/remembered";
 import { Button } from "../../ui/brand/Button";
 import { FilterChip } from "../../ui/brand/Chip";
 import { cn } from "../../ui/brand/cn";
+import { BoldIcon, ItalicIcon, LinkIcon, iconButtonClass } from "../../ui/brand/icons";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
 import { PANE_LABEL_CLASS } from "../../ui/brand/label";
 import { ChoiceRow } from "../../ui/brand/ChoiceRow";
 import { PageBackLink } from "../../ui/brand/PageHeader";
+import { ARRIVE_MS, canAnimate } from "../../ui/motion/motion";
 import {
   OpsApiError,
+  useAnnouncementDraft,
+  useAnnouncements,
   useCohorts,
+  useDraftCalls,
   useOrganisations,
   usePeople,
   useRecipientPreview,
   useSendAnnouncement,
   useSendTest,
   useUploadImage,
+  type AnnouncementDraft,
   type AnnouncementKind,
   type Audience,
+  type DraftFields,
   type RecipientPreview,
 } from "../api";
 import { plural, sentence } from "../format";
-import { Dialog, FailedDialog, FailedLine, Field, FormHeader, INPUT_CLASS, SearchSelect } from "../ui";
+import {
+  DANGER_CLASS,
+  Dialog,
+  FailedDialog,
+  FailedLine,
+  Field,
+  FormHeader,
+  INPUT_CLASS,
+  Loading,
+  SearchSelect,
+  ShowMoreFoot,
+  useShowMore,
+} from "../ui";
 import { EmailPreview, KIND_WORDS, LEFT_OUT_WORDS, Marked, leftOutReasons, leftOutTotal } from "./announcementParts";
 
 /* Compose (design annex § Compose and § Confirm dialog). */
 
-/** The fields the browser keeps until the email is sent (not the picture's bytes). */
+/** The form's fields, as a draft holds them (not the picture's bytes). */
 interface Draft {
   kind: AnnouncementKind;
   everyone: boolean;
@@ -55,25 +73,9 @@ const EMPTY: Draft = {
   image_alt: "",
 };
 
-const DRAFT_KEY = rememberedKey("ops-announcement", "new");
-
-function readDraft(): Draft {
-  try {
-    const stored = window.localStorage.getItem(DRAFT_KEY);
-    return stored === null ? EMPTY : { ...EMPTY, ...(JSON.parse(stored) as Partial<Draft>) };
-  } catch {
-    return EMPTY;
-  }
-}
-
-function writeDraft(draft: Draft | null) {
-  try {
-    if (draft === null) window.localStorage.removeItem(DRAFT_KEY);
-    else window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-  } catch {
-    // Without storage a reload loses the text; the page works the same.
-  }
-}
+/** The text fields, in the server's names. */
+const FIELDS = ["subject", "body", "button_label", "button_url", "image_url", "image_alt"] as const;
+type FieldName = (typeof FIELDS)[number] | "form";
 
 /** The audience as the routes take it. A chosen item is "cohort:<id>", "org:<id>" or "user:<id>". */
 function audienceOf(draft: Draft): Audience {
@@ -81,6 +83,144 @@ function audienceOf(draft: Draft): Audience {
   return draft.everyone
     ? { everyone: true, cohort_ids: [], org_ids: [], user_ids: [] }
     : { everyone: false, cohort_ids: ids("cohort:"), org_ids: ids("org:"), user_ids: ids("user:") };
+}
+
+/** The form as the draft routes take it; the chosen items are kept while "everyone" is on. */
+function draftFieldsOf(draft: Draft): DraftFields {
+  const ids = (prefix: string) => draft.chosen.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+  const { kind, subject, body, button_label, button_url, image_url, image_alt } = draft;
+  return {
+    kind,
+    subject,
+    body,
+    button_label,
+    button_url,
+    image_url,
+    image_alt,
+    audience: { everyone: draft.everyone, cohort_ids: ids("cohort:"), org_ids: ids("org:"), user_ids: ids("user:") },
+  };
+}
+
+/** A saved draft as the form's fields. */
+function draftOf(saved: AnnouncementDraft): Draft {
+  const { kind, subject, body, button_label, button_url, image_url, image_alt, audience } = saved;
+  const keys = (prefix: string, ids: string[] | undefined) => (ids ?? []).map((id) => `${prefix}${id}`);
+  return {
+    kind,
+    everyone: audience.everyone,
+    chosen: [...keys("cohort:", audience.cohort_ids), ...keys("org:", audience.org_ids), ...keys("user:", audience.user_ids)],
+    subject,
+    body,
+    button_label,
+    button_url,
+    image_url,
+    image_alt,
+  };
+}
+
+/** How long after the last change a draft saves by itself. */
+const SAVE_AFTER_MS = 1000;
+
+type SaveStatus = "idle" | "saving" | "saved" | "failed";
+interface DraftConflict {
+  name: string | null;
+  at: string;
+  version: number;
+}
+
+/**
+ * The draft's autosave, one per open form. The first real change of a new
+ * email creates the draft at once; later changes save a second after the last
+ * one. One save is in flight at a time, and the latest form is saved after it.
+ * An answer only moves the version on; it never touches the form. A save that
+ * finds someone else's newer version stops the saving until the operator
+ * chooses (`resume`).
+ *
+ * Args:
+ *   calls: The draft routes.
+ *   opened: The draft the page opened, or null for a new email.
+ *   report: Where the saver tells the page its status, a conflict and a new draft's id.
+ */
+function createSaver(
+  calls: ReturnType<typeof useDraftCalls>,
+  opened: AnnouncementDraft | null,
+  report: { status: (status: SaveStatus) => void; conflict: (conflict: DraftConflict) => void; created: (id: string) => void },
+) {
+  const start = opened === null ? EMPTY : draftOf(opened);
+  let id = opened?.draft_id ?? null;
+  let version = opened?.version ?? 0;
+  let saved = JSON.stringify(draftFieldsOf(start));
+  let latest = start;
+  let running: Promise<void> | null = null;
+  let paused = false;
+  let timer = 0;
+
+  const run = (keepalive = false): Promise<void> => {
+    window.clearTimeout(timer);
+    if (running !== null) return running;
+    running = (async () => {
+      while (!paused) {
+        const fields = draftFieldsOf(latest);
+        const text = JSON.stringify(fields);
+        if (text === saved) return;
+        report.status("saving");
+        try {
+          const answer = id === null ? await calls.create(fields) : await calls.save(id, { ...fields, version }, keepalive);
+          if (id === null) {
+            id = answer.draft_id;
+            report.created(id);
+          }
+          version = answer.version;
+          saved = text;
+          report.status("saved");
+        } catch (error) {
+          if (error instanceof OpsApiError && error.code === "draft_changed") {
+            paused = true;
+            const details = error.details as { updated_by_name: string | null; updated_at: string; version: number };
+            report.status("idle");
+            report.conflict({ name: details.updated_by_name, at: details.updated_at, version: details.version });
+          } else {
+            report.status("failed");
+          }
+          return;
+        }
+      }
+    })().finally(() => {
+      running = null;
+    });
+    return running;
+  };
+
+  return {
+    /** The form changed. */
+    edit(next: Draft) {
+      latest = next;
+      if (paused) return;
+      window.clearTimeout(timer);
+      if (JSON.stringify(draftFieldsOf(next)) === saved) return;
+      if (id === null) void run();
+      else timer = window.setTimeout(() => void run(), SAVE_AFTER_MS);
+    },
+    /** Save now what is not saved yet; resolves when nothing is in flight. */
+    flush: (keepalive = false): Promise<void> => (paused ? (running ?? Promise.resolve()) : run(keepalive)),
+    /** Saving goes on, from `nextVersion` when given; `holds` is the text the server now has, when the form took it. */
+    resume(nextVersion?: number, holds?: Draft) {
+      if (nextVersion !== undefined) version = nextVersion;
+      if (holds !== undefined) {
+        saved = JSON.stringify(draftFieldsOf(holds));
+        latest = holds;
+      }
+      paused = false;
+      void run();
+    },
+    /** No more saves (sent or deleted); resolves once a save in flight has ended. */
+    stop(): Promise<void> {
+      paused = true;
+      window.clearTimeout(timer);
+      return running ?? Promise.resolve();
+    },
+    id: () => id,
+  };
 }
 
 /** The message fields as the routes take them: an empty optional field is null. */
@@ -95,9 +235,6 @@ function messageOf(draft: Draft) {
     image_alt: optional(draft.image_alt),
   };
 }
-
-const FIELDS = ["subject", "body", "button_label", "button_url", "image_url", "image_alt"] as const;
-type FieldName = (typeof FIELDS)[number] | "form";
 
 /** The field a 422 `invalid_message` names in its details; any other answer sits under the test button. */
 function fieldOf(details: unknown): FieldName {
@@ -186,24 +323,227 @@ const KINDS: ReadonlyArray<{ kind: AnnouncementKind; label: string; sentence: st
   },
 ];
 
+type MarkKind = "bold" | "italic" | "link";
+
+/**
+ * What a formatting button does to the message: the range to replace, the
+ * text that replaces it, and the selection afterwards. Bold and Italic wrap
+ * the selection in `**` or `*` (an empty pair with the caret inside when
+ * nothing is selected) and unwrap a selection that already has the mark,
+ * inside or just around it. Link writes `[selection](https://)` with the
+ * caret after `https://`, or inside the brackets when nothing is selected.
+ */
+function markEdit(value: string, start: number, end: number, kind: MarkKind) {
+  const chosen = value.slice(start, end);
+  if (kind === "link") {
+    const insert = `[${chosen}](https://)`;
+    const caret = chosen === "" ? start + 1 : start + insert.length - 1;
+    return { from: start, to: end, insert, select: [caret, caret] as const };
+  }
+  const mark = kind === "bold" ? "**" : "*";
+  const n = mark.length;
+  // Italic's single star must not be one half of a bold pair.
+  const boldAround = value.slice(Math.max(0, start - 2), start) === "**" && value.slice(end, end + 2) === "**";
+  const boldInside = chosen.length >= 4 && chosen.startsWith("**") && chosen.endsWith("**");
+  if (start >= n && value.slice(start - n, start) === mark && value.slice(end, end + n) === mark && (kind === "bold" || !boldAround)) {
+    return { from: start - n, to: end + n, insert: chosen, select: [start - n, end - n] as const };
+  }
+  if (chosen.length >= 2 * n && chosen.startsWith(mark) && chosen.endsWith(mark) && (kind === "bold" || !boldInside)) {
+    const inner = chosen.slice(n, -n);
+    return { from: start, to: end, insert: inner, select: [start, start + inner.length] as const };
+  }
+  return { from: start, to: end, insert: mark + chosen + mark, select: [start + n, end + n] as const };
+}
+
+/**
+ * Makes a formatting change in the textarea through the browser's own editing
+ * (`insertText`), so Undo takes it back and the field's change handler runs as
+ * for typing. Where that is missing, it sets the text and sends the same
+ * input event (no Undo then).
+ */
+function applyMark(area: HTMLTextAreaElement, kind: MarkKind) {
+  const edit = markEdit(area.value, area.selectionStart, area.selectionEnd, kind);
+  area.focus();
+  area.setSelectionRange(edit.from, edit.to);
+  let done = false;
+  try {
+    done = document.execCommand(edit.insert === "" ? "delete" : "insertText", false, edit.insert);
+  } catch {
+    done = false;
+  }
+  if (!done) {
+    area.setRangeText(edit.insert, edit.from, edit.to);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  area.setSelectionRange(edit.select[0], edit.select[1]);
+}
+
+const MARK_BUTTONS: ReadonlyArray<{ kind: MarkKind; label: string; Icon: typeof BoldIcon }> = [
+  { kind: "bold", label: "Bold", Icon: BoldIcon },
+  { kind: "italic", label: "Italic", Icon: ItalicIcon },
+  { kind: "link", label: "Link", Icon: LinkIcon },
+];
+
 const ADD_LABEL = "Add a cohort, an organisation or a person";
 const SECTION_CLASS = "flex flex-col gap-5 border border-line-2 bg-paper p-6 shadow-paper max-md:p-4";
 
+/**
+ * A new email (`/announcements/new`) or a saved draft
+ * (`/announcements/drafts/:draftId`). The page keeps what it opened: when a new
+ * email's first save moves the address to its draft, the form stays as it is.
+ */
 export function ComposeAnnouncementView() {
+  const { draftId } = useParams();
+  const [openedId] = useState(draftId ?? null);
+  return openedId === null ? <ComposeForm opened={null} /> : <OpenDraft id={openedId} />;
+}
+
+/** A saved draft: read once, then the form holds the text. */
+function OpenDraft({ id }: { id: string }) {
+  const draft = useAnnouncementDraft(id);
+  if (draft.isPending) return <Loading />;
+  if (draft.isError) {
+    const back = <PageBackLink to="/announcements">Emails</PageBackLink>;
+    return (
+      <>
+        <FormHeader back={back} title="Email" />
+        {draft.error instanceof OpsApiError && draft.error.status === 404 ? (
+          <p role="status" className="mt-6 text-body font-semibold text-navy">
+            This draft no longer exists. It was sent or deleted.
+          </p>
+        ) : (
+          <div className="mt-6">
+            <FailedLine message="Could not load the email." onRetry={() => void draft.refetch()} />
+          </div>
+        )}
+      </>
+    );
+  }
+  return <ComposeForm opened={draft.data} />;
+}
+
+function ComposeForm({ opened }: { opened: AnnouncementDraft | null }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const cohorts = useCohorts();
   const organisations = useOrganisations();
   const people = usePeople();
+  // The sender comes with the announcements list; without sender settings it is unknown.
+  const fromAddress = useAnnouncements().data?.from_address ?? "Policy Atlas <updates@…>";
   const previewCall = useRecipientPreview();
   const sendTest = useSendTest();
   const upload = useUploadImage();
   const send = useSendAnnouncement();
   const testHelpId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
 
-  const [draft, setDraft] = useState<Draft>(readDraft);
+  const [draft, setDraft] = useState<Draft>(() => (opened === null ? EMPTY : draftOf(opened)));
   const update = (change: Partial<Draft>) => setDraft((current) => ({ ...current, ...change }));
-  useEffect(() => writeDraft(draft), [draft]);
+
+  // The draft on the server, saved as the operator edits (see createSaver).
+  const calls = useDraftCalls();
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [conflict, setConflict] = useState<DraftConflict | null>(null);
+  const [draftId, setDraftId] = useState(opened?.draft_id ?? null);
+  const [saver] = useState(() =>
+    createSaver(calls, opened, { status: setSaveStatus, conflict: setConflict, created: setDraftId }),
+  );
+  useEffect(() => saver.edit(draft), [saver, draft]);
+  // A new email's first save gives the page its draft's address, in place (the same form stays mounted).
+  const draftPath = draftId === null ? null : `/announcements/drafts/${draftId}`;
+  useEffect(() => {
+    if (draftPath !== null && location.pathname !== draftPath) navigate(draftPath, { replace: true });
+  }, [draftPath, location.pathname, navigate]);
+  // Leaving the page saves what is not saved yet; hiding it (a closed tab) tries to.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void saver.flush(true);
+    };
+    const onPageHide = () => void saver.flush(true);
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPageHide);
+      void saver.flush();
+    };
+  }, [saver]);
+  const [conflictError, setConflictError] = useState(false);
+  const loadSaved = async () => {
+    const id = saver.id();
+    if (id === null || conflict === null) return;
+    try {
+      const fresh = await calls.read(id);
+      const text = draftOf(fresh);
+      saver.resume(fresh.version, text);
+      setDraft(text);
+      setPictureSrc(null);
+      setConflict(null);
+      setConflictError(false);
+    } catch {
+      setConflictError(true);
+    }
+  };
+  const keepEditing = () => {
+    if (conflict === null) return;
+    // The operator chose to overwrite: the next save carries the server's version.
+    saver.resume(conflict.version);
+    setConflict(null);
+    setConflictError(false);
+  };
+  const [deleting, setDeleting] = useState(false);
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const deleteDraft = async () => {
+    const id = saver.id();
+    if (id === null) return;
+    setDeletePending(true);
+    setDeleteFailed(false);
+    await saver.stop();
+    try {
+      await calls.remove(id);
+    } catch (error) {
+      if (!(error instanceof OpsApiError && error.status === 404)) {
+        setDeletePending(false);
+        setDeleteFailed(true);
+        saver.resume();
+        return;
+      }
+    }
+    navigate("/announcements");
+  };
+  const [gone, setGone] = useState(false);
+  const [settling, setSettling] = useState(false);
+  // The preview at the email's own width, with the form cards hidden (kept mounted).
+  // `moving` is true while the columns ease (the form clips only then and while shut).
+  const [expanded, setExpanded] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const asideRef = useRef<HTMLElement>(null);
+  const holdAt = useRef(0);
+  const toggleExpanded = () => {
+    // A reversal mid-move keeps holding the preview where the move started.
+    if (!moving) holdAt.current = asideRef.current?.getBoundingClientRect().top ?? 0;
+    setExpanded((open) => !open);
+    setMoving(canAnimate(asideRef.current));
+  };
+  useLayoutEffect(() => {
+    if (!moving) return undefined;
+    // The form's height changes above or beside the preview: each frame, scroll so the
+    // preview stays where the eye is (the page's own limits move it, smoothly, if they must).
+    const aside = asideRef.current;
+    let frame = 0;
+    const hold = () => {
+      if (aside !== null) window.scrollBy(0, aside.getBoundingClientRect().top - holdAt.current);
+      frame = window.requestAnimationFrame(hold);
+    };
+    hold();
+    const id = window.setTimeout(() => setMoving(false), ARRIVE_MS);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(id);
+    };
+  }, [moving, expanded]);
 
   // The server's answer for the kind and audience it was asked about.
   const [preview, setPreview] = useState<{ key: string; answer: RecipientPreview } | null>(null);
@@ -332,216 +672,296 @@ export function ComposeAnnouncementView() {
 
   return (
     <>
-      <FormHeader back={<PageBackLink to="/announcements">Announcements</PageBackLink>} title="New announcement" />
-      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-        <div className="flex min-w-0 flex-col gap-6">
-          <section aria-labelledby="ann-kind" className={SECTION_CLASS}>
-            <h2 id="ann-kind" className={PANE_LABEL_CLASS}>
-              1 · Kind
-            </h2>
-            <div role="radiogroup" aria-labelledby="ann-kind" className="flex flex-col gap-1">
-              {KINDS.map((choice) => (
-                <ChoiceRow
-                  key={choice.kind}
-                  label={choice.label}
-                  sentences={[choice.sentence]}
-                  selected={draft.kind === choice.kind}
-                  onChoose={() => update({ kind: choice.kind })}
-                />
-              ))}
-            </div>
-          </section>
+      <FormHeader back={<PageBackLink to="/announcements">Emails</PageBackLink>} title="New email" />
+      {/* The save line and Delete draft keep their room, so the form never moves when they appear. */}
+      <div className="mt-1 flex min-h-8 flex-wrap items-center justify-between gap-x-4 text-meta">
+        <p aria-live="polite" className="flex flex-wrap items-baseline gap-x-3 text-grey">
+          {saveStatus === "saving" && "Saving…"}
+          {saveStatus === "saved" && "Saved"}
+          {saveStatus === "failed" && (
+            <>
+              <span className="text-red">Could not save the draft.</span>
+              <button type="button" onClick={() => void saver.flush()} className={cn(QUIET_CONTROL_CLASS, "text-meta")}>
+                Try again
+              </button>
+            </>
+          )}
+        </p>
+        {draftId !== null && (
+          <button type="button" onClick={() => setDeleting(true)} className={cn(QUIET_CONTROL_CLASS, "text-meta")}>
+            Delete draft
+          </button>
+        )}
+      </div>
+      {/* Expand and collapse ease the grid's columns and gaps in one move, and the form's
+          height as Collapse eases a block's. The form keeps its resting width (`cqw`, the
+          grid's width), so its text does not reflow while its column closes. */}
+      <div
+        className={cn(
+          "@container mt-4 grid items-start [overflow-anchor:none]",
+          "transition-[grid-template-columns,column-gap,row-gap] duration-300 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+          expanded
+            ? "gap-0 lg:grid-cols-[minmax(0,0fr)_minmax(0,48rem)]"
+            : "gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]",
+        )}
+      >
+        <div
+          inert={expanded}
+          aria-hidden={expanded || undefined}
+          className={cn(
+            "grid min-w-0",
+            "transition-[grid-template-rows,opacity] duration-300 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+            expanded ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]",
+          )}
+        >
+          <div className={cn("relative min-h-0", (expanded || moving) && "overflow-hidden")}>
+            <div className="flex w-[100cqw] flex-col gap-6 lg:w-[calc(100cqw-26rem-1.5rem)]">
+              <section aria-labelledby="ann-kind" className={SECTION_CLASS}>
+                <h2 id="ann-kind" className={PANE_LABEL_CLASS}>
+                  1 · Kind
+                </h2>
+                <div role="radiogroup" aria-labelledby="ann-kind" className="flex flex-col gap-1">
+                  {KINDS.map((choice) => (
+                    <ChoiceRow
+                      key={choice.kind}
+                      label={choice.label}
+                      sentences={[choice.sentence]}
+                      selected={draft.kind === choice.kind}
+                      onChoose={() => update({ kind: choice.kind })}
+                    />
+                  ))}
+                </div>
+              </section>
 
-          <section aria-labelledby="ann-who" className={SECTION_CLASS}>
-            <h2 id="ann-who" className={PANE_LABEL_CLASS}>
-              2 · Who gets it
-            </h2>
-            <div role="radiogroup" aria-labelledby="ann-who" className="flex flex-col gap-1">
-              <ChoiceRow
-                label="Everyone with an account"
-                sentences={[]}
-                selected={draft.everyone}
-                onChoose={() => update({ everyone: true })}
-              />
-              <ChoiceRow
-                label="Chosen cohorts, organisations and people"
-                sentences={[]}
-                selected={!draft.everyone}
-                onChoose={() => update({ everyone: false })}
-              />
-            </div>
-            {!draft.everyone && (
-              <div className="flex flex-col gap-3">
-                {draft.chosen.length > 0 && (
-                  <ul aria-label="Chosen" className="flex flex-wrap gap-2">
-                    {draft.chosen.map((key, index) => (
-                      <li key={key} className="max-w-full">
-                        <FilterChip
-                          applied
-                          staticWords
-                          onClear={() => update({ chosen: draft.chosen.filter((other) => other !== key) })}
-                          clearLabel={`Remove ${chosenWords[index]}`}
-                        >
-                          {names.get(key) ?? ""}
-                        </FilterChip>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="max-w-md">
-                  <SearchSelect
-                    label={ADD_LABEL}
-                    options={options}
-                    value=""
-                    onChange={(key) => update({ chosen: [...draft.chosen, key] })}
-                    placeholder={ADD_LABEL}
-                    filterLabel={ADD_LABEL}
-                    empty="No cohort, organisation or person matches."
+              <section aria-labelledby="ann-who" className={SECTION_CLASS}>
+                <h2 id="ann-who" className={PANE_LABEL_CLASS}>
+                  2 · Who gets it
+                </h2>
+                <div role="radiogroup" aria-labelledby="ann-who" className="flex flex-col gap-1">
+                  <ChoiceRow
+                    label="Everyone with an account"
+                    sentences={[]}
+                    selected={draft.everyone}
+                    onChoose={() => update({ everyone: true })}
+                  />
+                  <ChoiceRow
+                    label="Chosen cohorts, organisations and people"
+                    sentences={[]}
+                    selected={!draft.everyone}
+                    onChoose={() => update({ everyone: false })}
                   />
                 </div>
-              </div>
-            )}
-            {previewFailed ? (
-              <FailedLine message="Could not work out who gets this email." onRetry={() => setPreviewRun((n) => n + 1)} />
-            ) : (
-              answer !== null && (
-                <div aria-live="polite" className="border-t border-line pt-4">
-                  <p className="text-body text-navy">
-                    <b className="font-bold tabular-nums">{formatCount(answer.will_get)}</b> people get this email
-                  </p>
-                  <p className="mt-1 text-body text-grey">
-                    {`${formatCount(answer.chosen)} chosen.`}
-                    {leftOutTotal(answer) > 0 && ` ${formatCount(leftOutTotal(answer))} left out: ${leftOutReasons(answer)}.`}{" "}
-                    A person in two groups gets one email.{" "}
-                    <button type="button" onClick={() => setListOpen(true)} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
-                      See the list
-                    </button>
-                  </p>
-                </div>
-              )
-            )}
-          </section>
-
-          <section aria-labelledby="ann-message" className={SECTION_CLASS}>
-            <h2 id="ann-message" className={PANE_LABEL_CLASS}>
-              3 · Message
-            </h2>
-            <DraftInput
-              field="subject"
-              draft={draft}
-              update={update}
-              id="ann-subject"
-              label="Subject"
-              error={errorFor("subject")}
-              maxLength={150}
-              autoComplete="off"
-            />
-            <Field
-              id="ann-body"
-              label="Message"
-              help='Plain text. Leave an empty line between paragraphs. Start a line with "- " to make a list.'
-              error={errorFor("body")}
-            >
-              {(describedBy) => (
-                <textarea
-                  id="ann-body"
-                  rows={9}
-                  maxLength={10000}
-                  value={draft.body}
-                  aria-invalid={errorFor("body") !== null}
-                  aria-describedby={describedBy}
-                  onChange={(event) => update({ body: event.target.value })}
-                  className={cn(INPUT_CLASS, "h-auto resize-y py-2 leading-[1.55]")}
-                />
-              )}
-            </Field>
-            <div className="flex flex-col gap-1.5">
-              <p id="ann-picture" className="text-body font-semibold text-navy">
-                Picture (optional)
-              </p>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/png,image/jpeg"
-                aria-labelledby="ann-picture"
-                className="sr-only"
-                tabIndex={-1}
-                onChange={(event) => {
-                  void choosePicture(event.target.files?.[0]);
-                  event.target.value = "";
-                }}
-              />
-              {draft.image_url === "" ? (
-                <div>
-                  <Button variant="outline" disabled={upload.isPending} onClick={() => fileRef.current?.click()}>
-                    Add a picture
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-start gap-4">
-                  {pictureSrc !== null && (
-                    <img src={pictureSrc} alt="" className="h-20 w-32 shrink-0 border border-line-2 object-cover" />
-                  )}
-                  <div className="min-w-0 flex-[1_1_16rem]">
-                    <DraftInput
-                      field="image_alt"
-                      draft={draft}
-                      update={update}
-                      id="ann-picture-alt"
-                      label="Describe the picture"
-                      help="People see these words when their mail program hides pictures."
-                      error={altError}
-                      required
-                      maxLength={200}
-                      autoComplete="off"
-                    />
-                    <button type="button" onClick={removePicture} className={cn(QUIET_CONTROL_CLASS, "mt-2 text-body")}>
-                      Remove
-                    </button>
+                {!draft.everyone && (
+                  <div className="flex flex-col gap-3">
+                    {draft.chosen.length > 0 && (
+                      <ul aria-label="Chosen" className="flex flex-wrap gap-2">
+                        {draft.chosen.map((key, index) => (
+                          <li key={key} className="max-w-full">
+                            <FilterChip
+                              applied
+                              staticWords
+                              onClear={() => update({ chosen: draft.chosen.filter((other) => other !== key) })}
+                              clearLabel={`Remove ${chosenWords[index]}`}
+                            >
+                              {names.get(key) ?? ""}
+                            </FilterChip>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="max-w-md">
+                      <SearchSelect
+                        label={ADD_LABEL}
+                        options={options}
+                        value=""
+                        onChange={(key) => update({ chosen: [...draft.chosen, key] })}
+                        placeholder={ADD_LABEL}
+                        filterLabel={ADD_LABEL}
+                        empty="No cohort, organisation or person matches."
+                      />
+                    </div>
                   </div>
+                )}
+                {previewFailed ? (
+                  <FailedLine message="Could not work out who gets this email." onRetry={() => setPreviewRun((n) => n + 1)} />
+                ) : (
+                  answer !== null && (
+                    <div aria-live="polite" className="border-t border-line pt-4">
+                      <p className="text-body text-navy">
+                        <b className="font-bold tabular-nums">{formatCount(answer.will_get)}</b> people get this email
+                      </p>
+                      <p className="mt-1 text-body text-grey">
+                        {`${formatCount(answer.chosen)} chosen.`}
+                        {leftOutTotal(answer) > 0 && ` ${formatCount(leftOutTotal(answer))} left out: ${leftOutReasons(answer)}.`}{" "}
+                        A person in two groups gets one email.{" "}
+                        <button type="button" onClick={() => setListOpen(true)} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
+                          See the list
+                        </button>
+                      </p>
+                    </div>
+                  )
+                )}
+              </section>
+
+              <section aria-labelledby="ann-message" className={SECTION_CLASS}>
+                <h2 id="ann-message" className={PANE_LABEL_CLASS}>
+                  3 · Message
+                </h2>
+                <DraftInput
+                  field="subject"
+                  draft={draft}
+                  update={update}
+                  id="ann-subject"
+                  label="Subject"
+                  error={errorFor("subject")}
+                  maxLength={150}
+                  autoComplete="off"
+                />
+                <Field
+                  id="ann-body"
+                  label="Message"
+                  help="Use the buttons for bold, italic and links. Start a line with “- ” for a list."
+                  error={errorFor("body")}
+                >
+                  {(describedBy) => (
+                    <>
+                      {/* The buttons keep the textarea's focus and selection: pressing one does not take focus. */}
+                      <div className="flex items-center gap-1">
+                        {MARK_BUTTONS.map((button) => (
+                          <button
+                            key={button.kind}
+                            type="button"
+                            aria-label={button.label}
+                            title={button.label}
+                            aria-controls="ann-body"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => {
+                              if (bodyRef.current !== null) applyMark(bodyRef.current, button.kind);
+                            }}
+                            className={cn(iconButtonClass("chrome"), "border border-line-2")}
+                          >
+                            <button.Icon />
+                          </button>
+                        ))}
+                      </div>
+                      <textarea
+                        ref={bodyRef}
+                        id="ann-body"
+                        rows={9}
+                        maxLength={10000}
+                        value={draft.body}
+                        aria-invalid={errorFor("body") !== null}
+                        aria-describedby={describedBy}
+                        onChange={(event) => update({ body: event.target.value })}
+                        onKeyDown={(event) => {
+                          const key = event.key.toLowerCase();
+                          if (!(event.metaKey || event.ctrlKey) || event.altKey || (key !== "b" && key !== "i")) return;
+                          event.preventDefault();
+                          applyMark(event.currentTarget, key === "b" ? "bold" : "italic");
+                        }}
+                        className={cn(INPUT_CLASS, "h-auto resize-y py-2 leading-[1.55]")}
+                      />
+                    </>
+                  )}
+                </Field>
+                <div className="flex flex-col gap-1.5">
+                  <p id="ann-picture" className="text-body font-semibold text-navy">
+                    Picture (optional)
+                  </p>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    aria-labelledby="ann-picture"
+                    className="sr-only"
+                    tabIndex={-1}
+                    onChange={(event) => {
+                      void choosePicture(event.target.files?.[0]);
+                      event.target.value = "";
+                    }}
+                  />
+                  {draft.image_url === "" ? (
+                    <div>
+                      <Button variant="outline" disabled={upload.isPending} onClick={() => fileRef.current?.click()}>
+                        Add a picture
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-start gap-4">
+                      {pictureSrc !== null && (
+                        <img src={pictureSrc} alt="" className="h-20 w-32 shrink-0 border border-line-2 object-cover" />
+                      )}
+                      <div className="min-w-0 flex-[1_1_16rem]">
+                        <DraftInput
+                          field="image_alt"
+                          draft={draft}
+                          update={update}
+                          id="ann-picture-alt"
+                          label="Describe the picture"
+                          help="People see these words when their mail program hides pictures."
+                          error={altError}
+                          required
+                          maxLength={200}
+                          autoComplete="off"
+                        />
+                        <button type="button" onClick={removePicture} className={cn(QUIET_CONTROL_CLASS, "mt-2 text-body")}>
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {pictureError !== null && (
+                    <p role="alert" className="text-body text-red">
+                      {pictureError}
+                    </p>
+                  )}
+                  {pictureLineError !== null && <p className="text-body text-red">{pictureLineError}</p>}                </div>
+                <div className="grid gap-5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                  <DraftInput
+                    field="button_label"
+                    draft={draft}
+                    update={update}
+                    id="ann-button-label"
+                    label="Button text (optional)"
+                    error={errorFor("button_label")}
+                    maxLength={40}
+                    autoComplete="off"
+                  />
+                  <DraftInput
+                    field="button_url"
+                    draft={draft}
+                    update={update}
+                    id="ann-button-url"
+                    label="Button link"
+                    error={errorFor("button_url")}
+                    type="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
                 </div>
-              )}
-              {pictureError !== null && (
-                <p role="alert" className="text-body text-red">
-                  {pictureError}
-                </p>
-              )}
-              {pictureLineError !== null && <p className="text-body text-red">{pictureLineError}</p>}
-              <p className="text-body text-yellow-deep">Anyone with the link can open this picture. Do not show private data.</p>
+              </section>
             </div>
-            <div className="grid gap-5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-              <DraftInput
-                field="button_label"
-                draft={draft}
-                update={update}
-                id="ann-button-label"
-                label="Button text (optional)"
-                error={errorFor("button_label")}
-                maxLength={40}
-                autoComplete="off"
-              />
-              <DraftInput
-                field="button_url"
-                draft={draft}
-                update={update}
-                id="ann-button-url"
-                label="Button link"
-                error={errorFor("button_url")}
-                type="url"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
-          </section>
+          </div>
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-6 lg:sticky lg:top-6">
-          <section aria-labelledby="ann-preview" className={SECTION_CLASS}>
-            <div className="flex flex-col gap-1">
-              <h2 id="ann-preview" className={PANE_LABEL_CLASS}>
-                Preview
-              </h2>
-              <p className="text-meta text-grey">From: Policy Atlas &lt;updates@…&gt;</p>
+        <aside ref={asideRef} className="flex min-w-0 flex-col gap-6 lg:sticky lg:top-6">
+          <section id="ann-preview-pane" aria-labelledby="ann-preview" className={SECTION_CLASS}>
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex min-w-0 flex-col gap-1">
+                <h2 id="ann-preview" className={PANE_LABEL_CLASS}>
+                  Preview
+                </h2>
+                <p className="text-meta text-grey">From: {fromAddress}</p>
+              </div>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls="ann-preview-pane"
+                onClick={toggleExpanded}
+                className={cn(QUIET_CONTROL_CLASS, "shrink-0 text-meta")}
+              >
+                {expanded ? "Collapse preview" : "Expand preview"}
+              </button>
             </div>
             <EmailPreview
               kind={draft.kind}
@@ -550,14 +970,21 @@ export function ComposeAnnouncementView() {
               buttonLabel={message.button_label}
               picture={draft.image_url === "" ? null : { src: pictureSrc, alt: draft.image_alt }}
             />
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="outline" disabled={sendTest.isPending} onClick={runTest}>
-                Send a test to me
-              </Button>
-              {testedNow && (
-                <span role="status" className="text-meta text-green-deep">
-                  <Marked colour="green">{`Test sent to you at ${formatDate(tested.at, "time")}`}</Marked>
-                </span>
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant="outline" disabled={sendTest.isPending} onClick={runTest}>
+                  Send a test to me
+                </Button>
+                {testedNow && (
+                  <span role="status" className="text-meta text-green-deep">
+                    <Marked colour="green">{`Test sent to you at ${formatDate(tested.at, "time")}`}</Marked>
+                  </span>
+                )}
+              </div>
+              {!testedNow && (
+                <p id={testHelpId} className="text-meta text-grey">
+                  You must send yourself a test before you can send the email.
+                </p>
               )}
             </div>
             {errorFor("form") !== null && (
@@ -575,11 +1002,6 @@ export function ComposeAnnouncementView() {
             >
               Check and send
             </Button>
-            {!testedNow && (
-              <p id={testHelpId} className="text-right text-body text-grey">
-                You must send yourself a test before you can send.
-              </p>
-            )}
           </div>
         </aside>
       </div>
@@ -595,17 +1017,7 @@ export function ComposeAnnouncementView() {
             </Button>
           }
         >
-          <ul className="border-y border-line">
-            {answer.recipients.map((person) => (
-              <li key={person.user_id} className="flex flex-wrap gap-x-3 border-t border-line py-2 text-meta first:border-t-0">
-                <span className="font-semibold text-navy">{person.name}</span>
-                {person.email !== null && <span className="text-grey">{person.email}</span>}
-                {person.reason !== null && (
-                  <span className="text-grey">{`Left out: ${LEFT_OUT_WORDS[person.reason] ?? person.reason}`}</span>
-                )}
-              </li>
-            ))}
-          </ul>
+          <RecipientList recipients={answer.recipients} />
         </Dialog>
       )}
 
@@ -624,30 +1036,118 @@ export function ComposeAnnouncementView() {
           subject={draft.subject}
           kind={draft.kind}
           who={draft.everyone ? "Everyone with an account" : chosenWords.join(", ")}
-          pending={send.isPending}
+          pending={send.isPending || settling}
           error={send.error}
           onClose={() => {
             send.reset();
             setConfirming(false);
           }}
-          onSend={(fingerprint) =>
+          onSend={async (fingerprint) => {
+            // The draft goes with the send, so its latest text is saved first.
+            setSettling(true);
+            await saver.flush();
+            setSettling(false);
             send.mutate(
-              { ...message, kind: draft.kind, audience, fingerprint },
+              { ...message, kind: draft.kind, audience, fingerprint, draft_id: saver.id() },
               {
                 onSuccess: ({ announcement_id }) => {
-                  writeDraft(null);
+                  void saver.stop();
                   navigate(`/announcements/${announcement_id}`);
                 },
                 onError: (error) => {
                   if (error instanceof OpsApiError && error.code === "recipients_changed") {
                     setPreview({ key: audienceKey, answer: error.details as RecipientPreview });
+                  } else if (error instanceof OpsApiError && error.code === "draft_gone") {
+                    void saver.stop();
+                    send.reset();
+                    setConfirming(false);
+                    setGone(true);
                   }
                 },
               },
-            )
-          }
+            );
+          }}
         />
       )}
+
+      {conflict !== null && (
+        <Dialog
+          open
+          onOpenChange={(open) => !open && keepEditing()}
+          title="This draft changed"
+          description={`${conflict.name ?? "Someone else"} saved this draft at ${formatDate(conflict.at, "time")}. Your latest changes are not saved.`}
+          footer={
+            <>
+              <Button variant="ghost" onClick={keepEditing}>
+                Keep editing
+              </Button>
+              <Button onClick={() => void loadSaved()}>Load the saved version</Button>
+            </>
+          }
+        >
+          {conflictError && (
+            <p role="alert" className="text-body text-red">
+              Could not finish the action.
+            </p>
+          )}
+        </Dialog>
+      )}
+
+      {deleting && (
+        <Dialog
+          open
+          onOpenChange={(open) => !open && !deletePending && setDeleting(false)}
+          title="Delete this draft?"
+          description="Other operators will no longer see it."
+          footer={
+            <>
+              <Button variant="ghost" disabled={deletePending} onClick={() => setDeleting(false)}>
+                Cancel
+              </Button>
+              <Button className={DANGER_CLASS} disabled={deletePending} onClick={() => void deleteDraft()}>
+                Delete draft
+              </Button>
+            </>
+          }
+        >
+          {deleteFailed && (
+            <p role="alert" className="text-body text-red">
+              Could not finish the action.
+            </p>
+          )}
+        </Dialog>
+      )}
+
+      {gone && (
+        <Dialog
+          open
+          onOpenChange={(open) => !open && navigate("/announcements")}
+          title="This draft is gone"
+          description="It was already sent or deleted. Nothing was sent now."
+          footer={<Button onClick={() => navigate("/announcements")}>Back to Emails</Button>}
+        />
+      )}
+    </>
+  );
+}
+
+/** "See the list": each person the server named, 50 at a time. */
+function RecipientList({ recipients }: { recipients: RecipientPreview["recipients"] }) {
+  const { setList, ...more } = useShowMore(recipients, "");
+  return (
+    <>
+      <ul ref={setList} className="border-y border-line">
+        {more.shown.map((person) => (
+          <li key={person.user_id} className="flex flex-wrap gap-x-3 border-t border-line py-2 text-meta first:border-t-0">
+            <span className="font-semibold text-navy">{person.name}</span>
+            {person.email !== null && <span className="text-grey">{person.email}</span>}
+            {person.reason !== null && (
+              <span className="text-grey">{`Left out: ${LEFT_OUT_WORDS[person.reason] ?? person.reason}`}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <ShowMoreFoot more={more} />
     </>
   );
 }

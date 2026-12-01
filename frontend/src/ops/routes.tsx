@@ -27,6 +27,8 @@ export const opsRoutes: RouteObject[] = [
       { path: "cohorts/:cohortId/quota", element: <CohortQuotaView /> },
       { path: "announcements", element: <AnnouncementsView /> },
       { path: "announcements/new", element: <ComposeAnnouncementView /> },
+      // The same page: the first save of a new email moves it here without a remount.
+      { path: "announcements/drafts/:draftId", element: <ComposeAnnouncementView /> },
       { path: "announcements/:announcementId", element: <AnnouncementView /> },
       { path: "waitlist", element: <RequestsView /> },
       { path: "*", element: <Navigate to="/people" replace /> },

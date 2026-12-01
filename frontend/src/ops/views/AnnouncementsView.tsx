@@ -5,10 +5,17 @@ import { formatDate } from "../../lib/dates";
 import { Figures } from "../../lib/figures";
 import { formatCount } from "../../lib/format";
 import { cn } from "../../ui/brand/cn";
+import { PANE_LABEL_CLASS } from "../../ui/brand/label";
 import { PageHeader, PagePrimary } from "../../ui/brand/PageHeader";
-import { useAnnouncements, usePeople, type AnnouncementSummary } from "../api";
-import { facts } from "../format";
-import { EmptyRows, FailedLine, Loading, TABLE_CLASS, TABLE_WRAP_CLASS, TD_CLASS, TH_CLASS } from "../ui";
+import {
+  useAnnouncementDrafts,
+  useAnnouncements,
+  usePeople,
+  type AnnouncementDraftSummary,
+  type AnnouncementSummary,
+} from "../api";
+import { ago, facts } from "../format";
+import { EmptyRows, FailedLine, Loading, ShowMoreFoot, TABLE_CLASS, TABLE_WRAP_CLASS, TD_CLASS, TH_CLASS, useShowMore } from "../ui";
 import { KIND_WORDS, LIVE_MS, Marked } from "./announcementParts";
 
 /** The list's Result cell: "N sent", "N sent · M failed", or "Sending: N of M" while rows wait. */
@@ -27,34 +34,106 @@ function result({ counts, created_at }: AnnouncementSummary) {
 /** When, to the minute: "24 Nov, 10:12" ("24 Nov 2025, 10:12" before this year). */
 export const when = (iso: string) => `${formatDate(iso, "short")}, ${formatDate(iso, "time")}`;
 
-/** Announcements (design annex § Announcements list): every email sent, newest first. */
+/** The drafts every operator can continue: subject, kind, and who last saved it when. */
+function DraftsTable({ drafts, myName }: { drafts: AnnouncementDraftSummary[]; myName: string | undefined }) {
+  const navigate = useNavigate();
+  const { setList, ...more } = useShowMore(drafts, "");
+  return (
+    <>
+      <div className={TABLE_WRAP_CLASS}>
+        <table className={TABLE_CLASS} aria-label="Drafts">
+          <thead>
+            <tr>
+              <th className={cn(TH_CLASS, "w-80 pl-4")}>Subject</th>
+              <th className={cn(TH_CLASS, "w-36")}>Kind</th>
+              <th className={cn(TH_CLASS, "w-72")}>Last edited</th>
+            </tr>
+          </thead>
+          <tbody ref={setList}>
+            {more.shown.map((row) => {
+              const to = `/announcements/drafts/${row.draft_id}`;
+              const name = row.updated_by_name === myName ? "You" : row.updated_by_name;
+              return (
+                <tr
+                  key={row.draft_id}
+                  onClick={() => navigate(to)}
+                  className="cursor-pointer bg-paper transition-colors duration-150 hover:bg-blue-tint-2"
+                >
+                  <td className={cn(TD_CLASS, "pl-4")}>
+                    <Link
+                      to={to}
+                      onClick={(event) => event.stopPropagation()}
+                      className={cn(
+                        "block truncate hover:text-blue hover:underline",
+                        row.subject === "" ? "text-grey" : "font-semibold text-navy",
+                      )}
+                      title={row.subject === "" ? undefined : row.subject}
+                    >
+                      {row.subject === "" ? "(no subject)" : row.subject}
+                    </Link>
+                  </td>
+                  <td className={TD_CLASS}>{KIND_WORDS[row.kind]}</td>
+                  <td className={cn(TD_CLASS, "whitespace-nowrap")}>
+                    <Figures text={name === null ? ago(row.updated_at) : facts(name, ago(row.updated_at))} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <ShowMoreFoot more={more} />
+    </>
+  );
+}
+
+/**
+ * Emails (design annex § Announcements list): the drafts, when there are any,
+ * then every email sent, newest first.
+ */
 export function AnnouncementsView() {
   const navigate = useNavigate();
   const auth = useAuth();
   const people = usePeople();
   const announcements = useAnnouncements();
+  const drafts = useAnnouncementDrafts();
   const myName = people.data?.find((person) => person.user_id === auth.user?.sub)?.display_name;
 
-  if (announcements.isPending) return <Loading />;
   const rows = announcements.data?.items ?? [];
+  const { setList, ...more } = useShowMore(rows, "");
+  if (announcements.isPending || drafts.isPending) return <Loading />;
+  // With no drafts the page is the sent list alone, without headings.
+  const withDrafts = drafts.isError || drafts.data.length > 0;
 
   return (
     <>
       <PageHeader
-        title="Announcements"
-        actions={<PagePrimary to="/announcements/new">New announcement</PagePrimary>}
-        filters={
-          <p className="max-w-[44em] text-body text-grey">
-            Email people who have an account. Every email you send is recorded here.
-          </p>
-        }
+        title="Emails"
+        actions={<PagePrimary to="/announcements/new">New email</PagePrimary>}
       />
       <div className="mt-6">
+        {withDrafts && (
+          <section aria-labelledby="emails-drafts" className="mb-10">
+            <h2 id="emails-drafts" className={cn(PANE_LABEL_CLASS, "mb-3")}>
+              Drafts
+            </h2>
+            {drafts.isError ? (
+              <FailedLine message="Could not load the drafts." onRetry={() => void drafts.refetch()} />
+            ) : (
+              <DraftsTable drafts={drafts.data} myName={myName} />
+            )}
+          </section>
+        )}
+        {withDrafts && (
+          <h2 className={cn(PANE_LABEL_CLASS, "mb-3")}>
+            Sent
+          </h2>
+        )}
         {announcements.isError ? (
-          <FailedLine message="Could not load the announcements." onRetry={() => void announcements.refetch()} />
+          <FailedLine message="Could not load the emails." onRetry={() => void announcements.refetch()} />
         ) : (
           <div className={TABLE_WRAP_CLASS}>
-            <table className={TABLE_CLASS} aria-label="Announcements">
+            <table className={TABLE_CLASS} aria-label="Emails">
               <thead>
                 <tr>
                   <th className={cn(TH_CLASS, "w-80 pl-4")}>Subject</th>
@@ -65,8 +144,8 @@ export function AnnouncementsView() {
                   <th className={cn(TH_CLASS, "w-48")}>Result</th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((row) => (
+              <tbody ref={setList}>
+                {more.shown.map((row) => (
                   <tr
                     key={row.announcement_id}
                     onClick={() => navigate(`/announcements/${row.announcement_id}`)}
@@ -97,9 +176,10 @@ export function AnnouncementsView() {
                 ))}
               </tbody>
             </table>
-            {rows.length === 0 && <EmptyRows label="No announcements yet." />}
+            {rows.length === 0 && <EmptyRows label="No emails yet." />}
           </div>
         )}
+        {!announcements.isError && <ShowMoreFoot more={more} />}
       </div>
     </>
   );

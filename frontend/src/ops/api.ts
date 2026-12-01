@@ -22,6 +22,9 @@ export type RecipientPreview = components["schemas"]["AnnouncementRecipientsOut"
 export type AnnouncementSummary = components["schemas"]["AnnouncementSummaryOut"];
 export type AnnouncementDetail = components["schemas"]["AnnouncementDetailOut"];
 export type AnnouncementResult = components["schemas"]["AnnouncementResultOut"];
+export type DraftFields = components["schemas"]["AnnouncementDraftIn"];
+export type AnnouncementDraft = components["schemas"]["AnnouncementDraftOut"];
+export type AnnouncementDraftSummary = components["schemas"]["AnnouncementDraftSummaryOut"];
 
 /** A refused or failed ops call: the HTTP status (0 for no answer) and the
  *  error envelope's code, message and details. */
@@ -97,6 +100,7 @@ const ORGANISATIONS = [...OPS, "organisations"] as const;
 const REQUESTS = [...OPS, "requests"] as const;
 const COHORTS = [...OPS, "cohorts"] as const;
 const ANNOUNCEMENTS = [...OPS, "announcements"] as const;
+const DRAFTS = [...OPS, "announcement-drafts"] as const;
 
 export function usePeople() {
   const client = useOpsClient();
@@ -222,12 +226,63 @@ export function useUploadImage() {
   );
 }
 
-/** Send: on 409 `recipients_changed` the error's `details` is the new preview. */
+/**
+ * Send: on 409 `recipients_changed` the error's `details` is the new preview;
+ * with a `draft_id` the server deletes that draft with the send, or answers
+ * 409 `draft_gone` and sends nothing.
+ */
 export function useSendAnnouncement() {
   return useOpsAction(
-    (client, body: AnnouncementMessage & { kind: AnnouncementKind; audience: Audience; fingerprint: string }) =>
-      unwrap(client.POST("/api/v1/ops/announcements", { body })),
+    (
+      client,
+      body: AnnouncementMessage & { kind: AnnouncementKind; audience: Audience; fingerprint: string; draft_id?: string | null },
+    ) => unwrap(client.POST("/api/v1/ops/announcements", { body })),
   );
+}
+
+/** The drafts every operator can see, most recently saved first. */
+export function useAnnouncementDrafts() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: DRAFTS, queryFn: () => unwrap(client.GET("/api/v1/ops/announcement-drafts")) });
+}
+
+/** One draft to open; read once, as the form then holds the text. */
+export function useAnnouncementDraft(id: string) {
+  const client = useOpsClient();
+  return useQuery({
+    queryKey: [...DRAFTS, id],
+    queryFn: () =>
+      unwrap(client.GET("/api/v1/ops/announcement-drafts/{draft_id}", { params: { path: { draft_id: id } } })),
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * The draft calls the compose page's autosave makes in its own order:
+ * create, save (with the version last seen), read and delete. A save that
+ * finds someone else's newer version fails with 409 `draft_changed`.
+ */
+export function useDraftCalls() {
+  const client = useOpsClient();
+  const queryClient = useQueryClient();
+  return useMemo(() => {
+    const path = (id: string) => ({ params: { path: { draft_id: id } } });
+    const listChanged = () => void queryClient.invalidateQueries({ queryKey: DRAFTS, exact: true });
+    return {
+      create: (body: DraftFields) =>
+        unwrap(client.POST("/api/v1/ops/announcement-drafts", { body })).finally(listChanged),
+      save: (id: string, body: DraftFields & { version: number }, keepalive = false) =>
+        unwrap(client.PUT("/api/v1/ops/announcement-drafts/{draft_id}", { ...path(id), body, keepalive })).finally(
+          listChanged,
+        ),
+      read: (id: string) => unwrap(client.GET("/api/v1/ops/announcement-drafts/{draft_id}", path(id))),
+      remove: (id: string) =>
+        unwrapEmpty(client.DELETE("/api/v1/ops/announcement-drafts/{draft_id}", path(id))).finally(listChanged),
+    };
+  }, [client, queryClient]);
 }
 
 export function useRetryAnnouncement() {

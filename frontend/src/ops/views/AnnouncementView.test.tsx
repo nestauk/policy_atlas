@@ -109,7 +109,6 @@ describe("an announcement's result", () => {
     renderOps(`/announcements/${opsMock.announcements[0].announcement_id}`);
     const summary = await screen.findByRole("region", { name: "Result" });
     expect(summary).toHaveTextContent(/77 sent.*2 failed.*3 left out/);
-    expect(summary).toHaveTextContent("“Sent” means the mail service accepted the email. We do not track who opens it.");
     await user.click(within(summary).getByRole("button", { name: "Try the 2 failed again" }));
     await waitFor(() => expect(summary).toHaveTextContent(/^79 sent3 left out/));
     expect(within(summary).queryByRole("button", { name: /failed again/ })).toBeNull();
@@ -183,6 +182,29 @@ describe("an announcement's result", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("img", { name: "A theory of change map with five linked boxes" })).not.toHaveAttribute("src");
     expect(dialog).toHaveTextContent("Unsubscribe from product updates");
-    expect(dialog).toHaveTextContent("Questions? Reply to this email or write to discoveryhub@nesta.org.uk.");
+    expect(dialog).toHaveTextContent("Questions? Reply to this email or write to policyatlas@nesta.org.uk.");
+  });
+});
+
+describe("an announcement's result, a long list", () => {
+  it("shows 50 rows of the chosen result, Show more adds the rest, and another filter starts again at 50", async () => {
+    const people = (prefix: string, n: number, status: AnnouncementResult["status"], reason: string | null = null) =>
+      Array.from({ length: n }, (_, index) => row(`${prefix}${String(index + 1).padStart(3, "0")}`, status, reason));
+    const answer = detail([...people("Failed", 70, "failed", "Throttling"), ...people("Sent", 50, "sent")], 60);
+    opsMock.override = (method, path) => (method === "GET" && path === PATH ? json(answer) : undefined);
+    const user = userEvent.setup();
+    renderOps(`/announcements/${ID}`);
+    await screen.findByRole("heading", { name: "Planned downtime", level: 1 });
+    const bodyRows = () => within(screen.getByRole("table", { name: "Recipients" })).getAllByRole("row").slice(1);
+
+    await user.click(screen.getByRole("button", { name: "Failed 70" }));
+    expect(bodyRows()).toHaveLength(50);
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(bodyRows()).toHaveLength(70);
+    expect(bodyRows().every((each) => each.textContent?.includes("Failed: the mail service was busy"))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "All 120" }));
+    expect(bodyRows()).toHaveLength(50);
   });
 });

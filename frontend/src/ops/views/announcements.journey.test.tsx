@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { opsMock } from "../mock";
 import { composeExample, countLine, renderOps, withOpsMock } from "../testing";
@@ -13,7 +13,6 @@ import { composeExample, countLine, renderOps, withOpsMock } from "../testing";
  */
 
 withOpsMock();
-beforeEach(() => window.localStorage.clear());
 
 describe("sending an announcement", () => {
   it("plays the five scenes", async () => {
@@ -21,13 +20,13 @@ describe("sending an announcement", () => {
     renderOps("/announcements");
 
     // 1. The list, with three sent announcements.
-    await user.click(await within(screen.getByRole("navigation")).findByRole("link", { name: "Announcements" }));
-    const list = await screen.findByRole("table", { name: "Announcements" });
+    await user.click(await within(screen.getByRole("navigation")).findByRole("link", { name: "Emails" }));
+    const list = await screen.findByRole("table", { name: "Emails" });
     expect(within(list).getAllByRole("row")).toHaveLength(4);
-    await user.click(screen.getByRole("link", { name: "New announcement" }));
+    await user.click(screen.getByRole("link", { name: "New email" }));
 
     // 2. Compose: the count follows the kind, and so does the email's footer.
-    await screen.findByRole("heading", { name: "New announcement" });
+    await screen.findByRole("heading", { name: "New email" });
     await composeExample(user);
     expect(await countLine(79)).toBeInTheDocument();
     const preview = screen.getByRole("region", { name: /Preview/ });
@@ -68,10 +67,10 @@ describe("sending an announcement", () => {
     await user.click(within(summary).getByRole("button", { name: "Try the 2 failed again" }));
     await waitFor(() => expect(summary).toHaveTextContent(/^79 sent3 left out/));
 
-    // The list now starts with it, and the unsent text is gone.
-    await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Announcements" }));
-    const after = await screen.findByRole("table", { name: "Announcements" });
+    // The list now starts with it, and its draft is gone from the drafts.
+    await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Emails" }));
+    const after = await screen.findByRole("table", { name: "Emails" });
     expect(within(after).getAllByRole("row")[1]).toHaveTextContent(/What's new: theory of change maps.*You.*79 sent$/);
-    expect(window.localStorage.length).toBe(0);
+    expect(within(screen.getByRole("table", { name: "Drafts" })).queryByText("What's new: theory of change maps")).toBeNull();
   });
 });

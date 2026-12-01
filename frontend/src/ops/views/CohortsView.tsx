@@ -22,11 +22,13 @@ import {
   Loading,
   RowMenu,
   SearchField,
+  ShowMoreFoot,
   TABLE_CLASS,
   TABLE_WRAP_CLASS,
   TD_CLASS,
   TH_CLASS,
   useRecordedToast,
+  useShowMore,
   useSort,
 } from "../ui";
 
@@ -84,6 +86,7 @@ export function CohortsView() {
     },
   );
   const th = { sort, onSort };
+  const { setList, ...more } = useShowMore(rows, JSON.stringify([q, sort]));
 
   if (cohorts.isPending) return <Loading />;
 
@@ -121,8 +124,8 @@ export function CohortsView() {
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((cohort) => (
+              <tbody ref={setList}>
+                {more.shown.map((cohort) => (
                   <tr key={cohort.cohort_id} className="bg-paper">
                     <td className={cn(TD_CLASS, "pl-4")}>
                       <Link
@@ -179,6 +182,7 @@ export function CohortsView() {
             {rows.length === 0 && <EmptyRows label={all.length === 0 ? "No cohorts yet." : "No cohorts match."} />}
           </div>
         )}
+        {!cohorts.isError && <ShowMoreFoot more={more} />}
       </div>
 
       {editing !== null && (

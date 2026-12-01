@@ -152,7 +152,7 @@ function SignedInShell() {
       <NavItem to="/people">People</NavItem>
       <NavItem to="/organisations">Organisations</NavItem>
       <NavItem to="/cohorts">Cohorts</NavItem>
-      <NavItem to="/announcements">Announcements</NavItem>
+      <NavItem to="/announcements">Emails</NavItem>
       <NavItem to="/waitlist">
         Waitlist
         {waiting > 0 && (

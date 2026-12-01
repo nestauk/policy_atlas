@@ -428,3 +428,49 @@ describe("People, filter dropdowns", () => {
   });
 });
 
+
+describe("People, a long list", () => {
+  /** The list as `n` active people, "Person 001" to "Person n", in that order. */
+  function manyPeople(n: number) {
+    const base = opsMock.people.find((person) => person.deactivated_at == null);
+    if (base === undefined) throw new Error("no active person to copy");
+    opsMock.people = Array.from({ length: n }, (_, index) => {
+      const number = String(index + 1).padStart(3, "0");
+      return { ...base, user_id: `sub-many-${number}`, display_name: `Person ${number}`, email: `person${number}@example.org` };
+    });
+  }
+  const bodyRows = () => within(screen.getByRole("table", { name: "People" })).getAllByRole("row").slice(1);
+
+  it("shows the first 50, and Show more adds the next 50 with focus on the first new row", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    expect(bodyRows()).toHaveLength(50);
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(bodyRows()).toHaveLength(100);
+    expect(screen.getByRole("checkbox", { name: "Select Person 051" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(bodyRows()).toHaveLength(120);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("searches every row, also those not shown yet, and a new search starts again at 50", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    const search = screen.getByPlaceholderText("Find a person, organisation or cohort");
+    await user.type(search, "Person 117");
+    expect(bodyRows().map((each) => within(each).getAllByRole("cell")[1].textContent)).toEqual(["Person 117"]);
+    await user.clear(search);
+    expect(bodyRows()).toHaveLength(50);
+  });
+
+  it("Select all ticks every match, also past Show more, and shows them all", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    await user.click(screen.getByRole("button", { name: "Select all 120" }));
+    expect(bodyRows()).toHaveLength(120);
+    expect(screen.getByRole("checkbox", { name: "Select Person 120" })).toBeChecked();
+    expect(selectionBar()).toHaveTextContent("120 selected");
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+});

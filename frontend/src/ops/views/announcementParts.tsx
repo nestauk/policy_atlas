@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+
 import { ToneSquare } from "../../ui/brand/EvidenceMarks";
 import type { ToneColour } from "../../ui/brand/evidence";
 import { NavLogo } from "../../ui/brand/Nav";
@@ -124,6 +126,50 @@ function blocks(body: string): Array<{ list: boolean; lines: string[] }> {
 }
 
 /**
+ * The three marks in a line: [words](https://address), **bold**, *italic*,
+ * tried left to right, not nested; a mark hugs its words. This must match
+ * `_MARK` and `_inline` in backend/src/policy_atlas/ops/mail.py, so the
+ * preview shows what the server sends.
+ */
+const MARK = /\[([^[\]\n]+)\]\((https:\/\/[^\s()<>"']+)\)|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*|\*(?=\S)([^*\n]+?)(?<=\S)\*/g;
+
+type Run = { text: string; mark: null | "bold" | "italic" } | { text: string; mark: "link"; href: string };
+
+/** One line as runs of plain text, links, bold and italic; anything else stays as typed. */
+function inlineRuns(line: string): Run[] {
+  const runs: Run[] = [];
+  let end = 0;
+  for (const match of line.matchAll(MARK)) {
+    const at = match.index ?? 0;
+    if (at > end) runs.push({ text: line.slice(end, at), mark: null });
+    const [, words, href, bold, italic] = match;
+    if (href !== undefined) runs.push({ text: words, mark: "link", href });
+    else if (bold !== undefined) runs.push({ text: bold, mark: "bold" });
+    else runs.push({ text: italic, mark: "italic" });
+    end = at + match[0].length;
+  }
+  if (end < line.length) runs.push({ text: line.slice(end), mark: null });
+  return runs;
+}
+
+/** A line drawn from its runs. A link opens in a new tab, so the page stays put. */
+function Line({ text }: { text: string }) {
+  return inlineRuns(text).map((run, at) =>
+    run.mark === "link" ? (
+      <a key={at} href={run.href} target="_blank" rel="noopener noreferrer" className="text-blue underline">
+        {run.text}
+      </a>
+    ) : run.mark === "bold" ? (
+      <strong key={at}>{run.text}</strong>
+    ) : run.mark === "italic" ? (
+      <em key={at}>{run.text}</em>
+    ) : (
+      <Fragment key={at}>{run.text}</Fragment>
+    ),
+  );
+}
+
+/**
  * The email as the person gets it, drawn by the page from the fields. The
  * picture is the browser's own copy (`src`) when there is one; otherwise a
  * box with its description, because the ops pages may not load pictures
@@ -144,7 +190,8 @@ export function EmailPreview({
 }) {
   return (
     <div className="border border-line bg-ground p-4 max-md:p-2">
-      <div className="flex flex-col gap-3 bg-paper p-6 text-body text-ink max-md:p-4">
+      {/* At most 560px wide and centred, as the email's own layout (ops/announcement.html). */}
+      <div className="mx-auto flex w-full max-w-[560px] flex-col gap-3 bg-paper p-6 text-body text-ink max-md:p-4">
         <div>
           <NavLogo />
         </div>
@@ -153,7 +200,9 @@ export function EmailPreview({
           run.list ? (
             <ul key={index} className="list-disc pl-5">
               {run.lines.map((line, at) => (
-                <li key={at}>{line}</li>
+                <li key={at}>
+                  <Line text={line} />
+                </li>
               ))}
             </ul>
           ) : (
@@ -161,7 +210,7 @@ export function EmailPreview({
               {run.lines.map((line, at) => (
                 <span key={at}>
                   {at > 0 && <br />}
-                  {line}
+                  <Line text={line} />
                 </span>
               ))}
             </p>
@@ -186,7 +235,7 @@ export function EmailPreview({
           ) : (
             <p>You get this email because you have a Policy Atlas account. This is a service notice about your account.</p>
           )}
-          <p className="mt-2">Questions? Reply to this email or write to discoveryhub@nesta.org.uk.</p>
+          <p className="mt-2">Questions? Reply to this email or write to policyatlas@nesta.org.uk.</p>
         </div>
       </div>
     </div>

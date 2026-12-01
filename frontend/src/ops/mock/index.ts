@@ -2,6 +2,7 @@ import type { AuthApi } from "../../auth/types";
 import type {
   ActionResult,
   AnnouncementDetail,
+  AnnouncementDraft,
   AnnouncementKind,
   Audience,
   Cohort,
@@ -49,6 +50,15 @@ interface OpsMockState {
    * `?mock=list-changes` in the address sets it in the browser.
    */
   listChangesOnNextSend: boolean;
+  /** Drafts every operator sees, as the draft routes answer them. */
+  drafts: AnnouncementDraft[];
+  /**
+   * The 409 `draft_changed` trigger: the next save finds that another
+   * operator (Ana Ruiz) saved the draft first. `?mock=draft-changed`.
+   */
+  draftChangesOnNextSave: boolean;
+  /** The 409 `draft_gone` trigger: the next send from a draft finds it gone. `?mock=draft-gone`. */
+  draftGoneOnNextSend: boolean;
   /** Answer before the in-memory routes; return undefined to fall through. */
   override?: (method: string, path: string, body: unknown) => Response | undefined;
   /** Every write the pages sent, in order. */
@@ -63,6 +73,9 @@ export const opsMock: OpsMockState = {
   example: [],
   announcements: [],
   listChangesOnNextSend: false,
+  drafts: [],
+  draftChangesOnNextSave: false,
+  draftGoneOnNextSend: false,
   writes: [],
 };
 
@@ -75,6 +88,9 @@ export function resetOpsMock() {
   opsMock.example = exampleAudience();
   opsMock.announcements = announcementFixtures();
   opsMock.listChangesOnNextSend = false;
+  opsMock.drafts = draftFixtures();
+  opsMock.draftChangesOnNextSave = false;
+  opsMock.draftGoneOnNextSend = false;
   opsMock.override = undefined;
   opsMock.writes = [];
 }
@@ -313,13 +329,106 @@ function withCounts(stored: Stored): AnnouncementDetail {
   return { ...stored, counts, suppression_unreadable: false };
 }
 
+/** Two drafts by different operators: one with a cohort chosen, one not started. */
+function draftFixtures(): AnnouncementDraft[] {
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const empty = { body: "", button_label: "", button_url: "", image_url: "", image_alt: "" };
+  return [
+    {
+      ...empty,
+      draft_id: "00000000-0000-4000-8000-0000000000d1",
+      subject: "Spring pilot: week two",
+      kind: "product_update",
+      body: "This week you can **share a map** with your team.\n\n- Open a map\n- Choose *Share*",
+      audience: { everyone: false, cohort_ids: [SPRING], org_ids: [], user_ids: [] },
+      updated_by_name: "Ana Ruiz",
+      updated_at: hoursAgo(2),
+      version: 3,
+    },
+    {
+      ...empty,
+      draft_id: "00000000-0000-4000-8000-0000000000d2",
+      subject: "",
+      kind: "service_notice",
+      audience: { everyone: true, cohort_ids: [], org_ids: [], user_ids: [] },
+      updated_by_name: null,
+      updated_at: hoursAgo(30),
+      version: 1,
+    },
+  ];
+}
+
+/** A draft's fields from a create or save body; a field left out is saved empty, as on the server. */
+function draftFields(body: Record<string, unknown>) {
+  const text = (key: string) => (typeof body[key] === "string" ? (body[key] as string) : "");
+  const audience = (body.audience as AnnouncementDraft["audience"] | undefined) ?? { everyone: false };
+  return {
+    kind: (body.kind as AnnouncementKind) ?? "product_update",
+    subject: text("subject"),
+    body: text("body"),
+    button_label: text("button_label"),
+    button_url: text("button_url"),
+    image_url: text("image_url"),
+    image_alt: text("image_alt"),
+    audience: {
+      everyone: audience.everyone,
+      cohort_ids: audience.cohort_ids ?? [],
+      org_ids: audience.org_ids ?? [],
+      user_ids: audience.user_ids ?? [],
+    },
+  };
+}
+
+function draftRoute(method: string, path: string, body: Record<string, unknown>): Response | undefined {
+  const now = new Date().toISOString();
+  if (path === "/api/v1/ops/announcement-drafts") {
+    if (method === "GET") {
+      const items = [...opsMock.drafts]
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+        .map(({ draft_id, subject, kind, updated_by_name, updated_at }) => ({ draft_id, subject, kind, updated_by_name, updated_at }));
+      return json(items);
+    }
+    if (method === "POST") {
+      const draft: AnnouncementDraft = { ...draftFields(body), draft_id: newId(), updated_by_name: myName(), updated_at: now, version: 1 };
+      opsMock.drafts.push(draft);
+      return json(draft, 201);
+    }
+  }
+  const one = /^\/api\/v1\/ops\/announcement-drafts\/([^/]+)$/.exec(path);
+  if (one === null) return undefined;
+  const at = opsMock.drafts.findIndex((draft) => draft.draft_id === one[1]);
+  if (at === -1) return apiError(404, "not_found", "resource not found");
+  const stored = opsMock.drafts[at];
+  if (method === "GET") return json(stored);
+  if (method === "DELETE") {
+    opsMock.drafts.splice(at, 1);
+    return new Response(null, { status: 204 });
+  }
+  if (method === "PUT") {
+    if (opsMock.draftChangesOnNextSave) {
+      opsMock.draftChangesOnNextSave = false;
+      Object.assign(stored, { body: `${stored.body}\n\nAna's edit.`, updated_by_name: "Ana Ruiz", updated_at: now, version: stored.version + 1 });
+    }
+    if (body.version !== stored.version) {
+      const { updated_by_name, updated_at, version } = stored;
+      return apiError(409, "draft_changed", "someone else saved this draft", { updated_by_name, updated_at, version });
+    }
+    Object.assign(stored, draftFields(body), { updated_by_name: myName(), updated_at: now, version: stored.version + 1 });
+    return json(stored);
+  }
+  return undefined;
+}
+
 function announcementRoute(method: string, path: string, body: Record<string, unknown>): Response | undefined {
+  const draft = draftRoute(method, path, body);
+  if (draft !== undefined) return draft;
   if (method === "GET" && path === "/api/v1/ops/announcements") {
     return json({
       items: opsMock.announcements.map((stored) => {
         const { announcement_id, subject, kind, audience_summary, sent_by_name, created_at, counts } = withCounts(stored);
         return { announcement_id, subject, kind, audience_summary, sent_by_name, created_at, counts };
       }),
+      from_address: "Policy Atlas <updates@mock.example>",
     });
   }
   if (method === "POST" && path === "/api/v1/ops/announcements/recipients") {
@@ -349,6 +458,17 @@ function announcementRoute(method: string, path: string, body: Record<string, un
     const now = preview(kind, audience);
     if (now.fingerprint !== body.fingerprint) {
       return apiError(409, "recipients_changed", "the list of recipients changed", now);
+    }
+    // A send from a draft deletes it; a draft already sent or deleted stops the send.
+    if (typeof body.draft_id === "string") {
+      if (opsMock.draftGoneOnNextSend) {
+        opsMock.draftGoneOnNextSend = false;
+        opsMock.drafts = opsMock.drafts.filter((entry) => entry.draft_id !== body.draft_id);
+      }
+      if (!opsMock.drafts.some((entry) => entry.draft_id === body.draft_id)) {
+        return apiError(409, "draft_gone", "the draft was already sent or deleted", null);
+      }
+      opsMock.drafts = opsMock.drafts.filter((entry) => entry.draft_id !== body.draft_id);
     }
     const text = (key: string) => (typeof body[key] === "string" && body[key] !== "" ? (body[key] as string) : null);
     const stored = sentAnnouncement(
@@ -642,7 +762,9 @@ export const mockOpsAuth: AuthApi = {
  * Answer `/api/v1/ops/*` from memory in the browser (`VITE_MOCK=1`). Add
  * `?mock=forbidden` to the address to see the page a person without the ops
  * role sees, or `?mock=list-changes` to have the first announcement sent
- * find its list changed (the confirm dialog's 409).
+ * find its list changed (the confirm dialog's 409). `?mock=draft-changed`
+ * has the next draft save find another operator's newer version, and
+ * `?mock=draft-gone` has the next send from a draft find it gone.
  */
 export function installOpsMock() {
   resetOpsMock();
@@ -651,6 +773,8 @@ export function installOpsMock() {
     opsMock.override = () => apiError(403, "forbidden", "your account does not have the ops role");
   }
   opsMock.listChangesOnNextSend = mock === "list-changes";
+  opsMock.draftChangesOnNextSave = mock === "draft-changed";
+  opsMock.draftGoneOnNextSend = mock === "draft-gone";
   (globalThis as typeof globalThis & { __policyAtlasMockAuth?: AuthApi }).__policyAtlasMockAuth = mockOpsAuth;
   const realFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

@@ -11,7 +11,7 @@ import { OutlineSwitch } from "../../ui/brand/OutlineSwitch";
 import { PageBackLink } from "../../ui/brand/PageHeader";
 import { useAnnouncement, usePeople, useRetryAnnouncement, type AnnouncementDetail } from "../api";
 import { facts } from "../format";
-import { Dialog, EmptyRows, FailedLine, FormHeader, Loading, TABLE_CLASS, TABLE_WRAP_CLASS, TD_CLASS, TH_CLASS } from "../ui";
+import { Dialog, EmptyRows, FailedLine, FormHeader, Loading, ShowMoreFoot, TABLE_CLASS, TABLE_WRAP_CLASS, TD_CLASS, TH_CLASS, useShowMore } from "../ui";
 import { EmailPreview, KIND_WORDS, LIVE_MS, Marked, resultRank, resultWords } from "./announcementParts";
 
 /** How often the page reads again while rows wait. */
@@ -53,14 +53,15 @@ export function AnnouncementView() {
         .sort((a, b) => resultRank(a, isLive) - resultRank(b, isLive) || byName(a.name, b.name)),
     [recipients, filter, isLive],
   );
+  const { setList, ...more } = useShowMore(rows, filter);
 
   if (detail.isPending) return <Loading />;
-  const back = <PageBackLink to="/announcements">Announcements</PageBackLink>;
+  const back = <PageBackLink to="/announcements">Emails</PageBackLink>;
   if (detail.isError) {
     return (
       <>
-        <FormHeader back={back} title="Announcement" />
-        <FailedLine message="Could not load the announcement." onRetry={() => void detail.refetch()} />
+        <FormHeader back={back} title="Email" />
+        <FailedLine message="Could not load the email." onRetry={() => void detail.refetch()} />
       </>
     );
   }
@@ -108,9 +109,6 @@ export function AnnouncementView() {
             {waiting > 0 && <Marked colour="yellow">{`${formatCount(waiting)} waiting`}</Marked>}
             {notConfirmed > 0 && <Marked colour="grey">{`${formatCount(notConfirmed)} not confirmed`}</Marked>}
           </p>
-          <p className="mt-1 text-body text-grey">
-            “Sent” means the mail service accepted the email. We do not track who opens it.
-          </p>
           {data.suppression_unreadable && <p className="mt-1 text-body text-grey">We could not check for bounces just now.</p>}
         </div>
         {(stuck || (counts.failed > 0 && waiting === 0)) && (
@@ -149,8 +147,8 @@ export function AnnouncementView() {
               <th className={cn(TH_CLASS, "w-80")}>Result</th>
             </tr>
           </thead>
-          <tbody>
-            {rows.map((row) => {
+          <tbody ref={setList}>
+            {more.shown.map((row) => {
               const { colour, words } = resultWords(row, isLive);
               return (
                 <tr key={row.user_id} className="bg-paper">
@@ -173,6 +171,7 @@ export function AnnouncementView() {
         </table>
         {rows.length === 0 && <EmptyRows label="No one here." />}
       </div>
+      <ShowMoreFoot more={more} />
 
       {showMessage && (
         <Dialog
