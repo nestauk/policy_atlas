@@ -4,6 +4,62 @@
  */
 
 export interface paths {
+    "/api/v1/ops/announcement-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Drafts
+         * @description Every draft, most recently saved first, with who saved it last.
+         */
+        get: operations["list_drafts_api_v1_ops_announcement_drafts_get"];
+        put?: never;
+        /**
+         * Create Draft
+         * @description Store a new draft at version 1.
+         */
+        post: operations["create_draft_api_v1_ops_announcement_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcement-drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Draft
+         * @description One whole draft.
+         */
+        get: operations["get_draft_api_v1_ops_announcement_drafts__draft_id__get"];
+        /**
+         * Save Draft
+         * @description Save over the draft when ``version`` is still the stored one, and bump the version.
+         *
+         *     When someone else saved since, answer 409 ``draft_changed`` with who saved
+         *     last, when, and the version now stored; nothing changes. No audit row (an
+         *     autosave would flood the table); one trace line with ids only.
+         */
+        put: operations["save_draft_api_v1_ops_announcement_drafts__draft_id__put"];
+        post?: never;
+        /**
+         * Delete Draft
+         * @description Delete a draft.
+         */
+        delete: operations["delete_draft_api_v1_ops_announcement_drafts__draft_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ops/announcement-images": {
         parameters: {
             query?: never;
@@ -33,13 +89,17 @@ export interface paths {
         };
         /**
          * List Announcements
-         * @description Every announcement, newest first, with its recipient counts by status.
+         * @description Every announcement, newest first, with its counts by status, and the sender.
          */
         get: operations["list_announcements_api_v1_ops_announcements_get"];
         put?: never;
         /**
          * Send Announcement
          * @description Record the announcement and its recipients; the sender starts after the commit.
+         *
+         *     With a ``draft_id`` the draft is deleted in the same transaction. When it is
+         *     already gone (another operator sent or deleted it) the answer is 409
+         *     ``draft_gone`` and nothing is recorded.
          */
         post: operations["send_announcement_api_v1_ops_announcements_post"];
         delete?: never;
@@ -692,6 +752,178 @@ export interface components {
             suppression_unreadable: boolean;
         };
         /**
+         * AnnouncementDraftIn
+         * @description Body of ``POST /api/v1/ops/announcement-drafts``: the fields, any of them unfinished.
+         *
+         *     Only sizes are checked (the same caps as a send); the message rules wait
+         *     for the send. Unset text is an empty string.
+         */
+        AnnouncementDraftIn: {
+            audience?: components["schemas"]["DraftAudience"];
+            /**
+             * Body
+             * @default
+             */
+            body: string;
+            /**
+             * Button Label
+             * @default
+             */
+            button_label: string;
+            /**
+             * Button Url
+             * @default
+             */
+            button_url: string;
+            /**
+             * Image Alt
+             * @default
+             */
+            image_alt: string;
+            /**
+             * Image Url
+             * @default
+             */
+            image_url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
+        };
+        /**
+         * AnnouncementDraftOut
+         * @description A whole draft, as the create, open and save routes answer.
+         *
+         *     Args:
+         *         body: The message text so far.
+         *         button_label: The button's words, or an empty string.
+         *         button_url: The button's link, or an empty string.
+         *         image_url: The picture's address, or an empty string.
+         *         image_alt: The picture's description, or an empty string.
+         *         audience: Who it would go to, as chosen so far.
+         *         version: Goes up by one on every save; send it back with the next save.
+         */
+        AnnouncementDraftOut: {
+            audience: components["schemas"]["DraftAudience"];
+            /** Body */
+            body: string;
+            /** Button Label */
+            button_label: string;
+            /** Button Url */
+            button_url: string;
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /** Image Alt */
+            image_alt: string;
+            /** Image Url */
+            image_url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Subject */
+            subject: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By Name */
+            updated_by_name: string | null;
+            /** Version */
+            version: number;
+        };
+        /**
+         * AnnouncementDraftSaveIn
+         * @description Body of ``PUT /api/v1/ops/announcement-drafts/{draft_id}``.
+         *
+         *     Args:
+         *         version: The draft's version the operator last saw; a save against an
+         *             older one is refused (409 ``draft_changed``).
+         */
+        AnnouncementDraftSaveIn: {
+            audience?: components["schemas"]["DraftAudience"];
+            /**
+             * Body
+             * @default
+             */
+            body: string;
+            /**
+             * Button Label
+             * @default
+             */
+            button_label: string;
+            /**
+             * Button Url
+             * @default
+             */
+            button_url: string;
+            /**
+             * Image Alt
+             * @default
+             */
+            image_alt: string;
+            /**
+             * Image Url
+             * @default
+             */
+            image_url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * AnnouncementDraftSummaryOut
+         * @description One draft on the list.
+         *
+         *     Args:
+         *         draft_id: The draft.
+         *         subject: Its subject so far (may be empty).
+         *         kind: Product update or service notice.
+         *         updated_by_name: The display name of who saved it last, or ``None`` if unknown.
+         *         updated_at: When it was last saved.
+         */
+        AnnouncementDraftSummaryOut: {
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Subject */
+            subject: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By Name */
+            updated_by_name: string | null;
+        };
+        /**
          * AnnouncementImageIn
          * @description Body of ``POST /api/v1/ops/announcement-images``: a PNG or JPEG, base64, at most 1 MB.
          */
@@ -820,6 +1052,9 @@ export interface components {
          *
          *     Args:
          *         fingerprint: The ``fingerprint`` of the preview the operator confirmed.
+         *         draft_id: The draft this send comes from, or ``None``. The draft is
+         *             deleted with the send; when it is already gone the send is refused
+         *             (409 ``draft_gone``) so one draft is never sent twice.
          */
         AnnouncementSendIn: {
             audience: components["schemas"]["AudienceIn"];
@@ -829,6 +1064,8 @@ export interface components {
             button_label?: string | null;
             /** Button Url */
             button_url?: string | null;
+            /** Draft Id */
+            draft_id?: string | null;
             /** Fingerprint */
             fingerprint: string;
             /** Image Alt */
@@ -906,8 +1143,16 @@ export interface components {
         /**
          * AnnouncementsOut
          * @description Answer to ``GET /api/v1/ops/announcements``: newest first.
+         *
+         *     Args:
+         *         items: Every announcement, newest first.
+         *         from_address: The sender every announcement goes out from, for example
+         *             ``Policy Atlas <updates@example.org>``, or ``None`` when this
+         *             service has no sender settings (it then sends no email).
          */
         AnnouncementsOut: {
+            /** From Address */
+            from_address?: string | null;
             /** Items */
             items: components["schemas"]["AnnouncementSummaryOut"][];
         };
@@ -1071,6 +1316,26 @@ export interface components {
             name: string;
             /** Starts On */
             starts_on?: string | null;
+        };
+        /**
+         * DraftAudience
+         * @description A draft's audience: the same fields as :class:`AudienceIn`, with no rule yet.
+         *
+         *     A draft is unfinished, so it may name no one, or both everyone and some ids;
+         *     the send checks the choice.
+         */
+        DraftAudience: {
+            /** Cohort Ids */
+            cohort_ids?: string[];
+            /**
+             * Everyone
+             * @default false
+             */
+            everyone: boolean;
+            /** Org Ids */
+            org_ids?: string[];
+            /** User Ids */
+            user_ids?: string[];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1389,6 +1654,154 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_drafts_api_v1_ops_announcement_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftSummaryOut"][];
+                };
+            };
+        };
+    };
+    create_draft_api_v1_ops_announcement_drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementDraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_ops_announcement_drafts__draft_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_draft_api_v1_ops_announcement_drafts__draft_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementDraftSaveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_draft_api_v1_ops_announcement_drafts__draft_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_image_api_v1_ops_announcement_images_post: {
         parameters: {
             query?: never;

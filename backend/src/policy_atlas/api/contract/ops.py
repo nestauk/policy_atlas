@@ -393,11 +393,11 @@ ANNOUNCEMENT_URL_MAX = 2000
 ANNOUNCEMENT_IMAGE_BASE64_MAX = 2_000_000
 
 
-class AudienceIn(BaseModel):
-    """Who an announcement goes to: everyone, or any mix of cohorts, organisations and people.
+class DraftAudience(BaseModel):
+    """A draft's audience: the same fields as :class:`AudienceIn`, with no rule yet.
 
-    With ``everyone`` true the three lists must be empty; with it false at least
-    one id is needed.
+    A draft is unfinished, so it may name no one, or both everyone and some ids;
+    the send checks the choice.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -406,6 +406,14 @@ class AudienceIn(BaseModel):
     cohort_ids: list[uuid.UUID] = Field(default_factory=list, max_length=OPS_BULK_MAX)
     org_ids: list[uuid.UUID] = Field(default_factory=list, max_length=OPS_BULK_MAX)
     user_ids: list[str] = Field(default_factory=list, max_length=OPS_BULK_MAX)
+
+
+class AudienceIn(DraftAudience):
+    """Who an announcement goes to: everyone, or any mix of cohorts, organisations and people.
+
+    With ``everyone`` true the three lists must be empty; with it false at least
+    one id is needed.
+    """
 
     @model_validator(mode="after")
     def _one_way(self) -> AudienceIn:
@@ -450,11 +458,85 @@ class AnnouncementSendIn(AnnouncementMessageIn):
 
     Args:
         fingerprint: The ``fingerprint`` of the preview the operator confirmed.
+        draft_id: The draft this send comes from, or ``None``. The draft is
+            deleted with the send; when it is already gone the send is refused
+            (409 ``draft_gone``) so one draft is never sent twice.
     """
 
     kind: AnnouncementKind
     audience: AudienceIn
     fingerprint: str = Field(min_length=1, max_length=128)
+    draft_id: uuid.UUID | None = None
+
+
+class AnnouncementDraftIn(BaseModel):
+    """Body of ``POST /api/v1/ops/announcement-drafts``: the fields, any of them unfinished.
+
+    Only sizes are checked (the same caps as a send); the message rules wait
+    for the send. Unset text is an empty string.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: AnnouncementKind
+    subject: str = Field(default="", max_length=SUBJECT_MAX)
+    body: str = Field(default="", max_length=BODY_MAX)
+    button_label: str = Field(default="", max_length=BUTTON_LABEL_MAX)
+    button_url: str = Field(default="", max_length=ANNOUNCEMENT_URL_MAX)
+    image_url: str = Field(default="", max_length=ANNOUNCEMENT_URL_MAX)
+    image_alt: str = Field(default="", max_length=IMAGE_ALT_MAX)
+    audience: DraftAudience = Field(default_factory=DraftAudience)
+
+
+class AnnouncementDraftSaveIn(AnnouncementDraftIn):
+    """Body of ``PUT /api/v1/ops/announcement-drafts/{draft_id}``.
+
+    Args:
+        version: The draft's version the operator last saw; a save against an
+            older one is refused (409 ``draft_changed``).
+    """
+
+    version: int = Field(ge=1)
+
+
+class AnnouncementDraftSummaryOut(BaseModel):
+    """One draft on the list.
+
+    Args:
+        draft_id: The draft.
+        subject: Its subject so far (may be empty).
+        kind: Product update or service notice.
+        updated_by_name: The display name of who saved it last, or ``None`` if unknown.
+        updated_at: When it was last saved.
+    """
+
+    draft_id: uuid.UUID
+    subject: str
+    kind: AnnouncementKind
+    updated_by_name: str | None
+    updated_at: datetime
+
+
+class AnnouncementDraftOut(AnnouncementDraftSummaryOut):
+    """A whole draft, as the create, open and save routes answer.
+
+    Args:
+        body: The message text so far.
+        button_label: The button's words, or an empty string.
+        button_url: The button's link, or an empty string.
+        image_url: The picture's address, or an empty string.
+        image_alt: The picture's description, or an empty string.
+        audience: Who it would go to, as chosen so far.
+        version: Goes up by one on every save; send it back with the next save.
+    """
+
+    body: str
+    button_label: str
+    button_url: str
+    image_url: str
+    image_alt: str
+    audience: DraftAudience
+    version: int
 
 
 class AnnouncementRecipientOut(BaseModel):
@@ -551,9 +633,17 @@ class AnnouncementSummaryOut(BaseModel):
 
 
 class AnnouncementsOut(BaseModel):
-    """Answer to ``GET /api/v1/ops/announcements``: newest first."""
+    """Answer to ``GET /api/v1/ops/announcements``: newest first.
+
+    Args:
+        items: Every announcement, newest first.
+        from_address: The sender every announcement goes out from, for example
+            ``Policy Atlas <updates@example.org>``, or ``None`` when this
+            service has no sender settings (it then sends no email).
+    """
 
     items: list[AnnouncementSummaryOut]
+    from_address: str | None = None
 
 
 class AnnouncementResultOut(BaseModel):

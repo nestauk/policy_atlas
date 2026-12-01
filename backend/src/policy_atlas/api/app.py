@@ -85,6 +85,10 @@ _CONFLICT_CODES = {
     # The list of people an announcement goes to changed after the preview;
     # the details carry the new list.
     "recipients_changed",
+    # A draft was saved by someone else since the caller read it (the details
+    # name who and when), or was already sent or deleted.
+    "draft_changed",
+    "draft_gone",
 }
 
 _CAPACITY_CODES = {"chat_capacity", "resend_cooldown"}

@@ -12,7 +12,7 @@ from tests.conftest import _alembic_cfg
 
 PRE_REVISION = "a3c9e1f7b2d4"
 REVISION = "6727acd9234c"
-_TABLES = {"announcement", "announcement_recipient"}
+_TABLES = {"announcement", "announcement_recipient", "announcement_draft"}
 _COLUMNS = {"updates_unsubscribed_at", "unsubscribe_token"}
 
 

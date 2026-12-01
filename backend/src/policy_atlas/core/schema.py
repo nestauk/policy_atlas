@@ -230,6 +230,32 @@ announcement = Table(
     ),
 )
 
+# An unsent announcement that operators share and keep editing. Separate from
+# ``announcement``, which stays the insert-only record of what was sent. Unset
+# text is an empty string; ``version`` goes up by one on every save, so a save
+# made against an older version can be refused.
+announcement_draft = Table(
+    "announcement_draft",
+    metadata,
+    Column("draft_id", UUID(as_uuid=True), primary_key=True),
+    Column("kind", Text, nullable=False),
+    Column("subject", Text, nullable=False),
+    Column("body", Text, nullable=False),
+    Column("button_label", Text, nullable=False),
+    Column("button_url", Text, nullable=False),
+    Column("image_url", Text, nullable=False),
+    Column("image_alt", Text, nullable=False),
+    Column("audience", JSONB, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("created_by", Text, nullable=False),
+    Column("updated_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        "kind IN ('product_update', 'service_notice')", name="ck_announcement_draft_kind"
+    ),
+)
+
 # One person on one announcement, with the address used and the send status.
 announcement_recipient = Table(
     "announcement_recipient",

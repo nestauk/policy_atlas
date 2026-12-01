@@ -30,6 +30,7 @@ from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
     announcement,
+    announcement_draft,
     announcement_recipient,
     app_user,
     cohort,
@@ -71,6 +72,11 @@ _ANNOUNCEMENT_ROUTES = {
     ("GET", "/api/v1/ops/announcements"),
     ("GET", "/api/v1/ops/announcements/{announcement_id}"),
     ("POST", "/api/v1/ops/announcements/{announcement_id}/retry"),
+    ("GET", "/api/v1/ops/announcement-drafts"),
+    ("POST", "/api/v1/ops/announcement-drafts"),
+    ("GET", "/api/v1/ops/announcement-drafts/{draft_id}"),
+    ("PUT", "/api/v1/ops/announcement-drafts/{draft_id}"),
+    ("DELETE", "/api/v1/ops/announcement-drafts/{draft_id}"),
 }
 
 
@@ -251,7 +257,7 @@ def test_every_announcement_route_refuses_a_user_without_the_ops_role(
     plain = _principal(ops.settings, tmp_path, "plain")
     with seeded(engine) as conn:
         ops_enrol(conn, user_id=plain.user_id, email=unique_email("plain"))
-    filled = path.format(announcement_id=uuid.uuid4())
+    filled = path.format(announcement_id=uuid.uuid4(), draft_id=uuid.uuid4())
     assert ops.client.request(method, filled).status_code == 401
     assert ops.client.request(method, filled, headers=plain.headers).status_code == 403
 
@@ -506,8 +512,10 @@ def test_the_list_counts_each_announcement_by_status_newest_first(ops: Harness) 
     _set_status(ops.engine, newer, people[0], "sent")
     _set_status(ops.engine, newer, people[1], "failed")
 
-    items = _get(ops, "/api/v1/ops/announcements").json()["items"]
+    answer = _get(ops, "/api/v1/ops/announcements").json()
+    items = answer["items"]
 
+    assert answer["from_address"] == MAIL.from_address
     ids = [item["announcement_id"] for item in items]
     assert ids.index(str(newer)) < ids.index(str(older))
     item = items[ids.index(str(newer))]
@@ -688,3 +696,172 @@ def test_ops_start_up_with_a_mailer_finishes_pending_rows(
     assert built == ["sesv2"]
     assert {s for s, _ in _rows(engine, announcement_id).values()} == {"sent"}
     assert {_email(engine, person) for person in people} <= set(ses.to)
+
+
+# --- drafts ------------------------------------------------------------------------------------
+
+DRAFTS = "/api/v1/ops/announcement-drafts"
+
+
+def _new_draft(h: Harness, **fields: Any) -> dict[str, Any]:
+    answer = _post(h, DRAFTS, {"kind": "product_update", **fields})
+    assert answer.status_code == 201
+    return dict(answer.json())
+
+
+def _save(h: Harness, draft: dict[str, Any], **fields: Any) -> Any:
+    return h.client.put(
+        f"{DRAFTS}/{draft['draft_id']}", headers=h.actor.headers,
+        json={"kind": draft["kind"], "version": draft["version"], **fields},
+    )
+
+
+def _draft_count(engine: Engine, draft_id: str) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(
+            select(func.count()).select_from(announcement_draft)
+            .where(announcement_draft.c.draft_id == draft_id)
+        ).scalar_one())
+
+
+def _operator_name(h: Harness) -> str:
+    with h.engine.connect() as conn:
+        return str(conn.execute(
+            select(app_user.c.display_name).where(app_user.c.user_id == h.actor.user_id)
+        ).scalar_one())
+
+
+def test_drafts_list_newest_saved_first_with_the_editors_name(ops: Harness) -> None:
+    older = _new_draft(ops, subject="Older")
+    newer = _new_draft(ops, subject="Newer", button_label="Open")
+    assert newer["version"] == 1 and newer["button_url"] == ""
+    assert newer["audience"] == {
+        "everyone": False, "cohort_ids": [], "org_ids": [], "user_ids": [],
+    }
+    assert {a.target for a in _actions(ops, "announcement.draft_create")} == {
+        older["draft_id"], newer["draft_id"],
+    }
+    listed = [d for d in _get(ops, DRAFTS).json()
+              if d["draft_id"] in {older["draft_id"], newer["draft_id"]}]
+    assert [d["subject"] for d in listed] == ["Newer", "Older"]
+    assert set(listed[0]) == {"draft_id", "subject", "kind", "updated_by_name", "updated_at"}
+    assert listed[0]["updated_by_name"] == _operator_name(ops)
+
+
+def test_opening_a_draft_gives_every_field(ops: Harness) -> None:
+    audience = {"everyone": False, "cohort_ids": [], "org_ids": [], "user_ids": ["someone"]}
+    created = _new_draft(ops, kind="service_notice", subject="Down tonight", body="Short",
+                         audience=audience)
+    opened = _get(ops, f"{DRAFTS}/{created['draft_id']}")
+    assert opened.status_code == 200
+    assert opened.json() == created
+    assert opened.json()["audience"] == audience
+
+
+def test_a_save_bumps_the_version_and_records_who_saved(
+    ops: Harness, engine: Engine, tmp_path: Path
+) -> None:
+    created = _new_draft(ops, subject="First")
+    other = _principal(ops.settings, tmp_path, "ops-other")
+    with seeded(engine) as conn:
+        ops_enrol(conn, user_id=other.user_id, email=unique_email("other"))
+        conn.execute(update(app_user).where(app_user.c.user_id == other.user_id)
+                     .values(is_ops=True, display_name="Second Operator"))
+    answer = ops.client.put(
+        f"{DRAFTS}/{created['draft_id']}", headers=other.headers,
+        json={"kind": "product_update", "version": 1, "subject": "Second"},
+    )
+    assert answer.status_code == 200
+    saved = answer.json()
+    assert (saved["version"], saved["subject"], saved["updated_by_name"]) == (
+        2, "Second", "Second Operator",
+    )
+    assert saved["updated_at"] > created["updated_at"]
+    with engine.connect() as conn:
+        row = conn.execute(select(announcement_draft).where(
+            announcement_draft.c.draft_id == created["draft_id"])).mappings().one()
+    assert (row["created_by"], row["updated_by"]) == (ops.actor.user_id, other.user_id)
+
+
+def test_a_save_against_an_old_version_answers_409_and_changes_nothing(ops: Harness) -> None:
+    created = _new_draft(ops, subject="First")
+    assert _save(ops, created, subject="Second").status_code == 200
+    stale = _save(ops, created, subject="Lost")
+    assert stale.status_code == 409
+    error = stale.json()["error"]
+    assert error["code"] == "draft_changed"
+    current = _get(ops, f"{DRAFTS}/{created['draft_id']}").json()
+    assert error["details"] == {
+        "updated_by_name": current["updated_by_name"],
+        "updated_at": datetime.fromisoformat(current["updated_at"]).isoformat(),
+        "version": 2,
+    }
+    assert (current["subject"], current["version"]) == ("Second", 2)
+
+
+def test_a_draft_holds_no_more_than_a_send_accepts(ops: Harness) -> None:
+    from policy_atlas.ops.mail import SUBJECT_MAX
+
+    answer = _post(ops, DRAFTS, {"kind": "product_update", "subject": "x" * (SUBJECT_MAX + 1)})
+    assert answer.status_code == 422
+    half = _new_draft(ops, button_label="Open", image_url="not a link")
+    assert half["button_url"] == ""
+
+
+def test_deleting_a_draft_removes_it_and_is_audited(ops: Harness) -> None:
+    created = _new_draft(ops)
+    answer = ops.client.delete(f"{DRAFTS}/{created['draft_id']}", headers=ops.actor.headers)
+    assert answer.status_code == 204
+    assert _draft_count(ops.engine, created["draft_id"]) == 0
+    assert [a.target for a in _actions(ops, "announcement.draft_delete")] == [
+        created["draft_id"],
+    ]
+
+
+def test_a_missing_draft_is_not_found(ops: Harness) -> None:
+    missing = f"{DRAFTS}/{uuid.uuid4()}"
+    assert _get(ops, missing).status_code == 404
+    assert ops.client.put(missing, headers=ops.actor.headers,
+                          json={"kind": "product_update", "version": 1}).status_code == 404
+    assert ops.client.delete(missing, headers=ops.actor.headers).status_code == 404
+
+
+def test_a_send_from_a_draft_removes_the_draft(ops: Harness) -> None:
+    audience = {"user_ids": _people(ops.engine, 1)}
+    draft = _new_draft(ops, **MESSAGE, audience=audience)
+    fingerprint = _preview(ops, "product_update", audience).json()["fingerprint"]
+    answer = _post(ops, "/api/v1/ops/announcements", {
+        **MESSAGE, "kind": "product_update", "audience": audience, "fingerprint": fingerprint,
+        "draft_id": draft["draft_id"],
+    })
+    assert answer.status_code == 201
+    _wait_until(_settled(ops.engine, answer.json()["announcement_id"]))
+    assert _draft_count(ops.engine, draft["draft_id"]) == 0
+
+
+def test_a_send_from_a_draft_that_is_gone_answers_409_and_records_nothing(
+    ops: Harness,
+) -> None:
+    audience = {"user_ids": _people(ops.engine, 1)}
+    fingerprint = _preview(ops, "product_update", audience).json()["fingerprint"]
+    before = _table_counts(ops.engine)
+    answer = _post(ops, "/api/v1/ops/announcements", {
+        **MESSAGE, "kind": "product_update", "audience": audience, "fingerprint": fingerprint,
+        "draft_id": str(uuid.uuid4()),
+    })
+    assert answer.status_code == 409
+    assert answer.json()["error"]["code"] == "draft_gone"
+    assert _table_counts(ops.engine) == before
+    assert ops.mailer.sent == []
+
+
+def test_the_draft_routes_answer_without_a_mailer(ops: Harness) -> None:
+    ops.client.app.state.mailer = None  # type: ignore[attr-defined]
+    ops.client.app.state.mail_settings = None  # type: ignore[attr-defined]
+    created = _new_draft(ops, subject="No mailer here")
+    assert _get(ops, DRAFTS).status_code == 200
+    assert _get(ops, f"{DRAFTS}/{created['draft_id']}").status_code == 200
+    assert _save(ops, created, subject="Still fine").status_code == 200
+    assert ops.client.delete(
+        f"{DRAFTS}/{created['draft_id']}", headers=ops.actor.headers
+    ).status_code == 204

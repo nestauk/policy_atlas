@@ -386,6 +386,7 @@ _EXPECTED_TABLE_GRANTS: dict[str, set[str]] = {
     "cohort_member": {"SELECT", "INSERT", "DELETE"},
     "announcement": {"SELECT", "INSERT"},
     "announcement_recipient": {"SELECT", "INSERT"},
+    "announcement_draft": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
 _EXPECTED_COLUMN_UPDATES: dict[str, set[str]] = {
     "app_user": {
@@ -424,14 +425,14 @@ def test_pa_ops_grants_are_exactly_the_contract_list(engine: Engine) -> None:
             )
         ):
             column_updates.setdefault(table_name, set()).add(column_name)
-    # A column-level UPDATE grant shows in role_table_grants as UPDATE on the
-    # table too; strip it so the table map states the table-wide grants only.
-    table_only = {
-        table: {p for p in privileges if p != "UPDATE" or table not in column_updates}
-        for table, privileges in table_grants.items()
+    # A table-wide UPDATE grant lists every column in column_privileges too;
+    # drop those so the column map states the column-level grants only.
+    column_only = {
+        table: columns for table, columns in column_updates.items()
+        if "UPDATE" not in table_grants.get(table, set())
     }
-    assert table_only == _EXPECTED_TABLE_GRANTS
-    assert column_updates == _EXPECTED_COLUMN_UPDATES
+    assert table_grants == _EXPECTED_TABLE_GRANTS
+    assert column_only == _EXPECTED_COLUMN_UPDATES
 
 
 def test_pa_ops_can_resend_an_invitation(pa_ops_engine: Engine, engine: Engine) -> None:

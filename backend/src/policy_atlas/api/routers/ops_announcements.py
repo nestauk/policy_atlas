@@ -1,4 +1,4 @@
-"""Ops routes for announcement email: preview, test, picture, send, list, detail, retry.
+"""Ops routes for announcement email: preview, test, picture, send, list, detail, retry, drafts.
 
 Mounted beside :mod:`policy_atlas.api.routers.ops` on the operations service
 only, behind the same ops-role check, and in the ops OpenAPI document. The
@@ -17,12 +17,13 @@ import uuid
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import fields
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from policy_atlas.api.app import ApiConflict, ApiUnprocessable
 from policy_atlas.api.auth import AuthenticatedUser
@@ -30,6 +31,10 @@ from policy_atlas.api.contract.ops import (
     AnnouncementCounts,
     AnnouncementCreatedOut,
     AnnouncementDetailOut,
+    AnnouncementDraftIn,
+    AnnouncementDraftOut,
+    AnnouncementDraftSaveIn,
+    AnnouncementDraftSummaryOut,
     AnnouncementImageIn,
     AnnouncementImageOut,
     AnnouncementMessageIn,
@@ -56,6 +61,7 @@ from policy_atlas.api.settings import Settings
 from policy_atlas.core import uploads
 from policy_atlas.core.schema import (
     announcement,
+    announcement_draft,
     announcement_recipient,
     app_user,
     organisation,
@@ -255,7 +261,20 @@ def send_announcement(
     mailer: Annotated[Mailer, Depends(get_mailer)],
     mail_settings: Annotated[MailSettings, Depends(get_mail_settings)],
 ) -> AnnouncementCreatedOut:
-    """Record the announcement and its recipients; the sender starts after the commit."""
+    """Record the announcement and its recipients; the sender starts after the commit.
+
+    With a ``draft_id`` the draft is deleted in the same transaction. When it is
+    already gone (another operator sent or deleted it) the answer is 409
+    ``draft_gone`` and nothing is recorded.
+    """
+    # The delete waits on a concurrent send of the same draft and then finds no
+    # row, so only one of two sends gets past here.
+    if body.draft_id is not None and conn.execute(
+        delete(announcement_draft)
+        .where(announcement_draft.c.draft_id == body.draft_id)
+        .returning(announcement_draft.c.draft_id)
+    ).first() is None:
+        raise ApiConflict("draft_gone", "this draft was already sent or deleted")
     try:
         created = announcements.create_announcement(
             conn, actor=actor.user_id, message=_message(body), kind=body.kind,
@@ -282,10 +301,12 @@ def send_announcement(
 
 
 @router.get("/announcements", response_model=AnnouncementsOut)
-def list_announcements(conn: Conn) -> AnnouncementsOut:
-    """Every announcement, newest first, with its recipient counts by status."""
+def list_announcements(request: Request, conn: Conn) -> AnnouncementsOut:
+    """Every announcement, newest first, with its counts by status, and the sender."""
+    mail_settings = getattr(request.app.state, "mail_settings", None)
     return AnnouncementsOut(
-        items=[AnnouncementSummaryOut.model_validate(row) for row in _summaries(conn)]
+        items=[AnnouncementSummaryOut.model_validate(row) for row in _summaries(conn)],
+        from_address=mail_settings.from_address if mail_settings else None,
     )
 
 
@@ -362,3 +383,117 @@ def retry_announcement(
               moved=retried.moved)
     _start_sender(request, engine, mailer, mail_settings, announcement_id)
     return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+# --- drafts: unsent announcements every operator can see and continue ----------------------------
+
+
+def _drafts(
+    conn: Connection, draft_id: uuid.UUID | None = None, *, lock: bool = False
+) -> list[RowMapping]:
+    """Drafts with the last editor's display name, most recently saved first."""
+    query = (
+        select(announcement_draft, app_user.c.display_name.label("updated_by_name"))
+        .outerjoin(app_user, app_user.c.user_id == announcement_draft.c.updated_by)
+        .order_by(announcement_draft.c.updated_at.desc(), announcement_draft.c.draft_id)
+    )
+    if draft_id is not None:
+        query = query.where(announcement_draft.c.draft_id == draft_id)
+    if lock:
+        query = query.with_for_update(of=announcement_draft)
+    return list(conn.execute(query).mappings())
+
+
+def _draft(conn: Connection, draft_id: uuid.UUID, *, lock: bool = False) -> RowMapping:
+    found = _drafts(conn, draft_id, lock=lock)
+    if not found:
+        raise HTTPException(404, f"no draft {draft_id}")
+    return found[0]
+
+
+def _draft_fields(body: AnnouncementDraftIn) -> dict[str, Any]:
+    return body.model_dump(mode="json", include=set(AnnouncementDraftIn.model_fields))
+
+
+@router.get("/announcement-drafts", response_model=list[AnnouncementDraftSummaryOut])
+def list_drafts(conn: Conn) -> list[AnnouncementDraftSummaryOut]:
+    """Every draft, most recently saved first, with who saved it last."""
+    return [AnnouncementDraftSummaryOut.model_validate(row) for row in _drafts(conn)]
+
+
+@router.post(
+    "/announcement-drafts", response_model=AnnouncementDraftOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_draft(
+    body: AnnouncementDraftIn, request: Request, actor: Actor, conn: Conn,
+) -> AnnouncementDraftOut:
+    """Store a new draft at version 1."""
+    draft_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    conn.execute(
+        insert(announcement_draft).values(
+            draft_id=draft_id, **_draft_fields(body), version=1,
+            created_by=actor.user_id, updated_by=actor.user_id, created_at=now, updated_at=now,
+        )
+    )
+    audit(request, conn, actor=actor.user_id, action="announcement.draft_create",
+          target=str(draft_id))
+    return AnnouncementDraftOut.model_validate(_draft(conn, draft_id))
+
+
+@router.get("/announcement-drafts/{draft_id}", response_model=AnnouncementDraftOut)
+def get_draft(draft_id: uuid.UUID, conn: Conn) -> AnnouncementDraftOut:
+    """One whole draft."""
+    return AnnouncementDraftOut.model_validate(_draft(conn, draft_id))
+
+
+@router.put("/announcement-drafts/{draft_id}", response_model=AnnouncementDraftOut)
+def save_draft(
+    draft_id: uuid.UUID, body: AnnouncementDraftSaveIn, request: Request, actor: Actor,
+    conn: Conn,
+) -> AnnouncementDraftOut:
+    """Save over the draft when ``version`` is still the stored one, and bump the version.
+
+    When someone else saved since, answer 409 ``draft_changed`` with who saved
+    last, when, and the version now stored; nothing changes. No audit row (an
+    autosave would flood the table); one trace line with ids only.
+    """
+    stored = _draft(conn, draft_id, lock=True)
+    if stored["version"] != body.version:
+        raise ApiConflict(
+            "draft_changed", "someone else saved this draft since you opened it",
+            {
+                "updated_by_name": stored["updated_by_name"],
+                "updated_at": stored["updated_at"].isoformat(),
+                "version": stored["version"],
+            },
+        )
+    conn.execute(
+        update(announcement_draft)
+        .where(announcement_draft.c.draft_id == draft_id)
+        .values(
+            **_draft_fields(body), version=announcement_draft.c.version + 1,
+            updated_by=actor.user_id, updated_at=datetime.now(UTC),
+        )
+    )
+    saved = _draft(conn, draft_id)
+    request.state.ops_log.append(
+        {"actor": actor.user_id, "action": "announcement.draft_save", "target": str(draft_id),
+         "outcome": "ok", "version": saved["version"]}
+    )
+    return AnnouncementDraftOut.model_validate(saved)
+
+
+@router.delete("/announcement-drafts/{draft_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_draft(draft_id: uuid.UUID, request: Request, actor: Actor, conn: Conn) -> Response:
+    """Delete a draft."""
+    if conn.execute(
+        delete(announcement_draft)
+        .where(announcement_draft.c.draft_id == draft_id)
+        .returning(announcement_draft.c.draft_id)
+    ).first() is None:
+        raise HTTPException(404, f"no draft {draft_id}")
+    audit(request, conn, actor=actor.user_id, action="announcement.draft_delete",
+          target=str(draft_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
