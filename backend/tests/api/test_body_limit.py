@@ -107,6 +107,31 @@ def test_the_ops_app_refuses_a_body_over_the_limit(tmp_path: Path, engine: Engin
     _assert_too_large(response)
 
 
+def test_the_picture_route_alone_takes_a_body_up_to_its_larger_limit(
+    tmp_path: Path, engine: Engine
+) -> None:
+    del engine
+    settings = Settings(
+        "http://dev-issuer.local",
+        "body-limit-test",
+        None,
+        init(tmp_path / "issuer"),
+        ORIGIN,
+        os.environ["DATABASE_URL"],
+        service_role="ops",
+        ops_ui_dir=None,
+    )
+    between = b"x" * 1_200_000
+    with TestClient(create_app(settings=settings), raise_server_exceptions=False) as client:
+        picture = client.post("/api/v1/ops/announcement-images", content=between)
+        over = client.post("/api/v1/ops/announcement-images", content=b"x" * 1_500_001)
+        elsewhere = client.post("/api/v1/ops/announcements", content=between)
+    # The picture route reads the whole body and reaches sign-in.
+    assert picture.status_code == 401
+    _assert_too_large(over)
+    _assert_too_large(elsewhere)
+
+
 def test_the_app_is_not_called_when_the_declared_length_is_over_the_limit() -> None:
     calls = 0
 

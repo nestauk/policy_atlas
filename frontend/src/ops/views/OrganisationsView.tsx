@@ -31,11 +31,13 @@ import {
   Loading,
   RowMenu,
   SearchField,
+  ShowMoreFoot,
   TABLE_CLASS,
   TABLE_WRAP_CLASS,
   TD_CLASS,
   TH_CLASS,
   useRecordedToast,
+  useShowMore,
   useSort,
 } from "../ui";
 
@@ -88,6 +90,7 @@ export function OrganisationsView() {
     },
   );
   const th = { sort, onSort };
+  const { setList, ...more } = useShowMore(rows, JSON.stringify([q, sort]));
 
   if (organisations.isPending) return <Loading />;
 
@@ -147,8 +150,8 @@ export function OrganisationsView() {
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((org) => (
+              <tbody ref={setList}>
+                {more.shown.map((org) => (
                   <tr key={org.org_id} className="bg-paper">
                     <td className={cn(TD_CLASS, "truncate pl-4 font-semibold")}>
                       <Link
@@ -196,6 +199,7 @@ export function OrganisationsView() {
             {rows.length === 0 && <EmptyRows label="No organisations match." />}
           </div>
         )}
+        {!organisations.isError && <ShowMoreFoot more={more} />}
       </div>
 
       {deleting !== null && (

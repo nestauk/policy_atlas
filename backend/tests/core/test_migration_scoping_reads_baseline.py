@@ -16,7 +16,7 @@ from policy_atlas.core.schema import task_source_snapshot
 from tests.conftest import _alembic_cfg
 from tests.helpers import delete_task_data, seed_source, seed_task_and_run
 
-PRE_REVISION = "a3c9e1f7b2d4"
+PRE_REVISION = "6727acd9234c"
 REVISION = "b8d2f4a6c1e3"
 
 _NEW_TABLES = {

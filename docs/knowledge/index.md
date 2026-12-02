@@ -29,6 +29,9 @@ request that changes the code, and run `make okf-validate`.
 * [A tenancy predicate lives in its compiled SQL](tenancy-predicates-in-sql.md) - when you write organisation or ownership filters.
 * [FastAPI yield dependencies tear down in reverse order](yield-dependency-order-sets-teardown-order.md) - when a dependency must act after the commit.
 * [Trust forwarded headers from the VPC range only](forwarded-allow-ips-trust-the-vpc.md) - when you change uvicorn proxy settings.
+* [Python's EmailMessage folds long headers and refuses every line break](python-email-message-folding-and-line-breaks.md) - when you build or check an email header.
+* [A version check guards every write that replaces or removes a shared row](version-check-guards-every-destructive-write.md) - when several people can edit one row.
+* [Hide a query-string secret from uvicorn's access log](uvicorn-access-log-filter-hides-query-secrets.md) - when a route takes a secret in its address.
 
 ## Runner, plans and Task Agent (`backend/src/policy_atlas/runtime`)
 
@@ -64,6 +67,7 @@ request that changes the code, and run `make okf-validate`.
 * [Every lossy downgrade refuses on its own data](lossy-downgrades-refuse-on-their-own-data.md) - when you write a lossy downgrade.
 * [An identifier sweep must also rename stored JSON keys](stored-json-keys-are-vocabulary-too.md) - when you rename vocabulary.
 * [A facet rename rewrites stored group-id prefixes](facet-key-rename-rewrites-stored-id-prefixes.md) - when you rename a grouping facet.
+* [Postgres facts behind the ops login's grants](pa-ops-grants-postgres-facts.md) - when you add a table or column that `pa_ops` uses.
 
 ## Model calls, prompts and tracing (`core`, `model_routes.toml`)
 
@@ -152,6 +156,7 @@ request that changes the code, and run `make okf-validate`.
 * [xyflow in this codebase](xyflow-in-this-codebase.md) - when you work on the canvas.
 * [Vite 8 wires the React Compiler through a babel plugin](vite8-react-compiler-wiring.md) - when you change the Vite config.
 * [The frontend's pnpm supply-chain settings](frontend-supply-chain-pnpm.md) - when you add a frontend dependency.
+* ["Still running?" comes from observed progress](liveness-from-observed-progress.md) - when a page decides a background job has stopped.
 
 ## Infrastructure and deployment (`infra/`, `scripts/deploy.sh`)
 
@@ -162,6 +167,8 @@ request that changes the code, and run `make okf-validate`.
 * [A WAF log keeps every header; inner rules show only in the log](waf-log-keeps-headers-and-hides-inner-rules.md) - when you change the web application firewall.
 * [Cognito email templates render only with the SES sender](cognito-invitation-templates-need-ses-sender.md) - when you change Cognito emails.
 * [Cognito MFA, managed login and custom domains](cognito-mfa-managed-login-custom-domain-facts.md) - when you change sign-in.
+* [Amazon SES version 2: raw sends, both send actions, one read a second](ses-v2-raw-send-permissions-and-throttling.md) - when you change announcement sending or its role.
+* [A CloudFront path and its bucket get their own switch](cloudfront-path-needs-its-own-switch.md) - when a public address sits beside a feature that can be rolled back.
 * [docker save layout depends on the image store](docker-save-layout-image-store.md) - when a script reads a saved image.
 * [uv src-layout images sync in two layers](uv-src-layout-image-pattern.md) - when you change the Dockerfile.
 * [Operator shell scripts target bash 3.2](operator-scripts-target-bash-3-2.md) - when you write an operator script.

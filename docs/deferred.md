@@ -1203,17 +1203,21 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - Shortlist view: the route can turn a pick into "Added by you", but the view offers only Remove on
   a pick. A "Keep" control would expose it. Condition: an owner design call.
 - No leave-and-return telemetry (PostHog is the later answer) and no notification channel: the
-  application sends no email of its own, and Cognito, through SES (Simple Email Service), sends only
-  invitations and codes. See [ADR
+  application sends no email by itself (notifications, receipts). Email goes out only when a person
+  acts: Cognito, through SES (Simple Email Service), sends invitations and codes, and an operator
+  writes and sends an email on the ops pages ([ADR
+  0051](adr/0051-announcement-email-from-the-ops-server.md)). See [ADR
   0044](adr/0044-live-activity-streamed-sections-one-copy-source.md). Condition: a later task, or
-  the product needs its own mail (notifications, receipts).
+  the product needs mail of its own (notifications, receipts).
 
 ### Limits in the code
 
 - When the baseline's measure form closes while an unrelated reread of the baseline is under way,
   focus can return to the row's pencil after the user has moved on. Restore focus only when it
   rests on the page body or inside the list. Condition: a report of lost or stolen focus.
-
+- `frontend/src/ui/brand/ChoiceRow.tsx`: a radio group built from `ChoiceRow` does not move the
+  choice with the arrow keys; each choice is its own button reached with Tab. Condition: an
+  accessibility pass on radio groups.
 - `frontend/src/views/ArtefactView.tsx`: The "Most relevant sources" cards have an authors slot, but
   citations carry no authorships on the wire. Condition: the cards need bylines; then join the
   reference list's authorships.
@@ -1331,6 +1335,23 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   ops pages: edits are rare and are a tenancy decision. Condition: the edits become routine.
 - The ops pages do not show the `ops_action` log; an operator queries the table. Condition:
   operators ask for a page.
+- Announcement email ([ADR 0051](adr/0051-announcement-email-from-the-ops-server.md)) is kept
+  small: one email, sent now, to people who have an account. Not built: a send at a later time,
+  saved templates, attachments, more than one picture, open and click tracking, email to people
+  without an account (the waitlist), "Send an email" in the People, Cohorts and Organisations row
+  menus, and a "What's new" panel in the product. Condition: operators ask for one of them; each
+  is its own change.
+- Bounces and complaints come only from the SES suppression list; there is no event stream for
+  bounces, deliveries and temporary failures, so "Sent" means SES accepted the email. Condition:
+  operators need delivery status, or the suppression list grows large (see the limit below).
+- Replies to an announcement go to a shared team inbox named as Reply-To, because no address at
+  the product domain receives email (see Infrastructure and deployment). Nobody replies from the
+  product's own addresses. Condition: the receiving part is approved and built.
+- A mail program without one-click unsubscribe may open the `List-Unsubscribe` address with a GET.
+  The public route (`api/routers/email_preferences.py`) accepts only POST, so it answers 405
+  (method not allowed). Not built: a GET that changes nothing and sends the browser on to the
+  `/unsubscribe` page. Condition: reports of people who could not unsubscribe from their mail
+  program.
 
 ### Limits in the code
 
@@ -1389,6 +1410,48 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `frontend/src/ops/views/RequestsView.tsx`: Bulk approve sends one request per row, and each one
   reloads every ops list. Condition: operators handle tens of requests at a time; then a
   server-side bulk route (like `people/*`), or one reload after the loop.
+- `ops/announcements.py`: the sender is one background thread for each announcement, inside the
+  one ops process. One lock keeps all of them together at about 10 emails a second. There is no
+  supervisor and no shutdown hook. A database error ends the thread, and the rows still waiting
+  stay until the operator clicks "Send to the N still waiting" or the server restarts (start-up
+  resumes them). A stop during a send can leave one row "Not confirmed". The ceiling is about
+  1,000 recipients and one ops task. Condition: larger lists or a second ops task; then a queue
+  and a separate worker.
+- `ops/announcements.py`, `api/routers/ops_announcements.py`: the test send does not take the
+  10-a-second lock. It sends one email for each click of a trusted operator. Condition: the test
+  send is ever automated.
+- `ops/mail.py` (`SesMailer.suppressed`): the whole SES suppression list is read on every
+  recipient preview, every send and every result page. AWS allows that call once a second for the
+  account. Condition: thousands of entries, or several operators at once; then cache the list or
+  follow the SES event stream.
+- `api/routers/ops_announcements.py` (`list_announcements`): the list route returns every
+  announcement with its full text and has no paging; the compose page also calls it to read the
+  sender address. Condition: the history grows to hundreds of emails.
+- `ops/mail.py` and `frontend/src/ops/views/announcementParts.tsx`: the text-mark rules (bold,
+  italic, links) exist twice, in the server and in the preview. Tests on the same inputs keep them
+  in step, not one shared file of cases. Condition: a mark is added or a rule changes.
+- `ops/mail.py` (`_check`): the picture rule checks that the address starts with the site's
+  `/email-images/`, not that the upload route returned that exact address. The operator is
+  trusted and the text is escaped. Condition: the ops pages are opened to people who are not
+  trusted operators.
+- `frontend/src/ops/views/AnnouncementsView.tsx`, `AnnouncementView.tsx`: "You" in the Emails
+  tables is matched by display name, because the list answers carry a name and no user id. Two
+  operators with the same name both read "You". Condition: operators share a name; then add the
+  user id to the answers.
+- `core/uploads.py` and `api/app.py`: two places choose between an S3 bucket and the local
+  folder, `store_from_env` for task uploads and the ops start-up for announcement pictures. One
+  factory that takes the bucket name would serve both. Condition: a third bucket.
+- `pa_ops` holds a table-wide INSERT on `app_user` (from an older migration). It can therefore
+  create a new account that is already unsubscribed, or that has a chosen unsubscribe token. It
+  cannot change an existing person's choice. Condition: a pass that tightens the ops login's
+  grants.
+- Locally there is no stand-in mailer: an ops server without the sender settings answers 503 on
+  the routes that need SES (recipient preview, test, send, retry). The pages are tried against
+  the frontend mock instead. Condition: someone needs the real routes locally; then a mailer that
+  writes each email to a folder.
+- `frontend/src/ops/ui.tsx` (`TABLE_CLASS`): the ops tables are wider than a phone screen and
+  scroll sideways, so the last column starts off screen. Condition: operators use the ops pages
+  on a phone.
 
 ### Work to do
 
@@ -1467,6 +1530,18 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   shorter refresh-token lifetime changes how often people sign in, which is a product decision;
   moving tokens out of `sessionStorage` is a larger change to the sign-in flow. Condition: a product
   decision on sign-in frequency.
+- No address at the product domain receives email. Receiving (an MX record, the DNS entry that
+  says which server takes a domain's mail; an SES receipt rule; a forwarder to the team) is
+  designed in the announcements task's contract but not approved or built. Until then a reply to
+  an announcement goes to the shared team inbox named as Reply-To. Condition: the owner approves
+  the receiving part.
+- The DMARC record (`infra/infra/components/email.py`; DMARC tells other mail servers what to do
+  with email that falsely claims to come from the domain) is `p=none` with no report address: it
+  blocks nothing and nobody receives reports. Condition: announcement email has run for a while
+  with no delivery problems; then a report address, and later `quarantine` or `reject`.
+- Announcement pictures that were added but never sent stay in the picture bucket: a sent email
+  must keep its picture, and the ops role may only add objects. An unsent picture is under 1 MB.
+  Condition: the bucket's size matters; then a clean-up of objects no announcement names.
 
 ### Limits in the code
 

@@ -183,7 +183,9 @@ def test_acquire_table_count(conn: Connection) -> None:
     # Link between two tasks); 38 -> 43: task 045 adds `option`,
     # `option_membership`, `option_relation`, `longlist_result` and
     # `intervention_profile_record`; no evidence-search table changed.
-    assert len(metadata.tables) == 61  # five options-scoping read and baseline tables
+    # The ops and cohort tables, the three announcement tables, then the five
+    # options-scoping read and baseline tables.
+    assert len(metadata.tables) == 64
 
 
 def seed_coverage_row(

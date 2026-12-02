@@ -24,7 +24,7 @@ Downgrade
     options-scoping tasks first, then run the downgrade again.
 
 Revision ID: b8d2f4a6c1e3
-Revises: a3c9e1f7b2d4
+Revises: 6727acd9234c
 Create Date: 2026-11-30 00:00:00.000000
 
 """
@@ -36,7 +36,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "b8d2f4a6c1e3"
-down_revision: str | Sequence[str] | None = "a3c9e1f7b2d4"
+down_revision: str | Sequence[str] | None = "6727acd9234c"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

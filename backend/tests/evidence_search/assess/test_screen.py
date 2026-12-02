@@ -78,7 +78,9 @@ def test_screen_table_count(conn: Connection) -> None:
     # Link between two tasks); 38 -> 43: task 045 adds `option`,
     # `option_membership`, `option_relation`, `longlist_result` and
     # `intervention_profile_record`; no evidence-search table changed.
-    assert len(metadata.tables) == 61  # five options-scoping read and baseline tables
+    # The ops and cohort tables, the three announcement tables, then the five
+    # options-scoping read and baseline tables.
+    assert len(metadata.tables) == 64
 
 
 def test_tss_has_composite_unique(conn: Connection) -> None:

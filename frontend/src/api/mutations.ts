@@ -1,5 +1,6 @@
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { askForFinishAlerts } from "../lib/askForAlerts";
+import { base64Of } from "../lib/base64";
 
 import { useAuth } from "../auth";
 import { buildAuthHeaders } from "./authMiddleware";
@@ -621,15 +622,9 @@ export function useTocUpload(taskId: string) {
         throw new Error("Upload a PNG, JPEG or PDF file.");
       }
       if (file.size > 10 * 1024 * 1024) throw new Error("The file must be under 10 MB.");
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
       const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/toc/uploads", {
         params: { path: { task_id: taskId } },
-        body: { file_name: file.name, content_type: type, data_base64: dataUrl.slice(dataUrl.indexOf(",") + 1), message: uploadMessage(file.name, note) },
+        body: { file_name: file.name, content_type: type, data_base64: await base64Of(file), message: uploadMessage(file.name, note) },
       });
       if (data === undefined) raise(error, response.status);
       // After the draft, the upload itself answers in the chat (its suggestions); before, the planner reads it.

@@ -111,11 +111,32 @@ def _assert_refused(statement: str, pa_ops_engine: Engine) -> None:
         "VALUES ('probe.test', gen_random_uuid(), now())",
         "INSERT INTO waitlist_entry (entry_id, email, name, role_or_reason, created_at) "
         "VALUES (gen_random_uuid(), 'probe@example.test', 'Probe', 'probe', now())",
+        # Only the person sets or clears the product-update opt-out.
+        "UPDATE app_user SET updates_unsubscribed_at = now()",
+        "UPDATE app_user SET unsubscribe_token = gen_random_uuid()",
+        # A recipient row keeps the address it was recorded with.
+        "UPDATE announcement_recipient SET email = email",
     ],
 )
 def test_pa_ops_refuses_ungranted_statements(pa_ops_engine: Engine, statement: str) -> None:
     """The ops login cannot read or write outside its precise grant list."""
     _assert_refused(statement, pa_ops_engine)
+
+
+def test_pa_ops_can_lock_a_person_row_and_read_the_opt_out(
+    pa_ops_engine: Engine, seeded_user: str
+) -> None:
+    """The announcement sender locks the person's row and reads the opt-out and token."""
+    with pa_ops_engine.begin() as conn:
+        row = conn.execute(
+            text(
+                "SELECT updates_unsubscribed_at, unsubscribe_token FROM app_user "
+                "WHERE user_id = :user_id FOR UPDATE"
+            ),
+            {"user_id": seeded_user},
+        ).one()
+    assert row.updates_unsubscribed_at is None
+    assert row.unsubscribe_token is not None
 
 
 def test_pa_ops_cannot_grant_admin_or_ops(pa_ops_engine: Engine, seeded_user: str) -> None:
@@ -365,6 +386,9 @@ _EXPECTED_TABLE_GRANTS: dict[str, set[str]] = {
     "project_membership": {"SELECT", "DELETE"},
     "cohort": {"SELECT", "INSERT", "DELETE"},
     "cohort_member": {"SELECT", "INSERT", "DELETE"},
+    "announcement": {"SELECT", "INSERT"},
+    "announcement_recipient": {"SELECT", "INSERT"},
+    "announcement_draft": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
 _EXPECTED_COLUMN_UPDATES: dict[str, set[str]] = {
     "app_user": {
@@ -379,6 +403,7 @@ _EXPECTED_COLUMN_UPDATES: dict[str, set[str]] = {
         "name", "description", "starts_on", "ends_on", "links", "task_quota_per_year",
         "runs_per_user",
     },
+    "announcement_recipient": {"status", "reason", "updated_at"},
 }
 
 
@@ -402,14 +427,14 @@ def test_pa_ops_grants_are_exactly_the_contract_list(engine: Engine) -> None:
             )
         ):
             column_updates.setdefault(table_name, set()).add(column_name)
-    # A column-level UPDATE grant shows in role_table_grants as UPDATE on the
-    # table too; strip it so the table map states the table-wide grants only.
-    table_only = {
-        table: {p for p in privileges if p != "UPDATE" or table not in column_updates}
-        for table, privileges in table_grants.items()
+    # A table-wide UPDATE grant lists every column in column_privileges too;
+    # drop those so the column map states the column-level grants only.
+    column_only = {
+        table: columns for table, columns in column_updates.items()
+        if "UPDATE" not in table_grants.get(table, set())
     }
-    assert table_only == _EXPECTED_TABLE_GRANTS
-    assert column_updates == _EXPECTED_COLUMN_UPDATES
+    assert table_grants == _EXPECTED_TABLE_GRANTS
+    assert column_only == _EXPECTED_COLUMN_UPDATES
 
 
 def test_pa_ops_can_resend_an_invitation(pa_ops_engine: Engine, engine: Engine) -> None:
