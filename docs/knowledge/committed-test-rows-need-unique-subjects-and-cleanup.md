@@ -16,9 +16,11 @@ So:
 
 1. Put a UUID suffix in every committed subject and address.
 2. A module that reads a whole table, such as the sweep that looks at every waitlist row, must not see other modules' rows. Give it its own domain, listed in the test and unique per run. Add an autouse fixture that deletes its rows before and after each test.
+3. A new table with a foreign key to `app_user` and no `ON DELETE CASCADE` breaks every test that deletes all users, once another test on the same worker commits rows in the new table. Such a test deletes the new table's rows first. (The announcement recipient key does not cascade on purpose: a sent email's record must not vanish with an account.)
 
 # Evidence
 
 - `backend/tests/ops/test_sweep.py`: `_DOMAIN = f"sweep-{uuid.uuid4().hex[:8]}.test"` and an autouse fixture at line 45.
+- `backend/tests/ops/test_ops_environment.py`: the helper that deletes every person first deletes `announcement_recipient` rows.
 - Related: [testing-database](testing-database.md), [parallel-agent-test-databases](parallel-agent-test-databases.md).
 

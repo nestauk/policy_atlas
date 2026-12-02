@@ -20,9 +20,13 @@ DEFAULT_LIMIT = 1_000_000
 
 #: Routes that may send more: (method, anchored path pattern, limit in bytes).
 #: The theory of change upload carries a 10 MB file as base64 text (at most
-#: 14,000,000 characters) plus a file name and a short message.
+#: 14,000,000 characters) plus a file name and a short message. An announcement
+#: picture carries a 1 MB file the same way (at most 1,398,104 characters); the
+#: room above that lets the route, not this limit, refuse a slightly larger picture
+#: with its own message.
 LARGER_LIMITS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     ("POST", re.compile(r"/api/v1/tasks/[0-9a-fA-F-]{32,36}/toc/uploads"), 15_000_000),
+    ("POST", re.compile(r"/api/v1/ops/announcement-images"), 1_500_000),
 )
 
 
