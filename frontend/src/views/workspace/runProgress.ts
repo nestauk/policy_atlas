@@ -35,6 +35,9 @@ const LONGLIST_STAGES = new Set([
   "theme",
 ]);
 
+/** The steps of an assessment walk: the parent's, and a report rewrite's one. */
+const ASSESSMENT_STAGES = new Set(["assess_options", "scoping_report"]);
+
 /** A theory of change's walk kinds as the run read names them
  *  (`RunOut.toc_walk`, S3). */
 const TOC_WALK_KINDS: Record<string, WalkKind> = {
@@ -70,7 +73,8 @@ export function walkKind(
   }
   if (!isScoping({ capability })) return "evidence_search";
   if (purpose === "targeted") return "option_search";
-  if (purpose === "longlist" || purpose === "baseline" || purpose === "shortlist") return purpose;
+  if (purpose === "longlist" || purpose === "baseline" || purpose === "shortlist" || purpose === "assessment") return purpose;
+  if (stages.some((entry) => ASSESSMENT_STAGES.has(entry.stage))) return "assessment";
   // The longlist walk ends in a shortlist step; a walk with only that step
   // is the standalone shortlist walk.
   if (stages.some((entry) => LONGLIST_STAGES.has(entry.stage))) return "longlist";
@@ -82,6 +86,7 @@ export function resultHref(taskId: string, kind: WalkKind): string {
   if (kind === "longlist" || kind === "option_search") return `/tasks/${taskId}/result?view=longlist`;
   if (kind === "shortlist") return `/tasks/${taskId}/result?view=shortlist`;
   if (kind === "baseline") return `/tasks/${taskId}/result?view=baseline`;
+  if (kind === "assessment") return `/tasks/${taskId}/result?view=report`;
   return `/tasks/${taskId}/result`;
 }
 

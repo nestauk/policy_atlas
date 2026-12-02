@@ -467,6 +467,12 @@ describe("walk kinds and finished words (tasks 045, 055, 058)", () => {
     expect(walkKind("options_scoping", [{ stage: "shortlist" } as never], null)).toBe("shortlist");
   });
 
+  it("reads an assessment walk as one, by its purpose or, before the purpose is known, by its steps", () => {
+    expect(walkKind("options_scoping", [], "assessment")).toBe("assessment");
+    expect(walkKind("options_scoping", [{ stage: "assess_options" } as never], null)).toBe("assessment");
+    expect(walkKind("options_scoping", [{ stage: "scoping_report" } as never])).toBe("assessment");
+  });
+
   it("folds an ended run to its finish words, with the Result tab as its one link", () => {
     expect(isFinished("degraded")).toBe(true);
     expect(isFinished("failed")).toBe(false);

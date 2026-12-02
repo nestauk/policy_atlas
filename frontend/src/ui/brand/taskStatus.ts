@@ -134,8 +134,9 @@ export function isStale(latestRun: LatestRun, now: Date = new Date()): boolean {
 }
 
 /** What kind of walk a run is: an Evidence search, a scoping
- *  task's baseline walk, its longlist walk, an added option's own search, or
- *  the shortlist walk; and a theory of change's walks: the draft,
+ *  task's baseline walk, its longlist walk, an added option's own search,
+ *  the shortlist walk, or the assessment of the shortlisted options (its
+ *  option walks and the report it writes; a report rewrite too); and a theory of change's walks: the draft,
  *  an uploaded theory's read, the evidence check and "Update the report".
  *  A finished run's words follow it ("the evidence base is ready" is wrong
  *  for a longlist). */
@@ -145,6 +146,7 @@ export type WalkKind =
   | "longlist"
   | "option_search"
   | "shortlist"
+  | "assessment"
   | "toc_draft"
   | "toc_read"
   | "toc_check"
@@ -160,6 +162,7 @@ export const READY_WORDS: Record<WalkKind, string> = {
   longlist: "The longlist is ready",
   option_search: "The option's search is done",
   shortlist: "The shortlist is proposed",
+  assessment: "The options are assessed and the report is ready",
   toc_draft: "Theory drafted",
   toc_read: "Theory drafted",
   toc_check: "Evidence checked",
