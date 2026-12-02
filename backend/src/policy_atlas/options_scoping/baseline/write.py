@@ -61,7 +61,7 @@ BASELINE_WRITE_STEP = "baseline_write"
 BASELINE_REPAIR_STEP = "baseline_write_repair"
 BASELINE_SUMMARY_REPAIR_STEP = "baseline_write_summary_repair"
 #: The baseline artefact's title.
-BASELINE_ARTEFACT_TITLE = "Do nothing: current policy and trajectory"
+BASELINE_ARTEFACT_TITLE = "Current policy and where it is heading"
 #: What kind of artefact this is, as the artefact read model reports it.
 BASELINE_TEMPLATE = "baseline"
 

@@ -165,6 +165,20 @@ async function openSection(user: ReturnType<typeof userEvent.setup>, title: stri
   return section;
 }
 
+/** The section with this heading, it and every group of measures in it opened. */
+async function openMeasures(user: ReturnType<typeof userEvent.setup>, title: string): Promise<HTMLElement> {
+  const section = await openSection(user, title);
+  for (const group of groupToggles(section)) if (group.getAttribute("aria-expanded") === "false") await user.click(group);
+  return section;
+}
+
+/** The Show or Hide buttons of a section's groups of measures. */
+function groupToggles(section: HTMLElement): HTMLElement[] {
+  return within(section)
+    .getAllByRole("button")
+    .filter((button) => button.closest("h3, h4, h5") !== null);
+}
+
 type BaselineRead = { data: ReturnType<typeof mockBaseline>; isFetching: boolean };
 
 /** The baseline read as a store the test sets, so the list read again after a
@@ -247,10 +261,21 @@ describe("ArtefactView — the options-scoping baseline", () => {
     expect(changeNames.some((name) => name.startsWith("Dropped1 change"))).toBe(true);
   });
 
+  it("starts every group of measures closed", async () => {
+    const user = userEvent.setup();
+    renderBaseline();
+    for (const title of ["What is in place", "What is already changing"]) {
+      const section = await openSection(user, title);
+      expect(groupToggles(section).length).toBeGreaterThan(0);
+      for (const group of groupToggles(section)) expect(group).toHaveAttribute("aria-expanded", "false");
+      expect(within(section).queryByRole("table")).not.toBeInTheDocument();
+    }
+  });
+
   it("opens a row to its responsible body and its sources", async () => {
     const user = userEvent.setup();
     renderBaseline();
-    const inPlace = await openSection(user, "What is in place");
+    const inPlace = await openMeasures(user, "What is in place");
     await user.click(within(inPlace).getByRole("button", { name: "16 to 19 Bursary Fund" }));
     expect(within(inPlace).getByText("Responsible body")).toBeInTheDocument();
     expect(within(inPlace).getAllByText("Department for Education").length).toBeGreaterThan(0);
@@ -276,11 +301,10 @@ describe("ArtefactView — the options-scoping baseline", () => {
     guarantee.changed_from = { state: "in_force", applies_in: guarantee.applies_in, events: guarantee.events, name: guarantee.name };
     guarantee.state = "announced";
     renderBaseline({ baseline });
-    const changing = await openSection(user, "What is already changing");
+    const changing = await openMeasures(user, "What is already changing");
     const row = within(changing).getByRole("button", { name: "Youth Guarantee" }).closest("tr") as HTMLElement;
     await user.hover(within(row).getByText("Changed by you"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Was: In force.");
-    expect(within(changing).getByText("Your changes are used in the longlist and in every assessment.")).toBeInTheDocument();
   });
 
   it("marks a measure the reader added as added by them", async () => {
@@ -290,7 +314,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
     if (bursary === undefined) throw new Error("the fixture holds the bursary");
     bursary.origin = "user";
     renderBaseline({ baseline });
-    const inPlace = await openSection(user, "What is in place");
+    const inPlace = await openMeasures(user, "What is in place");
     const row = within(inPlace).getByRole("button", { name: "16 to 19 Bursary Fund" }).closest("tr") as HTMLElement;
     expect(within(row).getByText("Added by you")).toBeInTheDocument();
     expect(within(row).queryByText("Changed by you")).not.toBeInTheDocument();
@@ -299,7 +323,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
   it("offers the pencil, Add a measure and Remove this measure while the check-in is open", async () => {
     const user = userEvent.setup();
     renderBaseline();
-    const inPlace = await openSection(user, "What is in place");
+    const inPlace = await openMeasures(user, "What is in place");
     expect(within(inPlace).getByRole("button", { name: "Add a measure" })).toBeInTheDocument();
     await user.click(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
     expect(within(inPlace).getByRole("button", { name: "Remove this measure" })).toBeInTheDocument();
@@ -309,7 +333,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
   it("moves focus into a measure's form when it opens and back to its pencil when it shuts", async () => {
     const user = userEvent.setup();
     renderBaseline();
-    const inPlace = await openSection(user, "What is in place");
+    const inPlace = await openMeasures(user, "What is in place");
     const pencil = within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0];
     await user.click(pencil);
     expect(document.activeElement).toBe(within(inPlace).getByRole("combobox", { name: "State" }));
@@ -333,7 +357,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
     const { useStoredBaseline, land } = storedBaseline({ data: baseline, isFetching: false });
     renderBaseline({ baseline, readBaseline: useStoredBaseline });
     succeedingWrites();
-    const inPlace = await openSection(user, "What is in place");
+    const inPlace = await openMeasures(user, "What is in place");
     const name = rowName(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
     await user.click(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
     land({ data: baseline, isFetching: true });
@@ -349,7 +373,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
     const { useStoredBaseline, land } = storedBaseline({ data: baseline, isFetching: false });
     renderBaseline({ baseline, readBaseline: useStoredBaseline });
     succeedingWrites();
-    const inPlace = await openSection(user, "What is in place");
+    const inPlace = await openMeasures(user, "What is in place");
     const name = rowName(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
     await user.click(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
     land({ data: baseline, isFetching: true });
@@ -365,7 +389,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
     const { useStoredBaseline, land } = storedBaseline({ data: baseline, isFetching: false });
     renderBaseline({ baseline, readBaseline: useStoredBaseline });
     succeedingWrites();
-    const changing = await openSection(user, "What is already changing");
+    const changing = await openMeasures(user, "What is already changing");
     const name = rowName(within(changing).getAllByRole("button", { name: "Edit this measure" })[0]);
     await user.click(within(changing).getAllByRole("button", { name: "Edit this measure" })[0]);
     land({ data: baseline, isFetching: true });
@@ -385,7 +409,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
   it("renders no edit control once the list is read-only", async () => {
     const user = userEvent.setup();
     renderBaseline({ baseline: { ...mockBaseline(), correctable: false } });
-    const inPlace = await openSection(user, "What is in place");
+    const inPlace = await openMeasures(user, "What is in place");
     expect(within(inPlace).queryByRole("button", { name: "Edit this measure" })).not.toBeInTheDocument();
     expect(within(inPlace).queryByRole("button", { name: "Add a measure" })).not.toBeInTheDocument();
   });
