@@ -36,6 +36,9 @@ writer returns a wire with ``sections: list[Section]``
    summaries the judge failed with a reason go to one repair call (on the
    repair step) with their section's sentences, and each repaired summary is
    judged once more; what still fails, or was not returned, stays failed.
+   A headline (when the writer gives one) is judged the same way, as a
+   summary of the key findings, with the same one repair; one that still
+   fails is not kept.
 
 **How a flag is stored.** A failed sentence's annotation payload has
 ``flagged: true``, ``flags`` (any of ``no_citation``, ``numbers``, ``judge``,
@@ -243,6 +246,10 @@ def number_in_text(number: str, text: str) -> bool:
     return False
 
 
+#: The summary-job key of the headline, apart from every section's index.
+_HEADLINE = -1
+
+
 def _clean(text: str) -> str:
     return " ".join(scrub_nul(text).split())
 
@@ -344,8 +351,11 @@ class WriteResult[W: BaseModel]:
             ``numbers_not_found``,
             ``judge_calls``, ``summaries`` by status (``verified``, ``failed``) with
             ``repair_asked`` and ``repaired`` for the summary repair, and
-            ``missing`` (sections after the first written with no summary).
+            ``missing`` (sections after the first written with no summary);
+            ``headline_failed`` (1 when a headline was written and not kept).
         usage_totals: Token usage of the writer, both repairs and both judges.
+        headline: The headline as verified, or ``None`` (none asked for, or
+            it failed its check).
     """
 
     artefact_id: uuid.UUID
@@ -353,6 +363,7 @@ class WriteResult[W: BaseModel]:
     sections: list[WrittenSection]
     counts: dict[str, Any]
     usage_totals: dict[str, int]
+    headline: str | None = None
 
 
 class _Writer:
@@ -1041,6 +1052,7 @@ def write_sections[W: BaseModel](
     summary_judge: SummaryJudge,
     held: Collection[uuid.UUID] | None = None,
     check: Callable[[W], bool] | None = None,
+    headline_of: Callable[[W], str] | None = None,
 ) -> WriteResult[W]:
     """Write, check, repair once and store one artefact of sections.
 
@@ -1066,6 +1078,8 @@ def write_sections[W: BaseModel](
             of the task.
         check: A further test of the reply beside its sections; a reply that
             fails it is malformed, like one with the wrong sections.
+        headline_of: Reads the reply's headline, which is then judged as a
+            summary of the key findings section; ``None`` for no headline.
 
     Returns:
         The stored artefact, its sections and its counts.
@@ -1160,6 +1174,9 @@ def write_sections[W: BaseModel](
     quotes = 0
     summary_jobs: list[tuple[int, str, dict[str, Any]]] = []
     written = _sections_of(emission)
+    # Each summary job's key and heading for the repair call; the headline's
+    # job is keyed apart from every section's index.
+    labels: dict[int, tuple[str, str]] = {}
     for index, ((key, heading), (_, items)) in enumerate(zip(sections, laid_out, strict=True)):
         prose = _prose(items)
         section_sentences = _sentences(items)
@@ -1173,6 +1190,14 @@ def write_sections[W: BaseModel](
         quotes += count
         role = "key_findings" if key == "key_findings" else "standard"
         stored.append((key, heading, role, block_id))
+        labels[index] = (key, heading)
+        if role == "key_findings" and headline_of is not None:
+            headline = _clean(headline_of(emission))
+            if headline:
+                labels[_HEADLINE] = ("headline", heading)
+                summary_jobs.append(
+                    (_HEADLINE, headline, _summary_detail(heading, role, prose, section_sentences))
+                )
         summary = _clean(written[index].summary or "")
         if summary:
             summary_jobs.append(
@@ -1194,8 +1219,8 @@ def write_sections[W: BaseModel](
         texts = _repair_summaries(
             [
                 {
-                    "key": stored[index][0],
-                    "heading": stored[index][1],
+                    "key": labels[index][0],
+                    "heading": labels[index][1],
                     "summary": summaries[index],
                     "why_it_failed": reason,
                     "sentences": [a["text"] for a in detail["epistemic_annotations"]],
@@ -1209,7 +1234,7 @@ def write_sections[W: BaseModel](
         rejudge = [
             (index, text, detail)
             for index, detail, _ in to_repair
-            if (text := texts.get(stored[index][0]))
+            if (text := texts.get(labels[index][0]))
         ]
         rejudged = _judge_summaries(summary_judge, rejudge, usage)
         for index, text, _ in rejudge:
@@ -1251,6 +1276,7 @@ def write_sections[W: BaseModel](
             "repaired": summary_repaired,
             "missing": sum(1 for index in range(1, len(stored)) if index not in summaries),
         },
+        "headline_failed": int(_HEADLINE in summaries and not passed[_HEADLINE]),
     }
     log.info("written.stored", step=step, artefact_id=str(artefact_id), **counts)
     return WriteResult(
@@ -1259,4 +1285,5 @@ def write_sections[W: BaseModel](
         sections=result_sections,
         counts=counts,
         usage_totals=usage.payload(),
+        headline=summaries[_HEADLINE] if passed.get(_HEADLINE) else None,
     )

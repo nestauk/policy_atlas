@@ -9,7 +9,8 @@ not have: an answer that breaks this is malformed (one more attempt, then the
 step fails).
 
 The page is stored as one artefact with blocks. On the assessment row:
-``headline``, ``ratings``, ``artefact_id`` and ``sections``, each section as
+``headline`` (judged as a summary of the key findings, and left empty when it
+fails), ``ratings``, ``artefact_id`` and ``sections``, each section as
 the artefact read model reads a section spec (``title``, ``role``, ``key``,
 ``block_id``, ``summary_status``) with its ``heading`` and ``summary``; the
 ``evidence`` section also lists ``paragraphs`` (``index`` → ``step``), and the
@@ -37,7 +38,7 @@ from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.api.read_models.card_text import country_with_article
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.core.prompt_fields import scrub_nul, scrub_nul_deep
+from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import option_assessment
 from policy_atlas.evidence_search.synthesis.grounding_judge import GroundingJudgeBackend
 from policy_atlas.options_scoping.assess.analyst_prompt import OPTION_PAPER_QUESTIONS
@@ -214,6 +215,7 @@ def _write_page(
         summary_judge=summary_judge,
         held=held,
         check=_steps_check({link["key"] for link in chain.get("links", [])}),
+        headline_of=lambda reply: reply.headline,
     )
     emission = result.emission
     tables = {
@@ -250,7 +252,8 @@ def _write_page(
         .where(option_assessment.c.task_id == task_id)
         .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
         .values(
-            headline=scrub_nul(emission.headline),
+            # Judged as a summary of the key findings; one that failed is not shown.
+            headline=result.headline,
             ratings=scrub_nul_deep(emission.ratings.model_dump(mode="json")),
             artefact_id=result.artefact_id,
             sections=stored_sections,
@@ -264,6 +267,7 @@ def _write_page(
         "quotes": result.counts["quotes"],
         "flagged": result.counts["flagged"],
         "repaired": result.counts["repaired"],
+        "headline_failed": result.counts["headline_failed"],
         "usage_totals": result.usage_totals,
     }
     log.info("page_write.stored", artefact_id=summary["artefact_id"], flagged=summary["flagged"])

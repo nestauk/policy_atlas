@@ -25,12 +25,14 @@ from sqlalchemy.engine import Engine
 from policy_atlas.core.schema import (
     annotation,
     block,
+    event_log,
     evidence_scope,
     option,
     source_screening_result,
     synthesis_result,
 )
 from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
+from policy_atlas.evidence_search.synthesis.section_prompt import SummaryJudgeWire
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
 from policy_atlas.options_scoping.assess.analyst_prompt import (
     OPTION_PAPER_QUESTIONS,
@@ -49,7 +51,7 @@ from policy_atlas.options_scoping.reads.reads_backend import (
     _stub_option_step,
     stub_option_page,
 )
-from policy_atlas.options_scoping.reads.repair_prompt import WrittenRepairWire
+from policy_atlas.options_scoping.reads.repair_prompt import SummaryRepairWire, WrittenRepairWire
 from policy_atlas.runtime.runner import COMPONENT_RETRY_CAP
 from policy_atlas.theory_of_change.check.grade import (
     PERFECT,
@@ -454,6 +456,62 @@ def test_the_page_stores_no_synthesis_result_and_the_artefact_read_stays_the_bas
         ).scalar_one()
     assert results == seeded["results"]
     assert seeded["read"] == str(seeded["artefact_id"])
+
+
+class _HeadlineJudge(StubSynthesisBackend):
+    """Fails the stub page's headline and its repair as summaries; passes every other."""
+
+    failing = ("The option may help.", "It will surely work.")
+
+    def judge_summary(self, *, summary: str, detail: dict[str, Any]) -> Any:
+        if summary in self.failing:
+            return SummaryJudgeWire(verdict="fail", reason="It says more than the findings."), None
+        return super().judge_summary(summary=summary, detail=detail)
+
+
+def test_a_headline_that_fails_as_a_summary_of_the_key_findings_after_repair_is_not_shown(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    def repair(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        items = _data_after(messages, "the section's sentences):")
+        return SummaryRepairWire.model_validate(
+            {
+                "repaired": [
+                    {
+                        "key": item["key"],
+                        "summary": "It will surely work." if item["key"] == "headline"
+                        else item["summary"],
+                    }
+                    for item in items
+                ]
+            }
+        )
+
+    backend = _Chained(answers={"page_write_summary_repair": repair})
+    built, option_id = _run(
+        engine, tmp_path, walk_executor, backend, synthesis=_HeadlineJudge()
+    )
+
+    (messages,) = [
+        m for step, m in backend.structured_calls if step == "page_write_summary_repair"
+    ]
+    (asked,) = [
+        item for item in _data_after(messages, "the section's sentences):")
+        if item["key"] == "headline"
+    ]
+    assert (asked["heading"], asked["summary"]) == ("Key findings", "The option may help.")
+    assert _row(engine, option_id).headline is None
+    with engine.connect() as conn:
+        (written,) = [
+            row.payload
+            for row in conn.execute(
+                select(event_log.c.payload)
+                .where(event_log.c.task_id == built.task_id)
+                .where(event_log.c.event_type == "component.completed")
+                .where(event_log.c.payload["component"].astext == "page_write")
+            )
+        ]
+    assert written["headline_failed"] == 1
 
 
 class _RecordingJudge(StubGroundingJudgeBackend):
