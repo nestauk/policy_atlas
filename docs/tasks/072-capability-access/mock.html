@@ -1,0 +1,345 @@
+<title>Ops Features mock</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Archivo:wght@800&display=swap">
+<style>
+/* Layout: a mock strip (scene picker and caption) over one ops page frame. Single light look: it copies the product, which has no dark theme. */
+:root {
+  color-scheme: light;
+  --blue: #0000ff; --blue-pressed: #0000d6; --navy: #0f294a; --grey: #646363; --ink: #1c1c1e;
+  --line: #e4e4e7; --line-2: #d3d3d8; --ground: #f4f4f5; --paper: #ffffff; --paper-2: #fafafa;
+  --green: #18a48c; --orange: #ff6e47; --orange-tint: #fff0ec; --orange-edge: #ffb7a3;
+  --blue-tint-2: #f5f5ff; --hover-fill: #f0f0f3; --scrim: rgba(15,41,74,.4);
+  --shadow-paper: 0 1px 3px rgba(15,41,74,.05), 0 8px 24px rgba(15,41,74,.04);
+  --shadow-overlay: 0 10px 30px rgba(15,41,74,.14);
+  --sans: "Averta","Manrope","Mulish",system-ui,sans-serif;
+  --display: "Zosia Display","Archivo","Averta",system-ui,sans-serif;
+  --caption: 12px; --meta: 14px; --body: 16px; --lead: 19px; --display-size: 36px;
+}
+* { box-sizing: border-box; }
+body { background: var(--ground); color: var(--ink); font: 400 var(--body)/1.55 var(--sans); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+h1, h2, p { margin: 0; }
+
+/* The mock strip: not part of the product. */
+.mock { background: var(--navy); color: var(--paper); padding-block: 12px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.mock-in { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.mock-label { font-size: var(--caption); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; opacity: .7; }
+.scenes { display: flex; flex-wrap: wrap; gap: 6px; }
+.scenes button { font-size: var(--meta); font-weight: 600; padding: 6px 10px; border: 1px solid rgba(255,255,255,.35); color: var(--paper); }
+.scenes button[aria-pressed="true"] { background: var(--paper); color: var(--navy); border-color: var(--paper); }
+.scenes button:focus-visible { outline-color: var(--paper); }
+#caption { font-size: var(--meta); max-width: 70em; }
+
+/* The ops frame. */
+.bar { background: var(--paper); border-bottom: 1px solid var(--line); }
+.bar-in { min-height: 64px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-block: 8px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.logo { font: 800 24px/1.3 var(--display); letter-spacing: -.02em; color: var(--navy); }
+.logo b { color: var(--blue); font-weight: 800; }
+.chip { border: 1px solid var(--line-2); background: var(--paper); color: var(--navy); padding: 4px 10px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.chip.ops { border-color: var(--orange-edge); background: var(--orange-tint); color: var(--orange); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
+.tabs button { font-size: var(--lead); font-weight: 600; color: var(--navy); padding: 4px 0; border-bottom: 3px solid transparent; }
+.tabs button[aria-current="page"] { font-weight: 800; border-bottom-color: var(--blue); }
+.tabs .count { color: var(--blue); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.account { width: 32px; height: 32px; display: grid; place-items: center; color: var(--navy); }
+main { max-width: 1180px; margin: 0 auto; padding-block: 8px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+
+.context { height: 24px; margin-bottom: 8px; font-size: var(--meta); font-weight: 600; color: var(--grey); }
+.context button { color: var(--grey); font-weight: 600; }
+.context button:hover { color: var(--navy); }
+h1 { font-size: var(--display-size); line-height: 1.15; font-weight: 800; letter-spacing: -.5px; color: var(--navy); text-wrap: balance; }
+.intro { margin-top: 8px; max-width: 44em; color: var(--grey); }
+.section { margin-top: 32px; }
+h2 { font-size: var(--meta); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--grey); }
+.section-line { margin-top: 4px; max-width: 44em; color: var(--grey); }
+.search { margin-top: 12px; height: 40px; width: min(24rem, 100%); border: 1px solid var(--line-2); background: var(--paper); padding: 0 12px; font: inherit; color: var(--ink); }
+.search::placeholder { color: var(--grey); }
+
+.table-wrap { margin-top: 12px; overflow-x: auto; border-block: 1px solid var(--line); background: var(--paper); }
+table { width: 100%; min-width: max-content; border-collapse: collapse; text-align: left; }
+th { height: 40px; padding: 0 12px 8px; vertical-align: bottom; font-size: var(--caption); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--grey); white-space: nowrap; }
+td { border-top: 1px solid var(--line); padding: 12px; vertical-align: top; font-size: var(--meta); }
+td.name { font-weight: 600; color: var(--navy); }
+td .sub { display: block; font-weight: 400; color: var(--grey); }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.muted { color: var(--grey); }
+.actions { width: 56px; text-align: right; position: relative; }
+.more { width: 28px; height: 28px; display: inline-grid; place-items: center; color: var(--grey); }
+.more:hover, .more[aria-expanded="true"] { background: var(--blue-tint-2); color: var(--navy); }
+.state { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.state::before { content: ""; width: 8px; height: 8px; border: 2px solid var(--grey); }
+.state.on::before { border-color: var(--green); background: var(--green); }
+.empty { border-top: 1px solid var(--line); padding: 24px 16px; font-weight: 600; color: var(--navy); }
+.empty span { display: block; font-weight: 400; color: var(--grey); max-width: 44em; }
+
+.menu { position: absolute; right: 12px; top: 44px; z-index: 5; min-width: 240px; padding: 4px 0; background: var(--paper); border: 1px solid var(--line-2); box-shadow: var(--shadow-overlay); text-align: left; }
+.menu button { display: flex; align-items: center; width: 100%; height: 40px; padding: 0 16px; font-size: var(--meta); font-weight: 600; color: var(--navy); white-space: nowrap; }
+.menu button:hover, .menu button.new { background: var(--blue-tint-2); color: var(--blue); }
+
+/* The Manage features page. */
+.grid { margin-top: 24px; display: grid; gap: 32px; grid-template-columns: minmax(0, 34rem) minmax(0, 22rem); }
+@media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.card { display: flex; flex-direction: column; gap: 24px; padding: 24px; background: var(--paper); border: 1px solid var(--line-2); box-shadow: var(--shadow-paper); min-width: 0; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field-label { font-weight: 600; color: var(--navy); }
+.field-help { color: var(--grey); }
+.switch { display: flex; }
+.switch button { height: 40px; padding: 0 14px; border: 1px solid var(--line-2); margin-left: -1px; font-size: var(--meta); font-weight: 600; color: var(--grey); background: var(--paper); position: relative; }
+.switch button:first-child { margin-left: 0; }
+.switch button[aria-pressed="true"] { border-color: var(--navy); color: var(--navy); z-index: 1; }
+.foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; padding-top: 8px; }
+.btn { font-size: var(--meta); padding: 11px 18px; }
+.btn.primary { background: var(--blue); color: var(--paper); font-weight: 700; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%); }
+.btn.primary:hover { background: var(--blue-pressed); }
+.btn.primary:focus-visible { outline: 2px solid var(--paper); outline-offset: -6px; }
+.btn.ghost { font-weight: 600; color: var(--grey); padding: 9px 12px; }
+.btn.ghost:hover { color: var(--navy); }
+.panel { background: var(--paper); border: 1px solid var(--line); align-self: start; min-width: 0; }
+.panel h2 { padding: 14px 16px 10px; }
+.panel div { padding: 0 16px 16px; }
+.panel p { border-top: 1px solid var(--line); padding: 10px 0; font-size: var(--meta); }
+.panel p b { font-weight: 600; color: var(--navy); }
+
+.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 20; }
+.dialog { position: fixed; left: 50%; top: 12vh; transform: translateX(-50%); width: min(34rem, calc(100vw - 32px)); background: var(--paper); border: 1px solid var(--line-2); box-shadow: var(--shadow-overlay); z-index: 21; }
+.dialog h2 { padding: 20px 24px 0; font-size: var(--lead); font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--navy); }
+.dialog p { padding: 12px 24px 8px; }
+.dialog .foot { padding: 12px 24px 20px; }
+.toast { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: min(24rem, calc(100vw - 32px)); padding: 16px; background: var(--paper); border: 1px solid var(--line-2); box-shadow: var(--shadow-overlay); font-size: var(--meta); font-weight: 700; color: var(--navy); z-index: 30; }
+</style>
+
+<div class="mock">
+  <div class="mock-in">
+    <span class="mock-label">Mock · task 072 · design annex version 2 · example: production defaults</span>
+    <div class="scenes" id="scenes"></div>
+    <p id="caption"></p>
+  </div>
+</div>
+
+<div class="bar">
+  <div class="bar-in">
+    <span class="logo">Policy<b>Atlas</b></span>
+    <span class="chip ops">OPS</span>
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" data-tab="people" data-go="3">People</button>
+      <button type="button" data-tab="organisations">Organisations</button>
+      <button type="button" data-tab="cohorts">Cohorts</button>
+      <button type="button" data-tab="features" data-go="1">Features</button>
+      <button type="button" data-tab="emails">Emails</button>
+      <button type="button" data-tab="waitlist">Waitlist<span class="count">2</span></button>
+    </nav>
+    <span class="account" title="Account">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+    </span>
+  </div>
+</div>
+
+<main>
+  <!-- The Features tab -->
+  <section id="view-features" hidden>
+    <div class="context"></div>
+    <h1>Features</h1>
+    <p class="intro">A feature is a part of Policy Atlas that is on or off for each person. A setting on a person wins over a cohort’s, a cohort’s over an organisation’s, and an organisation’s over the default.</p>
+
+    <div class="section">
+      <h2>Defaults</h2>
+      <p class="section-line">What a person gets when no setting applies to them. Staging and production keep their own defaults. The order of the rows is the order on the product’s New page.</p>
+      <div class="table-wrap" style="overflow: visible">
+        <table>
+          <thead><tr><th>Feature</th><th>Default</th><th class="num">People with access</th><th class="actions"><span hidden>Actions</span></th></tr></thead>
+          <tbody>
+            <tr><td class="name">Evidence search</td><td><span class="state on">On</span></td><td class="num">25 of 25</td><td class="actions"><button type="button" class="more" aria-label="Actions for Evidence search">⋯</button></td></tr>
+            <tr><td class="name">Theory of change</td><td><span class="state">Off</span></td><td class="num">19 of 25</td>
+              <td class="actions"><button type="button" class="more" id="default-more" aria-label="Actions for Theory of change" aria-expanded="false">⋯</button>
+                <div class="menu" id="default-menu" hidden><button type="button" id="open-dialog">Turn on by default…</button><button type="button" id="move-up">Move up</button><button type="button" id="move-down">Move down</button></div></td></tr>
+            <tr><td class="name">Options scoping</td><td><span class="state">Off</span></td><td class="num">21 of 25</td><td class="actions"><button type="button" class="more" aria-label="Actions for Options scoping">⋯</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Settings</h2>
+      <p class="section-line">Every person, cohort and organisation with a setting of its own. To add one, open People, Cohorts or Organisations and choose Manage features in the row’s menu.</p>
+      <div id="settings-full">
+        <input class="search" id="settings-search" type="search" placeholder="Find a person, cohort or organisation" aria-label="Find a person, cohort or organisation">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Kind</th><th class="num">People</th><th>Evidence search</th><th>Theory of change</th><th>Options scoping</th><th class="actions"><span hidden>Actions</span></th></tr></thead>
+            <tbody>
+              <tr><td class="name">Spring pilot</td><td>Cohort</td><td class="num">18</td><td class="muted">—</td><td><span class="state on">On</span></td><td><span class="state on">On</span></td><td class="actions"><button type="button" class="more" data-go="5" aria-label="Manage features for Spring pilot">⋯</button></td></tr>
+              <tr><td class="name">Nesta</td><td>Organisation</td><td class="num">4</td><td class="muted">—</td><td class="muted">—</td><td><span class="state on">On</span></td><td class="actions"><button type="button" class="more" data-go="6" aria-label="Manage features for Nesta">⋯</button></td></tr>
+              <tr><td class="name">Mara Okafor<span class="sub">mara.okafor@nesta.org.uk</span></td><td>Person</td><td class="num muted">—</td><td class="muted">—</td><td><span class="state on">On</span></td><td class="muted">—</td><td class="actions"><button type="button" class="more" data-go="4" aria-label="Manage features for Mara Okafor">⋯</button></td></tr>
+              <tr><td class="name">Tom Ellis<span class="sub">tom.ellis@nesta.org.uk</span></td><td>Person</td><td class="num muted">—</td><td class="muted">—</td><td class="muted">—</td><td><span class="state">Off</span></td><td class="actions"><button type="button" class="more" aria-label="Manage features for Tom Ellis">⋯</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div id="settings-empty" hidden>
+        <div class="table-wrap"><p class="empty">No settings yet.<span>Everyone gets the defaults.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- The People tab, cut down to the columns that matter here -->
+  <section id="view-people" hidden>
+    <div class="context"></div>
+    <h1>People</h1>
+    <div class="section">
+      <div class="table-wrap" style="overflow: visible">
+        <table>
+          <thead><tr><th>Name</th><th>Email</th><th>Organisation</th><th>Cohorts</th><th class="actions"><span hidden>Actions</span></th></tr></thead>
+          <tbody>
+            <tr><td class="name">Priya Shah</td><td>priya.shah@nesta.org.uk</td><td>Nesta</td><td>Priority panel</td><td class="actions"><button type="button" class="more" aria-label="Actions for Priya Shah">⋯</button></td></tr>
+            <tr><td class="name">Mara Okafor</td><td>mara.okafor@nesta.org.uk</td><td>Nesta</td><td class="muted">—</td>
+              <td class="actions"><button type="button" class="more" id="person-more" aria-label="Actions for Mara Okafor" aria-expanded="true">⋯</button>
+                <div class="menu" id="person-menu">
+                  <button type="button">Enrol or move to an organisation…</button>
+                  <button type="button">Set quota…</button>
+                  <button type="button" class="new" data-go="4">Manage features…</button>
+                  <button type="button">Add to cohort…</button>
+                  <button type="button">Remove from cohort…</button>
+                  <button type="button">De-enrol</button>
+                  <button type="button">Deactivate…</button>
+                </div></td></tr>
+            <tr><td class="name">Jon Reyes</td><td>jon.reyes@policylab.example</td><td>Policy Lab</td><td class="muted">—</td><td class="actions"><button type="button" class="more" aria-label="Actions for Jon Reyes">⋯</button></td></tr>
+            <tr><td class="name">Tomás Ferreira</td><td>tomas.ferreira@example.org</td><td class="muted">not enrolled</td><td>Spring pilot</td><td class="actions"><button type="button" class="more" aria-label="Actions for Tomás Ferreira">⋯</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div style="height: 180px"></div>
+  </section>
+
+  <!-- Manage features: one page, three subjects -->
+  <section id="view-manage" hidden>
+    <div class="context"><button type="button" id="back">‹ People</button></div>
+    <h1 id="manage-title"></h1>
+    <p class="intro" id="manage-line"></p>
+    <div class="grid">
+      <div class="card" id="fields"></div>
+      <aside class="panel" id="applied" hidden>
+        <h2>Current access</h2>
+        <div id="applied-rows"></div>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim" hidden></div>
+<div class="dialog" id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" hidden>
+  <h2 id="dialog-title">Turn on Theory of change by default?</h2>
+  <p>Everyone gets Theory of change, unless a setting on the person, their cohort or their organisation says off. Today 19 of 25 people have it.</p>
+  <div class="foot"><button type="button" class="btn ghost" id="dialog-cancel">Cancel</button><button type="button" class="btn primary" id="dialog-ok">Turn on</button></div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+const FEATURES = ["Evidence search", "Theory of change", "Options scoping"];
+const HELP = [
+  "Find and weigh the research and policy documents on a question.",
+  "Build and check a theory of change for a policy.",
+  "Compare policy options against a baseline.",
+];
+// One Manage features page for each kind of subject. `set` is the saved choice for each feature; `inherit` is what "Inherit" gives.
+const SUBJECTS = {
+  person: {
+    back: "People", title: "Features for Mara Okafor", line: "Nesta · in no cohort",
+    set: ["inherit", "on", "inherit"],
+    inherit: ["Inherits the default · on", "Inherits the default · off", "Inherits Nesta · on"],
+    applied: ["on · from the default", "on · from this person", "on · from Nesta"],
+  },
+  cohort: {
+    back: "Cohorts", title: "Features for Spring pilot",
+    line: "Applies to everyone in Spring pilot who doesn’t have their own setting, before their organisation’s. If someone is in several cohorts with a setting, the one they joined last applies.",
+    set: ["inherit", "on", "on"],
+    inherit: ["Inherits the organisation or default", "Inherits the organisation or default", "Inherits the organisation or default"],
+  },
+  organisation: {
+    back: "Organisations", title: "Features for Nesta",
+    line: "Applies to everyone in Nesta who doesn’t have their own setting or a cohort’s.",
+    set: ["inherit", "inherit", "on"],
+    inherit: ["Inherits the default · on", "Inherits the default · off", "Inherits the default · off"],
+  },
+};
+const SCENES = [
+  { n: 1, label: "Features tab", view: "features", caption: "The new tab. Defaults at the top, then every person, cohort and organisation with its own setting. “—” means the row has no setting for that feature and inherits. Open the menu on Theory of change to change its default or to move it: the order of the Defaults rows is the order on the New page." },
+  { n: 2, label: "Change a default", view: "features", dialog: true, caption: "A default changes from its row menu, behind one confirm dialog. The dialog names who is affected. The count comes from the server." },
+  { n: 3, label: "Row menu", view: "people", caption: "People, cut down to four columns. The new item sits after “Set quota…”. Organisations get it after “Set quota defaults…”, cohorts after “Set quota…”." },
+  { n: 4, label: "A person", view: "manage", subject: "person", caption: "Manage features for a person. Three choices for each feature. “Inherit” says where the value comes from. The panel at the right shows what the person has now (the saved state)." },
+  { n: 5, label: "A cohort", view: "manage", subject: "cohort", caption: "The same page for a cohort. No panel: a cohort has no access of its own. Members can differ by organisation, so “Inherit” names no value." },
+  { n: 6, label: "An organisation", view: "manage", subject: "organisation", caption: "The same page for an organisation." },
+  { n: 7, label: "No settings", view: "features", empty: true, caption: "The Features tab before anyone has a setting." },
+];
+const $ = (id) => document.getElementById(id);
+let toastTimer;
+
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 2600);
+}
+
+function renderManage(key) {
+  const s = SUBJECTS[key];
+  $("back").textContent = "‹ " + s.back;
+  $("back").dataset.go = key === "person" ? "3" : "1";
+  $("manage-title").textContent = s.title;
+  $("manage-line").textContent = s.line;
+  $("fields").innerHTML = FEATURES.map((name, i) => `
+    <div class="field">
+      <span class="field-label" id="f${i}">${name}</span>
+      <span class="field-help">${HELP[i]}</span>
+      <div class="switch" role="group" aria-labelledby="f${i}">
+        ${["inherit", "on", "off"].map((v) => `<button type="button" id="f${i}-${v}" data-i="${i}" data-v="${v}" aria-pressed="${s.set[i] === v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}
+      </div>
+      <span class="field-help" id="f${i}-note">${s.set[i] === "inherit" ? s.inherit[i] : ""}</span>
+    </div>`).join("") + `
+    <div class="foot"><button type="button" class="btn ghost" id="clear">Clear and inherit</button><button type="button" class="btn primary" id="save">Save features</button></div>`;
+  $("applied").hidden = !s.applied;
+  if (s.applied) $("applied-rows").innerHTML = FEATURES.map((name, i) => `<p><b>${name}:</b> ${s.applied[i]}</p>`).join("");
+  const choose = (i, v) => {
+    ["inherit", "on", "off"].forEach((x) => $(`f${i}-${x}`).setAttribute("aria-pressed", String(x === v)));
+    $(`f${i}-note`).textContent = v === "inherit" ? s.inherit[i] : "";
+  };
+  $("fields").querySelectorAll(".switch button").forEach((b) => b.addEventListener("click", () => choose(b.dataset.i, b.dataset.v)));
+  $("clear").addEventListener("click", () => { FEATURES.forEach((_, i) => choose(i, "inherit")); toast("Features cleared"); });
+  $("save").addEventListener("click", () => toast("Features saved"));
+}
+
+function show(n) {
+  const scene = SCENES.find((x) => x.n === n);
+  ["features", "people", "manage"].forEach((v) => { $("view-" + v).hidden = v !== scene.view; });
+  $("scrim").hidden = $("dialog").hidden = !scene.dialog;
+  $("default-menu").hidden = true;
+  $("settings-full").hidden = !!scene.empty;
+  $("settings-empty").hidden = !scene.empty;
+  if (scene.subject) renderManage(scene.subject);
+  const tab = scene.view === "manage" ? { person: "people", cohort: "cohorts", organisation: "organisations" }[scene.subject] : scene.view;
+  document.querySelectorAll(".tabs button").forEach((b) => b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  document.querySelectorAll("#scenes button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.n) === n)));
+  $("caption").textContent = scene.caption;
+}
+
+$("scenes").innerHTML = SCENES.map((s) => `<button type="button" data-n="${s.n}">${s.n} · ${s.label}</button>`).join("");
+$("scenes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(Number(b.dataset.n)); });
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) show(Number(b.dataset.go)); });
+$("default-more").addEventListener("click", () => { $("default-menu").hidden = !$("default-menu").hidden; });
+$("open-dialog").addEventListener("click", () => show(2));
+const move = (down) => {
+  const row = $("default-more").closest("tr");
+  const other = down ? row.nextElementSibling : row.previousElementSibling;
+  $("default-menu").hidden = true;
+  if (!other) return;
+  row.parentNode.insertBefore(down ? other : row, down ? row : other);
+  toast("Order saved");
+};
+$("move-up").addEventListener("click", () => move(false));
+$("move-down").addEventListener("click", () => move(true));
+$("dialog-cancel").addEventListener("click", () => show(1));
+$("dialog-ok").addEventListener("click", () => { show(1); toast("Theory of change is on by default"); });
+$("person-more").addEventListener("click", () => { $("person-menu").hidden = !$("person-menu").hidden; });
+show(1);
+</script>
