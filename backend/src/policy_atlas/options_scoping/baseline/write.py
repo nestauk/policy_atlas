@@ -60,7 +60,7 @@ log = structlog.get_logger()
 BASELINE_WRITE_STEP = "baseline_write"
 BASELINE_REPAIR_STEP = "baseline_write_repair"
 BASELINE_SUMMARY_REPAIR_STEP = "baseline_write_summary_repair"
-#: The baseline artefact's title.
+#: The baseline artefact's title when the plan has no short name.
 BASELINE_ARTEFACT_TITLE = "Current policy and where it is heading"
 #: What kind of artefact this is, as the artefact read model reports it.
 BASELINE_TEMPLATE = "baseline"
@@ -136,7 +136,7 @@ def baseline_write_scope(
         conn,
         task_id=task_id,
         capability_run_id=walk,
-        title=BASELINE_ARTEFACT_TITLE,
+        title=plan.title.strip() or BASELINE_ARTEFACT_TITLE,
         intent=plan.question,
         sections=BASELINE_SECTIONS,
         messages=messages,

@@ -234,6 +234,17 @@ def test_the_stored_baseline_has_the_eleven_sections_in_order_and_no_key_assumpt
     assert stored is not None
     assert [section.title for section in stored.sections] == [h for _, h in BASELINE_SECTIONS]
     assert "Key assumption" not in [section.title for section in stored.sections]
+
+
+def test_the_stored_baseline_is_titled_with_the_plans_short_name(conn: Connection) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+
+    _write(conn, task_id, walk, StubReadsBackend())
+
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    assert stored.title == scoping_plan().title
     assert stored.template == "baseline"
     assert stored.sections[1].summary_status == "verified"
 

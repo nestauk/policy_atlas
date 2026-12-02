@@ -166,7 +166,7 @@ function renderBaseline({
   );
 }
 
-const QUESTION = mockBaselineArtefact.question;
+const TITLE = mockBaselineArtefact.title;
 
 /** The section with this heading, its own disclosure opened. */
 async function openSection(user: ReturnType<typeof userEvent.setup>, title: string): Promise<HTMLElement> {
@@ -233,9 +233,9 @@ describe("ArtefactView — the options-scoping baseline", () => {
     vi.clearAllMocks();
   });
 
-  it("is titled with its question and the line under it, with Key findings first", () => {
+  it("is titled with its stored title and the line under it, with Key findings first", () => {
     renderBaseline();
-    expect(screen.getByRole("heading", { level: 1, name: QUESTION })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: TITLE })).toBeInTheDocument();
     expect(screen.getByText(/^Current policy and where things stand, at \d+ \w+ \d{4}\.$/)).toBeInTheDocument();
     const outline = screen.getByRole("navigation", { name: /contents/i });
     expect(within(outline).getAllByRole("link")[0]).toHaveTextContent("Key findings");
@@ -413,7 +413,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
 
   it("names no kind over its title and still offers the download", () => {
     renderBaseline();
-    const header = screen.getByRole("heading", { level: 1, name: QUESTION }).closest("header") as HTMLElement;
+    const header = screen.getByRole("heading", { level: 1, name: TITLE }).closest("header") as HTMLElement;
     expect(within(header).queryByText("Baseline")).not.toBeInTheDocument();
     expect(within(header).getByRole("button", { name: /download/i })).toBeInTheDocument();
   });
@@ -453,7 +453,7 @@ describe("ArtefactView — the options-scoping baseline", () => {
 
   it("opens at its top with focus on its title, and a report does not", () => {
     const view = renderBaseline();
-    const title = screen.getByRole("heading", { level: 1, name: QUESTION });
+    const title = screen.getByRole("heading", { level: 1, name: TITLE });
     expect(title).toHaveAttribute("tabindex", "-1");
     expect(document.activeElement).toBe(title);
     view.unmount();
@@ -484,7 +484,7 @@ describe("the baseline's Markdown download", () => {
     const baseline = mockBaseline();
     const text = baselineMarkdown(
       mockBaselineArtefact,
-      QUESTION,
+      TITLE,
       "Current policy and where things stand, at 1 December 2026.",
       (title) => {
         const list = sectionList(title);
@@ -492,7 +492,7 @@ describe("the baseline's Markdown download", () => {
       },
       basisLine(baseline.basis),
     );
-    expect(text).toContain(`# ${QUESTION}`);
+    expect(text).toContain(`# ${TITLE}`);
     expect(text).toContain("Current policy and where things stand, at 1 December 2026.");
     expect(text).toContain("### Measures in force");
     expect(text).toContain("- **Youth Guarantee** · Applies in England · Since April 2025");
@@ -512,7 +512,7 @@ describe("ArtefactView — the Result's view switch (task 045, deliverable 9)", 
     renderBaseline();
     expect(screen.queryByRole("tablist", { name: "Result view" })).not.toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 1, name: QUESTION }),
+      screen.getByRole("heading", { level: 1, name: TITLE }),
     ).toBeInTheDocument();
   });
 
@@ -530,7 +530,7 @@ describe("ArtefactView — the Result's view switch (task 045, deliverable 9)", 
     expect(tabs[3]).toBeDisabled();
     expect(screen.getByText(`Longlist view for ${TASK_ID} from run-longlist`)).toBeInTheDocument();
     expect(
-      screen.queryByRole("heading", { level: 1, name: QUESTION }),
+      screen.queryByRole("heading", { level: 1, name: TITLE }),
     ).not.toBeInTheDocument();
   });
 
@@ -540,7 +540,7 @@ describe("ArtefactView — the Result's view switch (task 045, deliverable 9)", 
     renderBaseline({ hasLonglist: true });
     await user.click(screen.getByRole("tab", { name: "Baseline" }));
     expect(
-      screen.getByRole("heading", { level: 1, name: QUESTION }),
+      screen.getByRole("heading", { level: 1, name: TITLE }),
     ).toBeInTheDocument();
     expect(screen.queryByText(`Longlist view for ${TASK_ID} from run-longlist`)).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Longlist" }));
@@ -562,7 +562,7 @@ describe("ArtefactView — the Result's view switch (task 045, deliverable 9)", 
     renderBaseline({ hasLonglist: true, path: `/tasks/${TASK_ID}/result?view=baseline` });
     expect(screen.getByRole("tab", { name: "Baseline" })).toHaveAttribute("aria-selected", "true");
     expect(
-      screen.getByRole("heading", { level: 1, name: QUESTION }),
+      screen.getByRole("heading", { level: 1, name: TITLE }),
     ).toBeInTheDocument();
   });
 });
