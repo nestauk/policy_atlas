@@ -1206,7 +1206,7 @@ export interface paths {
          *     Readable as the longlist is. Always 200: with no report, ``report`` is
          *     ``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with
          *     that option, or ``not_written``). ``out_of_date`` is read against the
-         *     shortlist as it stands.
+         *     shortlisted options assessed now.
          */
         get: operations["get_report_api_v1_tasks__task_id__report_get"];
         put?: never;
@@ -6948,8 +6948,10 @@ export interface components {
          *         scope_line: The options compared, the variant of each and what was
          *             not assessed.
          *         covers: The options it compares, in its order.
-         *         out_of_date: Whether the shortlist has changed since: an option added
-         *             or taken off, or an option's design moved on.
+         *         out_of_date: Whether the shortlisted options assessed now differ from
+         *             those it covers: an option assessed since, an assessed option
+         *             taken off, or a covered option's design moved on. Shortlisted
+         *             options not assessed (see `to_assess`) do not count.
          *         comparison: The comparison table, current policy first.
          *         page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.
          *         sections: Its sections.

@@ -199,6 +199,10 @@ export const COMPARISON_COLUMNS = [
 export function outOfDateLine(names: string[]): string {
   return `This report covers ${joinAnd(names)}. Your shortlist has changed since.`;
 }
+/** The line over an up-to-date report when shortlisted options are not assessed. */
+export function notInReportLine(n: number): string {
+  return `${countOf(n, "shortlisted option is", "shortlisted options are")} not assessed and ${n === 1 ? "is" : "are"} not in this report.`;
+}
 export const REWRITE_REPORT = "Rewrite the report";
 export const REPORT_NOT_WRITTEN = "The report was not written.";
 export const READ_BASELINE = "Read the full baseline";

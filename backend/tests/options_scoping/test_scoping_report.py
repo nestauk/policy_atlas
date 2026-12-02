@@ -44,7 +44,6 @@ from tests.api.test_longlist_routes import _Built, _org_build
 from tests.helpers import seed_baseline
 from tests.options_scoping.test_assessment_walks import (
     _assess,
-    _extra_options,
     _failing_for,
     _shortlist,
     _wait_for_walk,
@@ -265,30 +264,72 @@ def test_a_failed_option_is_sent_as_not_assessed_and_has_no_comparison_row(
 # --- out of date and rewrite ---------------------------------------------------------
 
 
-def test_the_report_is_out_of_date_when_the_shortlist_or_a_design_changes(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+def test_a_failed_shortlisted_option_leaves_the_report_up_to_date_and_counts_as_to_assess(
+    engine: Engine,
+    tmp_path: Path,
+    walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reads = StubReadsBackend()
     with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
-        package, mentoring, _ = _shortlist(engine, built, *_THREE)
+        _, mentoring, _ = _shortlist(engine, built, *_THREE)
+        monkeypatch.setitem(
+            harness._SCOPING_STEPS, "option_map", (_failing_for(engine, mentoring), "reads_backend")
+        )
         _assess(client, engine, built, owner)
+        body = _read(client, built, owner)
 
-        def stale() -> bool:
-            return bool(_read(client, built, owner)["report"]["out_of_date"])
+    assert len(body["report"]["covers"]) == 2
+    assert body["report"]["out_of_date"] is False
+    assert body["to_assess"] == 1
 
-        assert stale() is False
-        (extra,) = _extra_options(engine, built, 1)
-        assert stale() is True
-        assert _read(client, built, owner)["to_assess"] == 1
-        _set(engine, extra, shortlist_state=None)
-        assert stale() is False
-        _set(engine, mentoring, shortlist_state=None)
-        assert stale() is True
-        _set(engine, mentoring, shortlist_state="added_by_you")
-        assert stale() is False
-        _set(engine, package, design_version=2)
-        assert stale() is True
+
+def test_the_report_is_out_of_date_once_an_option_is_assessed_after_it(
+    engine: Engine,
+    tmp_path: Path,
+    walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_report(*_: Any, **__: Any) -> dict[str, Any]:
+        raise RuntimeError("the report could not be written")
+
+    reads = StubReadsBackend()
+    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Guarantee package", "Mentoring")
+        _assess(client, engine, built, owner)
+        _shortlist(engine, built, *_THREE)
+        before = _read(client, built, owner)
+        monkeypatch.setitem(harness._SCOPING_STEPS, "scoping_report", (no_report, "reads_backend"))
+        _assess(client, engine, built, owner)
+        after = _read(client, built, owner)
+
+    assert (before["report"]["out_of_date"], before["to_assess"]) == (False, 1)
+    assert len(_reports(engine, built.task_id)) == 1
+    assert (after["report"]["out_of_date"], after["to_assess"]) == (True, 0)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"shortlist_state": None}, id="a-covered-option-taken-off"),
+        pytest.param({"design_version": 2}, id="a-covered-option-design-changed"),
+    ],
+)
+def test_the_report_is_out_of_date_when_a_covered_option_leaves_or_changes(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor, change: dict[str, Any]
+) -> None:
+    reads = StubReadsBackend()
+    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        package, _, _ = _shortlist(engine, built, *_THREE)
+        _assess(client, engine, built, owner)
+        assert _read(client, built, owner)["report"]["out_of_date"] is False
+        _set(engine, package, **change)
+        body = _read(client, built, owner)
+
+    assert body["report"]["out_of_date"] is True
 
 
 def test_a_rewrite_is_refused_while_a_shortlisted_option_is_not_assessed(

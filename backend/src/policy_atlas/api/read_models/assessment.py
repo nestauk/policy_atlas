@@ -261,7 +261,7 @@ def task_report_out(conn: Connection, *, task_id: uuid.UUID) -> TaskReportOut:
                 )
                 for item in covers
             ],
-            out_of_date=out_of_date(covers, scope.shortlist),
+            out_of_date=out_of_date(covers, scope.covered),
             comparison=rows,
             page=page,
             sections=[PageSectionOut.model_validate(section) for section in sections],

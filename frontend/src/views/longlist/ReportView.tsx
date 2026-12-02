@@ -9,6 +9,7 @@ import { scrub } from "../../lib/scrub";
 import {
   assessLabel,
   COMPARISON_COLUMNS,
+  notInReportLine,
   outOfDateLine,
   READ_BASELINE,
   readAssessmentOf,
@@ -95,7 +96,8 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
  * options, as an options paper. Its title is the question, the scope line
  * under it; Key findings, then each section through the report's parts, the
  * comparison as a table of options. Out of date, a line over the title says
- * which options it covers, with the way to bring it up to date. With fewer
+ * which options it covers, with the way to bring it up to date; up to date
+ * with shortlisted options not assessed, a line says how many. With fewer
  * than two assessed options there is no report: the tab says so and, with
  * one, leads to that assessment.
  */
@@ -192,6 +194,7 @@ export function ReportView({ taskId }: { taskId: string }) {
             {action}
           </div>
         )}
+        {!report.out_of_date && toAssess > 0 && <p className="mb-6 text-body text-grey">{notInReportLine(toAssess)}</p>}
         <div className="flex items-start justify-between gap-6 max-sm:flex-col-reverse max-sm:gap-3">
           <h1 className={REPORT_TITLE_CLASS}>{title}</h1>
           <div className="flex-none pt-2 max-sm:pt-0">

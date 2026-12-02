@@ -89,6 +89,13 @@ describe("ReportView", () => {
     expect(screen.queryByRole("button", { name: "Rewrite the report" })).not.toBeInTheDocument();
   });
 
+  it("up to date with a shortlisted option not assessed: one line says so, not the out-of-date words", () => {
+    renderReport({ ...written(2), to_assess: 1 });
+    expect(screen.getByText("1 shortlisted option is not assessed and is not in this report.")).toBeInTheDocument();
+    expect(screen.queryByText(/Your shortlist has changed since/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assess 1 more" })).not.toBeInTheDocument();
+  });
+
   it("out of date with every option assessed: Rewrite the report", async () => {
     const user = userEvent.setup();
     renderReport(written(2, { out_of_date: true }));

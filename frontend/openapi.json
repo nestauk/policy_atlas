@@ -9522,7 +9522,7 @@
         "type": "object"
       },
       "ScopingReportOut": {
-        "description": "The task's latest report over the assessed options.\n\nArgs:\n    report_id: The report row.\n    generation: Which report of the task it is (1 first).\n    created_at: When it was written.\n    scope_line: The options compared, the variant of each and what was\n        not assessed.\n    covers: The options it compares, in its order.\n    out_of_date: Whether the shortlist has changed since: an option added\n        or taken off, or an option's design moved on.\n    comparison: The comparison table, current policy first.\n    page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.\n    sections: Its sections.",
+        "description": "The task's latest report over the assessed options.\n\nArgs:\n    report_id: The report row.\n    generation: Which report of the task it is (1 first).\n    created_at: When it was written.\n    scope_line: The options compared, the variant of each and what was\n        not assessed.\n    covers: The options it compares, in its order.\n    out_of_date: Whether the shortlisted options assessed now differ from\n        those it covers: an option assessed since, an assessed option\n        taken off, or a covered option's design moved on. Shortlisted\n        options not assessed (see `to_assess`) do not count.\n    comparison: The comparison table, current policy first.\n    page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.\n    sections: Its sections.",
         "properties": {
           "comparison": {
             "items": {
@@ -19306,7 +19306,7 @@
     },
     "/api/v1/tasks/{task_id}/report": {
       "get": {
-        "description": "Return the latest report over the assessed options, or why there is none.\n\nReadable as the longlist is. Always 200: with no report, ``report`` is\n``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with\nthat option, or ``not_written``). ``out_of_date`` is read against the\nshortlist as it stands.",
+        "description": "Return the latest report over the assessed options, or why there is none.\n\nReadable as the longlist is. Always 200: with no report, ``report`` is\n``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with\nthat option, or ``not_written``). ``out_of_date`` is read against the\nshortlisted options assessed now.",
         "operationId": "get_report_api_v1_tasks__task_id__report_get",
         "parameters": [
           {

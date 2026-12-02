@@ -1430,8 +1430,10 @@ class ScopingReportOut(BaseModel):
         scope_line: The options compared, the variant of each and what was
             not assessed.
         covers: The options it compares, in its order.
-        out_of_date: Whether the shortlist has changed since: an option added
-            or taken off, or an option's design moved on.
+        out_of_date: Whether the shortlisted options assessed now differ from
+            those it covers: an option assessed since, an assessed option
+            taken off, or a covered option's design moved on. Shortlisted
+            options not assessed (see `to_assess`) do not count.
         comparison: The comparison table, current policy first.
         page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.
         sections: Its sections.

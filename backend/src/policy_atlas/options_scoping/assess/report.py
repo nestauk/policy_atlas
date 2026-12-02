@@ -31,7 +31,7 @@ score field, and no ``synthesis_result`` row: the report never displaces the
 baseline as the task's latest artefact.
 
 Whether the stored report is out of date is never stored: it is read against
-the shortlist (:func:`out_of_date`).
+the shortlisted options assessed now (:func:`out_of_date`).
 """
 
 from __future__ import annotations
@@ -135,20 +135,34 @@ def report_scope(conn: Connection, task_id: uuid.UUID) -> ReportScope:
     return ReportScope(shortlist=places, covered=covered, failed=failed)
 
 
-def out_of_date(covers: Sequence[Mapping[str, Any]], shortlist: Sequence[Row[Any]]) -> bool:
-    """Whether a stored report no longer covers the shortlist as it stands.
+def out_of_date(
+    covers: Sequence[Mapping[str, Any]], covered: Sequence[tuple[Row[Any], Row[Any]]]
+) -> bool:
+    """Whether a stored report no longer matches the shortlisted options assessed now.
+
+    Shortlisted options with no assessed assessment at their current design
+    (failed, never run, or stale) do not make the report out of date.
 
     Args:
         covers: The report's ``covers``.
-        shortlist: The options that hold a place now.
+        covered: The shortlisted options assessed at their current design
+            now, each with that assessment row (:attr:`ReportScope.covered`).
 
     Returns:
-        ``True`` when the set of (option, design version) the report covers
-        differs from the shortlisted options' current (option, design version).
+        ``True`` when the (option, design version, assessment) the report
+        covers differ from those assessed now: an option assessed since, an
+        assessed option off the shortlist, or a covered option's design or
+        assessment moved on.
     """
-    covered = {(str(item["option_id"]), int(item["design_version"])) for item in covers}
-    current = {(str(place.option_id), int(place.design_version)) for place in shortlist}
-    return covered != current
+    stored = {
+        (str(item["option_id"]), int(item["design_version"]), str(item["option_assessment_id"]))
+        for item in covers
+    }
+    current = {
+        (str(place.option_id), int(place.design_version), str(row.option_assessment_id))
+        for place, row in covered
+    }
+    return stored != current
 
 
 def latest_report(conn: Connection, task_id: uuid.UUID) -> Row[Any] | None:

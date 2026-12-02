@@ -2601,7 +2601,9 @@ let mockReport = { written: false, outOfDate: false, rows: 4 };
  * so a scene opens without walking the whole flow: a scoping task whose two
  * shortlisted options are assessed (the boiler ban and the untried AI
  * licence) with the report written. `ten` writes ten rows, `out-of-date`
- * adds a third shortlisted option with no assessment, `rewrite` marks the
+ * adds a third covered option whose design changed since, so the report is
+ * out of date with one to assess, `not-assessed` adds a third shortlisted
+ * option with no assessment (the report stays up to date), `rewrite` marks the
  * report out of date with every option assessed, `not-written` leaves the
  * report unwritten, `failed` fails the licence, `running` holds the run with
  * one page ready, `not-current` dates the boiler ban's page to an earlier
@@ -2644,7 +2646,8 @@ function applyMockAssessedScene() {
       mockLonglistExtraOptionIds.push(optionId);
     }
   };
-  if (scene === "out-of-date") extraOf(1);
+  if (scene === "out-of-date" || scene === "not-assessed") extraOf(1);
+  if (scene === "out-of-date") mockLonglistOptionCards[mockLonglistExtraOptionIds.at(-1)!].assessment = assessed(false);
   if (scene === "over") extraOf(9);
   const walk: RunOut = {
     capability_run_id: runId,

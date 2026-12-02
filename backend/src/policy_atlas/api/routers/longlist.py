@@ -427,7 +427,7 @@ def get_report(
     Readable as the longlist is. Always 200: with no report, ``report`` is
     ``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with
     that option, or ``not_written``). ``out_of_date`` is read against the
-    shortlist as it stands.
+    shortlisted options assessed now.
     """
     _readable(conn, task_id, user)
     return task_report_out(conn, task_id=task_id)
