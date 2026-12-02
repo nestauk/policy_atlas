@@ -98,7 +98,7 @@ test.describe("mock options-scoping journey", () => {
     await page.getByRole("link", { name: "Result" }).first().click();
 
     await expect(
-      page.getByRole("heading", { level: 1, name: mockBaselineArtefact.question }),
+      page.getByRole("heading", { level: 1, name: mockBaselineArtefact.title }),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: /download/i })).toBeVisible();
     await expect(page.getByText("scoping pass")).toHaveCount(0);
@@ -217,7 +217,7 @@ test.describe("mock options-scoping longlist states (task 045)", () => {
     await expect(views.getByRole("tab", { name: /Report/ })).toBeDisabled();
     await views.getByRole("tab", { name: "Baseline" }).click();
     await expect(
-      page.getByRole("heading", { level: 1, name: mockBaselineArtefact.question }),
+      page.getByRole("heading", { level: 1, name: mockBaselineArtefact.title }),
     ).toBeVisible();
   });
 
@@ -339,7 +339,7 @@ test.describe("task 058 options scoping: the gate and the longlist build", () =>
     // Result tab shows the baseline, not a longlist.
     expect(await optionRowCount(page)).toBe(0);
     await taskNav(page).getByRole("link", { name: /^Result/ }).click();
-    await expect(page.getByRole("heading", { level: 1, name: mockBaselineArtefact.question })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: mockBaselineArtefact.title })).toBeVisible();
     await expect(page.getByText("Youth guarantee with a job or training offer")).toHaveCount(0);
     await taskNav(page).getByRole("link", { name: /^Agent/ }).click();
 
