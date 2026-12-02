@@ -47,7 +47,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, Row
 
-from policy_atlas.core.prompt_fields import sanitize_prompt_field, scrub_nul, scrub_nul_deep
+from policy_atlas.core.prompt_fields import scrub_nul, scrub_nul_deep
 from policy_atlas.core.schema import option, scoping_report
 from policy_atlas.evidence_search.synthesis.grounding_judge import GroundingJudgeBackend
 from policy_atlas.options_scoping.assess.inputs import option_row, option_text
@@ -66,7 +66,11 @@ from policy_atlas.options_scoping.assess.store import (
     stored_for_option,
 )
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.short_form import (
+    baseline_full_text,
+    clean_text,
+    fence,
+)
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.write import SummaryJudge, cited_prose, write_sections
@@ -184,18 +188,6 @@ def latest_report(conn: Connection, task_id: uuid.UUID) -> Row[Any] | None:
     ).one_or_none()
 
 
-def _clean(value: str | None) -> str:
-    text = value or ""
-    return sanitize_prompt_field(text, max_chars=len(text))
-
-
-def _fence(tag: str, attributes: Mapping[str, str], body: str) -> str:
-    """One fenced block of data; ``</`` in the data cannot close its own fence."""
-    attrs = " ".join(f'{key}="{_clean(value).replace(chr(34), chr(39))}"'
-                     for key, value in attributes.items())
-    return f"<{tag} {attrs}>\n{body.replace('</', '<\\/')}\n</{tag}>"
-
-
 def _written_cites(cites: Sequence[Mapping[str, Any]]) -> list[str]:
     return [f"{cite['document']} L{cite['line_from']}-{cite['line_to']}" for cite in cites]
 
@@ -211,12 +203,12 @@ def _option_block(
     sections = [s for s in (row.sections or []) if isinstance(s.get("block_id"), str)]
     texts = cited_prose(conn, [uuid.UUID(s["block_id"]) for s in sections])
     parts = [
-        f"WHAT IS ASSESSED: {_clean(option_text(record))}",
-        f"HEADLINE: {_clean(row.headline)}",
+        f"WHAT IS ASSESSED: {clean_text(option_text(record))}",
+        f"HEADLINE: {clean_text(row.headline)}",
         "RATINGS: " + json.dumps(row.ratings or {}, ensure_ascii=False),
     ]
     for section in sections:
-        body = _clean(texts.get(uuid.UUID(section["block_id"]), "")).strip()
+        body = clean_text(texts.get(uuid.UUID(section["block_id"]), "")).strip()
         if section.get("table"):
             table = [
                 {
@@ -226,9 +218,9 @@ def _option_block(
                 for item in section["table"]
             ]
             body += "\n\nTABLE: " + json.dumps(table, ensure_ascii=False)
-        parts.append(_fence("section", {"title": str(section.get("heading") or "")}, body))
-    parts.append("THE SIX WORKING PAPERS:\n\n" + _clean(papers_text(stored.papers)))
-    return _fence("option", {"id": short_id, "name": record.name}, "\n\n".join(parts))
+        parts.append(fence("section", {"title": str(section.get("heading") or "")}, body))
+    parts.append("THE SIX WORKING PAPERS:\n\n" + clean_text(papers_text(stored.papers)))
+    return fence("option", {"id": short_id, "name": record.name}, "\n\n".join(parts))
 
 
 def _rows_check(short_ids: list[str]) -> Callable[[ScopingReportWire], bool]:
@@ -300,7 +292,9 @@ def scoping_report_scope(
             _option_block(conn, task_id=task_id, short_id=short_id, place=place, row=row)
             for short_id, (place, row) in zip(short_ids, scope.covered, strict=True)
         ),
-        failed_json=json.dumps([_clean(place.name) for place in scope.failed], ensure_ascii=False),
+        failed_json=json.dumps(
+            [clean_text(place.name) for place in scope.failed], ensure_ascii=False
+        ),
         not_assessed_count=int(others),
     )
     walk_id = capability_run_of(conn, run_id)

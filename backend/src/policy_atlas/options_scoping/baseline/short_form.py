@@ -73,17 +73,40 @@ def stored_baseline(conn: Connection, task_id: uuid.UUID) -> StoredBaseline | No
     )
 
 
-def _clean(text: str | None) -> str:
-    """Strip control characters from stored text; never cut."""
-    value = text or ""
-    return sanitize_prompt_field(value, max_chars=len(value))
+def clean_text(value: str | None) -> str:
+    """Strip control characters from stored text for a prompt; never cut.
+
+    Args:
+        value: Stored text, or ``None``.
+
+    Returns:
+        The text with ``sanitize_prompt_field``'s stripping and no cap.
+    """
+    text = value or ""
+    return sanitize_prompt_field(text, max_chars=len(text))
 
 
-def _block(title: str, body: str) -> str:
-    """One fenced block; ``</`` in the data cannot close its own fence."""
-    title = _clean(title).replace('"', "'")
-    fenced = body.replace("</", "<\\/")
-    return f'<section title="{title}">\n{fenced}\n</section>'
+def fence(tag: str, attributes: Mapping[str, str], body: str) -> str:
+    """One fenced block of data; ``</`` in the data cannot close its own fence.
+
+    Args:
+        tag: The block's tag, such as ``section``.
+        attributes: Its attributes; each value is cleaned and its double
+            quotes become single quotes.
+        body: The data inside.
+
+    Returns:
+        ``<tag a="…">``, the body, then ``</tag>``, one per line.
+    """
+    attrs = " ".join(
+        f'{key}="{clean_text(value).replace(chr(34), chr(39))}"'
+        for key, value in attributes.items()
+    )
+    return f"<{tag} {attrs}>\n{body.replace('</', '<\\/')}\n</{tag}>"
+
+
+def _section(title: str, body: str) -> str:
+    return fence("section", {"title": title}, body)
 
 
 def _sections(conn: Connection, specs: list[Mapping[str, Any]]) -> list[str]:
@@ -106,9 +129,10 @@ def _sections(conn: Connection, specs: list[Mapping[str, Any]]) -> list[str]:
         if row is None:
             continue
         if spec.get("role") == "key_findings":
-            out.append(_block(title, _clean(row.content).strip()))
+            out.append(_section(title, clean_text(row.content).strip()))
         else:
-            out.append(_block(title, _clean(row.summary).strip() or "No summary was checked."))
+            summary = clean_text(row.summary).strip() or "No summary was checked."
+            out.append(_section(title, summary))
     return out
 
 
@@ -145,11 +169,11 @@ def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> 
     drivers_json = json.dumps(
         [
             {
-                "name": _clean(driver.name),
-                "evidence": _clean(driver.evidence),
-                "size": _clean(driver.size) if driver.size else NO_SIZE_FOUND,
+                "name": clean_text(driver.name),
+                "evidence": clean_text(driver.evidence),
+                "size": clean_text(driver.size) if driver.size else NO_SIZE_FOUND,
                 "measures_acting_on_it": [
-                    _clean(names[str(m)]) for m in driver.measures if str(m) in names
+                    clean_text(names[str(m)]) for m in driver.measures if str(m) in names
                 ],
             }
             for driver in drivers
@@ -160,10 +184,10 @@ def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> 
     measures_json = json.dumps(
         [
             {
-                "name": _clean(row.name),
-                "what_it_does": _clean(row.what_it_does),
-                "responsible_body": _clean(row.responsible_body),
-                "applies_in": _clean(row.applies_in),
+                "name": clean_text(row.name),
+                "what_it_does": clean_text(row.what_it_does),
+                "responsible_body": clean_text(row.responsible_body),
+                "applies_in": clean_text(row.applies_in),
                 "state": row.state,
                 "events": row.events,
                 "changed_by_user": measure_changed_by_user(row),
@@ -173,7 +197,7 @@ def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> 
         ensure_ascii=False,
         indent=1,
     )
-    return [_block("Drivers", drivers_json), _block("Measures", measures_json)]
+    return [_section("Drivers", drivers_json), _section("Measures", measures_json)]
 
 
 def baseline_full_text(conn: Connection, task_id: uuid.UUID) -> str:
@@ -201,7 +225,7 @@ def baseline_full_text(conn: Connection, task_id: uuid.UUID) -> str:
     }
     texts = cited_prose(conn, ids.values())
     sections = [
-        _block(str(spec.get("title") or ""), _clean(texts[ids[key]]).strip())
+        _section(str(spec.get("title") or ""), clean_text(texts[ids[key]]).strip())
         for spec in baseline.blocks
         if (key := str(spec.get("block_id"))) in ids and ids[key] in texts
     ]
