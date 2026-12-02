@@ -74,10 +74,10 @@ import {
 import { usePublicView } from "./publicView";
 import { CitationFlag } from "./feedback/CitationFlag";
 import {
-  ClaimFlagBlock,
+  ClaimActions,
   ClaimFlagProvider,
   FlagClaimButton,
-  FlaggableSource,
+  ViewedSource,
 } from "./feedback/ClaimFlag";
 import { MissingPaperCard } from "./feedback/MissingPaper";
 import { TrackAction, TrackEvent } from "./feedback/TrackEvent";
@@ -996,17 +996,17 @@ function ClaimPanel({
       extras={extras}
       judgement={claimJudgement(claim)}
       onClose={onClose}
-      footer={flagging ? <ClaimFlagBlock /> : undefined}
+      footer={flagging ? <ClaimActions claimText={scrub(claim.text)} /> : undefined}
     >
       {citationsBySource(claim.citations ?? []).map((group) =>
         flagging ? (
-          // Each source block gains "Doesn't support the claim".
-          <FlaggableSource
+          // A report of the claim stores which source blocks came into view.
+          <ViewedSource
             key={group[0].citation_id}
             citationIds={group.map((citation) => citation.citation_id)}
           >
             {sourceBlock(group)}
-          </FlaggableSource>
+          </ViewedSource>
         ) : (
           sourceBlock(group)
         ),

@@ -37,6 +37,7 @@ from policy_atlas.api.contract.feedback import (
     MissingPaperIn,
     MissingPaperResolutionOut,
     ProblemReportIn,
+    RatingIn,
     ScreeningOverrideIn,
     UseIntentIn,
 )
@@ -85,6 +86,10 @@ ELEMENT_OF_KIND: dict[str, str] = {
     "screening_override": "missing_paper",
     "use_intent": "use_intent",
     "claim_flag": "claim_flag",
+    # ponytail: a claim is the only output with a rating, so the rating is
+    # behind the claim flag's element. Give it its own element when a second
+    # output takes a rating.
+    "rating": "claim_flag",
 }
 #: The keys of a claim's annotation payload that hold the grounding judge's
 #: verdict. A claim flag stores them, so that each flag is a labelled case
@@ -107,6 +112,10 @@ USE_INTENT_SCORE: dict[str, float | str] = {
     "no": 0.0,
     "dismissed": "dismissed",
 }
+#: The Langfuse score value of a claim flag that has a note and no reason.
+CLAIM_FLAG_NO_REASON = "reported"
+#: The Langfuse score values of a rating (thumbs-up, thumbs-down).
+RATING_SCORE = {"up": 1.0, "down": -1.0}
 #: A submit that loses a race on the toggle index is tried once more.
 SUBMIT_ATTEMPTS = 2
 #: The pipeline step that removes documents at each screening stage.
@@ -378,6 +387,31 @@ def _use_intent(conn: Connection, body: UseIntentIn, user_id: str) -> _Prepared:
     )
 
 
+def _claim_of_report(conn: Connection, artefact_id: uuid.UUID, claim_id: uuid.UUID) -> Any:
+    """Read one claim of a report.
+
+    Args:
+        conn: Open database connection.
+        artefact_id: The report, which the caller can read.
+        claim_id: The claim: the ``unit_id`` of its annotation.
+
+    Returns:
+        The row of the claim's annotation: ``annotation_id``, ``block_id``
+        (the claim's section) and ``payload`` (it holds the judge's verdict).
+
+    Raises:
+        HTTPException: 404 when the claim is not a claim of the report.
+    """
+    claim = conn.execute(
+        select(annotation.c.annotation_id, annotation.c.block_id, annotation.c.payload)
+        .select_from(annotation.join(block, block.c.block_id == annotation.c.block_id))
+        .where(annotation.c.unit_id == claim_id, block.c.artefact_id == artefact_id)
+    ).first()
+    if claim is None:
+        raise _not_found()
+    return claim
+
+
 def _claim_flag(conn: Connection, body: ClaimFlagIn, user_id: str) -> _Prepared:
     """Prepare a claim flag (element D). The trace is the synthesise step's.
 
@@ -387,18 +421,13 @@ def _claim_flag(conn: Connection, body: ClaimFlagIn, user_id: str) -> _Prepared:
 
     Raises:
         HTTPException: 404 when the claim is not a claim of the report. 422
-            when a failing citation is not a citation of the claim, or when
-            the reason is ``unsupported`` and no citation is named.
+            when a failing citation is not a citation of the claim, when the
+            reason is ``unsupported`` and no citation is named, or when the
+            flag has no reason and no note.
     """
     accessible_task(conn, task_id=body.task_id, user_id=user_id)
     run_id = _run_of_report(conn, body.task_id, body.artefact_id)
-    claim = conn.execute(
-        select(annotation.c.annotation_id, annotation.c.block_id, annotation.c.payload)
-        .select_from(annotation.join(block, block.c.block_id == annotation.c.block_id))
-        .where(annotation.c.unit_id == body.claim_id, block.c.artefact_id == body.artefact_id)
-    ).first()
-    if claim is None:
-        raise _not_found()
+    claim = _claim_of_report(conn, body.artefact_id, body.claim_id)
     citation_ids = set(
         conn.execute(
             select(citation.c.citation_id).where(citation.c.annotation_id == claim.annotation_id)
@@ -408,6 +437,8 @@ def _claim_flag(conn: Connection, body: ClaimFlagIn, user_id: str) -> _Prepared:
         raise HTTPException(status_code=422, detail="a failing citation is not in this claim")
     if body.reason == "unsupported" and not body.failing_citation_ids:
         raise HTTPException(status_code=422, detail="tick at least one source above")
+    if body.reason is None and not (body.note or "").strip():
+        raise HTTPException(status_code=422, detail="say what the problem is")
     failing = [str(citation_id) for citation_id in body.failing_citation_ids]
     verdict = {key: claim.payload[key] for key in JUDGE_VERDICT_KEYS if key in claim.payload}
     payload = {
@@ -429,11 +460,48 @@ def _claim_flag(conn: Connection, body: ClaimFlagIn, user_id: str) -> _Prepared:
         payload=payload,
         capability_run_id=run_id,
         component="synthesise",
-        score_value=body.reason,
+        score_value=body.reason or CLAIM_FLAG_NO_REASON,
         score_comment=body.note,
         score_metadata={
             "reason": body.reason,
             "failing_citation_ids": failing,
+            "claim_tier": verdict.get("verdict"),
+        },
+    )
+
+
+def _rating(conn: Connection, body: RatingIn, user_id: str) -> _Prepared:
+    """Prepare a rating of a claim. The trace is the synthesise step's.
+
+    The grounding judge's verdict at this time is stored, as for a claim flag,
+    so that each rating is a labelled case for the calibration of the judge.
+
+    Raises:
+        HTTPException: 404 when the claim is not a claim of the report.
+    """
+    accessible_task(conn, task_id=body.task_id, user_id=user_id)
+    run_id = _run_of_report(conn, body.task_id, body.artefact_id)
+    claim = _claim_of_report(conn, body.artefact_id, body.target_id)
+    verdict = {key: claim.payload[key] for key in JUDGE_VERDICT_KEYS if key in claim.payload}
+    payload = {
+        "rating": body.rating,
+        "section_id": str(claim.block_id),
+        "claim_tier": verdict.get("verdict"),
+        "judge_verdict": verdict,
+    }
+    if body.note:
+        payload["note"] = body.note
+    return _Prepared(
+        target_type=body.target_type,
+        target_id=str(body.target_id),
+        payload=payload,
+        capability_run_id=run_id,
+        component="synthesise",
+        score_value=RATING_SCORE[body.rating],
+        score_comment=body.note,
+        score_metadata={
+            "rating": body.rating,
+            "target_type": body.target_type,
             "claim_tier": verdict.get("verdict"),
         },
     )
@@ -447,6 +515,7 @@ _PREPARE: dict[str, Callable[[Connection, Any, str], _Prepared]] = {
     "screening_override": _screening_override,
     "use_intent": _use_intent,
     "claim_flag": _claim_flag,
+    "rating": _rating,
 }
 
 #: Feedback records with the resolution of a missing paper beside them.

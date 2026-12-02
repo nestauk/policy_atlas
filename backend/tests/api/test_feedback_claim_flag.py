@@ -1,6 +1,6 @@
-"""In-app feedback routes for element D: the ``claim_flag`` kind.
+"""In-app feedback routes for a claim: the ``claim_flag`` kind (element D) and the ``rating`` kind.
 
-The integration test posts a flag, then asserts the Postgres row and the
+Each integration test posts a record, then asserts the Postgres row and the
 Langfuse score call on a fake client.
 """
 
@@ -185,7 +185,7 @@ def test_one_flag_per_user_and_claim_which_can_change_or_be_retracted(
 def test_the_failing_citations_must_be_citations_of_the_claim(
     tmp_path: Path, engine: Engine
 ) -> None:
-    """A subset rule, a required reason, and at least one tick for "unsupported"."""
+    """A subset rule, a reason or a note, and at least one tick for "unsupported"."""
     with feedback_client(tmp_path, "claim_flag") as (client, owner, other, langfuse):
         seeded = _seed_report(engine, create_task(client, owner))
         claim = _seed_claim(engine, seeded)
@@ -198,6 +198,7 @@ def test_the_failing_citations_must_be_citations_of_the_claim(
         assert post(failing_citation_ids=[str(uuid.uuid4())]) == 422
         assert post(reason="unsupported") == 422
         assert post(reason=None) == 422
+        assert post(reason=None, note="  ") == 422
         assert post(reason="boring") == 422
         assert post(claim_id=str(uuid.uuid4())) == 404
         assert post(claim_id="live:section-1") == 422
@@ -212,3 +213,98 @@ def test_a_claim_flag_is_off_without_its_flag(tmp_path: Path, engine: Engine) ->
         claim = _seed_claim(engine, seeded)
 
         assert client.post(URL, headers=owner, json=_flag(seeded, claim)).status_code == 404
+
+
+def test_a_claim_flag_needs_only_a_note(tmp_path: Path, engine: Engine) -> None:
+    """The report form is one text box: a note with no reason is a flag."""
+    with feedback_client(tmp_path, "claim_flag") as (client, owner, _other, langfuse):
+        seeded = _seed_report(engine, create_task(client, owner))
+        claim = _seed_claim(engine, seeded)
+        body = _flag(seeded, claim, reason=None, note="The source says may.")
+
+        response = client.post(URL, headers=owner, json=body)
+
+        assert response.status_code == 201, response.text
+        payload = _row(engine, response.json()["feedback_event_id"])["payload"]
+        assert (payload["reason"], payload["note"]) == (None, "The source says may.")
+        score = langfuse.scores[0]
+        assert (score["value"], score["data_type"]) == ("reported", "CATEGORICAL")
+        assert score["comment"] == "The source says may."
+
+
+def _rating(seeded: dict[str, str], claim: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+    """Build the body of a rating of a claim."""
+    return {
+        "kind": "rating",
+        "surface": "report_claim_sidebar",
+        "task_id": seeded["task_id"],
+        "artefact_id": seeded["artefact_id"],
+        "target_type": "claim",
+        "target_id": claim["claim_id"],
+        "rating": "up",
+        **overrides,
+    }
+
+
+def test_a_rating_is_stored_with_the_judge_verdict_and_mirrored(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """Kind ``rating``: the row holds the thumb, the note and the claim's verdict."""
+    with feedback_client(tmp_path, "claim_flag") as (client, owner, _other, langfuse):
+        seeded = _seed_report(engine, create_task(client, owner))
+        claim = _seed_claim(engine, seeded)
+        body = _rating(seeded, claim, rating="down", note="Too sure.")
+
+        response = client.post(URL, headers=owner, json=body)
+
+        assert response.status_code == 201, response.text
+        event_id = response.json()["feedback_event_id"]
+        row = _row(engine, event_id)
+        assert (row["surface"], row["kind"]) == ("report_claim_sidebar", "rating")
+        assert (row["target_type"], row["target_id"]) == ("claim", claim["claim_id"])
+        assert str(row["capability_run_id"]) == seeded["run_id"]
+        assert row["trace_id"] == "trace-synthesise"
+        assert row["payload"] == {
+            "rating": "down",
+            "note": "Too sure.",
+            "section_id": claim["block_id"],
+            "claim_tier": "tier_2",
+            "judge_verdict": JUDGE,
+        }
+        score = langfuse.scores[0]
+        assert (score["name"], score["value"], score["data_type"]) == ("rating", -1.0, "NUMERIC")
+        assert score["score_id"] == event_id
+        assert score["comment"] == "Too sure."
+        assert score["metadata"]["rating"] == "down"
+
+
+def test_one_rating_per_user_and_claim_beside_a_flag(tmp_path: Path, engine: Engine) -> None:
+    """A second thumb replaces the first. A rating and a flag on one claim are two records."""
+    with feedback_client(tmp_path, "claim_flag") as (client, owner, other, _langfuse):
+        seeded = _seed_report(engine, create_task(client, owner))
+        claim = _seed_claim(engine, seeded)
+        assert client.post(URL, headers=owner, json=_flag(seeded, claim)).status_code == 201
+        first = client.post(URL, headers=owner, json=_rating(seeded, claim)).json()
+
+        second = client.post(URL, headers=owner, json=_rating(seeded, claim, rating="down"))
+
+        assert second.status_code == 201, second.text
+        assert _row(engine, first["feedback_event_id"])["retracted_at"] is not None
+        params = {"task_id": seeded["task_id"], "kind": "rating"}
+        listing = client.get(URL, headers=owner, params=params).json()["data"]
+        assert [record["payload"]["rating"] for record in listing] == ["down"]
+        flags = client.get(URL, headers=owner, params={**params, "kind": "claim_flag"}).json()
+        assert len(flags["data"]) == 1
+
+        unknown = _rating(seeded, claim, target_id=str(uuid.uuid4()))
+        assert client.post(URL, headers=owner, json=unknown).status_code == 404
+        assert client.post(URL, headers=other, json=_rating(seeded, claim)).status_code == 404
+
+
+def test_a_rating_is_off_without_the_claim_flag_element(tmp_path: Path, engine: Engine) -> None:
+    """The rating is behind the claim flag's feature flag."""
+    with feedback_client(tmp_path, "citation_flag") as (client, owner, _other, _langfuse):
+        seeded = _seed_report(engine, create_task(client, owner))
+        claim = _seed_claim(engine, seeded)
+
+        assert client.post(URL, headers=owner, json=_rating(seeded, claim)).status_code == 404

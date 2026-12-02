@@ -28,6 +28,7 @@ FeedbackKind = Literal[
     "use_intent",
     "claim_flag",
     "problem_report",
+    "rating",
 ]
 
 MissingPaperFailureStage = Literal[
@@ -169,11 +170,12 @@ class UseIntentIn(BaseModel):
 
 
 class ClaimFlagIn(BaseModel):
-    """Element D: a flag on one claim, from the foot of the claim's evidence sheet.
+    """Element D: a report on one claim, from the foot of the claim's evidence sheet.
 
     A toggle: one flag per user and claim, which the user can change or
-    retract. The reason is required. ``unsupported`` ("Citation doesn't
-    support it") needs at least one failing citation.
+    retract. The form is one text box, so the note says what the problem is.
+    The reason is optional: a flag needs a reason or a note. ``unsupported``
+    ("Citation doesn't support it") needs at least one failing citation.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -183,7 +185,7 @@ class ClaimFlagIn(BaseModel):
     task_id: uuid.UUID
     artefact_id: uuid.UUID = Field(description="The report that holds the claim.")
     claim_id: uuid.UUID
-    reason: Literal["wrong", "overstated", "unsupported"]
+    reason: Literal["wrong", "overstated", "unsupported"] | None = None
     failing_citation_ids: list[uuid.UUID] = Field(
         default_factory=list,
         description="The claim's citations that the user ticked as not supporting it.",
@@ -195,13 +197,35 @@ class ClaimFlagIn(BaseModel):
     note: str | None = Field(default=None, max_length=FEEDBACK_NOTE_MAX)
 
 
+class RatingIn(BaseModel):
+    """A thumbs-up or a thumbs-down on one output, with an optional note.
+
+    A toggle: one rating per user and output, which the user can change or
+    retract. A claim of a report is the only output that takes a rating now.
+    Another output needs a value in ``target_type`` and its own read in the
+    route.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["rating"]
+    surface: Literal["report_claim_sidebar"]
+    task_id: uuid.UUID
+    artefact_id: uuid.UUID = Field(description="The report that holds the output.")
+    target_type: Literal["claim"]
+    target_id: uuid.UUID = Field(description="The output: for a claim, its claim id.")
+    rating: Literal["up", "down"]
+    note: str | None = Field(default=None, max_length=FEEDBACK_NOTE_MAX)
+
+
 FeedbackIn = Annotated[
     CitationFlagIn
     | ProblemReportIn
     | MissingPaperIn
     | ScreeningOverrideIn
     | UseIntentIn
-    | ClaimFlagIn,
+    | ClaimFlagIn
+    | RatingIn,
     Field(discriminator="kind"),
 ]
 

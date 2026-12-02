@@ -2329,6 +2329,7 @@ FEEDBACK_KINDS: tuple[str, ...] = (
     "use_intent",
     "claim_flag",
     "problem_report",
+    "rating",
 )
 #: Kinds where a second submit changes or retracts the first. One active row
 #: per (user, target, kind): `uq_feedback_event_active_toggle`.
@@ -2337,6 +2338,7 @@ FEEDBACK_TOGGLE_KINDS: tuple[str, ...] = (
     "screening_override",
     "use_intent",
     "claim_flag",
+    "rating",
 )
 FEEDBACK_SURFACES: tuple[str, ...] = (
     "report_references",

@@ -3135,11 +3135,12 @@ export interface components {
         };
         /**
          * ClaimFlagIn
-         * @description Element D: a flag on one claim, from the foot of the claim's evidence sheet.
+         * @description Element D: a report on one claim, from the foot of the claim's evidence sheet.
          *
          *     A toggle: one flag per user and claim, which the user can change or
-         *     retract. The reason is required. ``unsupported`` ("Citation doesn't
-         *     support it") needs at least one failing citation.
+         *     retract. The form is one text box, so the note says what the problem is.
+         *     The reason is optional: a flag needs a reason or a note. ``unsupported``
+         *     ("Citation doesn't support it") needs at least one failing citation.
          */
         ClaimFlagIn: {
             /**
@@ -3170,11 +3171,8 @@ export interface components {
              * @description The claim's citations whose source the user had in view before the submit.
              */
             provenance_viewed?: string[];
-            /**
-             * Reason
-             * @enum {string}
-             */
-            reason: "wrong" | "overstated" | "unsupported";
+            /** Reason */
+            reason?: ("wrong" | "overstated" | "unsupported") | null;
             /**
              * Surface
              * @constant
@@ -3822,7 +3820,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report";
+            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating";
             /** Payload */
             payload: {
                 [key: string]: unknown;
@@ -5926,6 +5924,56 @@ export interface components {
             name?: string | null;
             /** Visibility */
             visibility?: ("org" | "private") | null;
+        };
+        /**
+         * RatingIn
+         * @description A thumbs-up or a thumbs-down on one output, with an optional note.
+         *
+         *     A toggle: one rating per user and output, which the user can change or
+         *     retract. A claim of a report is the only output that takes a rating now.
+         *     Another output needs a value in ``target_type`` and its own read in the
+         *     route.
+         */
+        RatingIn: {
+            /**
+             * Artefact Id
+             * Format: uuid
+             * @description The report that holds the output.
+             */
+            artefact_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "rating";
+            /** Note */
+            note?: string | null;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "up" | "down";
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "report_claim_sidebar";
+            /**
+             * Target Id
+             * Format: uuid
+             * @description The output: for a claim, its claim id.
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @constant
+             */
+            target_type: "claim";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
         };
         /**
          * ReferenceOut
@@ -9488,7 +9536,7 @@ export interface operations {
         parameters: {
             query: {
                 task_id: string;
-                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report";
+                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating";
             };
             header?: never;
             path?: never;
@@ -9525,7 +9573,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"];
+                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"] | components["schemas"]["RatingIn"];
             };
         };
         responses: {
