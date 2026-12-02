@@ -588,7 +588,8 @@ the first full gate on that merge commit.
 and the merge of `origin/dev`, which had moved by 15 commits (5,089 backend tests, drift
 check, 2,044 frontend tests). Pull request 2: `make verify` after its first fix round
 (5,142 backend, 2,085 frontend tests); `make verify-fast` after its second (5,107 backend
-tests); the full gate on its final merge is in the pull request's description.
+tests); the full gate on its final merge `d3c6b6ed`, with `origin/dev` in it (5,175 backend tests,
+drift check, 2,088 frontend tests). Only documents changed after these gates.
 
 **Family flip.** Claude agents wrote every surface, so Codex anchored the review: one
 adversarial read of each branch, and a re-review of each fix round. The Claude lanes
@@ -694,6 +695,27 @@ new points. Adopted: a walk cut off during a step no longer commits that step's 
 walks so that longlist option searches and Theory of change item searches behave as
 before, with a test). Deferred: the start reservation is held in one process's memory
 (`docs/deferred.md`; the longlist opener works the same way).
+
+**Third and last re-review (the second fix round).** Codex stopped part-way: the workspace
+reached its spend cap. A fresh `deep-reasoner` ran the same read-only brief, so a Claude
+reader stood in for this round. Verdict: all four commits (`681c645f`, `000d3071`,
+`4c90c8e5`, `43e4e992`) fully close their findings; no test was weakened; no writer that
+locks a running option walk's row does anything but end it, so the lock check cannot
+judge a healthy walk as cut off; no walk kind other than the assessment's option walks
+changes. Three low points stay open, because three rounds is the limit; they are in
+`docs/deferred.md` and with the owner:
+
+- A narrow race: a cut-off walk can store its own general failure reason before the
+  parent stores the time-limit reason.
+- A retry of a failed step on a cut-off walk still makes its model calls; the commit
+  check then rolls it back.
+- When the measure form closes during an unrelated reread of the baseline, focus can
+  return to the pencil after the user has moved on. The reread wait added in `000d3071`
+  is not needed with the query library's order of calls; the heading fallback is what
+  fixed the fault.
+
+Not tested: the branch where the lock is held by the parent, and the stop before a
+later step of a longlist search (its test plan has one step).
 
 **Declined, with the reason.**
 

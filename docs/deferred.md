@@ -1203,6 +1203,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Limits in the code
 
+- When the baseline's measure form closes while an unrelated reread of the baseline is under way,
+  focus can return to the row's pencil after the user has moved on. Restore focus only when it
+  rests on the page body or inside the list. Condition: a report of lost or stolen focus.
+
 - `frontend/src/views/ArtefactView.tsx`: The "Most relevant sources" cards have an authors slot, but
   citations carry no authorships on the wire. Condition: the cards need bylines; then join the
   reference list's authorships.
