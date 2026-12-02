@@ -573,8 +573,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   picked up.
 - The count by scheme beside a chain step's balance (`options_scoping/assess/claims.py`,
   `by_scheme`) counts a document under every scheme it names, so the count can run above the
-  documents placed: one weak placement on a document that names four schemes reads "4 supporting". The fix belongs in the shared balance rule that Theory of
-  change also uses, with the owner's word. Condition: the owner rules on the shared rule.
+  documents placed: one weak placement on a document that names four schemes reads "4
+  supporting". The fix belongs in the shared balance rule that Theory of change also uses, with
+  the owner's word. Condition: the owner rules on the shared rule.
 - Considerations in the plan (cost, time, workforce) are not checked against an assessed option;
   only preferences are (`option_preferences`). Condition: people ask whether an option fits their
   limits.
