@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_args
 
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api.contract import ProfileJob, ProfileProfession
+from policy_atlas.core.schema import PROFILE_JOBS, PROFILE_PROFESSIONS, organisation
+from tests.api.org_support import make_org
 from tests.api.resource_support import api_client
 
 ONBOARDING = frozenset({"onboarding"})
@@ -51,6 +55,7 @@ def test_completing_the_profile_stores_the_answers(tmp_path: Path, engine: Engin
             "department": "  Office for Examples ",
             "role": "Analyst",
             "jobs": ["j3", "j7", "j3"],
+            "profession": "social_research",
             "panel_opt_in": True,
         }
 
@@ -82,6 +87,7 @@ def test_the_first_three_questions_are_required(tmp_path: Path, engine: Engine) 
             ("jobs", ["j9"]),
             ("jobs", []),
             ("department", "   "),
+            ("profession", "wizard"),
             ("role", "x" * 201),
         ):
             response = client.put(URL, headers=owner, json={**ANSWERS, field: value})
@@ -123,7 +129,50 @@ def test_an_edit_replaces_the_answers_and_keeps_the_completion_time(
     with api_client(tmp_path, feedback_elements=ONBOARDING) as (client, owner, _other):
         first = client.put(URL, headers=owner, json={**ANSWERS, "jobs": ["j3", "j1"]}).json()
 
-        edited = client.put(URL, headers=owner, json={**ANSWERS, "jobs": ["j5"]}).json()
+        edited = client.put(URL, headers=owner, json={**ANSWERS, "jobs": ["not_sure"]}).json()
 
-        assert edited["jobs"] == ["j5"]
+        assert edited["jobs"] == ["not_sure"]
         assert edited["completed_at"] == first["completed_at"]
+
+
+def test_the_profession_is_optional_and_an_edit_can_remove_it(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """A profile completes with no profession; an edit without one clears it."""
+    del engine
+    with api_client(tmp_path, feedback_elements=ONBOARDING) as (client, owner, _other):
+        without = client.put(URL, headers=owner, json=ANSWERS)
+        assert without.status_code == 200, without.text
+        assert without.json()["profession"] is None
+
+        assert client.put(
+            URL, headers=owner, json={**ANSWERS, "profession": "policy"}
+        ).json()["profession"] == "policy"
+        assert client.put(URL, headers=owner, json=ANSWERS).json()["profession"] is None
+
+
+def test_the_api_and_the_database_accept_the_same_codes() -> None:
+    """The contract lists and the CHECK lists are two copies; they must agree."""
+    assert get_args(ProfileProfession) == PROFILE_PROFESSIONS
+    assert get_args(ProfileJob) == PROFILE_JOBS
+
+
+def test_the_departments_are_the_organisation_names(tmp_path: Path, engine: Engine) -> None:
+    """The "Where do you work?" options come from the ``organisation`` table."""
+    with engine.begin() as conn:
+        org_ids = [make_org(conn, name="Office for Examples") for _ in range(2)]
+        names = set(
+            conn.scalars(
+                organisation.select()
+                .with_only_columns(organisation.c.name)
+                .where(organisation.c.org_id.in_(org_ids))
+            )
+        )
+    with api_client(tmp_path) as (client, owner, _other):
+        assert client.get(f"{URL}/departments", headers=owner).status_code == 404
+    with api_client(tmp_path, feedback_elements=ONBOARDING) as (client, owner, _other):
+        response = client.get(f"{URL}/departments", headers=owner)
+
+        assert response.status_code == 200, response.text
+        assert names <= set(response.json())
+        assert client.get(f"{URL}/departments").status_code == 401

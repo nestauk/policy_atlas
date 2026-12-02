@@ -77,7 +77,13 @@ from .ops import (
     RequestsOut,
     SelfSignupOut,
 )
-from .profile import ProfileJob, ProfileSource, UserProfileIn, UserProfileOut
+from .profile import (
+    ProfileJob,
+    ProfileProfession,
+    ProfileSource,
+    UserProfileIn,
+    UserProfileOut,
+)
 from .projects import (
     PROJECT_NAME_MAX,
     ProjectArchiveOut,
@@ -509,6 +515,7 @@ __all__ = [
     "Visibility",
     "UserProfileIn",
     "ProfileJob",
+    "ProfileProfession",
     "UserProfileOut",
     "ProfileSource",
     "WAITLIST_EMAIL_MAX",

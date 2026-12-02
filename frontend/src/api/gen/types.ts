@@ -354,7 +354,7 @@ export interface paths {
          *
          *     The profile is mirrored to PostHog person properties: ``jobs`` and
          *     ``source``. Each holds codes. The workplace (``department``) and the
-         *     ``role`` are free text and are not sent.
+         *     ``role`` can hold typed text and are not sent.
          *
          *     Args:
          *         payload: The validated answers.
@@ -366,6 +366,36 @@ export interface paths {
          *         The stored profile.
          */
         put: operations["save_profile_api_v1_me_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/profile/departments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Departments
+         * @description Return the options of the "Where do you work?" list.
+         *
+         *     The options are the names in the ``organisation`` table, which ops manage.
+         *     Each signed-in user can read each name, whatever the user's own
+         *     organisation.
+         *
+         *     Args:
+         *         conn: Open database connection.
+         *
+         *     Returns:
+         *         The organisation names, in alphabetical order.
+         */
+        get: operations["list_departments_api_v1_me_profile_departments_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -9099,21 +9129,26 @@ export interface components {
          * @description Inbound body for ``PUT /api/v1/me/profile``.
          *
          *     The first three questions (the workplace, the role and the uses) are
-         *     required. ``panel_opt_in`` is optional.
+         *     required. ``profession`` and ``panel_opt_in`` are optional.
          */
         UserProfileIn: {
             /**
              * Department
-             * @description Where the user works, as typed. Free text.
+             * @description Where the user works: an organisation's name from the list, or the text typed for "Other".
              */
             department: string;
             /**
              * Jobs
              * @description The uses that the user picked. One or more.
              */
-            jobs: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other")[];
+            jobs: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[];
             /** Panel Opt In */
             panel_opt_in?: boolean | null;
+            /**
+             * Profession
+             * @description The user's government profession, if any. Optional.
+             */
+            profession?: ("operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
             /**
              * Role
              * @description The user's role, as typed. Free text.
@@ -9130,9 +9165,11 @@ export interface components {
             /** Department */
             department?: string | null;
             /** Jobs */
-            jobs?: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other")[] | null;
+            jobs?: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[] | null;
             /** Panel Opt In */
             panel_opt_in?: boolean | null;
+            /** Profession */
+            profession?: ("operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
             /** Role */
             role?: string | null;
             /** Skipped Once At */
@@ -9726,6 +9763,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_departments_api_v1_me_profile_departments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
         };

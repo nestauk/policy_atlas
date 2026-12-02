@@ -74,7 +74,7 @@ function ActiveGate({ children }: { children: ReactNode }) {
         <Card className="p-6 md:p-8">
           <h1 className="text-title font-extrabold text-navy">Before you start</h1>
           <p className="mt-2 mb-8 text-body text-grey">
-            Four short questions help us to understand who uses Policy Atlas and for what
+            Five short questions help us to understand who uses Policy Atlas and for what
             work. Read the{" "}
             <Link to="/privacy" className={PROSE_LINK_CLASS}>
               privacy notice

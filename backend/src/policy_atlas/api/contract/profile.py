@@ -3,8 +3,10 @@
 The profile lets user research cut feedback by where the user works, by role
 and by the uses of Policy Atlas. It is a profile, not a feedback event.
 
-The workplace and the role are free text, stored as the user typed them. The
-uses are stable codes. Their labels live in one frontend file
+The workplace is the name of an organisation that the user picked from a list
+(``GET /api/v1/me/profile/departments``), or the text that the user typed for
+"Other". The role is free text, stored as the user typed it. The uses and the
+government profession are stable codes. Their labels live in one frontend file
 (``frontend/src/lib/onboardingOptions.ts``) and are not stored, so a revised
 label does not change stored data.
 """
@@ -19,16 +21,54 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 #: Upper bound keeps a PUT from accepting arbitrarily large strings.
 PROFILE_TEXT_MAX = 200
 
-#: The uses of Policy Atlas. ``j1`` to ``j7`` are the brief's J1 to J7.
-ProfileJob = Literal["j1", "j2", "j3", "j4", "j5", "j6", "j7", "other"]
+#: The uses of Policy Atlas. ``j1`` to ``j7`` are the brief's J1 to J7. The
+#: same codes, in the same order, as ``PROFILE_JOBS`` in ``core/schema.py``.
+ProfileJob = Literal["j1", "j2", "j3", "j4", "j5", "j6", "j7", "other", "not_sure"]
 ProfileSource = Literal["signup", "migration", "waitlist"]
+#: The government professions (GOV.UK, "Government professions"): the same
+#: codes, in the same order, as ``PROFILE_PROFESSIONS`` in ``core/schema.py``.
+ProfileProfession = Literal[
+    "operational_delivery",
+    "policy",
+    "actuary",
+    "commercial",
+    "communications",
+    "counter_fraud",
+    "cyber",
+    "debt",
+    "digital_and_data",
+    "economics",
+    "finance",
+    "geography",
+    "grants",
+    "human_resources",
+    "internal_audit",
+    "legal",
+    "project_delivery",
+    "property",
+    "operational_research",
+    "risk_management",
+    "security",
+    "social_research",
+    "statistics",
+    "corporate_finance",
+    "intelligence_analysis",
+    "knowledge_and_information_management",
+    "clinical",
+    "occupational_psychology",
+    "planning",
+    "planning_inspection",
+    "science_and_engineering",
+    "tax",
+    "veterinary",
+]
 
 
 class UserProfileIn(BaseModel):
     """Inbound body for ``PUT /api/v1/me/profile``.
 
     The first three questions (the workplace, the role and the uses) are
-    required. ``panel_opt_in`` is optional.
+    required. ``profession`` and ``panel_opt_in`` are optional.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -36,7 +76,10 @@ class UserProfileIn(BaseModel):
     department: str = Field(
         min_length=1,
         max_length=PROFILE_TEXT_MAX,
-        description="Where the user works, as typed. Free text.",
+        description=(
+            "Where the user works: an organisation's name from the list, or "
+            'the text typed for "Other".'
+        ),
     )
     role: str = Field(
         min_length=1,
@@ -47,6 +90,10 @@ class UserProfileIn(BaseModel):
         min_length=1,
         max_length=len(get_args(ProfileJob)),
         description="The uses that the user picked. One or more.",
+    )
+    profession: ProfileProfession | None = Field(
+        default=None,
+        description="The user's government profession, if any. Optional.",
     )
     panel_opt_in: bool | None = None
 
@@ -70,6 +117,7 @@ class UserProfileOut(BaseModel):
     department: str | None = None
     role: str | None = None
     jobs: list[ProfileJob] | None = None
+    profession: ProfileProfession | None = None
     panel_opt_in: bool | None = None
     source: ProfileSource | None = None
     completed_at: datetime | None = None

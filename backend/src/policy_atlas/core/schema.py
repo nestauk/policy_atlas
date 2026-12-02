@@ -2363,8 +2363,59 @@ MISSING_PAPER_FAILURE_STAGES: tuple[str, ...] = (
 )
 #: Stable codes for the "main use" answers. The labels (J1 to J7) will change
 #: after user testing; they live in one frontend file and are not stored.
-PROFILE_JOBS: tuple[str, ...] = ("j1", "j2", "j3", "j4", "j5", "j6", "j7", "other")
+PROFILE_JOBS: tuple[str, ...] = (
+    "j1",
+    "j2",
+    "j3",
+    "j4",
+    "j5",
+    "j6",
+    "j7",
+    "other",
+    "not_sure",
+)
 PROFILE_SOURCES: tuple[str, ...] = ("signup", "migration", "waitlist")
+#: Stable codes for the government professions, from the four types on GOV.UK
+#: ("Government professions", updated 30 September 2026): operational delivery,
+#: policy, the functional professions, then the specialist professions. The
+#: labels live in one frontend file and are not stored.
+PROFILE_PROFESSIONS: tuple[str, ...] = (
+    "operational_delivery",
+    "policy",
+    # Functional professions.
+    "actuary",
+    "commercial",
+    "communications",
+    "counter_fraud",
+    "cyber",
+    "debt",
+    "digital_and_data",
+    "economics",
+    "finance",
+    "geography",
+    "grants",
+    "human_resources",
+    "internal_audit",
+    "legal",
+    "project_delivery",
+    "property",
+    "operational_research",
+    "risk_management",
+    "security",
+    "social_research",
+    "statistics",
+    # Specialist professions.
+    "corporate_finance",
+    "intelligence_analysis",
+    "knowledge_and_information_management",
+    "clinical",
+    "occupational_psychology",
+    "planning",
+    "planning_inspection",
+    "science_and_engineering",
+    "tax",
+    "veterinary",
+)
 
 
 def _in_list(column: str, values: tuple[str, ...]) -> str:
@@ -2463,9 +2514,12 @@ user_profile = Table(
     "user_profile",
     metadata,
     Column("user_id", Text, ForeignKey("app_user.user_id"), primary_key=True),
-    # Where the user works and the user's role: free text, as typed.
+    # Where the user works: the name of an organisation that the user picked,
+    # or the text that the user typed for "Other". The role: free text.
     Column("department", Text, nullable=True),
     Column("role", Text, nullable=True),
+    # Optional: one code from PROFILE_PROFESSIONS.
+    Column("profession", Text, nullable=True),
     # The uses that the user picked: one or more codes from PROFILE_JOBS.
     Column("jobs", ARRAY(Text), nullable=True),
     Column("panel_opt_in", Boolean, nullable=True),
@@ -2476,6 +2530,9 @@ user_profile = Table(
     CheckConstraint(
         f"jobs <@ ARRAY[{', '.join(repr(job) for job in PROFILE_JOBS)}]::text[]",
         name="ck_user_profile_jobs",
+    ),
+    CheckConstraint(
+        _in_list("profession", PROFILE_PROFESSIONS), name="ck_user_profile_profession"
     ),
     CheckConstraint(_in_list("source", PROFILE_SOURCES), name="ck_user_profile_source"),
     # The first three questions are required to complete the profile. A CHECK
