@@ -25,7 +25,12 @@ from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, characterisation_result, task_plan
 from policy_atlas.core.tags import has_control_character
-from policy_atlas.options_scoping.assess.store import STOPPED_RUN_REASON, fail_unfinished
+from policy_atlas.options_scoping.assess.store import (
+    OPTION_ASSESSMENT_KEY,
+    STOPPED_RUN_REASON,
+    fail_unfinished,
+    listed_assessment_ids,
+)
 from policy_atlas.runtime import runner as runner_module
 from policy_atlas.runtime import steering_events
 from policy_atlas.runtime.agent_backend import AgentBackend
@@ -562,15 +567,18 @@ def execute_continuation(
 def _fail_assessment_rows(
     conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
 ) -> None:
-    """End the task's assessments still on their way when an assessment walk is interrupted.
+    """End the assessments an interrupted assessment walk owns that are still on their way.
 
-    One assessment run is active on a task at a time, so a row still on its
-    way belongs to the walk that died; left alone, its option shows as being
-    assessed until the next start fails it.
+    An option walk owns its own row; a parent walk the rows it listed. Left
+    alone, an option shows as being assessed until the next start fails it.
+    Other walks' rows are not touched: an option walk's siblings run on.
     """
-    purpose, _ = intent_record(conn, task_id=task_id, walk_id=capability_run_id)
-    if purpose == ASSESSMENT_PURPOSE:
-        fail_unfinished(conn, task_id=task_id, ids=None, reason=STOPPED_RUN_REASON)
+    purpose, context = intent_record(conn, task_id=task_id, walk_id=capability_run_id)
+    if purpose != ASSESSMENT_PURPOSE:
+        return
+    own = context.get(OPTION_ASSESSMENT_KEY)
+    ids = [uuid.UUID(str(own))] if own is not None else listed_assessment_ids(context)
+    fail_unfinished(conn, task_id=task_id, ids=ids, reason=STOPPED_RUN_REASON)
 
 
 def mark_interrupted_best_effort(

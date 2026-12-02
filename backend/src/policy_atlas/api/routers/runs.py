@@ -169,6 +169,7 @@ def _dispatch_run(
     evidence_scope_id: uuid.UUID | None = None,
     capability_run_id: uuid.UUID | None = None,
     executor: ThreadPoolExecutor | None = None,
+    user_cap: int | None = None,
 ) -> None:
     """Run one approved walk on an executor worker and release its reservation.
 
@@ -188,6 +189,8 @@ def _dispatch_run(
         executor: The walk executor this worker belongs to, for a walk that
             opens another through the capacity gate once it ends (an
             unattended task's assessment run); ``None`` opens none.
+        user_cap: The task owner's run limit, which that walk is admitted
+            under; ``None`` for no limit.
     """
     # The options-scoping walk that ended last, for the unattended assessment.
     ended = None
@@ -290,6 +293,7 @@ def _dispatch_run(
                 backends=backends,
                 executor=executor,
                 user_id=user_id,
+                user_cap=user_cap,
             )
         except Exception:
             log.exception("api.follow_on_assessment_failed", task_id=str(task_id))
@@ -508,6 +512,7 @@ def create_run(
             user_id=user.user_id,
             capability_run_id=walk_id,
             executor=executor,
+            user_cap=cap,
         )
     try:
         created = _await_new_run(

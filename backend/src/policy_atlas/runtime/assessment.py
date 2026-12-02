@@ -9,10 +9,13 @@ its context listing the run's ``option_assessment`` rows). Just before its
   executor, where the waiting parent sits, nor the option-search pool). Each
   child runs under its own intent record (purpose ``assessment``, context
   naming its row), so its steps find their option and row there;
-- one wait for all of them, outside any transaction, for
-  :func:`assessment_wait` seconds, publishing the built tick ("n of M
-  options done"). A child still running then is marked ``interrupted`` and
-  its row ``failed`` with that reason.
+- one wait for all of them, outside any transaction, publishing the built
+  tick ("n of M options done"). Each child may run ``ASSESS_WALK_LIMIT_S``
+  from when a pool worker starts it (time queued for the shared pool does not
+  count); a child over it is marked ``interrupted`` and its row ``failed``
+  with that reason at once. The whole wait stops at ``ASSESS_WAIT_CEILING_S``;
+  a child still running then ends the same way, and one that never started
+  is failed as not started.
 
 A child's own end (:func:`end_assessment_walk`, from the runner's finish)
 marks its row ``failed`` with a plain reason when the walk did not leave it
@@ -23,7 +26,6 @@ stage.
 
 from __future__ import annotations
 
-import math
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -34,7 +36,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.schema import evidence_scope, option, option_assessment
 from policy_atlas.options_scoping.assess.inputs import option_text
-from policy_atlas.options_scoping.assess.limits import ASSESS_WAIT_PER_ROUND_S, ASSESS_WIDTH
+from policy_atlas.options_scoping.assess.limits import ASSESS_WAIT_CEILING_S, ASSESS_WALK_LIMIT_S
 from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_KEY,
     UNFINISHED_STATES,
@@ -61,16 +63,23 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 
-def assessment_wait(options: int) -> float:
-    """Return how long the parent waits for its option walks, in seconds.
-
-    Args:
-        options: The option walks started.
-
-    Returns:
-        ``ceil(options / ASSESS_WIDTH) × ASSESS_WAIT_PER_ROUND_S``.
-    """
-    return math.ceil(options / ASSESS_WIDTH) * ASSESS_WAIT_PER_ROUND_S
+def _fail_rows_of_walks(
+    engine: Engine, *, task_id: uuid.UUID, walk_ids: Sequence[uuid.UUID], reason: str
+) -> None:
+    """Fail the unfinished assessment rows the given option walks were running."""
+    with engine.begin() as conn:
+        fail_unfinished(
+            conn,
+            task_id=task_id,
+            ids=list(
+                conn.execute(
+                    select(option_assessment.c.option_assessment_id)
+                    .where(option_assessment.c.task_id == task_id)
+                    .where(option_assessment.c.capability_run_id.in_(list(walk_ids)))
+                ).scalars()
+            ),
+            reason=reason,
+        )
 
 
 def run_option_assessments(
@@ -171,19 +180,28 @@ def run_option_assessments(
             start=start,
             log_event="assessment.fan_out",
         )
-    # shortcut: timed from the join on a pool all tasks share; time each child from its open if cut.
-    wait = assessment_wait(len(children))
     joined = join_option_searches(
         engine,
         task_id=task_id,
         parent_id=parent_id,
         child_ids=children,
         stage=OPTION_ASSESSMENTS_STAGE,
-        timeout=wait,
+        timeout=ASSESS_WAIT_CEILING_S,
+        walk_timeout=ASSESS_WALK_LIMIT_S,
+        on_walks_cut=lambda walks: _fail_rows_of_walks(
+            engine,
+            task_id=task_id,
+            walk_ids=walks,
+            reason=(
+                f"Stopped: this option was still being assessed {round(ASSESS_WALK_LIMIT_S / 60)} "
+                "minutes after it started, the most one option may take."
+            ),
+        ),
     )
     with engine.begin() as conn:
-        # A walk the wait cut off, or one that never opened, leaves its row on
-        # its way: it ends here. A child's own end has already failed the rest.
+        # A walk the wait's ceiling cut off, or one that never opened, leaves
+        # its row on its way: it ends here. A child's own end, or its own time
+        # limit, has already failed the rest.
         left = list(
             conn.execute(
                 select(
@@ -200,8 +218,8 @@ def run_option_assessments(
             task_id=task_id,
             ids=[row.option_assessment_id for row in left if row.capability_run_id is not None],
             reason=(
-                f"Stopped: this option was still being assessed after {round(wait / 60)} "
-                "minutes, the most the run waits."
+                "Stopped: this option was still being assessed after "
+                f"{round(ASSESS_WAIT_CEILING_S / 3600)} hours, the most the run waits."
             ),
         )
         fail_unfinished(

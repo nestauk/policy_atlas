@@ -158,6 +158,28 @@ def _run_minted_not_opened(conn: Connection, task_id: uuid.UUID) -> bool:
     )
 
 
+def _assessment_walk_active(conn: Connection, task_id: uuid.UUID) -> bool:
+    """Any walk with the assessment purpose on the task still running or paused.
+
+    An option walk counts: its parent may have ended while it runs on.
+    """
+    return (
+        conn.execute(
+            select(capability_run.c.capability_run_id)
+            .join(
+                evidence_scope,
+                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                & (evidence_scope.c.task_id == capability_run.c.task_id),
+            )
+            .where(capability_run.c.task_id == task_id)
+            .where(capability_run.c.status.in_(("running", "paused")))
+            .where(evidence_scope.c.purpose == ASSESSMENT_PURPOSE)
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
 def _admit(
     engine: Engine,
     *,
@@ -175,6 +197,7 @@ def _admit(
             raise AssessmentRefused("not_scoping", "only an options-scoping task assesses options")
         if (
             active_parentless_walk(conn, task_id) is not None
+            or _assessment_walk_active(conn, task_id)
             or task_id in _dispatching_tasks
             or _run_minted_not_opened(conn, task_id)
         ):
@@ -223,8 +246,8 @@ def _admit(
                 "nothing_to_assess",
                 "every shortlisted option is already assessed at its current design",
             )
-        # No assessment run is active or on its way (the fence above), so a row
-        # still on its way belongs to a run that stopped without ending it.
+        # No assessment walk is active or on its way (the fence above), so a
+        # row still on its way belongs to a run that stopped without ending it.
         fail_unfinished(
             conn,
             task_id=task_id,
@@ -280,7 +303,9 @@ def _admit(
                 plan_id=plan_row["plan_id"],
             )
         )
-        _dispatching_tasks.add(task_id)
+    # After the commit, still under the dispatch lock: a commit that raises
+    # leaves no reservation behind to refuse every later start.
+    _dispatching_tasks.add(task_id)
     return (
         OpenedAssessment(
             capability_run_id=uuid.uuid4(), evidence_scope_id=scope_id, option_assessment_ids=ids
@@ -387,6 +412,7 @@ def follow_on_assessment(
     backends: RunnerBackends,
     executor: ThreadPoolExecutor,
     user_id: str,
+    user_cap: int | None,
 ) -> OpenedAssessment | None:
     """After an unattended task's longlist or shortlist walk, open the assessment run.
 
@@ -404,6 +430,7 @@ def follow_on_assessment(
         backends: The runner backend bundle.
         executor: The walk executor.
         user_id: The user traces are attributed to.
+        user_cap: The task owner's run limit; ``None`` for no limit.
 
     Returns:
         The opened run, or ``None``.
@@ -445,8 +472,8 @@ def follow_on_assessment(
             backends=backends,
             executor=executor,
             user_id=user_id,
-            # The task's own continuation, not a new start by the person.
-            user_cap=None,
+            # The task owner's limit, as when the person starts it.
+            user_cap=user_cap,
             first_only=True,
             await_run=False,
         )

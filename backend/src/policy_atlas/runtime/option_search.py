@@ -48,7 +48,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -888,6 +888,8 @@ def join_option_searches(
     child_ids: list[uuid.UUID],
     stage: str = OPTION_SEARCHES_STAGE,
     timeout: float | None = None,
+    walk_timeout: float | None = None,
+    on_walks_cut: Callable[[list[uuid.UUID]], None] | None = None,
 ) -> JoinOutcome:
     """The join barrier: wait for every child, outside any transaction.
 
@@ -896,7 +898,10 @@ def join_option_searches(
     counts as ended when its pool job is no longer pending (it raised before
     opening, or the process that submitted it is gone). At the timeout, a
     straggler with a row is marked ``interrupted``; one still queued is
-    cancelled or abandoned so it never starts. Emits the stage's completion.
+    cancelled or abandoned so it never starts. With ``walk_timeout``, a child
+    is also cut off on its own once it has run that long since its row opened
+    (a child still queued for its pool is not timed). Emits the stage's
+    completion.
 
     Args:
         engine: Database engine.
@@ -905,6 +910,10 @@ def join_option_searches(
         child_ids: The children the fan-out dispatched.
         stage: The barrier stage the completion is emitted under.
         timeout: Seconds to wait; ``None`` uses :data:`OPTION_SEARCH_JOIN_TIMEOUT`.
+        walk_timeout: Seconds each child may run from its row's start, or
+            ``None`` for no limit of its own.
+        on_walks_cut: Called with the children ``walk_timeout`` cut off, as
+            soon as they are marked ``interrupted``.
 
     Returns:
         The counts.
@@ -913,6 +922,7 @@ def join_option_searches(
     statuses: dict[uuid.UUID, str] = {}
     pending: list[uuid.UUID] = list(child_ids)
     sources = 0
+    cut: list[uuid.UUID] = []
     # The progress poll started at the fan-out ends here: from now on this
     # loop publishes the same line.
     _stop_progress_poll(parent_id)
@@ -921,10 +931,24 @@ def join_option_searches(
             engine, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
         )
         pending = [child for child in child_ids if not _ended(child, statuses.get(child))]
+        if walk_timeout is not None and pending:
+            overdue = _running_since_before(
+                engine,
+                task_id=task_id,
+                child_ids=pending,
+                cutoff=datetime.now(UTC) - timedelta(seconds=walk_timeout),
+            )
+            if overdue:
+                cut.extend(_interrupt_children(engine, task_id=task_id, child_ids=overdue))
+                if on_walks_cut is not None:
+                    on_walks_cut(overdue)
+                pending = [child for child in pending if child not in overdue]
         if not pending or time.monotonic() >= deadline:
             break
         time.sleep(OPTION_SEARCH_JOIN_POLL)
-    interrupted = _interrupt_children(engine, task_id=task_id, child_ids=pending)
+    interrupted = cut + _interrupt_children(engine, task_id=task_id, child_ids=pending)
+    for child in cut:
+        statuses[child] = "interrupted"
     for child in pending:
         statuses[child] = "interrupted"
     finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
@@ -1099,6 +1123,49 @@ def _stop_progress_poll(parent_id: uuid.UUID) -> None:
     stop.set()
     if thread is not threading.current_thread():
         thread.join(timeout=5.0)
+
+
+def _running_since_before(
+    engine: Engine, *, task_id: uuid.UUID, child_ids: list[uuid.UUID], cutoff: datetime
+) -> list[uuid.UUID]:
+    """The active children whose row opened before ``cutoff``."""
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(capability_run.c.capability_run_id)
+                .where(capability_run.c.task_id == task_id)
+                .where(capability_run.c.capability_run_id.in_(child_ids))
+                .where(capability_run.c.status.in_(("running", "paused")))
+                .where(capability_run.c.started_at < cutoff)
+            ).scalars()
+        )
+
+
+def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UUID) -> bool:
+    """Whether a child walk was cut off by its parent while it ran.
+
+    A child the join or its parent's end marked ``interrupted`` (or abandoned)
+    keeps running on its worker until it checks: the runner asks before each
+    step and stops without writing more.
+
+    Args:
+        engine: Database engine.
+        task_id: The task.
+        capability_run_id: The child walk.
+
+    Returns:
+        Whether the walk is abandoned or its row no longer active.
+    """
+    with _handles_lock:
+        if capability_run_id in _abandoned:
+            return True
+    with engine.connect() as conn:
+        status = conn.execute(
+            select(capability_run.c.status)
+            .where(capability_run.c.task_id == task_id)
+            .where(capability_run.c.capability_run_id == capability_run_id)
+        ).scalar_one_or_none()
+    return status is not None and status not in ("running", "paused")
 
 
 def _ended(child: uuid.UUID, status: str | None) -> bool:

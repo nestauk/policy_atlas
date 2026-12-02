@@ -18,11 +18,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import assessment_start
 from policy_atlas.api.assessment_start import follow_on_assessment
+from policy_atlas.api.continuation import mark_interrupted_best_effort
 from policy_atlas.api.deps import get_executor, get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
@@ -34,11 +35,12 @@ from policy_atlas.core.schema import (
     option,
     option_assessment,
     runs,
+    task,
     task_plan,
     task_source_snapshot,
 )
-from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY
-from policy_atlas.runtime import harness
+from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, STOPPED_RUN_REASON
+from policy_atlas.runtime import assessment, harness
 from policy_atlas.runtime.capability_registry import latest_approved_plan_row
 from policy_atlas.runtime.runner import RunPlanOutcome
 from tests.api.org_support import Principal, tenancy_client
@@ -48,7 +50,7 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
 )
 from tests.api.test_longlist_routes import _Built, _org_build
 from tests.api.test_longlist_start import RecordingExecutor
-from tests.helpers import now, seed_scope
+from tests.helpers import now, seed_scope, seed_task_and_run, seed_walk
 from tests.runtime.test_runner import _runner_backends
 
 _ACTIVE = ("running", "paused")
@@ -571,6 +573,7 @@ def test_an_unattended_longlist_end_opens_the_assessment_of_at_most_ten_options(
             backends=_runner_backends(),
             executor=executor,  # type: ignore[arg-type]
             user_id=owner.user_id,
+            user_cap=None,
         )
 
         assert opened is not None
@@ -596,3 +599,294 @@ def test_an_unattended_longlist_end_opens_the_assessment_of_at_most_ten_options(
             opened.capability_run_id
         )
         end_walks(engine, built.task_id)
+
+
+# --- the walks' lifecycle ----------------------------------------------------------
+
+
+def _own_walk(engine: Engine, kwargs: dict[str, Any]) -> uuid.UUID:
+    """The option walk a stubbed step runs in, read from its assessment row."""
+    with engine.connect() as conn:
+        walk: uuid.UUID = conn.execute(
+            select(option_assessment.c.capability_run_id).where(
+                option_assessment.c.option_assessment_id
+                == uuid.UUID(kwargs["context"].context[OPTION_ASSESSMENT_KEY])
+            )
+        ).scalar_one()
+    return walk
+
+
+def _until_cut_off(engine: Engine, name: str) -> Callable[..., dict[str, Any]]:
+    """A step that waits until its own walk is marked ``interrupted``, then runs as built."""
+    original, _ = harness._SCOPING_STEPS[name]
+
+    def step(conn: Any, **kwargs: Any) -> dict[str, Any]:
+        walk = _own_walk(engine, kwargs)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with engine.connect() as other:
+                status = other.execute(
+                    select(capability_run.c.status).where(
+                        capability_run.c.capability_run_id == walk
+                    )
+                ).scalar_one()
+            if status == "interrupted":
+                break
+            time.sleep(0.1)
+        return dict(original(conn, **kwargs))
+
+    return step
+
+
+def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
+    engine: Engine,
+    tmp_path: Path,
+    walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(assessment, "ASSESS_WALK_LIMIT_S", 1.0)
+    mapped: list[uuid.UUID] = []
+    original_map, map_key = harness._SCOPING_STEPS["option_map"]
+
+    def option_map(conn: Any, **kwargs: Any) -> dict[str, Any]:
+        mapped.append(_own_walk(engine, kwargs))
+        return dict(original_map(conn, **kwargs))
+
+    monkeypatch.setitem(
+        harness._SCOPING_STEPS,
+        "scheme_ledger",
+        (_until_cut_off(engine, "scheme_ledger"), harness._SCOPING_STEPS["scheme_ledger"][1]),
+    )
+    monkeypatch.setitem(harness._SCOPING_STEPS, "option_map", (option_map, map_key))
+    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Youth guarantee")
+
+        _assess(client, engine, built, owner)
+        (row,) = _rows(engine, built.task_id)
+        _wait_for_walk(engine, row.capability_run_id)
+
+    assert mapped == []
+    assert row.state == "failed"
+    assert "after it started, the most one option may take" in row.failure_reason
+
+
+def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
+    engine: Engine,
+    tmp_path: Path,
+    walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One worker: the second option queues while the first runs. Each walk
+    # takes over four seconds, so timed from the join the second would pass
+    # the eight-second limit; timed from its own start it does not.
+    one_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-assess")
+    monkeypatch.setattr(assessment, "assess_pool", lambda: one_worker)
+    monkeypatch.setattr(assessment, "ASSESS_WALK_LIMIT_S", 8.0)
+    original, key = harness._SCOPING_STEPS["option_search_plan"]
+
+    def slow(conn: Any, **kwargs: Any) -> dict[str, Any]:
+        time.sleep(4)
+        return dict(original(conn, **kwargs))
+
+    monkeypatch.setitem(harness._SCOPING_STEPS, "option_search_plan", (slow, key))
+    try:
+        with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+            built = _org_build(engine, owner, colleague, linked=False)
+            _shortlist(engine, built, "Youth guarantee", "Mentoring")
+
+            run = _assess(client, engine, built, owner)
+    finally:
+        one_worker.shutdown(wait=True)
+
+    assert run["status"] == "succeeded"
+    assert [row.state for row in _rows(engine, built.task_id)] == ["assessed", "assessed"]
+
+
+def test_the_wait_running_out_fails_the_option_still_being_assessed(
+    engine: Engine,
+    tmp_path: Path,
+    walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(assessment, "ASSESS_WAIT_CEILING_S", 1.0)
+    monkeypatch.setitem(
+        harness._SCOPING_STEPS,
+        "option_search_plan",
+        (
+            _until_cut_off(engine, "option_search_plan"),
+            harness._SCOPING_STEPS["option_search_plan"][1],
+        ),
+    )
+    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Youth guarantee")
+
+        _assess(client, engine, built, owner)
+        (row,) = _rows(engine, built.task_id)
+        _wait_for_walk(engine, row.capability_run_id)
+
+    assert row.state == "failed"
+    assert "the most the run waits" in row.failure_reason
+
+
+def _seed_option_walk(
+    engine: Engine, built: _Built, assessment_id: uuid.UUID, *, parent_status: str
+) -> uuid.UUID:
+    """A parent assessment walk and one running option walk under it, for one row."""
+    with engine.begin() as conn:
+        parent = seed_walk(
+            conn,
+            built.task_id,
+            purpose="assessment",
+            status=parent_status,
+            context={"option_assessment_ids": [str(assessment_id)]},
+        )
+        child = seed_walk(
+            conn,
+            built.task_id,
+            purpose="assessment",
+            status="running",
+            parent=parent.walk_id,
+            context={OPTION_ASSESSMENT_KEY: str(assessment_id)},
+        )
+    return child.walk_id
+
+
+def test_a_start_while_an_option_walk_still_runs_is_refused(
+    engine: Engine, tmp_path: Path
+) -> None:
+    executor = RecordingExecutor()
+    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        guarantee, _mentoring = _shortlist(engine, built, "Youth guarantee", "Mentoring")
+        running = _seed_assessment(engine, built, guarantee, state="analysing")
+        # The parent has ended; its option walk runs on.
+        _seed_option_walk(engine, built, running, parent_status="degraded")
+
+        refused = _start(client, built, owner)
+
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"]["code"] == "run_active"
+        assert [row.state for row in _rows(engine, built.task_id)] == ["analysing"]
+        end_walks(engine, built.task_id)
+
+
+def test_a_stale_row_on_its_way_is_failed_by_the_next_start(
+    engine: Engine, tmp_path: Path
+) -> None:
+    executor = RecordingExecutor()
+    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        (guarantee,) = _shortlist(engine, built, "Youth guarantee")
+        stale = _seed_assessment(engine, built, guarantee, state="analysing")
+
+        started = _start(client, built, owner)
+
+        assert started.status_code == 202, started.text
+        states = {
+            row.option_assessment_id: (row.state, row.failure_reason)
+            for row in _rows(engine, built.task_id)
+        }
+        assert states[stale] == ("failed", STOPPED_RUN_REASON)
+        end_walks(engine, built.task_id)
+
+
+def test_an_interrupted_option_walk_fails_its_own_row_only(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with _client(tmp_path, RecordingExecutor()) as (_client_, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        guarantee, mentoring = _shortlist(engine, built, "Youth guarantee", "Mentoring")
+        own = _seed_assessment(engine, built, guarantee, state="analysing")
+        sibling = _seed_assessment(engine, built, mentoring, state="reading")
+        walk = _seed_option_walk(engine, built, own, parent_status="running")
+
+        mark_interrupted_best_effort(engine, task_id=built.task_id, capability_run_id=walk)
+
+        states = {row.option_assessment_id: row.state for row in _rows(engine, built.task_id)}
+        assert states == {own: "failed", sibling: "reading"}
+        end_walks(engine, built.task_id)
+
+
+def test_a_start_whose_commit_fails_leaves_the_task_free_to_start(
+    engine: Engine, tmp_path: Path
+) -> None:
+    executor = RecordingExecutor()
+    with _client(tmp_path, executor) as (_client_, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Youth guarantee")
+        failed_once: list[bool] = []
+
+        def fail_first_commit(_conn: Any) -> None:
+            if not failed_once:
+                failed_once.append(True)
+                raise RuntimeError("the database went away")
+
+        def open_walk() -> Any:
+            return assessment_start.open_assessment_walk(
+                engine,
+                task_id=built.task_id,
+                backends=_runner_backends(),
+                executor=executor,  # type: ignore[arg-type]
+                user_id=owner.user_id,
+                user_cap=None,
+            )
+
+        event.listen(engine, "commit", fail_first_commit)
+        try:
+            with pytest.raises(RuntimeError):
+                open_walk()
+        finally:
+            event.remove(engine, "commit", fail_first_commit)
+        opened = open_walk()
+
+        assert len(opened.option_assessment_ids) == 1
+        end_walks(engine, built.task_id)
+
+
+def test_the_unattended_follow_on_keeps_to_the_owners_run_limit(
+    engine: Engine, tmp_path: Path
+) -> None:
+    executor = RecordingExecutor()
+    with _client(tmp_path, executor) as (_client_, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Youth guarantee")
+        with engine.begin() as conn:
+            row = latest_approved_plan_row(conn, built.task_id)
+            assert row is not None
+            conn.execute(
+                task_plan.update()
+                .where(task_plan.c.plan_id == row["plan_id"])
+                .values(
+                    payload={
+                        **row["payload"],
+                        "steering_mode": "unattended",
+                        "steer_point_defaults": [
+                            {"steer_point": "baseline_confirm", "action": "proceed_flag"}
+                        ],
+                    }
+                )
+            )
+            # The owner's other task holds the one run the limit allows.
+            other, _run = seed_task_and_run(conn)
+            conn.execute(
+                task.update().where(task.c.task_id == other).values(owner_user_id=owner.user_id)
+            )
+            seed_walk(conn, other, status="running")
+
+        opened = follow_on_assessment(
+            engine,
+            task_id=built.task_id,
+            ended=RunPlanOutcome(
+                status="succeeded", steps=[], flagged_events=[], capability_run_id=built.walk_id
+            ),
+            backends=_runner_backends(),
+            executor=executor,  # type: ignore[arg-type]
+            user_id=owner.user_id,
+            user_cap=1,
+        )
+
+        assert opened is None
+        assert executor.submitted == []
+        end_walks(engine, other)

@@ -1217,6 +1217,20 @@ def _run_plan_impl(
 
     while remaining_steps:
         step = remaining_steps.pop(0)
+        # A child walk its parent cut off (its time ran out, or the parent
+        # ended) stops here: its thread runs on after the cut, and must not
+        # make more calls or write more.
+        if parent_capability_run_id is not None and option_search.walk_cut_off(
+            engine, task_id=task_id, capability_run_id=capability_run_id
+        ):
+            return _finish_run(
+                engine,
+                step_outcomes,
+                flagged_events,
+                status="aborted",
+                capability_run_id=capability_run_id,
+                task_id=task_id,
+            )
         # The user stopped a theory-of-change walk: end it before the
         # next step; what finished stays.
         if purpose == TOC_PURPOSE and toc_stop_requested(
@@ -1343,7 +1357,7 @@ def _run_plan_impl(
         ):
             # Every option's walk, started on the assessment pool and waited
             # for outside any transaction; ``assess_options`` then counts how
-            # they ended. Runner-level, as the option searches are (P1).
+            # they ended. Runner-level, as the option searches are.
             options_assessed = True
             assessment.run_option_assessments(
                 engine,
@@ -5889,11 +5903,12 @@ def _finish_run(
         # but is still an option search: the thread the user is watching
         # is the longlist's, and its end must not close it either (P3).
         is_option_search = walk is not None and walk.purpose == TARGETED_PURPOSE
-        if (
+        cut_off = (
             (is_child or is_option_search)
             and walk is not None
             and walk.status not in ("running", "paused")
-        ):
+        )
+        if cut_off:
             # The parent's join (or its end) cut this option search off and
             # counted it failed; its late finish keeps that
             # record and appends no second terminal event.
@@ -5935,8 +5950,10 @@ def _finish_run(
         # watching belongs to its parent. Nor does any option search.
         # Nor does a theory-of-change walk: the thread stays open
         # through the check and after it.
-        if purpose == ASSESSMENT_PURPOSE and walk_scope is not None:
+        if purpose == ASSESSMENT_PURPOSE and walk_scope is not None and not cut_off:
             # An assessment the walk leaves on its way ends ``failed``, with why.
+            # A walk cut off by its parent leaves that to the parent, which
+            # gives the reason it was cut.
             assessment.end_assessment_walk(
                 conn,
                 task_id=task_id,
