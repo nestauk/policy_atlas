@@ -802,6 +802,72 @@ for the Codex wrappers (Codex's own use is not counted here). The reasoning-clas
 of 250 K was passed, mostly by the contract verifier on a rubric of 48 items across two
 branches.
 
+## Owner's live review (step 9; 2026-12-02)
+
+The owner read the live task in the running app and asked for changes. All are built, on the
+two branches, after `origin/dev` (task 068, announcements) was merged in.
+
+**Gates after the changes and the merge.** First branch: 5,245 backend and 2,111 frontend tests
+passed. Second branch: 5,338 and 2,162. All other gate steps pass. CI is green on both pull
+requests. On the second branch, runs before the merge had one or two timing tests fail under
+high machine load; each passed alone, and the final runs had none.
+
+**Changes on the first branch.**
+
+- The baseline's stored title is "Current policy and where it is heading".
+- The sentence "Your changes are used in the longlist and in every assessment." is removed.
+- Every group of the two measures tables starts closed.
+- The scoping reads and baseline migration (`b8d2f4a6c1e3`) now follows the announcements
+  migration (`6727acd9234c`), because both were built on the same parent.
+
+**Changes on the second branch.**
+
+- **Report title.** The report page read a field that is always empty for a report, so it showed
+  no title. The writer now gives a title (`scoping_report_v3`), stored as the artefact title; it
+  falls back to the plan's question.
+- **Scope line.** Built by code, not by the model: "Compares N options with current policy in
+  {where}.", plus a sentence when a shortlisted option could not be assessed. The count of
+  longlist options not assessed is no longer stated (owner ruling).
+- **Report citations.** The report prompt has a new rule: a finding, figure, case, date or
+  condition keeps its citation in every section; only the comparison is the writer's own. Not
+  yet checked on a live report.
+- **Whole baseline for the assessment steps** (owner ruling; changes contract item BL7 for these
+  steps). The option's search plan, the analysts and the page writer read the whole baseline
+  text as plain prose, without citation marks, because a page may cite only documents held for
+  its option. Prompts `option_search_plan_v2`, `option_analyst_v2`, `option_page_v4`. The
+  longlist and shortlist steps keep the short form. Not yet checked on a live option: a rerun
+  keeps the stored plan, papers and page of an option already assessed at its design.
+- **Baseline search plan.** The baseline read returns the stored plan and the page shows "What
+  we searched for", with the component the option page uses.
+- **Shortlist count.** The done card counts the shortlisted options assessed now, not the
+  options of the last run.
+- **Agent pane.** An assessment walk had no card kind and fell back to the baseline's words and
+  link. It now says "The options are assessed" and links to the report. A report rewrite is its
+  own walk and keeps its own card.
+- **Result tab** opens on the report once one is written.
+- **"Show all"** sits after the key findings on the option page and the report.
+- **Breadcrumb.** An option page opened from the report leads back to "Report".
+- **Links to the option pages** in the report: "Read the assessment" under each name in the
+  comparison table, and a list of links under "Options considered".
+- **Preferences** (owner ruling). They are lines in the page header under the ratings, not a
+  part of "Would it work here", and not in the contents. "Cannot be checked" is "Cannot tell".
+
+**Measured for the owner's questions** (the live task, 14 stored texts, 1,657 sentences).
+
+- First-read notes whose quote was not found in the document: 0 of 12,549.
+- Citations dropped because they did not resolve: 1.
+- Sourced sentences that failed a check and went to repair: 155 of 678. Flagged after repair: 3.
+- Cited sentences: 58% in the baseline, about 45% on an option page, 29% in the report; the
+  report's key findings had 1 cited sentence of 10 (the reason for the new citation rule).
+
+**Open after this review.**
+
+- The live check of the new report prompt and of the whole baseline in the assessment steps.
+- A plan wish about what the option achieves can be stored as a consideration and is then never
+  checked as a preference (`docs/deferred.md`, Options scoping).
+- A local database that already ran the two scoping migrations does not run the announcements
+  migration; its statements must be applied by hand. Staging and production are not affected.
+
 ## Simplification (build step 5c)
 
 **Pull request 1.** The `simplify` skill ran on `git diff dev...HEAD` (a deep-reasoner
