@@ -52,9 +52,11 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from psycopg.errors import LockNotAvailable
 from pydantic import ValidationError
 from sqlalchemy import Integer, cast, func, select, update
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import OperationalError
 
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import events, tracing
@@ -1166,6 +1168,53 @@ def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.
             .where(capability_run.c.capability_run_id == capability_run_id)
         ).scalar_one_or_none()
     return status is not None and status not in ("running", "paused")
+
+
+def child_walk_cut_off_before_commit(
+    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
+) -> bool:
+    """Whether a child walk was cut off, checked inside the step's own transaction.
+
+    :func:`walk_cut_off` runs before a step; a parent can cut the walk off while
+    the step runs. Asked just before the step's transaction commits, with the
+    walk row locked, so the parent cannot mark the walk between this check and
+    the commit. A walk with no parent is never cut off here.
+
+    Args:
+        conn: The step's open transaction.
+        task_id: The task.
+        capability_run_id: The walk.
+
+    Returns:
+        Whether the walk is a child its parent has cut off; the caller then
+        rolls the step back.
+    """
+    parent = conn.execute(
+        select(capability_run.c.parent_capability_run_id)
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == capability_run_id)
+    ).scalar_one_or_none()
+    if parent is None:
+        return False
+    with _handles_lock:
+        if capability_run_id in _abandoned:
+            return True
+    try:
+        # NOWAIT: only a writer ending the walk ever holds a child's row, and
+        # waiting on it could deadlock (that writer next appends an event,
+        # whose sequence this transaction may already hold).
+        with conn.begin_nested():
+            status = conn.execute(
+                select(capability_run.c.status)
+                .where(capability_run.c.task_id == task_id)
+                .where(capability_run.c.capability_run_id == capability_run_id)
+                .with_for_update(nowait=True)
+            ).scalar_one()
+    except OperationalError as exc:
+        if isinstance(exc.orig, LockNotAvailable):
+            return True
+        raise
+    return status not in ("running", "paused")
 
 
 def _ended(child: uuid.UUID, status: str | None) -> bool:

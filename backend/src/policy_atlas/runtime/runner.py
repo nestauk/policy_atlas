@@ -533,6 +533,10 @@ class RunPlanOutcome:
     follow_on: str | None = None
 
 
+class _WalkCutOff(Exception):
+    """A child walk's parent cut it off while a step ran; the step rolls back."""
+
+
 @dataclass
 class _AttemptOutcome:
     run_id: uuid.UUID
@@ -1952,6 +1956,16 @@ def run_plan(
             steps=step_outcomes,
             flagged_events=flagged_events,
             capability_run_id=capability_run_id,
+        )
+    except _WalkCutOff:
+        # Ends as the before-step check does.
+        return _finish_run(
+            engine,
+            park_context["step_outcomes"],
+            park_context["flagged_events"],
+            status="aborted",
+            capability_run_id=park_context["capability_run_id"],
+            task_id=task_id,
         )
     except Exception:
         # A longlist walk that raised after its fan-out leaves no child
@@ -6254,6 +6268,12 @@ def _run_step_attempt(
                         summary=component_summary,
                         root_span=run_span,
                     )
+                # A child walk cut off while this step ran leaves none of the
+                # step's writes behind: the raise rolls the transaction back.
+                if option_search.child_walk_cut_off_before_commit(
+                    conn, task_id=task_id, capability_run_id=capability_run_id
+                ):
+                    raise _WalkCutOff
             if registry_component == "synthesise" and component_summary is not None:
                 try:
                     # Deliberately outside the component transaction (a summary
@@ -6320,6 +6340,18 @@ def _run_step_attempt(
                 run_id=str(run_id),
                 **component_summary,
             )
+    except _WalkCutOff:
+        # The step's run closes failed (never completed); the walk ends at
+        # ``run_plan``'s boundary, with no retry.
+        _record_failure_backstop(
+            engine,
+            task_id=task_id,
+            run_id=run_id,
+            registry_component=registry_component,
+            error="The walk was cut off before this step finished.",
+            stamp=stamp,
+        )
+        raise
     except Exception as exc:
         wall_clock_s = time.monotonic() - started
         error = _bounded_error(exc)

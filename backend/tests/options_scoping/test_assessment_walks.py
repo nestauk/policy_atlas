@@ -27,6 +27,7 @@ from policy_atlas.api.continuation import mark_interrupted_best_effort
 from policy_atlas.api.deps import get_executor, get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
+    artefact,
     capability_run,
     chunk,
     chunk_embedding,
@@ -39,6 +40,7 @@ from policy_atlas.core.schema import (
     task_plan,
     task_source_snapshot,
 )
+from policy_atlas.options_scoping.assess.limits import ASSESS_WALK_LIMIT_S
 from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, STOPPED_RUN_REASON
 from policy_atlas.runtime import assessment, harness
 from policy_atlas.runtime.capability_registry import latest_approved_plan_row
@@ -667,6 +669,64 @@ def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
         _wait_for_walk(engine, row.capability_run_id)
 
     assert mapped == []
+    assert row.state == "failed"
+    assert "after it started, the most one option may take" in row.failure_reason
+
+
+def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
+    engine: Engine,
+    tmp_path: Path,
+    walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = harness._SCOPING_STEPS["page_write"][1]
+    write_when_cut_off = _until_cut_off(engine, "page_write")
+    written: list[uuid.UUID] = []
+
+    def page_write(conn: Any, **kwargs: Any) -> dict[str, Any]:
+        # The walk passes its time limit while its page is being written.
+        walk = _own_walk(engine, kwargs)
+        with engine.begin() as other:
+            other.execute(
+                capability_run.update()
+                .where(capability_run.c.capability_run_id == walk)
+                .values(started_at=now() - timedelta(seconds=ASSESS_WALK_LIMIT_S + 60))
+            )
+        result = dict(write_when_cut_off(conn, **kwargs))
+        written.append(uuid.UUID(result["artefact_id"]))
+        return result
+
+    monkeypatch.setitem(harness._SCOPING_STEPS, "page_write", (page_write, key))
+    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Youth guarantee")
+
+        _assess(client, engine, built, owner)
+        (walk,) = [row.capability_run_id for row in _rows(engine, built.task_id)]
+        # The cut-off walk's thread runs on: wait until its step has ended.
+        deadline = time.monotonic() + 30
+        running = 1
+        while (not written or running) and time.monotonic() < deadline:
+            time.sleep(0.1)
+            with engine.connect() as conn:
+                running = conn.execute(
+                    select(func.count())
+                    .select_from(runs)
+                    .where(runs.c.capability_run_id == walk)
+                    .where(runs.c.status == "running")
+                ).scalar_one()
+        (row,) = _rows(engine, built.task_id)
+        with engine.connect() as conn:
+            stored = conn.execute(
+                select(func.count())
+                .select_from(artefact)
+                .where(artefact.c.artefact_id.in_(written))
+            ).scalar_one()
+
+    assert len(written) == 1
+    assert running == 0
+    assert stored == 0
+    assert (row.headline, row.ratings, row.artefact_id, row.sections) == (None, None, None, None)
     assert row.state == "failed"
     assert "after it started, the most one option may take" in row.failure_reason
 
