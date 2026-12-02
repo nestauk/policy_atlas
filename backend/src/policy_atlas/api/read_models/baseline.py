@@ -14,9 +14,10 @@ from policy_atlas.api.contract.baseline import (
     BaselineMeasureOut,
     BaselineOut,
     BaselinePowerOut,
+    BaselineSearchGroupOut,
     MeasureEventIO,
 )
-from policy_atlas.api.contract.read_models import ThemeSourceOut
+from policy_atlas.api.contract.read_models import AssessmentSearchOut, ThemeSourceOut
 from policy_atlas.api.read_models.repository import (
     _theme_sources_for_task_source_snapshots,
     _uuid_members,
@@ -27,7 +28,9 @@ from policy_atlas.core.schema import (
     baseline_power,
     capability_run,
     document_read,
+    evidence_scope,
 )
+from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
 from policy_atlas.options_scoping.baseline.measures import check_in_open
 from policy_atlas.options_scoping.baseline.short_form import stored_baseline
 from policy_atlas.options_scoping.reads.first_read import chosen_documents
@@ -35,7 +38,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 
 
 def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
-    """Read the task's latest baseline's measures, drivers and powers.
+    """Read the task's latest baseline's measures, drivers, powers and search plan.
 
     Args:
         conn: Open connection. Read-only.
@@ -75,11 +78,15 @@ def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
 
     # The first reads of the documents this baseline's scope chose: a retry walk
     # skips documents already read, so their reads keep an earlier walk's id.
-    scope_id = conn.execute(
-        select(capability_run.c.evidence_scope_id).where(
-            capability_run.c.capability_run_id == baseline.walk_id
+    scope_id, scope_context = conn.execute(
+        select(capability_run.c.evidence_scope_id, evidence_scope.c.context)
+        .outerjoin(
+            evidence_scope,
+            evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id,
         )
-    ).scalar_one()
+        .where(capability_run.c.capability_run_id == baseline.walk_id)
+    ).one()
+    plan = (scope_context or {}).get(SEARCH_PLAN_KEY)
     chosen = chosen_documents(
         conn, task_id=task_id, scope_id=scope_id, limit=BASELINE_READ_LIMIT
     )
@@ -141,4 +148,17 @@ def baseline_out(conn: Connection, task_id: uuid.UUID) -> BaselineOut | None:
             )
             for p in powers
         ],
+        search_plan=[
+            BaselineSearchGroupOut(
+                covers=str(group.get("covers", "")),
+                need=str(group.get("need", "")),
+                searches=[
+                    AssessmentSearchOut(source=str(q.get("source")), query=str(q.get("query")))
+                    for q in group.get("queries", [])
+                ],
+            )
+            for group in plan.get("groups", [])
+        ]
+        if isinstance(plan, dict)
+        else None,
     )

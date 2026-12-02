@@ -11,7 +11,14 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.continuation import answer_check_in
-from policy_atlas.core.schema import baseline_measure, capability_run, document_read, option
+from policy_atlas.core.schema import (
+    baseline_measure,
+    capability_run,
+    document_read,
+    evidence_scope,
+    option,
+)
+from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
 from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.status.status import mark_status
@@ -267,5 +274,51 @@ def test_the_basis_counts_first_reads_stored_under_an_earlier_walk(
             read = client.get(f"/api/v1/tasks/{task_id}/baseline", headers=owner)
             assert read.status_code == 200, read.text
             assert read.json()["basis"] == {"documents_read": 2, "in_full": 2, "abstract_only": 0}
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_the_read_returns_the_stored_search_plan_and_null_without_one(
+    engine: Engine, tmp_path: Path
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        with api_client(tmp_path) as (client, owner, _other):
+            task_id, walk_id, _check_in, _plan = _park_at_gate(engine)
+            _own(engine, task_id, owner)
+            with engine.connect() as conn:
+                scope_id, context = conn.execute(
+                    select(evidence_scope.c.evidence_scope_id, evidence_scope.c.context)
+                    .join(
+                        capability_run,
+                        capability_run.c.evidence_scope_id == evidence_scope.c.evidence_scope_id,
+                    )
+                    .where(capability_run.c.capability_run_id == walk_id)
+                ).one()
+            stored = context[SEARCH_PLAN_KEY]["groups"]
+
+            read = client.get(f"/api/v1/tasks/{task_id}/baseline", headers=owner)
+            assert read.status_code == 200, read.text
+            assert read.json()["search_plan"] == [
+                {
+                    "covers": group["covers"],
+                    "need": group["need"],
+                    "searches": [
+                        {"source": q["source"], "query": q["query"], "why": None}
+                        for q in group["queries"]
+                    ],
+                }
+                for group in stored
+            ]
+            assert stored and stored[0]["queries"]
+
+            with engine.begin() as conn:
+                conn.execute(
+                    update(evidence_scope)
+                    .where(evidence_scope.c.evidence_scope_id == scope_id)
+                    .values(context={k: v for k, v in context.items() if k != SEARCH_PLAN_KEY})
+                )
+            again = client.get(f"/api/v1/tasks/{task_id}/baseline", headers=owner)
+            assert again.json()["search_plan"] is None
     finally:
         _cleanup(engine, task_id)

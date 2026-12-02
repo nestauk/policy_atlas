@@ -2735,6 +2735,8 @@ export interface components {
          *         drivers: The drivers, in order.
          *         powers: The powers, in order.
          *         basis: What the baseline rests on.
+         *         search_plan: The searches planned for it, group by group; `null`
+         *             when no plan is stored.
          */
         BaselineOut: {
             basis: components["schemas"]["BaselineBasisOut"];
@@ -2746,6 +2748,8 @@ export interface components {
             measures: components["schemas"]["BaselineMeasureOut"][];
             /** Powers */
             powers: components["schemas"]["BaselinePowerOut"][];
+            /** Search Plan */
+            search_plan?: components["schemas"]["BaselineSearchGroupOut"][] | null;
         };
         /**
          * BaselinePowerOut
@@ -2772,6 +2776,23 @@ export interface components {
             powers: string;
             /** Sources */
             sources?: components["schemas"]["ThemeSourceOut"][];
+        };
+        /**
+         * BaselineSearchGroupOut
+         * @description One group of the baseline's search plan ("What we searched for").
+         *
+         *     Args:
+         *         covers: The department, policy area, nation or tier it covers.
+         *         need: ``figures``, ``drivers``, ``policy`` or ``tried``.
+         *         searches: Its searches, as an assessment lane's are (no ``why``).
+         */
+        BaselineSearchGroupOut: {
+            /** Covers */
+            covers: string;
+            /** Need */
+            need: string;
+            /** Searches */
+            searches: components["schemas"]["AssessmentSearchOut"][];
         };
         /**
          * BlockOut

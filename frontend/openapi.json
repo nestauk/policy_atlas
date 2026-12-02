@@ -1018,7 +1018,7 @@
         "type": "object"
       },
       "BaselineOut": {
-        "description": "The baseline's stored measures (removed ones included), drivers and powers.\n\nArgs:\n    correctable: Whether the baseline check-in is open, so the measures\n        can be corrected now.\n    measures: Every measure, in the ledger's order.\n    drivers: The drivers, in order.\n    powers: The powers, in order.\n    basis: What the baseline rests on.",
+        "description": "The baseline's stored measures (removed ones included), drivers and powers.\n\nArgs:\n    correctable: Whether the baseline check-in is open, so the measures\n        can be corrected now.\n    measures: Every measure, in the ledger's order.\n    drivers: The drivers, in order.\n    powers: The powers, in order.\n    basis: What the baseline rests on.\n    search_plan: The searches planned for it, group by group; `null`\n        when no plan is stored.",
         "properties": {
           "basis": {
             "$ref": "#/components/schemas/BaselineBasisOut"
@@ -1047,6 +1047,20 @@
             },
             "title": "Powers",
             "type": "array"
+          },
+          "search_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BaselineSearchGroupOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Plan"
           }
         },
         "required": [
@@ -1094,6 +1108,33 @@
           "powers"
         ],
         "title": "BaselinePowerOut",
+        "type": "object"
+      },
+      "BaselineSearchGroupOut": {
+        "description": "One group of the baseline's search plan (\"What we searched for\").\n\nArgs:\n    covers: The department, policy area, nation or tier it covers.\n    need: ``figures``, ``drivers``, ``policy`` or ``tried``.\n    searches: Its searches, as an assessment lane's are (no ``why``).",
+        "properties": {
+          "covers": {
+            "title": "Covers",
+            "type": "string"
+          },
+          "need": {
+            "title": "Need",
+            "type": "string"
+          },
+          "searches": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentSearchOut"
+            },
+            "title": "Searches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "covers",
+          "need",
+          "searches"
+        ],
+        "title": "BaselineSearchGroupOut",
         "type": "object"
       },
       "BlockOut": {
