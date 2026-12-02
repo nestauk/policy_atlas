@@ -1,6 +1,7 @@
 # Implementation plan: 072-capability-access
 
-> Status: **draft 1, not approved.** Contract: [contract.md](contract.md) revision 3.
+> Status: **draft 2, not approved.** The plan-stage adversarial review (Codex, read-only,
+> 7 findings: 6 material, 1 minor) is folded in (§ Folded findings). Contract: [contract.md](contract.md) revision 3.
 > Rubric: [rubric.md](rubric.md), 40 rows. Annex: [design-annex.md](design-annex.md)
 > version 2. ADR: 0052, written after this plan is approved.
 > Terms, items (A1 to C6), invariants (I1 to I9) and the live checks are the contract's and
@@ -51,7 +52,9 @@ Each names the existing code it reuses, or says that none exists.
      settings that apply (own, cohorts', organisation's) for all the people asked for; a
      second reads `feature_default`. Python picks the first rung.
    - `feature_access(conn, user_id, *, settings) -> dict[str, FeatureAccess]`: a one-person
-     call of the first. A person with no row gets the defaults.
+     call of the first. A person with no row gets the defaults. A person named in
+     `user_ids` is resolved even when deactivated (the ops pages show such a person);
+     only the `None` form leaves deactivated people out.
    - `feature_order(conn) -> list[str]`.
    - `FeatureAccess`: `enabled: bool`, `source: LimitSource`.
    The functions must not name `is_admin`: `tests/api/test_admin_leg.py:852-860` fails if
@@ -70,7 +73,8 @@ Each names the existing code it reuses, or says that none exists.
      existing `commands.record_action`.
    - `backend/src/policy_atlas/api/routers/ops_features.py` (new): the six routes. It
      reuses `require_ops`, `after_commit`, `audit` and `_bulk` from `routers/ops.py` and
-     is mounted beside it in `api/app.py:335-342`.
+     is mounted beside it in `api/app.py:335-342`. It imports contracts, deps, the rule
+     in `common.py`, the schema and `ops.features` only, and no public router.
    - Types in the existing `api/contract/ops.py`, beside `QuotaSet` (`:69`) and
      `BulkQuota` (`:308`). The settings body has one required, nullable field for each
      feature key, so a missing feature is a 422 (as `QuotaSet`).
@@ -81,8 +85,9 @@ Each names the existing code it reuses, or says that none exists.
    rows in `/me` order with `available`; with no features, the static order with only
    Evidence search available; `map_stakeholders` always last and never available.
    `NewTaskView` calls the existing `useMe` (`api/queries.ts:167`) and passes the rows to
-   `CapabilityList` and to the `?capability=` test (`:400`). On a 422
-   `capability_not_enabled` from create, it invalidates the `me` query.
+   `CapabilityList` and to the `?capability=` test (`:400`). `useCreateTask`
+   (`api/mutations.ts`) invalidates `queryKeys.me()` when the error code is
+   `capability_not_enabled`; `mutations.test.ts` tests that branch.
 10. **The ops frontend.** `views/ManageFeaturesView.tsx` copies `QuotaView.tsx` (page,
     panel, three exports). `views/FeaturesView.tsx` is new and uses only parts from
     `ops/ui.tsx` and `ui/brand/OutlineSwitch.tsx`. Hooks copy `usePeopleQuota`,
@@ -96,8 +101,12 @@ Each names the existing code it reuses, or says that none exists.
     a test fails. Both `/me` fixtures in `frontend/src/mock/fixtures.ts:330-345` get all
     three on, which the browser test lane needs.
 12. **Rows that tests commit.** A committed row in either table changes later tests on
-    the same worker and makes the migration round-trip test refuse. Every test that
-    commits such a row deletes it in teardown. This goes in the briefs of Phases 1 to 3.
+    the same worker and makes the migration round-trip test refuse. Committed people,
+    cohorts and organisations change the C1 counts. Worker isolation does not help within
+    one worker. So: every test that commits such rows removes them in `finally`, children
+    first; migration tests return to head in `finally`; and the C1 count test reads the
+    counts before and after its own rows and asserts the difference. This goes in the
+    briefs of Phases 1 to 3.
 13. **No CI change.** No workflow file names a flag; `verify.yml` runs make targets only.
 
 ## Places that write a task row (B2)
@@ -135,7 +144,7 @@ this sweep and records it in `verification.md`.
 | Phase 0 | `make verify` | build-open baseline |
 | Phase 1 | `make verify` | schema |
 | Phase 2 | `make verify` | auth, a reader of every task creation, infra config |
-| Phase 3 | `make verify-fast`, `make drift-check` | new files and routes; no schema |
+| Phase 3 | `make verify-fast`, `make drift-check`, `make frontend-verify-fast` | new files and routes; no schema; the ops app is typed against the generated types |
 | Phase 4 | `make frontend-verify-fast`, `make deploy-build-guard-test`, the mock browser lane | frontend and scripts |
 | Phase 5 | `make frontend-verify-fast` | frontend |
 | Phase 7 | `make verify` | exit |
@@ -153,7 +162,9 @@ Phases 3 to 5 share the full gate of Phase 7: they add files and touch no schema
   the column comparison treats a table-wide UPDATE, knowledge entry
   `pa-ops-grants-postgres-facts`).
 - Tests: round trip and the refusal, one test for each table (rubric 9); the three
-  database refusals (10); the grant list (11); settings removed with a deleted person,
+  database refusals (10); the grant list (11), and under `SET ROLE pa_ops` a successful
+  read, insert, update and delete on `feature_access` and a read, insert and update on
+  `feature_default`; settings removed with a deleted person,
   cohort and organisation (28).
 - Commit.
 
@@ -164,7 +175,9 @@ Phases 3 to 5 share the full gate of Phase 7: they add files and touch no schema
   `make openapi-sync`.
 - Tests: new `tests/api/test_feature_access.py`, copied in shape from
   `test_effective_limits.py`: each rung with its source (12); last cohort and the tie
-  (13); an administrator (14); no configuration (15); a stored default over the setting
+  (13); an administrator (14); no configuration (15); a person with no `app_user` row, a
+  deactivated person, a person in no organisation; `feature_access(u)` equal to
+  `feature_access_for([u])[u]` and to the `None` form for an active person (I1); a stored default over the setting
   (12); the order function with and without positions (38, in part). Route tests: 422 and
   201 for each capability (17); `/me` equals the rule (19); a task reads after its
   capability is switched off (22). Infra: both containers, both environments (16).
@@ -175,17 +188,20 @@ Phases 3 to 5 share the full gate of Phase 7: they add files and touch no schema
 - Files: `ops/features.py`, `routers/ops_features.py`, `contract/ops.py`,
   `routers/ops.py` (C4 only), `api/app.py`, `tests/api/test_ops_router.py:60`
   (`_OPS_ROUTES`), `frontend/openapi-ops.json` and `gen/types-ops.ts` through
-  `make openapi-sync`.
+  `make openapi-sync`; `frontend/src/ops/mock/index.ts` and `mock/fixtures.ts` for the
+  new C4 fields only, so that the ops app still type-checks.
 - Tests: the read route, with a deactivated person not counted (23); the default (24);
   the three settings routes with on, off and inherit and their audit rows (25); a body
   with a missing feature (26); 403 without the ops role for all six, and none mounted on
   the public API (27, with the existing `test_service_role.py:92`); an ops write that
   changes the public `/me`, copied from `test_quota_overrides_reach_the_public_me_route`
-  (29); the order route, its audit row and its refusals (38).
+  (29); the order route, its audit row and its refusals, and the public `/me` giving
+  `features` in the saved order (38).
 - Commit.
 
 ### Phase 4 — product frontend and flag removal, B4 (`frontend-designer`)
-- Files: the rows of § Flag and setting mentions marked 4, `views/NewTaskView.tsx` and
+- Files: the rows of § Flag and setting mentions marked 4, `api/mutations.ts` and its
+  test, `views/NewTaskView.tsx` and
   its test (`:10` mocks `../api/queries` by name and must add `useMe`),
   `frontend/src/mock/fixtures.ts`.
 - Tests: `capabilityRows` (on, off, no features, order, Mapping stakeholders last); the
@@ -201,8 +217,9 @@ Phases 3 to 5 share the full gate of Phase 7: they add files and touch no schema
   `ops/mock/index.ts`, `ops/mock/fixtures.ts`.
 - Tests, copied in shape from `QuotaView.test.tsx`, `OpsShell.test.tsx` and
   `announcements.journey.test.tsx`: rubric 30 to 35 and 40, and one journey test that
-  plays the annex's seven scenes. The label-list test (35) checks the page's feature
-  names against the keys of the generated `FeatureKey` type.
+  plays the annex's seven scenes. The label-list test (35) takes the keys from the mocked
+  `GET /api/v1/ops/features` answer and asserts a name for each; the name table is typed
+  `satisfies Record<FeatureKey, string>`, so a missing key also fails the type check.
 - Agent polish pass (annex polish log, round 1). Commit.
 
 ### Phase 6 — documents (`lead`)
@@ -221,3 +238,19 @@ step 2 needs a reload of the app after the setting is saved (I7).
    column comparison. If it does, list the columns.
 2. If a `Settings(...)` site outside the two shared builders creates one of the newer
    capabilities, it gets `features_on` too. No other change to those tests.
+
+## Folded findings (plan-stage adversarial review, 2026-12-02)
+
+Codex, read-only. The raw record is not committed. Not checked by the review: the Alembic
+head (the plan's own sweep confirmed `d4e7a2c9f1b6`), the e2e specs, and every rubric row
+against the phases (the lead did that pass: every row has a phase).
+
+| # | Finding | Grade | Result |
+|---|---|---|---|
+| 1 | Phase 3 changes generated ops types, but the ops mock changed only in Phase 5 | Material | Phase 3 updates the mock for the C4 fields and runs the frontend gate |
+| 2 | A generated type cannot be listed at run time for the label test | Material | Phase 5: keys from the mocked answer, plus a type check |
+| 3 | The read of `/me` after a refusal had no named place | Material | Decision 9, Phase 4: `useCreateTask` |
+| 4 | No test that the one-person and many-people forms agree | Material | Decision 5, Phase 2 |
+| 5 | Teardown of feature rows alone does not protect the counts | Material | Decision 12 |
+| 6 | No route test for the order in `/me` | Material | Phase 3 |
+| 7 | Imports of the new ops module; no proof that `pa_ops` can use the tables | Minor | Decision 8, Phase 1 |
