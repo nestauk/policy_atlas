@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 import structlog
 from pydantic import ValidationError
@@ -53,17 +53,16 @@ from policy_atlas.runtime.scoping_plan import (
     wire_draft_from_plan,
 )
 from policy_atlas.runtime.task_agent import StubTaskAgentBackend
-from policy_atlas.runtime.task_agent_prompt import (
-    CountryGroupDraft,
-    PartOptionWire,
-    PartProposalWire,
-)
+from policy_atlas.runtime.task_agent_prompt import CountryGroupDraft
 from policy_atlas.runtime.task_agent_scoping_prompt import (
     APPETITE_OPTION_IDS,
     SCOPING_MAX_OUTPUT_TOKENS,
     TASK_AGENT_SCOPING_PROMPT_VERSION,
     LinkedTaskContext,
     ScopingConstraintWire,
+    ScopingPartId,
+    ScopingPartOptionWire,
+    ScopingPartProposalWire,
     ScopingPlanDraftWire,
     ScopingSteerPointDefaultDraft,
     ScopingTurnWire,
@@ -443,9 +442,11 @@ def _appetite_from(text: str) -> str | None:
 
 
 def _part(
-    part_id: str, step_label: str, title: str, options: list[PartOptionWire]
-) -> PartProposalWire:
-    return PartProposalWire(id=part_id, step_label=step_label, title=title, options=options)
+    part_id: ScopingPartId, step_label: str, title: str, options: list[ScopingPartOptionWire]
+) -> ScopingPartProposalWire:
+    return ScopingPartProposalWire(
+        id=part_id, step_label=step_label, title=title, options=options
+    )
 
 
 def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
@@ -521,12 +522,12 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
                 "Plan · settings",
                 _STUB_SETTINGS_QUESTION,
                 [
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="whole_group",
                         label="The whole group the question names",
                         primary=True,
                     ),
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="subgroup",
                         label="A subgroup the question hints at",
                         primary=False,
@@ -550,12 +551,12 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
                 "Plan · constraints",
                 _STUB_CONSTRAINT_QUESTION,
                 [
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="evidence_only",
                         label="It limits the evidence I read",
                         primary=True,
                     ),
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="options_only",
                         label="It limits the options you would consider",
                         primary=False,
@@ -574,7 +575,7 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
                 "Plan · risk appetite",
                 "How far may the shortlist reach beyond tried options?",
                 [
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id=option_id,
                         label=label,
                         sub=sub,
@@ -653,17 +654,8 @@ OPTIONS_SCOPING_TASK_AGENT = TaskAgentProfile(
     seed_draft=lambda plan: _seed_draft(expect_scoping_plan(plan)),
     stub_turn=_stub_turn,
     # Closed per capability: a scoping card keyed 'thoroughness' would render
-    # an Evidence search control on a plan that has no such dial. The last two
-    # ids are ones the planner proposes.
-    part_ids=frozenset(
-        {
-            "question",
-            "settings",
-            "constraints",
-            "appetite",
-            "who_can_act",
-            "your_options",
-        }
-    ),
+    # an Evidence search control on a plan that has no such dial. The ids are
+    # the ones the turn's reply format allows.
+    part_ids=frozenset(get_args(ScopingPartId)),
     after_approve=_after_approve,
 )

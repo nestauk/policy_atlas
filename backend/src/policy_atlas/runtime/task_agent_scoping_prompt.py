@@ -1,4 +1,4 @@
-"""The ``task_agent_scoping_v9`` prompt — the Task Agent for an Options scoping task.
+"""The ``task_agent_scoping_v10`` prompt — the Task Agent for an Options scoping task.
 
 v9: the plan has no depth, and the assessment and the report are described as available.
 
@@ -36,13 +36,16 @@ is validated code-side against ``ScopingPlan`` through the capability
 registry; the fixed steps, the coarse time band and the "did the change touch
 the baseline's inputs" sentence are computed in code, never authored here.
 The Evidence search's part machinery (``PartProposalWire`` and friends) is
-reused from ``task_agent_prompt`` as is — owner ruling 2026-09-07: use the
-Evidence search's components, never mirror them.
+reused from ``task_agent_prompt`` — owner ruling 2026-09-07: use the Evidence
+search's components, never mirror them. The model reads a wire model's field
+descriptions as instructions, so the scoping card is a subclass that keeps the
+machinery and states this capability's own part ids and wording.
 """
 
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,10 +56,12 @@ from policy_atlas.runtime.task_agent_prompt import (
     PLANNER_INTENT_MAX,
     PLANNER_TURN_MAX,
     CountryGroupDraft,
+    PartChipWire,
+    PartOptionWire,
     PartProposalWire,
 )
 
-TASK_AGENT_SCOPING_PROMPT_VERSION = "task_agent_scoping_v9"
+TASK_AGENT_SCOPING_PROMPT_VERSION = "task_agent_scoping_v10"
 
 # Reasoning model: the cap covers reasoning and output tokens.
 SCOPING_MAX_OUTPUT_TOKENS = 18_432
@@ -248,6 +253,67 @@ class ScopingPlanDraftWire(BaseModel):
     assumptions: list[str] | None = None
 
 
+#: The cards the scoping planner may propose.
+ScopingPartId = Literal[
+    "question", "settings", "constraints", "who_can_act", "your_options", "appetite"
+]
+
+
+class ScopingPartOptionWire(PartOptionWire):
+    """One button option on a scoping part proposal."""
+
+    label: str = Field(
+        description=(
+            "The button label, plain reader language, at most a few words. "
+            "Never internal keys or field names."
+        )
+    )
+    sub: str | None = Field(
+        default=None,
+        description=(
+            "One-line sub-label: what the choice means for the user. "
+            "'appetite' options only; null elsewhere."
+        ),
+    )
+    reason: str | None = Field(
+        default=None,
+        description=(
+            "One honest sentence for why this option is the recommendation, "
+            "when that is not plain from its label. Null otherwise."
+        ),
+    )
+
+
+class ScopingPartProposalWire(PartProposalWire):
+    """At most one structured part proposal per scoping turn."""
+
+    id: ScopingPartId = Field(
+        description=(
+            "Which part this proposes. Re-proposing a part reuses its id — "
+            "the newest proposal wins."
+        )
+    )
+    step_label: str = Field(
+        description=(
+            "The card's step line: 'Plan · ' then the part in plain words, "
+            "e.g. 'Plan · the question', 'Plan · settings — updated from "
+            "your message', or 'Plan · from your message' for a "
+            "compound-opening recap. No step count."
+        )
+    )
+    chips: list[PartChipWire] | None = Field(
+        default=None,
+        description="Always null: the title and the reply carry the proposal.",
+    )
+    # Narrows the option type: safe, a card's options are built once and never appended to.
+    options: list[ScopingPartOptionWire] = Field(  # type: ignore[assignment]
+        description=(
+            "2-4 button options for this part, exactly one with "
+            "primary=true."
+        )
+    )
+
+
 class ScopingTurnWire(BaseModel):
     """One Task Agent turn for a scoping task, as emitted by the model."""
 
@@ -268,7 +334,7 @@ class ScopingTurnWire(BaseModel):
             "Leave fields null until you have grounds to fill them."
         )
     )
-    part: PartProposalWire | None = Field(
+    part: ScopingPartProposalWire | None = Field(
         default=None,
         description=(
             "Your one structured part proposal for this turn, or null for a "
