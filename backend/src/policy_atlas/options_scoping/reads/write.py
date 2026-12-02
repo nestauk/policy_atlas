@@ -1053,6 +1053,7 @@ def write_sections[W: BaseModel](
     held: Collection[uuid.UUID] | None = None,
     check: Callable[[W], bool] | None = None,
     headline_of: Callable[[W], str] | None = None,
+    title_of: Callable[[W], str] | None = None,
 ) -> WriteResult[W]:
     """Write, check, repair once and store one artefact of sections.
 
@@ -1060,7 +1061,7 @@ def write_sections[W: BaseModel](
         conn: The step's connection; every write happens on it.
         task_id: The task.
         capability_run_id: The walk, stored on the artefact.
-        title: The artefact's title.
+        title: The artefact's title, or its fallback when ``title_of`` is given.
         intent: The question, given to the grounding judge as context.
         sections: The expected sections, in order, as ``(key, heading)``. A
             section keyed ``key_findings`` takes that role in the report.
@@ -1080,6 +1081,8 @@ def write_sections[W: BaseModel](
             fails it is malformed, like one with the wrong sections.
         headline_of: Reads the reply's headline, which is then judged as a
             summary of the key findings section; ``None`` for no headline.
+        title_of: Reads the artefact's title from the reply; when it is empty
+            after cleaning, ``title`` is kept.
 
     Returns:
         The stored artefact, its sections and its counts.
@@ -1166,7 +1169,7 @@ def write_sections[W: BaseModel](
             artefact_id=artefact_id,
             task_id=task_id,
             capability_run_id=capability_run_id,
-            title=title,
+            title=(_clean(title_of(emission)) if title_of else "") or title,
             created_at=created_at,
         )
     )

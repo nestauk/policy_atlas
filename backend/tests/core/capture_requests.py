@@ -933,7 +933,7 @@ ENTRIES: tuple[Entry, ...] = (
             question="What reduces rough sleeping?", where="England", today="2026-11-30",
             outcomes_json='["Fewer people sleep rough."]', baseline_full="No baseline sections.",
             options='<option id="O1" name="Housing First">A page.</option>',
-            failed_json="[]", not_assessed_count=3,
+            failed_json="[]",
         ),
         wire=ScopingReportWire, max_output_tokens=32_000, prompt_version="v1",
     )),

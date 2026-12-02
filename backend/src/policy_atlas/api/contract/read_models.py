@@ -1427,8 +1427,8 @@ class ScopingReportOut(BaseModel):
         report_id: The report row.
         generation: Which report of the task it is (1 first).
         created_at: When it was written.
-        scope_line: The options compared, the variant of each and what was
-            not assessed.
+        scope_line: How many options it compares and where, and how many
+            shortlisted options could not be assessed.
         covers: The options it compares, in its order.
         out_of_date: Whether the shortlisted options assessed now differ from
             those it covers: an option assessed since, an assessed option

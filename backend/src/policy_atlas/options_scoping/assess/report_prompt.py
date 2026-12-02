@@ -1,7 +1,7 @@
-"""The report that compares the assessed options (``scoping_report_v2``).
+"""The report that compares the assessed options (``scoping_report_v3``).
 
 One call on the top model writes an options paper from the page and papers of
-every assessed option and the whole baseline: a scope line, the sections, the
+every assessed option and the whole baseline: a title, the sections, the
 comparison table with "Current policy continues" as its first row, and a next
 step for each option. No order of options, no fused number, no preferred
 option.
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
 
-SCOPING_REPORT_PROMPT_VERSION = "scoping_report_v2"
+SCOPING_REPORT_PROMPT_VERSION = "scoping_report_v3"
 SCOPING_REPORT_MAX_OUTPUT_TOKENS = 32_000
 
 #: The report's sections, in order: key, then heading.
@@ -83,12 +83,11 @@ class ScopingReportWire(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    scope_line: str = Field(
+    title: str = Field(
         description=(
-            "One or two sentences, at most 40 words: which options are "
-            "compared, the variant of each that was assessed, the place, any "
-            "shortlisted option that could not be assessed, and how many "
-            "other longlist options were not assessed."
+            "The report's title, at most 12 words: the policy problem and the "
+            "place, worded as the title of an options paper. Not a question, "
+            "no count of options, no option named."
         )
     )
     sections: list[Section]
@@ -177,9 +176,16 @@ compare sizes of effect that are in different units, and compare effects only
 between options that serve the same outcome. Views of interested parties are
 attributed by name and are not given the weight of measured findings.
 
+Citations. A sentence that gives a finding, a figure, a case, a date or a
+condition taken from an assessment or the baseline is sourced: it keeps the
+citations the working papers give for it, in every section, the key findings
+included. Only what you add yourself is an own sentence: the comparison across
+options, a trade-off, a question, what the evidence would support next. When
+one sentence would hold both, write two.
+
 The ids of the options ("O1", "O2") are for the fields that ask for an id.
-The reader never sees them: in every sentence, the scope line and the cells
-of the table, call an option by its name, or by a short form of its name
+The reader never sees them: in every sentence, the title and the cells of
+the table, call an option by its name, or by a short form of its name
 that cannot be mistaken for another option ("the procurement standards",
 "a wider sugar tax").
 
@@ -204,7 +210,6 @@ papers):
 {options}
 
 SHORTLISTED OPTIONS THAT COULD NOT BE ASSESSED (data): {failed_json}
-NUMBER OF OTHER LONGLIST OPTIONS THAT WERE NOT ASSESSED: {not_assessed_count}
 """
 
 
@@ -217,7 +222,6 @@ def build_scoping_report_messages(
     baseline_full: str,
     options: str,
     failed_json: str,
-    not_assessed_count: int,
 ) -> list[ChatCompletionMessageParam]:
     """Assemble the report writer's prompt.
 
@@ -230,7 +234,6 @@ def build_scoping_report_messages(
         options: For each assessed option in shortlist order: its id, its
             page and its six papers.
         failed_json: The shortlisted options whose assessment failed, as JSON text.
-        not_assessed_count: How many other longlist options were not assessed.
 
     Returns:
         Chat messages ready for a schema-constrained completion.
@@ -247,7 +250,6 @@ def build_scoping_report_messages(
                 baseline_full=baseline_full,
                 options=options,
                 failed_json=failed_json,
-                not_assessed_count=not_assessed_count,
             ),
         },
     ]

@@ -13,9 +13,8 @@ outcomes; the whole stored baseline, uncut
 (:func:`~policy_atlas.options_scoping.baseline.short_form.baseline_full_text`);
 for each covered option a short id (``O1``, ``O2`` ...), its design, its page
 as text with each checked sentence's citations, and its six working papers;
-the names of the shortlisted options whose assessment failed; the number of
-other longlist options not assessed. Document handles are task-wide, so the
-report's citations resolve as a page's do.
+the names of the shortlisted options whose assessment failed. Document
+handles are task-wide, so the report's citations resolve as a page's do.
 
 **What is checked beyond the writer's own checks:** the comparison's first row
 is current policy, then exactly one row for each covered option in the given
@@ -24,9 +23,11 @@ breaks this is malformed (one more attempt, then the step fails).
 
 **What is stored:** one ``scoping_report`` row (the next generation):
 ``covers`` (``option_id``, ``design_version``, ``option_assessment_id``),
-``scope_line``, ``comparison`` (the wire's rows, each option's short id
+``scope_line`` (built here, not by the model: :func:`scope_line`),
+``comparison`` (the wire's rows, each option's short id
 replaced by its option id, each option row with its ``next_step``),
-``artefact_id`` and ``sections`` (as a page stores them). No rank, order or
+``artefact_id`` (titled with the writer's title, or the plan's question when
+it gives none) and ``sections`` (as a page stores them). No rank, order or
 score field, and no ``synthesis_result`` row: the report never displaces the
 baseline as the task's latest artefact.
 
@@ -47,8 +48,8 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, Row
 
-from policy_atlas.core.prompt_fields import scrub_nul, scrub_nul_deep
-from policy_atlas.core.schema import option, scoping_report
+from policy_atlas.core.prompt_fields import scrub_nul_deep
+from policy_atlas.core.schema import scoping_report
 from policy_atlas.evidence_search.synthesis.grounding_judge import GroundingJudgeBackend
 from policy_atlas.options_scoping.assess.inputs import option_row, option_text
 from policy_atlas.options_scoping.assess.page import papers_text
@@ -170,6 +171,26 @@ def out_of_date(
     return stored != current
 
 
+def scope_line(*, covered: int, where: str, failed: int) -> str:
+    """The report's scope line: what it compares and what was not assessed.
+
+    Args:
+        covered: How many assessed options the report covers.
+        where: The plan's place; empty for none.
+        failed: How many shortlisted options could not be assessed.
+
+    Returns:
+        One or two sentences.
+    """
+    place = f" in {where}" if where else ""
+    parts = [f"Compares {covered} options with current policy{place}."]
+    if failed == 1:
+        parts.append("1 shortlisted option could not be assessed.")
+    elif failed > 1:
+        parts.append(f"{failed} shortlisted options could not be assessed.")
+    return " ".join(parts)
+
+
 def latest_report(conn: Connection, task_id: uuid.UUID) -> Row[Any] | None:
     """Return the task's newest ``scoping_report`` row.
 
@@ -271,17 +292,6 @@ def scoping_report_scope(
         return {"written": 0, "covered": len(scope.covered), "reason": "fewer_than_two"}
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     short_ids = [f"O{index}" for index in range(1, len(scope.covered) + 1)]
-    named = {str(place.option_id) for place, _ in scope.covered} | {
-        str(place.option_id) for place in scope.failed
-    }
-    others = conn.execute(
-        select(func.count())
-        .select_from(option)
-        .where(option.c.task_id == task_id)
-        .where(option.c.merged_into_option_id.is_(None))
-        .where(option.c.state != "excluded")
-        .where(option.c.option_id.not_in([uuid.UUID(value) for value in named]))
-    ).scalar_one()
     messages = build_scoping_report_messages(
         question=plan.question,
         where=plan.where.text,
@@ -295,7 +305,6 @@ def scoping_report_scope(
         failed_json=json.dumps(
             [clean_text(place.name) for place in scope.failed], ensure_ascii=False
         ),
-        not_assessed_count=int(others),
     )
     walk_id = capability_run_of(conn, run_id)
     result = write_sections(
@@ -303,6 +312,7 @@ def scoping_report_scope(
         task_id=task_id,
         capability_run_id=walk_id,
         title=plan.question,
+        title_of=lambda reply: reply.title,
         intent=plan.question,
         sections=SCOPING_REPORT_SECTIONS,
         messages=messages,
@@ -355,7 +365,11 @@ def scoping_report_scope(
                 }
                 for place, row in scope.covered
             ],
-            scope_line=scrub_nul(emission.scope_line),
+            scope_line=scope_line(
+                covered=len(scope.covered),
+                where=clean_text(plan.where.text).strip(),
+                failed=len(scope.failed),
+            ),
             comparison=comparison,
             artefact_id=result.artefact_id,
             sections=[

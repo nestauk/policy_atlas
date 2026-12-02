@@ -28,6 +28,7 @@ from policy_atlas.core.schema import (
     synthesis_result,
 )
 from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
+from policy_atlas.options_scoping.assess.report import scope_line
 from policy_atlas.options_scoping.assess.report_prompt import (
     CURRENT_POLICY_ROW,
     ScopingReportWire,
@@ -160,6 +161,64 @@ def test_the_stored_report_has_no_order_rank_or_score_and_its_rows_only_the_cell
     first, *options = report.comparison
     assert set(first) == {"option", *_CELLS}
     assert all(set(row) == {"option", *_CELLS, "next_step"} for row in options)
+
+
+@pytest.mark.parametrize(
+    ("covered", "where", "failed", "line"),
+    [
+        (3, "England", 0, "Compares 3 options with current policy in England."),
+        (
+            2,
+            "",
+            1,
+            "Compares 2 options with current policy. "
+            "1 shortlisted option could not be assessed.",
+        ),
+        (
+            4,
+            "Wales",
+            2,
+            "Compares 4 options with current policy in Wales. "
+            "2 shortlisted options could not be assessed.",
+        ),
+    ],
+)
+def test_the_scope_line_states_the_options_compared_and_those_that_could_not_be_assessed(
+    covered: int, where: str, failed: int, line: str
+) -> None:
+    assert scope_line(covered=covered, where=where, failed=failed) == line
+
+
+@pytest.mark.parametrize(
+    ("title", "from_question"),
+    [
+        pytest.param("  Cutting youth\x00 unemployment  ", False, id="writer-title"),
+        pytest.param(" \x00 ", True, id="blank-falls-back-to-question"),
+    ],
+)
+def test_the_report_title_is_the_writers_title_or_else_the_plan_question(
+    engine: Engine,
+    tmp_path: Path,
+    walk_executor: ThreadPoolExecutor,
+    title: str,
+    from_question: bool,
+) -> None:
+    def titled(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        reply = stub_scoping_report(messages)
+        assert isinstance(reply, ScopingReportWire)
+        return reply.model_copy(update={"title": title})
+
+    reads = StubReadsBackend(answers={"scoping_report": titled})
+    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, *_THREE)
+        _assess(client, engine, built, owner)
+        body = _read(client, built, owner)
+
+    (message,) = _report_messages(reads)
+    question = message.split("\n", 1)[0].removeprefix("POLICY QUESTION (data): ")
+    expected = question if from_question else "Cutting youth unemployment"
+    assert body["report"]["page"]["title"] == expected
 
 
 @pytest.mark.parametrize(

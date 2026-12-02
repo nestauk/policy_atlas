@@ -794,7 +794,7 @@ def stub_scoping_report(
     }
     return ScopingReportWire.model_validate(
         {
-            "scope_line": f"Compares {len(ids)} options.",
+            "title": "Stub report title",
             "sections": [
                 {
                     "key": key,
