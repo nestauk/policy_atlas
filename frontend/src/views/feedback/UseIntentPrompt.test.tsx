@@ -100,7 +100,7 @@ describe("UseIntentPrompt", () => {
     expect(screen.queryByRole("button", { name: CORNER })).not.toBeInTheDocument();
   });
 
-  it("saves Yes, as it is at once, closes, and leaves the corner button", async () => {
+  it("saves Yes, as it is at once, confirms it, and leaves the corner button", async () => {
     const user = userEvent.setup();
     renderPrompt();
     reachConclusions();
@@ -113,9 +113,42 @@ describe("UseIntentPrompt", () => {
       use_intent: "as_is",
       shown_at: firstShownAt("ada", "report-1"),
     });
+    expect(screen.getByRole("status")).toHaveTextContent("Your answer is saved.");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(state.submit).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: CORNER })).toBeInTheDocument();
   });
+
+  it.each(["Yes, as it is", "Yes, with edits", "No"])(
+    "goes back from %s to the three answers, where the user can change the answer",
+    async (first) => {
+      const user = userEvent.setup();
+      renderPrompt();
+      reachConclusions();
+
+      await user.click(screen.getByRole("button", { name: first }));
+      // The heading of the second step repeats the answer. "Back" is next to it.
+      expect(screen.getByRole("dialog", { name: `You said: ${first}` })).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Back" }));
+
+      expect(screen.getByRole("dialog", { name: QUESTION })).toBeInTheDocument();
+      // The first answer stays saved until the user picks another one.
+      expect(state.submit).toHaveBeenCalledOnce();
+      expect(screen.getByRole("status")).toHaveTextContent(`Recorded as “${first}”.`);
+
+      const other = first === "No" ? "Yes, as it is" : "No";
+      await user.click(screen.getByRole("button", { name: other }));
+
+      expect(state.submit).toHaveBeenCalledTimes(2);
+      expect(state.submit).toHaveBeenLastCalledWith(
+        expect.objectContaining({ use_intent: other === "No" ? "no" : "as_is" }),
+      );
+    },
+  );
 
   it("opens the optional follow-up after Yes, with edits, and sends the reasons", async () => {
     const user = userEvent.setup();

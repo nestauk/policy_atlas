@@ -3,8 +3,11 @@
  *
  * A centred dialog in front of the report. It opens by itself when the user
  * scrolls down as far as the conclusions and there is no stored answer. The
- * answer is saved on the first click. "Yes, with edits" and "No" open an
- * optional follow-up in place. "Not now" (or Escape) is saved as `dismissed`.
+ * answer is saved on the first click, and a second step opens in place: an
+ * optional follow-up for "Yes, with edits" and "No", a short confirmation for
+ * "Yes, as it is". The heading of the second step is "You said: [answer]"
+ * with a "Back" link, which shows the three answers again so that the user
+ * can change the answer. "Not now" (or Escape) is saved as `dismissed`.
  * After that, and after an answer, a small button stays in the bottom-right
  * corner and opens the dialog again.
  */
@@ -45,6 +48,8 @@ const CHANGE_REASON_LABELS: Readonly<Record<ChangeReason, string>> = {
 };
 const CHANGE_REASONS = Object.keys(CHANGE_REASON_LABELS) as ChangeReason[];
 
+const TITLE_CLASS = "font-display text-lead font-bold text-navy";
+
 /** The answers that open the follow-up. */
 const WITH_FOLLOW_UP: ReadonlySet<Answer> = new Set(["with_edits", "no"]);
 
@@ -76,7 +81,8 @@ export function UseIntentPrompt({
   // What this visit sent last. It stands in for the stored record until the
   // record is read again, so that a fast "close" cannot overwrite an answer.
   const [sent, setSent] = useState<Sent | null>(null);
-  const [followUp, setFollowUp] = useState<Answer | null>(null);
+  // The answer that the user chose, while its second step is open.
+  const [chosen, setChosen] = useState<Answer | null>(null);
   const [reasons, setReasons] = useState<ChangeReason[]>([]);
   const [note, setNote] = useState("");
 
@@ -118,7 +124,7 @@ export function UseIntentPrompt({
   };
   const close = () => {
     setOpen(false);
-    setFollowUp(null);
+    setChosen(null);
   };
   // "Not now", Escape or a click outside. Only the first one is new to record.
   const dismiss = () => {
@@ -129,8 +135,7 @@ export function UseIntentPrompt({
     send({ use_intent: answer });
     setReasons([]);
     setNote("");
-    if (WITH_FOLLOW_UP.has(answer)) setFollowUp(answer);
-    else close();
+    setChosen(answer);
   };
 
   const answered = current !== undefined && current.use_intent !== "dismissed";
@@ -169,10 +174,41 @@ export function UseIntentPrompt({
             aria-describedby={undefined}
             className="fixed left-1/2 top-1/2 z-50 max-h-[90svh] w-[min(30rem,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-line-2 bg-paper p-6 shadow-overlay"
           >
-            <Dialog.Title className="font-display text-lead font-bold text-navy">
-              Would you use this report in your work?
-            </Dialog.Title>
-            {followUp !== null ? (
+            {chosen === null ? (
+              <Dialog.Title className={TITLE_CLASS}>
+                Would you use this report in your work?
+              </Dialog.Title>
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-3">
+                <Dialog.Title className={TITLE_CLASS}>
+                  You said: {ANSWER_LABELS[chosen]}
+                </Dialog.Title>
+                <span aria-hidden="true" className="text-grey">
+                  |
+                </span>
+                {/* The answer stays saved. The first step shows it and lets
+                    the user change it. */}
+                <button
+                  type="button"
+                  className={`min-h-11 ${LINK_CLASS}`}
+                  onClick={() => setChosen(null)}
+                >
+                  Back
+                </button>
+              </div>
+            )}
+            {chosen !== null && !WITH_FOLLOW_UP.has(chosen) ? (
+              <>
+                <p role="status" className="mt-4 text-body text-navy">
+                  Thank you. Your answer is saved.
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <Button variant="outline" className="min-h-11" onClick={close}>
+                    Close
+                  </Button>
+                </div>
+              </>
+            ) : chosen !== null ? (
               <>
                 <p id={`${uid}-change`} className="mt-4 text-body font-bold text-navy">
                   What would need to change?{" "}
@@ -221,7 +257,7 @@ export function UseIntentPrompt({
                     disabled={submit.isPending}
                     onClick={() => {
                       send({
-                        use_intent: followUp,
+                        use_intent: chosen,
                         change_reasons: reasons,
                         note: note.trim() || null,
                       });
