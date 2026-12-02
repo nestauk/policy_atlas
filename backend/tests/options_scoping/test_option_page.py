@@ -232,6 +232,26 @@ def test_a_chain_that_fails_its_check_gets_one_repair_and_failing_again_fails_th
     )
 
 
+def test_a_repair_that_moves_the_critical_link_stores_no_reason_for_it(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    broken = _chain([])
+    broken["links"][1]["target"] = "b9"  # a box the chain does not have
+    fixed = _chain([])
+
+    def moved(_messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        return OptionChainRepairWire.model_validate(
+            {"boxes": fixed["boxes"], "links": fixed["links"], "leap": "s2"}
+        )
+
+    backend = _Chained(chain=broken, answers={"option_chain_repair": moved})
+    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+
+    chain = _row(engine, option_id).chain
+    assert chain["critical_link"] == "s2"
+    assert chain["leap_why"] is None
+
+
 def test_a_chain_left_with_only_form_problems_is_stored_with_them(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:

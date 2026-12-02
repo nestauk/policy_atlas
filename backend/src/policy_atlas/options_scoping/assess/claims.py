@@ -384,6 +384,7 @@ def option_claims_scope(
     graph = _graph(drawn_chain)
     drawn, form = _problems(graph, drawn_chain.leap)
     repaired = False
+    analyst_leap = drawn_chain.leap
     if drawn or form:
         outcome = _repair(backend, option=option, chain=drawn_chain, problems=drawn + form)
         for call_usage in outcome.usages:
@@ -526,7 +527,9 @@ def option_claims_scope(
         graph,
         critical_link=drawn_chain.leap,
         link_extras=extras,
-        leap_why=str(meta.get("leap_why") or ""),
+        # The analyst's reason explains its own leap: a repair that moved the
+        # critical link leaves no reason rather than a wrong one.
+        leap_why=str(meta.get("leap_why") or "") if drawn_chain.leap == analyst_leap else None,
         form_problems=form,
         counts=counts,
     )
