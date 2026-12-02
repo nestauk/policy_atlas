@@ -533,10 +533,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - "Search further" at the baseline gate: an additive re-acquire that rewrites the sections that
   gained sources (build it once for the longlist too). Today a request in words is refused as not
   yet available. Condition: none recorded.
-- Baseline latency levers not taken: start the longlist's retrieval while the user reads the
-  baseline (wastes some egress when the plan changes), a faster model tier for the baseline
-  sections, and rebuilding only the sections a plan change touched. Parallel section writing needs
-  an owner revision of the durability rule ([plan-as-object.md](specs/system/plan-as-object.md)).
+- Baseline latency lever not taken: start the longlist's retrieval while the user reads the
+  baseline (wastes some egress when the plan changes). The baseline is written by one call from
+  the analysts' papers, so there are no sections to write side by side or to rebuild alone.
   Condition: none recorded.
 - Direction of effect and outcome counts belong to the assessment. A reason may say an option "bears
   on" an outcome, never that it moves it. A record carries one plan outcome. Condition: the options
@@ -953,7 +952,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `longlist_authority`, `option_profile_potential_impact`, `option_profile_ambition`) were raised
   from no reasoning to `low` with no prompt change and no live comparison, as an accepted exception
   to [prompting.md](specs/system/prompting.md). Run the comparison (answers and cost at `none`
-  against `low`, on a judged set). Condition: the options scoping assessment reworks that area.
+  against `low`, on a judged set). Condition: none recorded (the assessment did not rework
+  these steps).
 - `extract_interventions` has a 35-second timeout on the `bedrock` route; on staging one answer
   genuinely needed longer and failed all its attempts (2 timeouts in 10,367 calls over 14 days).
   Re-size it by the rule of [ADR 0043](adr/0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md)
