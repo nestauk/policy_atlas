@@ -392,19 +392,51 @@ and timed out after 644 s on its first attempt, and the write does not try a fai
 writer call again, so the page failed; started again it passed. The writer call now
 gets one more attempt after a transport failure (the fix commit that follows).
 
-### Live check 5 (started 2026-12-02): five options, in progress at the build's close
+### Live check 5 (2026-12-02): five options
 
-The owner asked for a five-option live assessment. It was started on pull request 2's
-branch at the merge of `81508272` (three more options put back on the shortlist, then
-`POST /assessments`; cap 15 US dollars) and was still running when the build closed, at
-the owner's word, so that the review phase could start. Its outputs go to
-`research/build/live-check-5/` (gitignored): `poll.log` while it runs, then the step
-tables, the exported pages and `report-5.md`, and a results note. **Its figures are not
-in this record.** The review phase reads that folder, records the result here, and
-treats any fault it shows as a finding. The backend that runs it serves port 8000 from
-pull request 2's worktree without reload: do not start another backend or `make dev`
-until its walks have ended (a backend start marks running walks as interrupted), and do
-not run two test gates at once while it runs (two timing tests fail under load).
+Files: `research/build/live-check-5/` (gitignored; `notes.txt`, `step-tables.md`,
+`measures.json`, `a4.md`, the exported pages and `report-5.md`). Pull request 2's branch
+at `e43c510b` (the merge of `81508272`). The owner asked for this run. It was still going
+when the build closed, so these figures were added afterwards from the run's saved files.
+
+Three more options were put back on the shortlist and `POST /assessments` opened three
+option walks, not five: the two options already assessed at their current design were not
+run again. All three walks and the parent walk succeeded; no step failed. 7.97 US dollars
+over 1,226 model calls; peak of 59 model calls at one time.
+
+| Option | Wall s | US dollars | Documents held (in full) | Chain steps | Page words | Sentences repaired / flagged | Summaries verified (after repair) |
+|---|---:|---:|---|---:|---:|---|---|
+| Combined diet and physical activity programmes | 2,019 | 2.45 | 150 (97) | 4 | 2,352 | 18 / 0 | 9 of 9 (3) |
+| Family-based weight-management services | 1,934 | 2.70 | 150 (89) | 6 | 2,371 | 17 / 0 | 9 of 9 (3) |
+| Healthy food subsidies | 1,505 | 2.23 | 131 (65) | 5 | 2,614 | 13 / 0 | 9 of 9 (4) |
+
+The three ran at the same time; the parent walk took 2,158 s. With live check 1's
+baseline and longlist (5.6 US dollars) a five-option task costs about 18.5 US dollars,
+in line with the figure the owner accepted.
+
+- The out-of-date rule, live: with three shortlisted options waiting, the stored
+  two-option report read not out of date with 3 to assess; after the run the report read
+  not out of date with 0 to assess.
+- Three walks read documents at the same time and no document has two first-read rows.
+- No analyst ran out of calls; cached share of input 0.69 to 0.84. No chain needed
+  repair. In each of the three options the leap step has only "not about" placements and
+  the verdict "Not enough evidence" (`a4.md`): for the review to check against the
+  documents.
+- The report (generation 4) covers all five options: 2,775 words, 11 sections, 142
+  sentences, 3 repaired, 1 flagged by the judge, 9 summaries verified and 1 failed after
+  repair (`differences`, shown without a summary), no short id in the text; writer call
+  109 s on 185,992 input tokens; step 139 s and 0.59 US dollars. The next steps differ by
+  option (pilot with evaluation, full appraisal, only in some settings).
+- Transport faults, all recovered by the client's own retry: 16 first-read timeouts at
+  120 s; one placement call at its 300 s timeout (that claims step took 551 s); six
+  connection errors in claims and analysts; one judge timeout and one repair connection
+  error. No writer call was sent twice and no repair call reached 180 s.
+- Preference checks are empty on the three options because the task's plan holds no
+  constraint of kind `preference`; live check 2 covers that step.
+
+The full gate on pull request 2's final build commit, `22baca64`, run after the close,
+alone on the machine: pass (5,124 backend tests, type check, prompt guard, drift check,
+2,071 frontend tests, build).
 
 ## End-to-end command
 
@@ -600,9 +632,6 @@ code. Assumptions that a reader should know:
 - A3b (the longlist built on the old baseline against the new one): not run. The old
   baseline path is deleted on this branch; the comparison would need a run from `dev`.
 - The migrations were not run on a copy of staging data (round trips pass in the tests).
-- The five-option assessment (live check 5) was running at the build's close; its result
-  is not recorded here.
-- The full gate has not run on pull request 2's final merge commit.
 - The evaluation set covers one policy field and two options.
 - The owner's polish pass on the screens and the owner's hand check of the texts (Q6,
   A7) are open. The A4 ruling is made (show the plot).

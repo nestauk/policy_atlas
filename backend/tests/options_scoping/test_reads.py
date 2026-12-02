@@ -260,6 +260,19 @@ def test_a_note_is_stored_with_the_lines_its_quote_is_found_on(conn: Connection)
     assert (note["line_from"], note["line_to"]) == (2, 2)
 
 
+def test_two_notes_that_quote_a_repeated_sentence_get_its_two_places(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    _document_row(conn, task_id, walk, ["Fares rose.", "Bus use fell.", "Fares rose."])
+    backend = StubReadsBackend(
+        lambda _messages: _wire([_note("Fares rose."), _note("Fares rose.")])
+    )
+
+    _first_read(conn, task_id, walk, backend)
+
+    (row,) = _reads(conn, task_id, "first_read")
+    assert [(n["line_from"], n["line_to"]) for n in row.content["notes"]] == [(1, 1), (3, 3)]
+
+
 def test_a_second_run_makes_no_second_first_read(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
     _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])

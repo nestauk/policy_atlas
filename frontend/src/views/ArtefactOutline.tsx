@@ -32,18 +32,19 @@ export interface OutlineSection {
  * render time.
  */
 export function sectionSummary(section: OutlineSection): { text: string } | null {
+  // A summary or a section that opens with a list shows its first item's words, not the marker.
+  const unmarked = (text: string) => text.trim().replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
   if (
     section.summary != null &&
     section.summary !== "" &&
     section.summary_status === "verified"
   ) {
-    return { text: section.summary };
+    return { text: unmarked(section.summary) };
   }
   const prose = section.blocks?.[0]?.prose ?? "";
   if (prose === "") return null;
   const first = prose.split("\n").find((candidate) => candidate.trim() !== "") ?? "";
-  // A section that opens with a list shows its first item's words, not the marker.
-  const line = first.trim().replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
+  const line = unmarked(first);
   const sentence = /^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
   return sentence === "" ? null : { text: sentence };
 }

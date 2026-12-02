@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
+import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createInitialRunStreamState } from "../store";
@@ -89,8 +90,11 @@ function renderBaseline({
   hasLonglist = false,
   path = `/tasks/${TASK_ID}/result`,
   baseline = mockBaseline() as ReturnType<typeof mockBaseline> | null,
+  readBaseline = undefined as (() => unknown) | undefined,
 } = {}) {
-  vi.mocked(queries.useBaseline).mockReturnValue({ data: baseline } as unknown as ReturnType<typeof queries.useBaseline>);
+  if (readBaseline === undefined)
+    vi.mocked(queries.useBaseline).mockReturnValue({ data: baseline } as unknown as ReturnType<typeof queries.useBaseline>);
+  else vi.mocked(queries.useBaseline).mockImplementation(readBaseline as typeof queries.useBaseline);
   vi.mocked(queries.useTask).mockReturnValue({
     data: {
       task_id: TASK_ID,
@@ -159,6 +163,43 @@ async function openSection(user: ReturnType<typeof userEvent.setup>, title: stri
   const toggle = within(heading).queryByRole("button");
   if (toggle !== null && toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
   return section;
+}
+
+type BaselineRead = { data: ReturnType<typeof mockBaseline>; isFetching: boolean };
+
+/** The baseline read as a store the test sets, so the list read again after a
+ *  write can land after the form has shut, as it does over the network. */
+function storedBaseline(initial: BaselineRead) {
+  let read = initial;
+  const listeners = new Set<() => void>();
+  function useStoredBaseline() {
+    return useSyncExternalStore(
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      () => read,
+    );
+  }
+  const land = (next: BaselineRead) =>
+    act(() => {
+      read = next;
+      listeners.forEach((listener) => listener());
+    });
+  return { useStoredBaseline, land };
+}
+
+/** An API client whose measure writes all succeed. */
+function succeedingWrites() {
+  const ok = async () => ({ data: {}, error: undefined, response: { ok: true, status: 200 } });
+  vi.mocked(queries.useApiClient).mockReturnValue({ PATCH: ok, DELETE: ok } as unknown as ReturnType<
+    typeof queries.useApiClient
+  >);
+}
+
+/** The name of the measure a pencil belongs to. */
+function rowName(pencil: HTMLElement): string {
+  return within(pencil.closest("tr") as HTMLElement).getAllByRole("button")[0].textContent ?? "";
 }
 
 describe("ArtefactView — the options-scoping baseline", () => {
@@ -284,6 +325,54 @@ describe("ArtefactView — the options-scoping baseline", () => {
     expect(document.activeElement).toBe(within(inPlace).getByRole("textbox", { name: "Measure" }));
     await user.click(within(inPlace).getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(within(inPlace).getByRole("button", { name: "Add a measure" }));
+  });
+
+  it("after a save, waits for the list read again and moves focus back to the measure's pencil", async () => {
+    const user = userEvent.setup();
+    const baseline = mockBaseline();
+    const { useStoredBaseline, land } = storedBaseline({ data: baseline, isFetching: false });
+    renderBaseline({ baseline, readBaseline: useStoredBaseline });
+    succeedingWrites();
+    const inPlace = await openSection(user, "What is in place");
+    const name = rowName(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
+    await user.click(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
+    land({ data: baseline, isFetching: true });
+    await user.click(within(inPlace).getByRole("button", { name: "Save" }));
+    land({ data: { ...baseline, measures: [...baseline.measures] }, isFetching: false });
+    await waitFor(() => expect(rowName(document.activeElement as HTMLElement)).toBe(name));
+    expect(document.activeElement).toHaveAccessibleName("Edit this measure");
+  });
+
+  it("after a remove, moves focus to Add a measure once the list read again has dropped the row", async () => {
+    const user = userEvent.setup();
+    const baseline = mockBaseline();
+    const { useStoredBaseline, land } = storedBaseline({ data: baseline, isFetching: false });
+    renderBaseline({ baseline, readBaseline: useStoredBaseline });
+    succeedingWrites();
+    const inPlace = await openSection(user, "What is in place");
+    const name = rowName(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
+    await user.click(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
+    land({ data: baseline, isFetching: true });
+    await user.click(within(inPlace).getByRole("button", { name: "Remove this measure" }));
+    land({ data: { ...baseline, measures: baseline.measures.filter((measure) => measure.name !== name) }, isFetching: false });
+    expect(within(inPlace).queryByRole("button", { name })).not.toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(within(inPlace).getByRole("button", { name: "Add a measure" })));
+  });
+
+  it("after a change is removed, moves focus to its section's heading, as that list has no Add a measure", async () => {
+    const user = userEvent.setup();
+    const baseline = mockBaseline();
+    const { useStoredBaseline, land } = storedBaseline({ data: baseline, isFetching: false });
+    renderBaseline({ baseline, readBaseline: useStoredBaseline });
+    succeedingWrites();
+    const changing = await openSection(user, "What is already changing");
+    const name = rowName(within(changing).getAllByRole("button", { name: "Edit this measure" })[0]);
+    await user.click(within(changing).getAllByRole("button", { name: "Edit this measure" })[0]);
+    land({ data: baseline, isFetching: true });
+    await user.click(within(changing).getByRole("button", { name: "Remove this measure" }));
+    land({ data: { ...baseline, measures: baseline.measures.filter((measure) => measure.name !== name) }, isFetching: false });
+    const heading = screen.getByRole("heading", { level: 2, name: /^What is already changing/ });
+    await waitFor(() => expect(document.activeElement).toBe(within(heading).getByRole("button")));
   });
 
   it("names no kind over its title and still offers the download", () => {

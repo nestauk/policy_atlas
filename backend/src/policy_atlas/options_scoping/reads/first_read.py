@@ -56,6 +56,7 @@ from policy_atlas.options_scoping.reads.limits import (
 from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
     DocumentText,
+    line_matcher,
     load_documents,
     quote_lines,
     render_lines,
@@ -178,7 +179,8 @@ def _call(
 def _content(job: _Job, wire: FirstReadWire) -> dict[str, Any]:
     sent = job.document.lines[: job.sent]
     # A note's lines are where its quote is found, not the numbers the model gave.
-    found = [(note, quote_lines(sent, note.quote)) for note in wire.notes]
+    matcher = line_matcher(sent)
+    found = [(note, quote_lines(sent, note.quote, matcher=matcher)) for note in wire.notes]
     kept = [
         note.model_copy(update={"line_from": at[0], "line_to": at[1]})
         for note, at in found
