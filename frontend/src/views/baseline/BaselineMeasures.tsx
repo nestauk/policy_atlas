@@ -1,4 +1,4 @@
-import { useContext, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBaseline, useTask } from "../../api/queries";
 import { useMeasureWrite, type MeasureWrite } from "../../api/mutations";
@@ -54,6 +54,12 @@ const COLUMNS: Record<MeasureList, readonly [string, string, string]> = {
 /** What a field says when its date is not one the list can store. */
 const DATE_FIELD_HINT = "A year, a month and year, or a full date.";
 
+/** The id of a measure's pencil, so focus can return to it when its form
+ *  shuts, wherever the row now sits. */
+function editButtonId(measureId: string): string {
+  return `edit-measure-${measureId}`;
+}
+
 /** A heading at a level the page sets (h3 to h5). */
 function LevelHeading({ level, className, children }: { level: number; className?: string; children: ReactNode }) {
   if (level <= 3) return <h3 className={className}>{children}</h3>;
@@ -92,17 +98,31 @@ export function BaselineMeasures({
   // One row open for edit at a time ("new" for the add form).
   const [editing, setEditing] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // The form that just shut, so focus goes back to its pencil or to "Add a measure".
+  const shut = useRef<string | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const level = useContext(SubheadingLevelContext);
+  useEffect(() => {
+    const target = shut.current;
+    if (editing !== null || target === null) return;
+    shut.current = null;
+    // A removed measure has no pencil; "Add a measure" keeps focus in the list.
+    (document.getElementById(editButtonId(target)) ?? addButton.current)?.focus();
+  }, [editing]);
   const data = baseline.data ?? null;
   if (data === null) return null;
 
   const editable = data.correctable && !publicView && task.data?.is_owner !== false;
   const groups = list === "in_force" ? inForceGroups(data) : changeGroups(data);
   const changed = hasCorrections(data.measures.filter((measure) => measureList(measure) === list));
+  const close = () => {
+    shut.current = editing;
+    setEditing(null);
+  };
   const run = (change: MeasureWrite) => {
     setNotice(null);
     write.mutate(change, {
-      onSuccess: () => setEditing(null),
+      onSuccess: close,
       // A refusal says why in place; a 409 also takes the controls away, as
       // the read the write asks again says the list is read-only now.
       onError: (error) => setNotice(actionFailedNotice(error, "The measure couldn't be saved. Try again.")),
@@ -128,7 +148,8 @@ export function BaselineMeasures({
           pending={write.isPending}
           onEdit={(id) => {
             setNotice(null);
-            setEditing(id);
+            if (id === null) close();
+            else setEditing(id);
           }}
           onWrite={run}
           onOpenSource={onOpenSource}
@@ -141,11 +162,11 @@ export function BaselineMeasures({
             <MeasureForm
               measure={null}
               pending={write.isPending}
-              onCancel={() => setEditing(null)}
+              onCancel={close}
               onSave={run}
             />
           ) : (
-            <button type="button" onClick={() => setEditing("new")} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
+            <button ref={addButton} type="button" onClick={() => setEditing("new")} className={cn(QUIET_CONTROL_CLASS, "text-body")}>
               {ADD_MEASURE}
             </button>
           )}
@@ -285,8 +306,13 @@ function MeasureRow({
   const does = list === "changing" ? (measure.what_it_does?.trim() ?? "") : "";
   return (
     <>
-      <tr className={cn("border-t border-line align-top max-md:block max-md:py-3", struck && "text-grey")}>
-        <td className="py-3 pr-4 max-md:block max-md:p-0">
+      <tr
+        className={cn(
+          "border-t border-line align-top max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:py-3",
+          struck && "text-grey",
+        )}
+      >
+        <td className="py-3 pr-4 max-md:col-span-2 max-md:p-0">
           <button
             type="button"
             aria-expanded={open}
@@ -300,20 +326,21 @@ function MeasureRow({
             </span>
           </button>
         </td>
-        <td className="py-3 pr-4 text-meta max-md:block max-md:py-0.5 max-md:pl-5">
+        <td className="py-3 pr-4 text-meta max-md:col-start-1 max-md:py-0.5 max-md:pl-5">
           <span className="mr-2 text-grey md:hidden">{applies}</span>
           {scrub(measure.applies_in ?? "")}
         </td>
-        <td className="py-3 pr-4 text-meta md:whitespace-nowrap max-md:block max-md:py-0.5 max-md:pl-5">
+        <td className="py-3 pr-4 text-meta md:whitespace-nowrap max-md:col-start-1 max-md:py-0.5 max-md:pl-5">
           <span className="mr-2 text-grey md:hidden">{date}</span>
           <ValueWithReason text={cell.text} reason={cell.hint} className={cell.hint !== null ? "text-grey" : undefined} />
         </td>
-        <td className="py-2 text-right md:whitespace-nowrap max-md:flex max-md:items-center max-md:justify-between max-md:gap-3 max-md:pl-5 max-md:pt-1 max-md:text-left">
+        <td className="py-2 text-right md:whitespace-nowrap max-md:col-start-2 max-md:row-span-2 max-md:row-start-2 max-md:flex max-md:items-end max-md:justify-end max-md:gap-2 max-md:p-0">
           {note !== null && (
             <ValueWithReason text={note.label} reason={note.was} className="text-meta font-semibold text-navy" />
           )}
           {editable && !measure.removed && (
             <button
+              id={editButtonId(measure.measure_id)}
               type="button"
               aria-label={EDIT_MEASURE}
               onClick={onEdit}
@@ -381,6 +408,9 @@ function MeasureForm({
   onSave: (change: MeasureWrite) => void;
 }) {
   const ids = useId();
+  const form = useRef<HTMLFormElement>(null);
+  // Opening the form moves focus to its first field.
+  useEffect(() => form.current?.querySelector<HTMLElement>("input, button")?.focus(), []);
   const startDate = measure === null ? "" : editableDate(measure);
   const [name, setName] = useState("");
   const [state, setState] = useState<MeasureState>(measure?.state ?? "in_force");
@@ -415,7 +445,7 @@ function MeasureForm({
   };
 
   return (
-    <form onSubmit={submit} className="border-l-2 border-navy bg-paper-2 px-4 py-3">
+    <form ref={form} onSubmit={submit} className="border-l-2 border-navy bg-paper-2 px-4 py-3">
       {measure !== null && <p className="mb-2 text-body font-semibold text-navy">{scrub(measure.name)}</p>}
       <div className="grid gap-3 md:grid-cols-3">
         {measure === null && (

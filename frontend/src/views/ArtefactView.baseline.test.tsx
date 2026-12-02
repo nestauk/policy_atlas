@@ -265,6 +265,34 @@ describe("ArtefactView — the options-scoping baseline", () => {
     expect(within(inPlace).getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
+  it("moves focus into a measure's form when it opens and back to its pencil when it shuts", async () => {
+    const user = userEvent.setup();
+    renderBaseline();
+    const inPlace = await openSection(user, "What is in place");
+    const pencil = within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0];
+    await user.click(pencil);
+    expect(document.activeElement).toBe(within(inPlace).getByRole("combobox", { name: "State" }));
+    await user.click(within(inPlace).getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(within(inPlace).getAllByRole("button", { name: "Edit this measure" })[0]);
+  });
+
+  it("moves focus into the new measure's form and back to Add a measure when it shuts", async () => {
+    const user = userEvent.setup();
+    renderBaseline();
+    const inPlace = await openSection(user, "What is in place");
+    await user.click(within(inPlace).getByRole("button", { name: "Add a measure" }));
+    expect(document.activeElement).toBe(within(inPlace).getByRole("textbox", { name: "Measure" }));
+    await user.click(within(inPlace).getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(within(inPlace).getByRole("button", { name: "Add a measure" }));
+  });
+
+  it("names no kind over its title and still offers the download", () => {
+    renderBaseline();
+    const header = screen.getByRole("heading", { level: 1, name: QUESTION }).closest("header") as HTMLElement;
+    expect(within(header).queryByText("Baseline")).not.toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: /download/i })).toBeInTheDocument();
+  });
+
   it("renders no edit control once the list is read-only", async () => {
     const user = userEvent.setup();
     renderBaseline({ baseline: { ...mockBaseline(), correctable: false } });
