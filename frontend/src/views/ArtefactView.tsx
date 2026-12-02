@@ -3021,7 +3021,7 @@ function useLiveReport(
       )}
     </div>,
     <header key="header" id="answer" className="mb-8">
-      <ReportKindRow kind={report ? "Report" : "Baseline"} />
+      <ReportKindRow kind={report ? "Report" : null} />
       {question != null && question !== "" && <h1 className={REPORT_TITLE_CLASS}>{scrub(question)}</h1>}
       {/* The committed report's action line, holding only what the live
           page has, so the swap fills it in place. */}
@@ -3965,7 +3965,7 @@ function ArtefactReport() {
             )}
           </div>,
           <header key="header" id="answer" className="mb-8">
-            <ReportKindRow kind={baseline ? "Baseline" : "Report"}>
+            <ReportKindRow kind={baseline ? null : "Report"}>
               {/* The kind-of-artefact slot. The roll-up's depth label
                   ("scoping pass") stays on the wire for the later per-row
                   surfaces; the Result's heading says what the reader is

@@ -58,7 +58,6 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol, cast
 
-import openai
 import structlog
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
@@ -279,6 +278,11 @@ class _Sentence:
     @property
     def checked(self) -> bool:
         return self.kind in ("sourced", "counted")
+
+    @property
+    def marked(self) -> bool:
+        """Stored as a citation claim: checked, or flagged though the repair made it own."""
+        return self.checked or bool(self.flags)
 
 
 @dataclass
@@ -798,6 +802,7 @@ def _repair(
         if not text:
             removed.add(item.id)
             continue
+        was_checked = sentence.checked
         sentence.text = text
         sentence.kind = item.sentence.kind
         sentence.written_cites = (
@@ -807,12 +812,16 @@ def _repair(
         sentence.judge_verdict = sentence.judge_rationale = sentence.judge_io_ref = None
         sentence.weakly_grounded = False
         writer.check_citations(sentence)
+        if was_checked and not sentence.checked and numbers_in(text):
+            # Made own, it still states a figure no cited line now backs: it stays flagged.
+            sentence.numbers_missing = numbers_in(text)
+            sentence.flags.append("numbers")
         changed.add(item.id)
     return changed, removed
 
 
 def _payload(sentence: _Sentence) -> dict[str, Any]:
-    if not sentence.checked:
+    if not sentence.marked:
         return {"kind": "own", "sentence_id": sentence.sid, "repaired": sentence.repaired}
     flagged = bool(sentence.flags)
     payload: dict[str, Any] = {
@@ -889,7 +898,7 @@ def _store_block(
                 "annotation_id": annotation_id,
                 "block_id": block_id,
                 "unit_id": unit_id,
-                "annotation_type": "citation" if sentence.checked else "reasoning",
+                "annotation_type": "citation" if sentence.marked else "reasoning",
                 "payload": _payload(sentence),
                 "created_at": created_at,
             }
@@ -927,7 +936,7 @@ def _summary_detail(
         annotations.append(
             {
                 "text": sentence.text,
-                "annotation_type": "citation" if sentence.checked else "reasoning",
+                "annotation_type": "citation" if sentence.marked else "reasoning",
                 "verdict": payload.get("verdict"),
                 "flags": ["unsupported_mis_cited"] if payload.get("flagged") else [],
                 "gap": None,
@@ -1003,10 +1012,13 @@ def _repair_summaries(
 
 
 def _stream_went_silent(exc: Exception) -> bool:
-    # The client resends provider and connection errors itself (openai.APIError), and a
-    # cut-off or refused answer (RuntimeError) would fail the same way again. What is
-    # left is a streamed answer gone silent part-way, which nobody else resends.
-    return not isinstance(exc, (openai.APIError, RuntimeError))
+    # A streamed answer that goes silent part-way fails as a raw httpx transport error,
+    # which the client does not resend (it resends only what fails before the stream
+    # starts). Matched by name: this package imports no HTTP client (the egress guard).
+    return any(
+        cls.__name__ == "TransportError" and cls.__module__.startswith("httpx")
+        for cls in type(exc).__mro__
+    )
 
 
 def write_sections[W: BaseModel](
@@ -1021,6 +1033,7 @@ def write_sections[W: BaseModel](
     wire: type[W],
     step: str,
     repair_step: str,
+    summary_repair_step: str,
     prompt_version: str,
     max_output_tokens: int,
     backend: ReadsBackend,
@@ -1042,7 +1055,8 @@ def write_sections[W: BaseModel](
         messages: The writer's assembled messages.
         wire: The writer's reply model; it has ``sections: list[Section]``.
         step: The writer's route step.
-        repair_step: The route step of the sentence and the summary repair calls.
+        repair_step: The route step of the sentence repair call.
+        summary_repair_step: The route step of the summary repair call.
         prompt_version: The writer's prompt version.
         max_output_tokens: The writer's token ceiling.
         backend: The reads model seam (writer and both repairs).
@@ -1189,7 +1203,7 @@ def write_sections[W: BaseModel](
                 for index, detail, reason in to_repair
             ],
             backend=backend,
-            step=repair_step,
+            step=summary_repair_step,
             usage=usage,
         )
         rejudge = [
@@ -1223,7 +1237,7 @@ def write_sections[W: BaseModel](
     counts: dict[str, Any] = {
         "sentences": by_kind,
         "quotes": quotes,
-        "flagged": sum(1 for s in everyone if s.checked and s.flags),
+        "flagged": sum(1 for s in everyone if s.flags),
         "repaired": len(repaired),
         "repair_asked": len(failed),
         "removed_by_repair": len(removed),

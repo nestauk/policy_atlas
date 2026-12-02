@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.schema import chunk, source_snapshot, task_source_snapshot
+from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 
 #: The name of the line rule above. Stored on every ``document_read`` row.
 LINE_POLICY = "lines_v1"
@@ -211,18 +212,27 @@ def chunks_for_range(document: DocumentText, line_from: int, line_to: int) -> li
     return [ChunkPart(cid, document.contents[cid][a:b]) for cid, (a, b) in spans.items()]
 
 
-def lines_for_chunk(document: DocumentText, chunk_id: uuid.UUID) -> tuple[int, int] | None:
-    """Return the line range of one chunk's text in a document.
+def quote_lines(lines: Sequence[Line], quote: str) -> tuple[int, int] | None:
+    """Return the line range a quote is found on.
 
     Args:
-        document: The document.
-        chunk_id: One of its chunks.
+        lines: The lines to search, such as a document's or the part of it sent.
+        quote: The quoted words.
 
     Returns:
-        ``(line_from, line_to)``, or ``None`` when the chunk gives no line.
+        ``(line_from, line_to)`` of the lines the match touches, or ``None``
+        when the quote is not found.
     """
-    numbers = [line.number for line in document.lines if line.chunk_id == chunk_id]
-    return (numbers[0], numbers[-1]) if numbers else None
+    if not quote.strip():
+        return None
+    # Each line is its own segment, so the match's spans name the lines it touches.
+    match = QuoteMatcher(build_basis([(str(line.number), line.text) for line in lines])).find(
+        quote
+    )
+    numbers = [int(span.chunk_id) for span in match.spans if span.chunk_id is not None]
+    if match.status == "failed" or not numbers:
+        return None
+    return min(numbers), max(numbers)
 
 
 def document_text(

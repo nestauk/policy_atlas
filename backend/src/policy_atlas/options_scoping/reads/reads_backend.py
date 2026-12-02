@@ -535,7 +535,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
             }
         )
     repair_steps = ("baseline_write_repair", "page_write_repair", "scoping_report_repair")
-    if step in repair_steps and "THE SUMMARIES" in str(messages[-1].get("content")):
+    if step == "baseline_write_summary_repair":
         summaries = _data_after(messages, "the section's sentences):")
         return SummaryRepairWire.model_validate(
             {"repaired": [{"key": item["key"], "summary": item["summary"]} for item in summaries]}

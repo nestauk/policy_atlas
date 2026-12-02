@@ -41,8 +41,10 @@ export function sectionSummary(section: OutlineSection): { text: string } | null
   }
   const prose = section.blocks?.[0]?.prose ?? "";
   if (prose === "") return null;
-  const line = prose.split("\n").find((candidate) => candidate.trim() !== "") ?? "";
-  const sentence = /^.*?[.!?](?=\s|$)/.exec(line.trim())?.[0] ?? line.trim();
+  const first = prose.split("\n").find((candidate) => candidate.trim() !== "") ?? "";
+  // A section that opens with a list shows its first item's words, not the marker.
+  const line = first.trim().replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
+  const sentence = /^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
   return sentence === "" ? null : { text: sentence };
 }
 

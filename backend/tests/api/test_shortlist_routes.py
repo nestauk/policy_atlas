@@ -25,6 +25,7 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api.deps import get_executor, get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
+    baseline_measure,
     capability_run,
     evidence_scope,
     longlist_result,
@@ -42,6 +43,7 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
 )
 from tests.api.test_longlist_routes import _build, _Built, _org_build
 from tests.api.test_longlist_start import RecordingExecutor
+from tests.helpers import now
 from tests.runtime.test_runner import _runner_backends
 
 
@@ -190,6 +192,48 @@ def test_an_option_already_in_place_can_be_shortlisted(engine: Engine, tmp_path:
             "A wider age group.",
         )
         assert card["status_basis"]["where"] == "England"
+
+
+def test_a_status_basis_names_only_the_task_s_own_measures(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with tenancy_client(tmp_path) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        other = _build(engine, owner=owner.user_id, linked=False)
+        foreign = uuid.uuid4()
+        with engine.begin() as conn:
+            conn.execute(
+                baseline_measure.insert().values(
+                    baseline_measure_id=foreign,
+                    task_id=other.task_id,
+                    capability_run_id=other.walk_id,
+                    name="Another task's measure",
+                    events=[],
+                    sources=[],
+                    origin="model",
+                    removed=False,
+                    created_at=now(),
+                    updated_at=now(),
+                )
+            )
+        oid = built.options["Mentoring"]
+        _set(
+            engine,
+            oid,
+            status="in_place",
+            status_basis={
+                "where": "England",
+                "date": None,
+                "phrase": None,
+                "home_government": None,
+                "measures": [str(foreign)],
+            },
+        )
+
+        card = client.get(f"/api/v1/tasks/{built.task_id}/options/{oid}", headers=owner.headers)
+
+        assert card.status_code == 200, card.text
+        assert card.json()["status_basis"]["measures"] == []
 
 
 def test_add_refuses_an_excluded_or_merged_option_and_404s_an_unknown_one(

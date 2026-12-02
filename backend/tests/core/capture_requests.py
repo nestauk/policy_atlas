@@ -821,8 +821,8 @@ ENTRIES: tuple[Entry, ...] = (
         messages=build_written_repair_messages(sentences_json="[]"),
         wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
     )),
-    Entry("baseline_write_repair", "summary", lambda: _reads().structured(
-        step="baseline_write_repair",
+    Entry("baseline_write_summary_repair", "", lambda: _reads().structured(
+        step="baseline_write_summary_repair",
         messages=build_summary_repair_messages(summaries_json="[]"),
         wire=SummaryRepairWire, max_output_tokens=8_000, prompt_version="v1",
     )),

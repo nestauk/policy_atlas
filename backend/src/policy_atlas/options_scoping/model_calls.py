@@ -24,7 +24,9 @@ class CallOutcome[T]:
         name: The call's name (for logs and failure messages).
         value: The checked answer, or ``None`` when every attempt failed.
         attempts: The attempts made.
-        usages: Every answered attempt's token usage, for the caller to add.
+        usages: Every answered attempt's token usage, for the caller to add,
+            including an attempt that raised with the usage it spent (a
+            cut-off or refused answer).
     """
 
     name: str
@@ -76,6 +78,9 @@ def call_with_retry[R, T](
             log.warning(
                 f"{event}.call_failed", call=name, attempt=attempt, error_type=type(exc).__name__
             )
+            # A cut-off or refused answer was still paid for.
+            if (spent := getattr(exc, "usage", None)) is not None:
+                usages.append(spent)
             again = retry_errors(exc) if callable(retry_errors) else retry_errors
             if not again and not isinstance(exc, ValidationError):
                 return CallOutcome(name=name, value=None, attempts=attempt, usages=usages)

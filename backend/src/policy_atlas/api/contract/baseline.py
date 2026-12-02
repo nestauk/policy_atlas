@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal, get_args
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from policy_atlas.api.contract.read_models import ThemeSourceOut
+from policy_atlas.core.tags import has_control_character
 from policy_atlas.options_scoping.baseline.ledger_prompt import MeasureEvent, MeasureState
 
 #: What a dated event marks: the ledger's set.
@@ -29,6 +30,16 @@ def _mark(value: str) -> str:
         raise ValueError(f"an event marks one of {', '.join(EVENT_MARKS)}")
     return value
 
+
+def _plain(value: str) -> str:
+    # Postgres cannot store NUL, and no measure field is meant to hold a control character.
+    if has_control_character(value):
+        raise ValueError("the text holds a control character")
+    return value
+
+
+#: A measure's text field: no control characters.
+MeasureText = Annotated[str, AfterValidator(_plain)]
 
 EventMark = Annotated[
     str, AfterValidator(_mark), Field(json_schema_extra={"enum": list(EVENT_MARKS)})
@@ -172,11 +183,11 @@ class MeasureIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    name: str = Field(min_length=1, max_length=300)
-    what_it_does: str | None = Field(default=None, max_length=1000)
-    responsible_body: str | None = Field(default=None, max_length=300)
-    applies_in: str | None = Field(default=None, max_length=300)
-    tier: str | None = Field(default=None, max_length=120)
+    name: MeasureText = Field(min_length=1, max_length=300)
+    what_it_does: MeasureText | None = Field(default=None, max_length=1000)
+    responsible_body: MeasureText | None = Field(default=None, max_length=300)
+    applies_in: MeasureText | None = Field(default=None, max_length=300)
+    tier: MeasureText | None = Field(default=None, max_length=120)
     state: MeasureState | None = None
     events: list[MeasureEventIO] = Field(default_factory=list, max_length=20)
 
@@ -196,10 +207,10 @@ class MeasurePatch(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    name: str | None = Field(default=None, min_length=1, max_length=300)
-    what_it_does: str | None = Field(default=None, max_length=1000)
-    responsible_body: str | None = Field(default=None, max_length=300)
-    applies_in: str | None = Field(default=None, max_length=300)
-    tier: str | None = Field(default=None, max_length=120)
+    name: MeasureText | None = Field(default=None, min_length=1, max_length=300)
+    what_it_does: MeasureText | None = Field(default=None, max_length=1000)
+    responsible_body: MeasureText | None = Field(default=None, max_length=300)
+    applies_in: MeasureText | None = Field(default=None, max_length=300)
+    tier: MeasureText | None = Field(default=None, max_length=120)
     state: MeasureState | None = None
     events: list[MeasureEventIO] | None = Field(default=None, max_length=20)

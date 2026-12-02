@@ -104,6 +104,7 @@ CACHE_MODES: dict[str, PromptCache] = {
     "option_preferences": "breakpoint",
     "scoping_report": "breakpoint",
     "scoping_report_repair": "breakpoint",
+    "baseline_write_summary_repair": "breakpoint",
     "option_profile_line": "breakpoint",
     "option_profile_potential_impact": "breakpoint",
     "option_profile_ambition": "breakpoint",

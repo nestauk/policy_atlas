@@ -213,7 +213,7 @@ SITES: tuple[Site, ...] = (
     Site("first_read", "first_read", 120, READS),
     # The baseline chain (reads_backend.py structured and analyst_turn)
     Site("baseline_search_plan", "baseline_search_plan", 300, READS),
-    Site("measures_ledger_part", "measures_ledger_part", 600, READS),
+    Site("measures_ledger_part", "measures_ledger_part", 240, READS),
     Site("measures_ledger_merge", "measures_ledger_merge", 900, READS),
     Site("baseline_analyst", "baseline_analyst", 480, READS),
     # Streamed: its timeout bounds the wait between pieces, not the whole call.
@@ -233,6 +233,7 @@ SITES: tuple[Site, ...] = (
     # The report over the assessed options (reads_backend.py structured)
     Site("scoping_report", "scoping_report", 600, READS, exempt=True),
     Site("scoping_report_repair", "scoping_report_repair", 180, READS),
+    Site("baseline_write_summary_repair", "baseline_write_summary_repair", 180, READS),
     # The longlist status (reads_backend.py structured)
     Site("longlist_status", "longlist_status", 300, READS),
     # --- Theory of change: one client, the timeout read from the route file;

@@ -4144,8 +4144,8 @@ def _assessment_runs(conn: Connection, task_id: uuid.UUID) -> dict[str, uuid.UUI
     return found
 
 
-def _measure_names(conn: Connection, rows: Iterable[Any]) -> dict[str, str]:
-    """The names of the measures the options' statuses rest on, by id."""
+def _measure_names(conn: Connection, task_id: uuid.UUID, rows: Iterable[Any]) -> dict[str, str]:
+    """The names of the task's measures the options' statuses rest on, by id."""
     ids = {
         measure
         for row in rows
@@ -4157,9 +4157,9 @@ def _measure_names(conn: Connection, rows: Iterable[Any]) -> dict[str, str]:
     return {
         str(measure_id): name
         for measure_id, name in conn.execute(
-            select(baseline_measure.c.baseline_measure_id, baseline_measure.c.name).where(
-                baseline_measure.c.baseline_measure_id.in_(parsed)
-            )
+            select(baseline_measure.c.baseline_measure_id, baseline_measure.c.name)
+            .where(baseline_measure.c.task_id == task_id)
+            .where(baseline_measure.c.baseline_measure_id.in_(parsed))
         )
     }
 
@@ -4678,7 +4678,7 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
     sections = _report_sections(conn, task_id, rows)
     merged = _also_found_as(conn, task_id)
     search_labels = _search_labels(conn, task_id, searches.values())
-    measure_names = _measure_names(conn, rows)
+    measure_names = _measure_names(conn, task_id, rows)
     assessments = latest_assessments(
         conn, task_id=task_id, design_versions={row.option_id: row.design_version for row in rows}
     )
@@ -5303,7 +5303,7 @@ def option_out(conn: Connection, task_id: uuid.UUID, option_id: uuid.UUID) -> Op
             lever_reason=_lever_reason(result, option_id),
             outcomes_total=len(plan_outcomes),
             where_country=where_country,
-            measure_names=_measure_names(conn, [row]),
+            measure_names=_measure_names(conn, task_id, [row]),
             assessment=latest_assessments(
                 conn, task_id=task_id, design_versions={option_id: row.design_version}
             ).get(option_id),
