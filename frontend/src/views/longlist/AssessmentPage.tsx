@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 
 import type { components } from "../../api/gen/types";
@@ -26,7 +26,6 @@ import { CAPTION_LABEL_CLASS } from "../../ui/brand/label";
 import { CriticalIcon, TheoryBox } from "../../ui/brand/theoryOfChange";
 import {
   REPORT_BODY_CLASS,
-  REPORT_SECTION_HEADING_CLASS,
   sectionNavLabel,
 } from "../artefactPresentation";
 import {
@@ -67,9 +66,6 @@ const SUBHEADING_CLASS = "text-lead font-bold text-navy max-md:text-body";
 /** A table's header cell: the label style at caption size. */
 const TH_CLASS = cn(CAPTION_LABEL_CLASS, "pb-2 pr-4 text-left align-bottom");
 const TD_CLASS = "py-2.5 pr-4 align-top";
-
-/** The anchor of the preferences, under "Here". */
-const PREFERENCES_ANCHOR = "your-preferences";
 
 /** A table row's citations: one marker per document, in reference order, each opening its own document. */
 function RowCites({
@@ -303,30 +299,66 @@ function Ratings({
   );
 }
 
-/** The page's sections in the contents: the written ones, with "Your preferences" after "Would it work". */
-export function assessmentEntries(assessment: AssessmentOut): SidebarEntry[] {
-  const sections = orderSections(
-    (assessment.page?.sections ?? []) as SectionOut[],
+/**
+ * The reader's preferences under the ratings: their label in the ratings'
+ * manner, then one ruled line each, the reader's own words, the result and
+ * its reason. Nothing when there are none.
+ */
+function Preferences({
+  checks,
+}: {
+  checks: NonNullable<AssessmentOut["preference_checks"]>;
+}) {
+  const labelId = useId();
+  if (checks.length === 0) return null;
+  return (
+    <div className="mt-5">
+      <p id={labelId} className="text-meta text-grey">
+        {PREFERENCES_HEADING}
+      </p>
+      <ul
+        role="list"
+        aria-labelledby={labelId}
+        className="mt-1 border-t border-line text-body"
+      >
+        {checks.map((check) => (
+          <li
+            key={check.id}
+            className="break-inside-avoid border-b border-line py-2.5"
+          >
+            <span className="text-ink">{scrub(check.preference)}</span>
+            <span aria-hidden="true">{"\u00a0· "}</span>
+            <span className="sr-only">, </span>
+            <span className="font-semibold text-navy">
+              {PREFERENCE_WORD[check.result]}
+            </span>
+            <span aria-hidden="true">{"\u00a0· "}</span>
+            <span className="sr-only">, </span>
+            <span className="text-grey">{scrub(check.reason)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
-  return sections.flatMap((section, index) => {
-    const entry = {
-      id: sectionAnchor(section.title, index),
-      title: sectionNavLabel(section, Infinity),
-    };
-    const key = sectionKey(section, assessment.sections ?? [])?.key;
-    return key === "here" && (assessment.preference_checks ?? []).length > 0
-      ? [entry, { id: PREFERENCES_ANCHOR, title: PREFERENCES_HEADING }]
-      : [entry];
-  });
+}
+
+/** The page's sections in the contents: the written ones. */
+export function assessmentEntries(assessment: AssessmentOut): SidebarEntry[] {
+  return orderSections(
+    (assessment.page?.sections ?? []) as SectionOut[],
+  ).map((section, index) => ({
+    id: sectionAnchor(section.title, index),
+    title: sectionNavLabel(section, Infinity),
+  }));
 }
 
 /**
  * An option's assessment, the option card open: under the card's own header
  * (its way back, its controls and the option's name), the headline and the
- * ratings, then the written page through the report's own parts (Key
- * findings first, each later section closed to its summary), with the chain,
- * the evidence plots, the tables and the preferences where the page puts
- * them, the basis and its search plan at the foot, then the references.
+ * ratings and the reader's preferences, then the written page through the
+ * report's own parts (Key findings first, each later section closed to its
+ * summary), with the chain, the evidence plots and the tables where the page
+ * puts them, the basis and its search plan at the foot, then the references.
  *
  * Args:
  *   taskId: The task.
@@ -626,7 +658,6 @@ export function AssessmentPage({
     return null;
   };
 
-  const preferences = assessment.preference_checks ?? [];
   const basis = assessment.basis ?? null;
 
   return (
@@ -644,6 +675,7 @@ export function AssessmentPage({
         {assessment.ratings != null && (
           <Ratings ratings={assessment.ratings} where={where} />
         )}
+        <Preferences checks={assessment.preference_checks ?? []} />
       </header>
 
       <FullReportExpandProvider>
@@ -669,34 +701,6 @@ export function AssessmentPage({
                   : proseOf(section)}
                 {tables(entry?.key)}
               </SectionDisclosure>
-              {entry?.key === "here" && preferences.length > 0 && (
-                <section
-                  id={PREFERENCES_ANCHOR}
-                  className="mb-9 break-inside-avoid"
-                >
-                  <h2 className={REPORT_SECTION_HEADING_CLASS}>
-                    {PREFERENCES_HEADING}
-                  </h2>
-                  <ul
-                    role="list"
-                    className="mt-3 max-w-prose-measure space-y-2 text-body text-ink"
-                  >
-                    {preferences.map((check) => (
-                      <li key={check.id}>
-                        {scrub(check.preference)}
-                        <span aria-hidden="true">{"\u00a0· "}</span>
-                        <span className="sr-only">, </span>
-                        <span className="font-semibold text-navy">
-                          {PREFERENCE_WORD[check.result]}
-                        </span>
-                        <span aria-hidden="true">{"\u00a0· "}</span>
-                        <span className="sr-only">, </span>
-                        <span className="text-grey">{scrub(check.reason)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
             </Fragment>
           );
         })}

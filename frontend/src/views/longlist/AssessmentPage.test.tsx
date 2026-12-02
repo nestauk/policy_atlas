@@ -168,7 +168,7 @@ describe("AssessmentPage", () => {
     for (const toggle of toggles()) expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("lists each preference with Met, Not met or Cannot be checked and its reason", () => {
+  it("lines up each preference under the ratings in the header, with its words, result and reason, and not in the contents", () => {
     renderPage({
       ...MOCK_BOILER_ASSESSMENT,
       preference_checks: [
@@ -176,16 +176,22 @@ describe("AssessmentPage", () => {
         { id: "p3", preference: "Use existing powers", result: "met", reason: "Building rules already exist." },
       ],
     });
-    const preferences = screen.getByRole("heading", { name: "Your preferences" }).closest("section")!;
-    expect(within(preferences).getByText("Met")).toBeInTheDocument();
+    const header = screen.getByRole("heading", { level: 1, name: "The option" }).closest("header")!;
+    const preferences = within(header).getByRole("list", { name: "Your preferences" });
+    expect(header.querySelector("dl")!.compareDocumentPosition(preferences)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const line = within(preferences).getByText("Use existing powers").closest("li")!;
+    expect(within(line).getByText("Met")).toBeInTheDocument();
+    expect(within(line).getByText("Building rules already exist.")).toBeInTheDocument();
     expect(within(preferences).getByText("Not met")).toBeInTheDocument();
-    expect(within(preferences).getByText("Cannot be checked")).toBeInTheDocument();
-    expect(within(preferences).getByText("Building rules already exist.")).toBeInTheDocument();
+    expect(within(preferences).getByText("Cannot tell")).toBeInTheDocument();
+    for (const contents of screen.getAllByRole("navigation", { name: "Contents" })) {
+      expect(within(contents).queryByText("Your preferences")).not.toBeInTheDocument();
+    }
   });
 
   it("shows no preferences when there are none", () => {
     renderPage({ ...MOCK_BOILER_ASSESSMENT, preference_checks: [] });
-    expect(screen.queryByRole("heading", { name: "Your preferences" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Your preferences")).not.toBeInTheDocument();
   });
 
   it("states its basis and opens the search plan by lane", async () => {
@@ -208,6 +214,8 @@ describe("AssessmentPage", () => {
     const text = assessmentMarkdown(MOCK_BOILER_ASSESSMENT, "Boiler ban", "the United Kingdom");
     expect(text).toMatch(/^# Boiler ban/);
     expect(text).toContain("**In the United Kingdom now:**");
+    // The preferences follow the ratings, before the first section.
+    expect(text).toMatch(/\*\*In the United Kingdom now:\*\*[^#]*\*\*Your preferences\*\*\n\n- Prefer options that can start within two years: Not met\./);
     expect(text).toMatch(/\. Critical connection: No identified scheme/);
     expect(text).toContain("| Scheme | Place | Period |");
     expect(text).toContain("140 documents: 38 read in full");

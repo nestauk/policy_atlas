@@ -160,10 +160,10 @@ function table(head: string[], rows: string[][]): string[] {
 
 /**
  * The assessment page as a Markdown file, in the page's order: the name, the
- * headline and the ratings, each section with its citations and what the
- * page adds to it (the chain as an ordered list with each step's known
- * sentence and the critical one said in words, the conditions, the three
- * tables, the preferences), the basis line and the search plan by lane, the
+ * headline, the ratings and the reader's preferences, each section with its
+ * citations and what the page adds to it (the chain as an ordered list with
+ * each step's known sentence and the critical one said in words, the
+ * conditions, the three tables), the basis line and the search plan by lane, the
  * references.
  */
 export function assessmentMarkdown(
@@ -181,6 +181,17 @@ export function assessmentMarkdown(
       RATING_KEYS.map(
         (key) => `- **${ratingLabel(key, where)}:** ${ratings[key]}`,
       ).join("\n"),
+    );
+  }
+  if ((assessment.preference_checks ?? []).length > 0) {
+    lead.push(
+      `**${PREFERENCES_HEADING}**`,
+      (assessment.preference_checks ?? [])
+        .map(
+          (check) =>
+            `- ${check.preference}: ${PREFERENCE_WORD[check.result]}. ${check.reason}`,
+        )
+        .join("\n"),
     );
   }
   const sections = assessment.sections ?? [];
@@ -254,17 +265,6 @@ export function assessmentMarkdown(
               row.basis,
             ]),
           ),
-        );
-      }
-      if ((assessment.preference_checks ?? []).length > 0) {
-        lines.push(
-          `## ${PREFERENCES_HEADING}`,
-          "",
-          ...(assessment.preference_checks ?? []).map(
-            (check) =>
-              `- ${check.preference}: ${PREFERENCE_WORD[check.result]}. ${check.reason}`,
-          ),
-          "",
         );
       }
     }
