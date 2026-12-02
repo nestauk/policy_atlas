@@ -42,7 +42,7 @@ function renderSheet(openAtFlag = false) {
       <ViewedSource citationIds={["cit-3"]}>
         <p>Source two</p>
       </ViewedSource>
-      <ClaimActions claimText="A claim." />
+      <ClaimActions copyText="A claim." />
     </ClaimFlagProvider>,
   );
 }

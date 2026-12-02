@@ -798,6 +798,42 @@ function claimJudgement(claim: ClaimLike): CitationJudgement | null {
   return citationJudgement(claim.grounding_tier, claim.grounding_rationale);
 }
 
+/**
+ * A claim as Copy puts it on the clipboard: the claim, then "Source:" (or
+ * "Sources:") over each cited source, which is its quotes and then its full
+ * reference with the address in square brackets.
+ *
+ * Args:
+ *   claim: The claim.
+ *   references: The report's reference list. A citation finds its reference
+ *     by number. Without one, the title of the source is used.
+ *
+ * Returns:
+ *   The text. A claim with no citations gives the claim alone.
+ */
+export function claimCopyText(claim: ClaimLike, references: readonly ReferenceRow[]): string {
+  const groups = citationsBySource(claim.citations ?? []);
+  if (groups.length === 0) return scrub(claim.text);
+  const sources = groups.flatMap((group) => {
+    const reference = references.find((candidate) => candidate.n === group[0].n);
+    const parts = reference !== undefined ? referenceParts(reference) : null;
+    return [
+      group.map((citation) => `“${citation.quote}”`).join("\n"),
+      parts === null
+        ? group[0].source_title
+        : [
+            `${parts.lead ?? ""}${parts.title}${parts.afterTitle}`,
+            parts.venue,
+            parts.url !== null ? `[${parts.url}]` : null,
+          ]
+            .filter((part) => part !== null)
+            .join(" "),
+    ];
+  });
+  const label = groups.length === 1 ? "Source:" : "Sources:";
+  return scrub(`${claim.text}\n\n${label}\n${sources.join("\n\n")}`);
+}
+
 function nonEmpty(value: string | null | undefined): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
@@ -886,11 +922,14 @@ function ClaimPanel({
   onClose,
   onOpenDossier,
   flagArtefactId,
+  references = [],
 }: {
   taskId: string;
   claim: ClaimLike | null;
   onClose: () => void;
   onOpenDossier: (title: string) => void;
+  /** The report's reference list, for the full references that Copy gives. */
+  references?: readonly ReferenceRow[];
   /** In-app feedback, element D: the report whose claims can be flagged.
    *  Absent, the sheet has no flag (flag off, public view, live report). */
   flagArtefactId?: string;
@@ -996,7 +1035,7 @@ function ClaimPanel({
       extras={extras}
       judgement={claimJudgement(claim)}
       onClose={onClose}
-      footer={flagging ? <ClaimActions claimText={scrub(claim.text)} /> : undefined}
+      footer={flagging ? <ClaimActions copyText={claimCopyText(claim, references)} /> : undefined}
     >
       {citationsBySource(claim.citations ?? []).map((group) =>
         flagging ? (
@@ -3622,6 +3661,7 @@ function ArtefactReport() {
       taskId={taskId}
       claim={shownClaim}
       onClose={closeClaim}
+      references={artefact.data?.references ?? []}
       flagArtefactId={
         feedbackEnabled("claim_flag") && !isPublicView ? artefact.data?.artefact_id : undefined
       }

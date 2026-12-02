@@ -9,6 +9,7 @@ import {
   AnnotatedProse,
   CitationProvenanceBlock,
   CitationQuote,
+  claimCopyText,
   draftParagraphs,
   highlightParts,
   LiveArtefactBody,
@@ -1349,6 +1350,40 @@ describe("ReferencesSection", () => {
     render(<ReferencesSection references={[{ n: 1, title: "Smith 2023" }]} defaultOpen />);
     expect(screen.getByRole("listitem")).toHaveTextContent(/^\[1\]Smith 2023$/);
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("claimCopyText (in-app feedback: the Copy button of a claim)", () => {
+  const citation = { citation_id: "c1", n: 2, source_id: "s2", source_title: "Meals", quote: "First." };
+  const claim = {
+    claim_id: "claim-1",
+    claim_type: "citation" as const,
+    text: "A claim.",
+    grounding_tier: "tier_2",
+    citations: [citation, { ...citation, citation_id: "c2", quote: "Second." }],
+  };
+
+  const references = [
+    { n: 2, title: "Meals", year: 2022, venue: "BMJ Open", url: "https://doi.org/10.1000/x", authorships: [{ name: "Alex Sampleton" }] },
+  ];
+  const reference = "Sampleton A (2022). Meals. BMJ Open. [https://doi.org/10.1000/x]";
+
+  it("gives the claim, then the quotes of the source over its full reference", () => {
+    expect(claimCopyText(claim, references)).toBe(
+      `A claim.\n\nSource:\n“First.”\n“Second.”\n\n${reference}`,
+    );
+  });
+
+  it("gives each of several sources its quotes and its reference", () => {
+    const other = { citation_id: "c3", n: 5, source_id: "s5", source_title: "Breakfast", quote: "Third." };
+    expect(claimCopyText({ ...claim, citations: [citation, other] }, references)).toBe(
+      // The second source has no reference in the list: its title is used.
+      `A claim.\n\nSources:\n“First.”\n\n${reference}\n\n“Third.”\n\nBreakfast`,
+    );
+  });
+
+  it("gives the claim alone when it has no citations", () => {
+    expect(claimCopyText({ ...claim, citations: [] }, references)).toBe("A claim.");
   });
 });
 

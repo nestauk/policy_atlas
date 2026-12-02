@@ -248,9 +248,9 @@ function ClaimReport({ flag, onClose }: { flag: FeedbackRecord | undefined; onCl
  * The action row at the foot of the sheet: Copy, Report and the two thumbs.
  *
  * Args:
- *   claimText: The claim, for Copy.
+ *   copyText: The text that Copy puts on the clipboard.
  */
-export function ClaimActions({ claimText }: { claimText: string }) {
+export function ClaimActions({ copyText }: { copyText: string }) {
   const { taskId, artefactId, claimId, openAtFlag } = useClaimFlag();
   const flags = useFeedback(taskId, "claim_flag");
   const flag = flags.data?.find((record) => record.target_id === claimId);
@@ -266,7 +266,7 @@ export function ClaimActions({ claimText }: { claimText: string }) {
         target={{ type: "claim", id: claimId }}
         surface="report_claim_sidebar"
         noun="claim"
-        copyText={claimText}
+        copyText={copyText}
         reported={flag !== undefined}
         defaultReportOpen={openAtFlag}
         report={(close) => <ClaimReport flag={flag} onClose={close} />}
