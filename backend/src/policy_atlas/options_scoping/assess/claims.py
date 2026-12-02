@@ -48,7 +48,6 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 from policy_atlas.options_scoping.assess.chain_repair_prompt import (
     OPTION_CHAIN_REPAIR_MAX_OUTPUT_TOKENS,
     OPTION_CHAIN_REPAIR_PROMPT_VERSION,
@@ -73,7 +72,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
-from policy_atlas.options_scoping.reads.lines import DocumentText, load_documents
+from policy_atlas.options_scoping.reads.lines import load_documents, quote_lines
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.theory_of_change.check.grade import (
     VERDICT_LABELS,
@@ -260,20 +259,6 @@ def task_appraisals(
         )
         for tss in ids
     }
-
-
-def _quote_lines(document: DocumentText | None, quote: str | None) -> tuple[int, int] | None:
-    """The line range a quote is found on in the document, or ``None`` when it is not found."""
-    if document is None or not quote or not quote.strip():
-        return None
-    # Each line is its own segment, so the match's spans name the lines it touches.
-    match = QuoteMatcher(
-        build_basis([(str(line.number), line.text) for line in document.lines])
-    ).find(quote)
-    numbers = [int(span.chunk_id) for span in match.spans if span.chunk_id is not None]
-    if match.status == "failed" or not numbers:
-        return None
-    return min(numbers), max(numbers)
 
 
 def by_scheme(
@@ -500,7 +485,8 @@ def option_claims_scope(
                 continue
             lines = None
             if item.support != "not_about":
-                lines = _quote_lines(texts.get(tss), item.quote)
+                document = texts.get(tss)
+                lines = quote_lines(document.lines, item.quote or "") if document else None
                 if lines is None:
                     quotes_removed += 1
                     continue
