@@ -2107,6 +2107,7 @@ scoping_report = Table(
     ),
     CheckConstraint("jsonb_typeof(covers) = 'array'", name="ck_sreport_covers_array"),
     CheckConstraint("generation >= 1", name="ck_sreport_generation"),
+    UniqueConstraint("task_id", "generation", name="uq_sreport_task_generation"),
     Index("ix_sreport_task", "task_id"),
 )
 

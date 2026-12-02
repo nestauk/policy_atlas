@@ -9,9 +9,9 @@ Upgrade
                             ledger, map, chain, preference checks, basis,
                             headline, ratings) and the page (artefact and
                             sections).
-    ``scoping_report``      one row for each report; ``covers`` names the
-                            options, design versions and assessments it
-                            compares.
+    ``scoping_report``      one row for each report, one generation each per
+                            task; ``covers`` names the options, design
+                            versions and assessments it compares.
     ``ck_scope_purpose``    gains ``assessment``.
     ``scoping_paper.option_assessment_id`` gains its foreign key.
 
@@ -136,6 +136,7 @@ def upgrade() -> None:
         _artefact_fk("fk_sreport_artefact_task"),
         sa.CheckConstraint("jsonb_typeof(covers) = 'array'", name="ck_sreport_covers_array"),
         sa.CheckConstraint("generation >= 1", name="ck_sreport_generation"),
+        sa.UniqueConstraint("task_id", "generation", name="uq_sreport_task_generation"),
     )
     op.create_index("ix_sreport_task", "scoping_report", ["task_id"])
 
