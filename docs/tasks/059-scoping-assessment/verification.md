@@ -570,6 +570,216 @@ pull request 2 `bd44588b` (review fixes), `f69c4d59` (page prompt, timeouts), `e
 `e7fc9657` (5,122 backend, 2,071 frontend tests); the merge of `81508272` after it was
 checked with lint, the type check and `tests/options_scoping` (621 tests) only.
 
+## Review findings (review phase, step 7; 2026-12-02)
+
+A fresh conversation ran the stack on both branches. Diff bases: pull request 1 is
+`origin/dev...task/059-scoping-assessment`; pull request 2 is
+`task/059-scoping-assessment...task/059-2-assessment`. Generated files, data files, the
+evaluation answer keys and `docs/tasks/**` were left out of every review diff by an
+exclude list; the lead checked the data files apart (valid shapes, no secret, no name,
+key points are short sentences in our own words).
+
+**Gates before any lane.** `make verify` passed on pull request 1 at `ec2255d3` (5,050
+backend, 2,037 frontend tests) and on pull request 2 at `22baca64` (5,124 and 2,071),
+the first full gate on that merge commit.
+
+**Gates after the fixes.** `make verify` on pull request 1 after its first fix round
+(5,058 backend, 2,041 frontend tests), and again at `e1f3756e` after its second fix round
+and the merge of `origin/dev`, which had moved by 15 commits (5,089 backend tests, drift
+check, 2,044 frontend tests). Pull request 2: `make verify` after its first fix round
+(5,142 backend, 2,085 frontend tests); `make verify-fast` after its second (5,107 backend
+tests); the full gate on its final merge is in the pull request's description.
+
+**Family flip.** Claude agents wrote every surface, so Codex anchored the review: one
+adversarial read of each branch, and a re-review of each fix round. The Claude lanes
+were the contract verifier, one security lane, `/code-review` at medium, the ponytail
+review and the design lane. The conversation ran on Opus until the fix rounds and on
+Fable after (the owner changed the model); `/code-review` therefore ran on Opus.
+
+**Lanes and what each found.**
+
+| Lane | Reviewer | Findings | Adopted | Declined or deferred | For the owner |
+|---|---|---:|---:|---:|---:|
+| Adversarial, pull request 1 | Codex | 10 | 6 | 4 | 0 |
+| Adversarial, pull request 2 | Codex | 7 | 4 | 3 | 0 |
+| `/code-review` medium, both | Claude (Opus) | 8 | 7 | 1 | 0 |
+| Contract verifier, both | `contract-verifier` | 12 | 6 | 2 | 4 |
+| Security, both | `agent-skills:security-auditor` | 5 low, 1 note | 3 | 3 | 1 |
+| Ponytail review, both | Claude (Opus) | 7 | 3 | 3 | 1 |
+| Design, both | `frontend-designer` | 10 and small items | 10 and most small items | 1 (kept the build) | polish round |
+| Live traces | lead | 4 read | 0 | 4 (no fault) | 1 note |
+
+Findings that two families made independently (high confidence): a failed sourced
+sentence repaired into an own sentence loses its flag (Codex on both branches); an
+option walk that keeps running after it is marked interrupted, beside a start fence that
+saw parentless walks only (Codex and `/code-review`); `_measure_names` with no task
+filter (Codex, the security lane, and the build's `/security-review`); one run's wait
+clock running while another run holds the shared pool (`/code-review`, the ponytail
+review, the build's exit security review).
+
+Findings only one lane made: the summary repair sharing a route step, the claimed
+follow-on cap that was not built, the stale ADR lines and the missing test of drivers
+and powers (contract verifier); a note's line numbers not checked against its quote, the
+retry that resent any error type, the usage lost on a failed attempt and the unchecked
+page headline (Codex); the reservation that stuck after a failed commit and an
+interrupted option walk failing its siblings' rows (`/code-review`); the two untested
+bulk "fail the rows" paths (ponytail); a table row's citation opening only its first
+document and the lost keyboard focus (design).
+
+**Adopted and fixed.** Pull request 1 (`a5d1a5d0`, `445a1559`, `1e023962`, `d847ea66`,
+`08b0f333`, `5cfc79d8`, `9b127a9c`):
+
+- A ledger join with fewer than two known rows is skipped and its rows released.
+- A first-read note is stored with the lines its quote is found on, not the model's.
+- `_measure_names` filters by the task.
+- The writer call is sent again only after an httpx transport failure of its stream
+  (matched by class name: the reads package may import no HTTP client).
+- `call_with_retry` keeps the usage of an attempt that failed with usage attached.
+- A sentence the repair turns from sourced or counted into the model's own, and that
+  still states a figure, stays flagged. The repair prompt already asks for "no figures";
+  code now checks it. The downgrade itself stays (contract O16).
+- The summary repair has its own route step (`baseline_write_summary_repair`).
+- Measure text refuses control characters with a 422.
+- A test that the analysts' drivers and powers become rows and the writer's links are
+  stored; the timeout site for `measures_ledger_part` is 240 s; a stale comment; the
+  unused `lines_for_chunk` is deleted.
+- Screens: keyboard focus stays in and returns from the measure form; the baseline
+  shows no kind word above its question; a list marker is dropped from a closed
+  section's summary; the pencil sits in the row on a phone.
+- ADR 0051 says what was built (no scoping scope embeds; chat's four tools over every
+  document of the task; about 18 US dollars; a downgrade needs the scoping tasks removed
+  first).
+
+Pull request 2 (`7a82fc92`, merge `1af0fe87`, `998af282`, `a70d2185`, `5c2f9498`,
+`49e35b2c`, `63a1541d`, `c0cca049`, `c45fdcce`, `b86033ae`, `31b8c2aa`):
+
+- An option walk past its time limit stops before its next step. A new Assess or report
+  rewrite is refused while any assessment walk of the task still runs. An interrupted
+  walk fails only the rows it owns. A start whose commit fails leaves no reservation.
+- An option's time limit counts from when its walk starts on a worker
+  (`ASSESS_WALK_LIMIT_S`, 90 minutes); a walk queued for the shared pool is not timed;
+  one ceiling for the parent (`ASSESS_WAIT_CEILING_S`, 12 hours). Both are starting
+  values, not measured.
+- The unattended follow-on keeps to the owner's run limit. The build record above said
+  this was fixed in the build; it was not (`user_cap=None`), and now is.
+- Tests for the two bulk paths (the wait running out; a stale row failed by the next
+  start).
+- The page headline is judged as a summary of the key findings and repaired once; one
+  that still fails is not stored.
+- After a chain repair that moves the critical link, the old reason is not stored.
+- `scoping_report` is unique on task and generation (in the unmerged revision).
+- The page and the report each have their own summary repair route step.
+- Shared helpers in place of copies (`quote_lines`, `clean_text`, `fence`); a plan item
+  id out of a comment; the public-read docstring names the route families.
+- Screens: one citation marker for each document of a table row; "Comparable policies"
+  as a part inside "Where it has been tried"; the report says it waits while options are
+  assessed; quiet links in the comparison table; no Assess on an empty shortlist; Show
+  all and Hide all on the page and the report; no-break spaces before middots; the
+  progress card in the page's order; "What we searched for" as its own heading; an
+  excluded option keeps its reason when assessed.
+
+One older test changed what it sets up, not what it protects:
+`test_sweep_fails_the_assessments_an_interrupted_assessment_walk_left_on_their_way` now
+seeds a parent walk that lists its row, because a walk fails only its own rows. The
+Codex re-review read the change and judged it sound; sibling isolation has its own test.
+
+**Re-review of the fixes (Codex, fix diffs only).** Pull request 1: every fix sound;
+four new points. Adopted: two notes that quote a repeated sentence were both given its
+first place (`681c645f`, one matcher for a document); focus after a successful save or
+remove, and a verified summary that kept its list marker (`000d3071`). Declined: a
+trailing newline in a measure field is stripped, not refused (the stored value is
+clean). Pull request 2: ten of twelve items fully closed and the changed test sound; two
+new points. Adopted: a walk cut off during a step no longer commits that step's writes
+(`4c90c8e5`, and `43e4e992`, which limits both stop checks to the assessment's option
+walks so that longlist option searches and Theory of change item searches behave as
+before, with a test). Deferred: the start reservation is held in one process's memory
+(`docs/deferred.md`; the longlist opener works the same way).
+
+**Declined, with the reason.**
+
+- A failed first read does not fail the step (Codex): it is counted, the basis counts
+  stay honest, and failing the step would rerun it through the runner's retry and fail
+  the whole baseline on one stubborn document.
+- Two parallel walks storing one record twice (Codex): not seen. The live task holds
+  2,125 documents under 2,112 distinct keys after three walks at once; the repeats are
+  Overton records with one title stored in one batch.
+- A chain with a form problem is stored (Codex): the contract checks "as drawn" (T3);
+  the form problems are kept for the later Theory of change task.
+- Nested retries (Codex): `call_with_retry` and the runner's retry both exist on `dev`.
+- "Add an option" waits for the status call (`/code-review`): a listed deviation, and a
+  deferred item.
+- `rewrite_page` has no caller (ponytail): it is contract B14's behaviour and the live
+  checks used it; a route is deferred.
+- The frontend's own limit of 10 (ponytail): the frontend and backend deploy together,
+  and the server refuses with its own message.
+- 1,000 first reads for a baseline (security): the owner's limit, set in the build.
+- Titles as plain text in prompts, and a chat line read stored without a limit
+  (security rulings on the build's leftovers): one `str.format` pass, no new channel;
+  at most 36 rows for an answer, with no text.
+- The report on a shortlist with options not assessed (design): the build follows the
+  owner's ruling of 2026-12-01, not the annex, which is out of date on this point.
+
+**Deferred to `docs/deferred.md`.** Scheme names from a first read carry no quote;
+parallel walks can each pay for one document's first read; no cooldown on the report
+rewrite; no limit on added measures; handles resolved by a query for each call; the
+report's scope line is not checked; the reservation above; peak database connections
+with five walks.
+
+**Live traces (lead).** Live check 5's own record asked whether the final step of each
+new option's chain, which has only "not about" placements, is a fault in placing. The
+lead pulled the 19 placement calls from Langfuse and read the call for "If healthier
+patterns persist, then childhood obesity falls" with its five documents. Their notes
+report weight results (a null trial, a small measured fall, pooled reviews), and the
+model placed all five "not about". This follows the Theory of change judge's rule, which
+the placement prompt shares: a document tests a step only when the step's source
+happened in it. No trial showed that healthier patterns persisted; the null trial is
+placed as "refutes" on the earlier step, where diet and activity did not change. So it
+is not a fault, and changing it would give the support words a second meaning. It is a
+property for the owner's hand check: when a chain has an in-between state before its
+outcome, the plot on the last step will usually read "Not enough evidence", and the
+analyst's words carry the outcome trials. The other three points read (a placement call
+at its 300 s timeout, one report summary shown without text after a failed repair, empty
+preference checks) are as designed.
+
+**Flagged deviations (§ Diff summary lists 20, not 22).** Confirmed as inside the
+contract: the catalogue tool for analysts (B9); ledger corrections, powers and drivers
+from the analysts' papers; `correctable` and the basis counts on `GET /baseline`; the
+branch-site registry entry; acquisition of 400 for each source (the read limit is
+1,000, not 400 as that bullet says); the 480 s analyst timeout; `classify` and
+`appraise` kept for an option; the chain repair call; the plot shown (the owner ruled);
+the compact encoding declined; no route for a page rewrite; quotes cut by code. Changed
+by this review: the summary repair on a shared route step (it now has its own). Small
+deviations that need the owner's sign-off as approval-gated changes: the column
+`option.status_basis`; the wider list of stage keys; `ReferenceOut.source_id`; the
+removed roll-up key `reasoning_label_missing` (it had no reader); chat's fourth tool
+over every document of the task (BL9 says three tools over the baseline's documents).
+Contradicts the contract, for the owner: the evaluation set covers one policy field.
+
+**For the owner (open after this review).**
+
+1. Q5 and A6: the evaluation set has answer keys for one policy field and two options;
+   the contract asks for several fields.
+2. Q7: there is no refinement-loop record for each prompt against criteria C1 to C11.
+   The live checks record what changed in each prompt version, not a loop for each.
+3. The approval-gated additions listed above.
+4. On a public task an anonymous reader sees the user's preferences in words and the
+   search queries on an option's assessment (the report read holds neither), as the
+   longlist already shows.
+5. Options run five at a time, and peak database connections were not measured (F7).
+   The ponytail review counts up to five connections for a walk in its analysts step.
+6. The property of the plot on a chain's last step (above).
+7. R4 as built follows the owner's ruling of 2026-12-01 (a report is out of date only
+   against the shortlisted options that are assessed), which differs from the
+   contract's text; the sentence "For the owner's ruling, not changed" in the build's
+   exit review above is superseded by `e7fc9657`.
+8. The second polish round on the screens and the hand check of the texts (Q6, A7).
+
+**Cost of the stack.** Subagent tokens, as the harness reported them: contract verifier
+269 K, security 191 K, `/code-review` 184 K, ponytail 180 K, design 320 K, and about 58 K
+for the Codex wrappers (Codex's own use is not counted here). The reasoning-class proxy
+of 250 K was passed, mostly by the contract verifier on a rubric of 48 items across two
+branches.
+
 ## Simplification (build step 5c)
 
 **Pull request 1.** The `simplify` skill ran on `git diff dev...HEAD` (a deep-reasoner
@@ -635,9 +845,9 @@ code. Assumptions that a reader should know:
 - The evaluation set covers one policy field and two options.
 - The owner's polish pass on the screens and the owner's hand check of the texts (Q6,
   A7) are open. The A4 ruling is made (show the plot).
-- No second-family (Codex) review of any part: unavailable in this build.
-- `/code-review` and `/security-review` at each pull request exit (plan Phases 6 and 13):
-  see the review handoff.
+- A second-family (Codex) review, `/code-review` and the security lane ran in the review
+  phase (§ Review findings).
+- Q7: no refinement-loop record for each prompt.
 
 ## Public safety
 

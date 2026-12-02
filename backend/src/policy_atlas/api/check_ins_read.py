@@ -18,8 +18,8 @@ def _render(payload: dict[str, Any]) -> str:
         return persisted
     if canonical_steer_point(payload.get("steer_point")) == BASELINE_CONFIRM:
         # The baseline gate's card is a pure function of its bundle, so a pause
-        # written without its render still shows the heading, the key assumption
-        # and the settings rather than "synthesise: succeeded".
+        # written without its render still shows the heading and the settings
+        # rather than "synthesise: succeeded".
         bundle = payload.get("bundle")
         return render_baseline_gate(bundle if isinstance(bundle, dict) else {})
     component = payload.get("component") or "walk"
