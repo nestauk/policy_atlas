@@ -31,6 +31,7 @@ import { ArtefactDownload } from "./ArtefactDownload";
 import { BaselineMeasures } from "./baseline/BaselineMeasures";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
+import { SearchPlan } from "./SearchPlan";
 import { formatDate } from "../lib/dates";
 import { errorCode } from "../lib/errors";
 import { useNow } from "../lib/freshness";
@@ -4091,7 +4092,17 @@ function ArtefactReport() {
             {bodySections.map(renderSection)}
 
             {/* What the baseline rests on, at its foot. */}
-            {baselineBasis !== null && <p className={`mb-9 max-w-prose-measure text-body text-grey ${arriving}`}>{baselineBasis}</p>}
+            {baselineBasis !== null && (
+              <div className={`mb-9 ${arriving}`}>
+                <p className="max-w-prose-measure text-body text-grey">{baselineBasis}</p>
+                <SearchPlan
+                  groups={(baselineData?.search_plan ?? []).map((group) => ({
+                    heading: group.covers,
+                    queries: group.searches.map((search) => search.query),
+                  }))}
+                />
+              </div>
+            )}
 
             {(data.references ?? []).length > 0 && (
               <ReferencesSection references={data.references ?? []} onOpenReference={openDossier} />

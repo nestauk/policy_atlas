@@ -3022,5 +3022,28 @@ export function mockBaseline(): BaselineOut {
         sources: [],
       },
     ],
+    search_plan: [
+      {
+        covers: "Department for Work and Pensions",
+        need: "policy",
+        searches: [
+          { source: "overton", query: "youth guarantee young people not in employment", why: null },
+          { source: "overton", query: "Kickstart scheme evaluation", why: null },
+        ],
+      },
+      {
+        covers: "Department for Education",
+        need: "drivers",
+        searches: [
+          { source: "openalex", query: "level 2 qualifications at 16 and NEET at 18", why: null },
+          { source: "overton", query: "post-16 participation duty England", why: null },
+        ],
+      },
+      {
+        covers: "Scotland",
+        need: "tried",
+        searches: [{ source: "overton", query: "Young Person's Guarantee Scotland", why: null }],
+      },
+    ],
   };
 }

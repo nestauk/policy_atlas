@@ -15,14 +15,11 @@ import {
   RATING_KEYS,
   ratingLabel,
   schemeCountWords,
-  SEARCH_PLAN_WORDS,
   STATE_HERE_WORD,
   TAKES_LABEL,
 } from "../../ui/brand/assessment";
 import { BulletList } from "../../ui/brand/BulletList";
 import { cn } from "../../ui/brand/cn";
-import { useExpandForPrint } from "../../ui/brand/Disclosure";
-import { DisclosureToggle } from "../../ui/brand/DisclosureToggle";
 import { EvidenceBalance } from "../../ui/brand/EvidenceBalance";
 import { LINK_CLASS } from "../../ui/brand/inlineActions";
 import { CAPTION_LABEL_CLASS } from "../../ui/brand/label";
@@ -49,6 +46,7 @@ import {
   ReferencesSection,
 } from "../ArtefactView";
 import { ReportPage } from "../reportPage";
+import { SearchPlan } from "../SearchPlan";
 import {
   chainConditions,
   chainInOrder,
@@ -283,50 +281,6 @@ function StepBalance({
   );
 }
 
-/** "What we searched for": the search plan by lane, shut until opened (open in print). */
-function SearchPlan({
-  assessment,
-  where,
-}: {
-  assessment: AssessmentOut;
-  where: string | null;
-}) {
-  const [open, setOpen] = useState(false);
-  useExpandForPrint(setOpen);
-  const lanes = assessment.basis?.lanes ?? [];
-  if (lanes.length === 0) return null;
-  return (
-    <div className="mt-1">
-      {/* Its own h2, so the lanes' headings sit under it in the outline, not under the last section. */}
-      <h2>
-        <DisclosureToggle
-          open={open}
-          onToggle={() => setOpen((value) => !value)}
-          className="print-hide text-meta"
-        >
-          {SEARCH_PLAN_WORDS}
-        </DisclosureToggle>
-      </h2>
-      {open && (
-        <div className="mt-3 space-y-4">
-          {lanes.map((lane) => (
-            <div key={lane.lane} className="break-inside-avoid">
-              <h3 className="text-body font-semibold text-navy">
-                {laneWord(lane.lane, where)}
-              </h3>
-              <ul role="list" className="mt-1 space-y-1 text-body text-ink">
-                {lane.searches.map((search, index) => (
-                  <li key={index}>{scrub(search.query)}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** The ratings under the headline: six entries, the label then its words, no tones. */
 function Ratings({
   ratings,
@@ -400,6 +354,7 @@ export function AssessmentPage({
   const page = assessment.page;
   const keyed = assessment.sections ?? [];
   const sections = orderSections((page?.sections ?? []) as SectionOut[]);
+  const firstFolding = sections.findIndex((section) => section.role !== "key_findings");
   const steps = new Map(
     (assessment.chain?.steps ?? []).map((step) => [step.key, step]),
   );
@@ -692,17 +647,17 @@ export function AssessmentPage({
       </header>
 
       <FullReportExpandProvider>
-        {sections.length > 0 && (
-          <div className="mb-6 flex justify-end">
-            <FullReportExpandAllButton />
-          </div>
-        )}
-
         {sections.map((section, index) => {
           const entry = sectionKey(section, keyed);
           const id = sectionAnchor(section.title, index);
           return (
             <Fragment key={id}>
+              {/* Show all sits under Key findings, over the first section it opens. */}
+              {index === firstFolding && (
+                <div className="mb-6 flex justify-end">
+                  <FullReportExpandAllButton />
+                </div>
+              )}
               <SectionDisclosure
                 id={id}
                 section={section as OutlineSection}
@@ -751,7 +706,12 @@ export function AssessmentPage({
             <p className="max-w-prose-measure text-body text-grey">
               {assessmentBasisLine(basis)}
             </p>
-            <SearchPlan assessment={assessment} where={where} />
+            <SearchPlan
+              groups={(basis.lanes ?? []).map((lane) => ({
+                heading: laneWord(lane.lane, where),
+                queries: lane.searches.map((search) => search.query),
+              }))}
+            />
           </div>
         )}
 

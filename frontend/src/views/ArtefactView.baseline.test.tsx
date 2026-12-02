@@ -454,6 +454,17 @@ describe("ArtefactView — the options-scoping baseline", () => {
     renderBaseline();
     expect(screen.getByText("297 documents read: 118 in full, 179 as abstract only.")).toBeInTheDocument();
   });
+
+  it("opens what was searched for at the foot, group by group, and shows nothing without a plan", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderBaseline();
+    await user.click(screen.getByRole("button", { name: "What we searched for" }));
+    expect(screen.getByRole("heading", { level: 3, name: "Department for Education" })).toBeInTheDocument();
+    expect(screen.getByText("Young Person's Guarantee Scotland")).toBeInTheDocument();
+    unmount();
+    renderBaseline({ baseline: { ...mockBaseline(), search_plan: null } });
+    expect(screen.queryByRole("button", { name: "What we searched for" })).not.toBeInTheDocument();
+  });
 });
 
 describe("the baseline's Markdown download", () => {
