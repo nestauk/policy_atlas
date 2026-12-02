@@ -58,7 +58,7 @@ from policy_atlas.options_scoping.assess.store import (
 )
 from policy_atlas.options_scoping.baseline.analysts import store_paper
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import AnalystResult, run_analyst
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -165,7 +165,7 @@ def option_analysts_scope(
         "option": option_text(option),
         "mechanism": mechanism,
         "status": status_text(option),
-        "baseline": baseline_short_form(conn, task_id),
+        "baseline": baseline_full_text(conn, task_id, cited=False),
         "counts": counts_line(tools.catalogue()["documents"], row.scheme_ledger),
         "ledger_json": ledger_json(row.scheme_ledger),
         "map_json": json.dumps(row.map or {}, ensure_ascii=False, indent=1),

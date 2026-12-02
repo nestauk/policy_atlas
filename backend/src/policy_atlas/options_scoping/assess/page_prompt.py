@@ -1,4 +1,4 @@
-"""The assessment page of one option (``option_page_v3``).
+"""The assessment page of one option (``option_page_v4``).
 
 One call writes the page from the six working papers, the scheme ledger, the
 chain and the balance of each step: a headline, a line of ratings in plain
@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
 
-OPTION_PAGE_PROMPT_VERSION = "option_page_v3"
+OPTION_PAGE_PROMPT_VERSION = "option_page_v4"
 OPTION_PAGE_MAX_OUTPUT_TOKENS = 32_000
 
 #: The page's sections, in order: key, then heading. The heading of ``tried``
@@ -246,7 +246,8 @@ TODAY: {today}
 THE OPTION (data): {option}
 HOW IT RELATES TO WHAT IS IN PLACE (data): {status}
 
-THE CURRENT SITUATION (data; key findings, section summaries, drivers, measures):
+THE CURRENT SITUATION (data; the whole account of current policy, then its
+drivers and measures):
 {baseline}
 
 SCHEMES (data):
@@ -281,7 +282,7 @@ def build_option_page_messages(
         today: Today's date, ISO.
         option: The option's name and design, as text.
         status: The option's status against the measures in place, as text.
-        baseline: The baseline's short form.
+        baseline: The whole baseline text, then its drivers and measures.
         ledger_json: The scheme ledger, as JSON text.
         chain_json: The chain with each step's balance, as JSON text.
         papers: The six working papers, each under its question.

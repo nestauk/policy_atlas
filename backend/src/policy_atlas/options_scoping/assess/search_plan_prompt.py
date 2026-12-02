@@ -1,7 +1,7 @@
-"""An option's search plan in six lanes (``option_search_plan_v1``).
+"""An option's search plan in six lanes (``option_search_plan_v2``).
 
 One call reads the option, the plan, its status against current policy and the
-baseline's short form. It states the option's mechanism in one sentence with
+whole baseline. It states the option's mechanism in one sentence with
 the topic taken out, and plans searches in six lanes: effects, schemes, here,
 delivery, against and relatives (near relatives, then analogues from other
 fields). The plan is stored and run as written.
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.baseline.search_plan_prompt import PlannedQuery
 
-OPTION_SEARCH_PLAN_PROMPT_VERSION = "option_search_plan_v1"
+OPTION_SEARCH_PLAN_PROMPT_VERSION = "option_search_plan_v2"
 OPTION_SEARCH_PLAN_MAX_OUTPUT_TOKENS = 8_000
 
 Lane = Literal["effects", "schemes", "here", "delivery", "against", "relatives"]
@@ -145,7 +145,8 @@ HOW IT RELATES TO WHAT IS IN PLACE (data): {status}
 
 WHAT THE LONGLIST FOUND ABOUT IT (data): {longlist_findings}
 
-THE CURRENT SITUATION (data; key findings, section summaries, drivers, measures):
+THE CURRENT SITUATION (data; the whole account of current policy, then its
+drivers and measures):
 {baseline}
 """
 
@@ -169,7 +170,7 @@ def build_option_search_plan_messages(
         option: The option's name and design, as text.
         status: The option's status against the measures in place, as text.
         longlist_findings: What the longlist recorded for the option, as text.
-        baseline: The baseline's short form.
+        baseline: The whole baseline text, then its drivers and measures.
 
     Returns:
         Chat messages ready for a schema-constrained completion.

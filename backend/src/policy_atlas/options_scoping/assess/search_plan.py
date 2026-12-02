@@ -2,7 +2,7 @@
 
 The call reads the plan's question and place, the option's design, how it
 relates to what is in place (from its status), what the longlist recorded
-about it and the baseline's short form. The whole answer (the mechanism, the
+about it and the whole baseline, with no citations. The whole answer (the mechanism, the
 lanes, the schemes named from memory and the relatives) is stored on
 ``option_assessment.search_plan``. The queries go on the option walk's intent
 record (``search_plan``), one group for each lane, where ``acquire`` runs them
@@ -56,7 +56,7 @@ from policy_atlas.options_scoping.assess.store import (
     stored_for_option,
 )
 from policy_atlas.options_scoping.baseline.search_plan import runnable_groups
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -170,7 +170,7 @@ def option_search_plan_scope(
             option=option_text(option),
             status=status_text(option),
             longlist_findings=longlist_findings(conn, task_id=task_id, option_id=row.option_id),
-            baseline=baseline_short_form(conn, task_id),
+            baseline=baseline_full_text(conn, task_id, cited=False),
         )
         outcome = call_with_retry(
             OPTION_SEARCH_PLAN_STEP,

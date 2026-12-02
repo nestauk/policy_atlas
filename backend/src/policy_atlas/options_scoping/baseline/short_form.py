@@ -1,8 +1,13 @@
-"""The baseline's short form: what every later scoping step reads of the baseline.
+"""What later scoping steps read of the baseline: its short form, or the whole of it.
 
-Built by code only, from what the baseline walk stored: the key findings, the
-summary of every other section, the drivers and the measures that are not
-removed. No model call, and nothing is cut at a character count.
+Built by code only, from what the baseline walk stored. The short form
+(:func:`baseline_short_form`) is the key findings, the summary of every other
+section, the drivers and the measures that are not removed; the suggest,
+longlist, option profile, constrain and shortlist steps read it. The whole
+baseline (:func:`baseline_full_text`) is every section's full text with the
+same drivers and measures; an option's assessment reads it without
+citations, the report with them. No model call, and nothing is cut at a
+character count.
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
-from policy_atlas.core.prompt_fields import sanitize_prompt_field
+from policy_atlas.core.prompt_fields import sanitize_prompt_field, scrub_nul
 from policy_atlas.core.schema import (
     baseline_driver,
     baseline_measure,
@@ -200,17 +205,20 @@ def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> 
     return [_section("Drivers", drivers_json), _section("Measures", measures_json)]
 
 
-def baseline_full_text(conn: Connection, task_id: uuid.UUID) -> str:
-    """Build the whole stored baseline for the report's prompt, with nothing cut.
+def baseline_full_text(conn: Connection, task_id: uuid.UUID, *, cited: bool = True) -> str:
+    """Build the whole stored baseline for a prompt, with nothing cut.
 
-    Every section's full text as stored, in order, each checked sentence
-    followed by its citations (:func:`~policy_atlas.options_scoping.reads.write.cited_prose`);
-    then the drivers and the measures that are not removed, as in the short
-    form. Each part is one fenced block of data.
+    Every section's full text as stored, in order; then the drivers and the
+    measures that are not removed, as in the short form. Each part is one
+    fenced block of data.
 
     Args:
         conn: Open connection.
         task_id: The scoping task.
+        cited: Follow each checked sentence with its citations
+            (:func:`~policy_atlas.options_scoping.reads.write.cited_prose`),
+            for the report; ``False`` gives the stored text with no citation,
+            for a writer that may cite only its own documents.
 
     Returns:
         The baseline, or a plain line when the task has none.
@@ -223,7 +231,17 @@ def baseline_full_text(conn: Connection, task_id: uuid.UUID) -> str:
         for spec in baseline.blocks
         if isinstance(spec.get("block_id"), str)
     }
-    texts = cited_prose(conn, ids.values())
+    if cited:
+        texts = cited_prose(conn, ids.values())
+    else:
+        texts = {
+            row.block_id: scrub_nul(row.content or "")
+            for row in conn.execute(
+                select(block.c.block_id, block.c.content).where(
+                    block.c.block_id.in_(list(ids.values()))
+                )
+            )
+        }
     sections = [
         _section(str(spec.get("title") or ""), clean_text(texts[ids[key]]).strip())
         for spec in baseline.blocks

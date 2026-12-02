@@ -49,6 +49,7 @@ from policy_atlas.options_scoping.baseline.ledger_prompt import (
 )
 from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
 from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSearchPlanWire
+from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
 from policy_atlas.options_scoping.baseline.write_prompt import (
     BASELINE_SECTIONS,
@@ -268,6 +269,34 @@ def test_every_sentence_is_stored_with_its_kind(conn: Connection) -> None:
     assert [citation.quote for citation in sourced.citations] == [
         "Fares rose by 12 percent in 2023."
     ]
+
+
+def test_the_whole_baseline_reads_with_citations_for_the_report_and_without_for_an_option(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    cite = f"{document_handle(doc)} L1-1"
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [
+                    _sentence("Fares rose by 12 percent in 2023.", "sourced", [cite]),
+                    _sentence("The rise is likely to continue.", "own", []),
+                ]
+            )
+        }
+    )
+    _write(conn, task_id, walk, backend)
+
+    cited = baseline_full_text(conn, task_id)
+    plain = baseline_full_text(conn, task_id, cited=False)
+
+    assert f"Fares rose by 12 percent in 2023. [{cite}]" in cited
+    assert "Fares rose by 12 percent in 2023. The rise is likely to continue." in plain
+    assert document_handle(doc) not in plain
+    assert plain.replace(f" [{cite}]", "") == cited.replace(f" [{cite}]", "")
 
 
 def test_a_failed_sentence_gets_one_repair_and_failing_again_stays_visible_and_flagged(

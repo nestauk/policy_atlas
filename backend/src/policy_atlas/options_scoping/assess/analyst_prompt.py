@@ -1,4 +1,4 @@
-"""The six working papers of one option (``option_analyst_v1``).
+"""The six working papers of one option (``option_analyst_v2``).
 
 Six analysts, one question each: ``status``, ``happened``, ``views`` and
 ``takes`` run side by side; ``here`` and ``impact`` receive those four. The
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
 
-OPTION_ANALYST_PROMPT_VERSION = "option_analyst_v1"
+OPTION_ANALYST_PROMPT_VERSION = "option_analyst_v2"
 
 OptionPaperKind = Literal["status", "happened", "views", "takes", "here", "impact"]
 
@@ -244,7 +244,8 @@ THE OPTION (data): {option}
 ITS MECHANISM (data): {mechanism}
 HOW IT RELATES TO WHAT IS IN PLACE (data): {status}
 
-THE CURRENT SITUATION (data; key findings, section summaries, drivers, measures):
+THE CURRENT SITUATION (data; the whole account of current policy, then its
+drivers and measures):
 {baseline}
 
 YOUR QUESTION: {paper_question}
@@ -291,7 +292,7 @@ def build_option_analyst_brief(
         option: The option's name and design, as text.
         mechanism: The option's mechanism, from the search plan.
         status: The option's status against the measures in place, as text.
-        baseline: The baseline's short form.
+        baseline: The whole baseline text, then its drivers and measures.
         counts: One line of counts: documents held, read in full, abstract only, schemes.
         ledger_json: The scheme ledger, as JSON text.
         map_json: The map of the documents, as JSON text.

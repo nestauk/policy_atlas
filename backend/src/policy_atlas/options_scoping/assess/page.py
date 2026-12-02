@@ -64,7 +64,7 @@ from policy_atlas.options_scoping.assess.store import (
     move_state,
     stored_for_option,
 )
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.write import SummaryJudge, resolve_cites, write_sections
@@ -191,7 +191,7 @@ def _write_page(
         today=date.today().isoformat(),
         option=option_text(option_record),
         status=status_text(option_record),
-        baseline=baseline_short_form(conn, task_id),
+        baseline=baseline_full_text(conn, task_id, cited=False),
         ledger_json=ledger_json(stored.scheme_ledger),
         chain_json=json.dumps(page_chain(chain), ensure_ascii=False, indent=1),
         papers=papers_text(stored.papers),
