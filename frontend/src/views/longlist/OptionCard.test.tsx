@@ -16,7 +16,7 @@ import * as presentation from "./longlistPresentation";
 import * as queries from "../../api/queries";
 import * as mutations from "../../api/mutations";
 import { TOGGLE_GLYPH_SIZE } from "./optionActions";
-import { CARD_FROM_SHORTLIST } from "./OptionCard";
+import { CARD_FROM_REPORT, CARD_FROM_SHORTLIST } from "./OptionCard";
 import { MOCK_BOILER_ASSESSMENT } from "../../mock/assessmentFixtures";
 
 vi.mock("../../api/queries", () => ({
@@ -1048,6 +1048,13 @@ describe("OptionCard", () => {
         `/tasks/${TASK_ID}/result?view=longlist`,
       );
       expect(within(crumbs()).queryByRole("link", { name: "Shortlist" })).not.toBeInTheDocument();
+    });
+
+    it("leads the breadcrumb back to the Report when opened from it", () => {
+      renderCard(MOCK_OPTION_ID_EXCLUDED, {}, CARD_FROM_REPORT);
+      const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+      expect(within(crumbs).getByRole("link", { name: "Report" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=report`);
+      expect(within(crumbs).queryByRole("link", { name: "Shortlist" })).not.toBeInTheDocument();
     });
 
     // The dossier's labelled facts: who excluded it as the heading line (no

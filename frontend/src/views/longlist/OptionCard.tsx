@@ -14,6 +14,7 @@ import { Card } from "../../ui/brand/Card";
 import { cn } from "../../ui/brand/cn";
 import { ReauthRedirect } from "../../ui/feedback";
 import { SectionDisclosure, type SidebarEntry } from "../ArtefactOutline";
+import { RESULT_VIEWS } from "../lifecycle";
 import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
@@ -432,12 +433,16 @@ const PROFILE_SENTENCE_CELL = "block pb-2.5 align-top sm:table-cell sm:py-2.5";
  */
 /** The link state the Shortlist page's option links carry. */
 export const CARD_FROM_SHORTLIST = { from: "shortlist" } as const;
+/** The link state the report's option links carry. */
+export const CARD_FROM_REPORT = { from: "report" } as const;
 
 export function OptionCard() {
   const { taskId = "", optionId = "" } = useParams();
-  // Opened from the Shortlist page, the breadcrumb leads back there; from
-  // the longlist, or on a direct load, to the Longlist.
-  const from = (useLocation().state as { from?: string } | null)?.from === "shortlist" ? "shortlist" : "longlist";
+  // Opened from the Shortlist page or the report, the breadcrumb leads back
+  // there; from the longlist, or on a direct load, to the Longlist.
+  const cameFrom = (useLocation().state as { from?: string } | null)?.from;
+  const from = cameFrom === "shortlist" || cameFrom === "report" ? cameFrom : "longlist";
+  const fromLabel = RESULT_VIEWS.find((view) => view.key === from)?.label;
   const titleRef = useRef<HTMLHeadingElement>(null);
   // An option opens at its top with focus on its title, not at its foot,
   // once per option.
@@ -576,7 +581,7 @@ export function OptionCard() {
         <div className="print-hide mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <nav aria-label="Breadcrumb" className="min-w-0 text-meta text-grey">
             <Link to={`/tasks/${taskId}/result?view=${from}`} className={LINK_CLASS}>
-              {from === "shortlist" ? "Shortlist" : "Longlist"}
+              {fromLabel}
             </Link>
             <span aria-hidden="true" className="mx-2">/</span>
             <span>{scrub(item.name)}</span>

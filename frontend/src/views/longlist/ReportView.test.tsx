@@ -53,10 +53,10 @@ describe("ReportView", () => {
     );
   });
 
-  it("reads as an options paper: the question, the scope line, Key findings, then the paper's headings", () => {
+  it("reads as an options paper: the writer's title, the scope line, Key findings, then the paper's headings", () => {
     renderReport(written());
-    expect(screen.getByRole("heading", { level: 1, name: "How can the UK cut carbon emissions from home heating?" })).toBeInTheDocument();
-    expect(screen.getByText(/^This report compares 4 options for cutting carbon emissions/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Options for cutting carbon emissions from home heating" })).toBeInTheDocument();
+    expect(screen.getByText("Compares 4 options with current policy in the United Kingdom.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Key findings" })).toBeInTheDocument();
     for (const heading of ["Background: current policy", "Options considered", "Comparison of options", "Key differences between the options", "Cross-cutting issues", "Trade-offs", "Interactions between options", "Risks and uncertainties", "Next steps", "Questions for decision makers"]) {
       expect(screen.getByRole("button", { name: new RegExp(`^${heading.replace(/[:]/g, "\\$&")}`) })).toBeInTheDocument();
@@ -79,6 +79,23 @@ describe("ReportView", () => {
   it("opens an option's assessment from its name in the table", () => {
     renderReport(written());
     expect(within(screen.getByRole("table")).getByRole("link", { name: "Boiler ban" })).toHaveAttribute("href", `/tasks/${TASK_ID}/options/${OPTION_ID}`);
+  });
+
+  it("leads to each option's assessment under Options considered", async () => {
+    const user = userEvent.setup();
+    renderReport(written());
+    await user.click(screen.getByRole("button", { name: /^Options considered/ }));
+    const section = screen.getByRole("button", { name: /^Options considered/ }).closest("section")!;
+    expect(within(section).getByRole("link", { name: "Read the assessment of Boiler ban" })).toHaveAttribute("href", `/tasks/${TASK_ID}/options/${OPTION_ID}`);
+  });
+
+  it("puts Show all after Key findings, before the first section it opens", () => {
+    renderReport(written());
+    const keyFindings = screen.getByRole("heading", { name: "Key findings" });
+    const showAll = screen.getByRole("button", { name: "Show all" });
+    const background = screen.getByRole("button", { name: /^Background: current policy/ });
+    expect(keyFindings.compareDocumentPosition(showAll) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(showAll.compareDocumentPosition(background) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("out of date with options to assess: names what it covers, with Assess {m} more", async () => {

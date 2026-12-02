@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { components } from "../../api/gen/types";
@@ -12,6 +12,7 @@ import {
   isAssessing,
   notInReportLine,
   outOfDateLine,
+  READ_ASSESSMENT,
   READ_BASELINE,
   readAssessmentOf,
   REPORT_LINE,
@@ -41,7 +42,7 @@ import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
 import { comparisonName, comparisonRows, reportMarkdown, sectionKey } from "./assessmentPresentation";
 import { cardPath } from "./assessmentParts";
-import { CARD_FROM_SHORTLIST } from "./OptionCard";
+import { CARD_FROM_REPORT } from "./OptionCard";
 
 type ScopingReportOut = components["schemas"]["ScopingReportOut"];
 type SectionOut = components["schemas"]["SectionOut"];
@@ -61,7 +62,7 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
     <table className="mt-6 w-full table-fixed border-collapse text-meta max-md:block">
       <thead className="max-md:hidden">
         <tr className="border-b border-line">
-          <th scope="col" className={cn(CAPTION_LABEL_CLASS, "w-[17%] pb-2 pr-3 text-left align-bottom")}>
+          <th scope="col" className={cn(CAPTION_LABEL_CLASS, "w-[20%] pb-2 pr-3 text-left align-bottom")}>
             Option
           </th>
           {COMPARISON_COLUMNS.map(([key, label]) => (
@@ -78,8 +79,13 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
             <tr key={row.option_id ?? `row-${index}`} className={cn("break-inside-avoid align-top max-md:block max-md:py-3", row.current_policy && "bg-paper-2")}>
               <th scope="row" className="py-3 pr-3 text-left text-body font-semibold text-navy max-md:block max-md:p-0 max-md:pb-1.5">
                 {row.option_id != null && !row.current_policy ? (
-                  <Link to={cardPath(taskId, row.option_id)} state={CARD_FROM_SHORTLIST} className={SOURCE_TITLE_LINK_CLASS}>
-                    {name}
+                  // The name opens the option's assessment; the words under it say
+                  // so, and stay out of its accessible name and out of print.
+                  <Link to={cardPath(taskId, row.option_id)} state={CARD_FROM_REPORT} className="group block">
+                    <span className={SOURCE_TITLE_LINK_CLASS}>{name}</span>
+                    <span aria-hidden="true" className={cn(LINK_CLASS, "print-hide mt-0.5 block text-meta group-hover:underline")}>
+                      {READ_ASSESSMENT}
+                    </span>
                   </Link>
                 ) : (
                   name
@@ -101,9 +107,10 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
 
 /**
  * The Report tab of a scoping task: the report that compares the assessed
- * options, as an options paper. Its title is the question, the scope line
- * under it; Key findings, then each section through the report's parts, the
- * comparison as a table of options. Out of date, a line over the title says
+ * options, as an options paper. Its title is the writer's, the scope line
+ * under it; Key findings, then Show all and each section through the report's
+ * parts, the comparison as a table of options, each option's name the way to
+ * its own assessment. Out of date, a line over the title says
  * which options it covers, with the way to bring it up to date; up to date
  * with shortlisted options not assessed, a line says how many. With fewer
  * than two assessed options there is no report: the tab says so and, with
@@ -178,7 +185,7 @@ export function ReportView({ taskId }: { taskId: string }) {
           <>
             <p className="text-body text-ink">{REPORT_NEEDS_TWO}</p>
             {option !== null && (
-              <Link to={cardPath(taskId, option.option_id)} state={CARD_FROM_SHORTLIST} className={cn(LINK_CLASS, "mt-1.5 inline-block text-body")}>
+              <Link to={cardPath(taskId, option.option_id)} state={CARD_FROM_REPORT} className={cn(LINK_CLASS, "mt-1.5 inline-block text-body")}>
                 {readAssessmentOf(scrub(option.name))}
               </Link>
             )}
@@ -193,7 +200,12 @@ export function ReportView({ taskId }: { taskId: string }) {
   const page = report.page;
   const keyed = report.sections ?? [];
   const sections = orderSections((page?.sections ?? []) as SectionOut[]);
-  const title = scrub(page?.question ?? task.data?.name ?? "Report");
+  // The writer's title (the backend falls back to the question), then the task's name.
+  const written = (page?.title ?? "").trim();
+  const title = scrub(written !== "" ? written : (task.data?.name ?? "Report"));
+  // Show all sits under Key findings, over the first section it opens.
+  const firstFolding = sections.findIndex((section) => section.role !== "key_findings");
+  const assessed = comparisonRows(report).filter((row) => row.option_id != null && !row.current_policy);
   const entries = sections.map((section, index) => ({ id: sectionAnchor(section.title, index), title: sectionNavLabel(section, Infinity) }));
 
   return (
@@ -221,32 +233,45 @@ export function ReportView({ taskId }: { taskId: string }) {
           </div>
         </div>
         {report.scope_line != null && report.scope_line !== "" && (
-          <p className="mt-3 max-w-prose-measure text-lead text-grey max-md:text-body">{scrub(report.scope_line)}</p>
+          <p className="mt-2 max-w-prose-measure text-body text-grey">{scrub(report.scope_line)}</p>
         )}
       </header>
 
       <FullReportExpandProvider>
-        {sections.length > 0 && (
-          <div className="mb-6 flex justify-end">
-            <FullReportExpandAllButton />
-          </div>
-        )}
-
         {sections.map((section, index) => {
           const key = sectionKey(section, keyed)?.key;
           const id = sectionAnchor(section.title, index);
           return (
-            <SectionDisclosure key={id} id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
-              {(section.blocks ?? []).map((block) => (
-                <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
-              ))}
-              {key === "background" && (
-                <Link to={`/tasks/${taskId}/result?view=baseline`} className={cn(LINK_CLASS, "mt-4 inline-block text-body")}>
-                  {READ_BASELINE}
-                </Link>
+            <Fragment key={id}>
+              {index === firstFolding && (
+                <div className="mb-6 flex justify-end">
+                  <FullReportExpandAllButton />
+                </div>
               )}
-              {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
-            </SectionDisclosure>
+              <SectionDisclosure id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
+                {(section.blocks ?? []).map((block) => (
+                  <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
+                ))}
+                {key === "background" && (
+                  <Link to={`/tasks/${taskId}/result?view=baseline`} className={cn(LINK_CLASS, "mt-4 inline-block text-body")}>
+                    {READ_BASELINE}
+                  </Link>
+                )}
+                {/* Each option's own assessment, under the prose and apart from it. */}
+                {key === "options" && assessed.length > 0 && (
+                  <ul role="list" className="print-hide mt-4 space-y-1.5 text-body">
+                    {assessed.map((row) => (
+                      <li key={row.option_id}>
+                        <Link to={cardPath(taskId, row.option_id ?? "")} state={CARD_FROM_REPORT} className={LINK_CLASS}>
+                          {readAssessmentOf(scrub(comparisonName(row)))}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
+              </SectionDisclosure>
+            </Fragment>
           );
         })}
 

@@ -763,7 +763,7 @@ export function mockScopingReport(
     report_id: "e3000000-0000-4000-8000-000000000001",
     generation: 1,
     created_at: "2026-11-30T13:00:00Z",
-    scope_line: `This report compares ${comparison.length - 1} options for cutting carbon emissions from home heating with current policy. Three other longlist options were not assessed.`,
+    scope_line: `Compares ${comparison.length - 1} options with current policy in the United Kingdom.`,
     covers: comparison
       .filter((entry) => !entry.current_policy)
       .map((entry, index) => ({
@@ -774,7 +774,8 @@ export function mockScopingReport(
       })),
     out_of_date: false,
     comparison,
-    page: reportWritten.page,
+    // The writer's title, beside the question the report was written for.
+    page: { ...reportWritten.page, title: "Options for cutting carbon emissions from home heating" },
     sections: reportWritten.sections,
   };
 }
