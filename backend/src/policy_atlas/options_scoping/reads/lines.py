@@ -212,12 +212,27 @@ def chunks_for_range(document: DocumentText, line_from: int, line_to: int) -> li
     return [ChunkPart(cid, document.contents[cid][a:b]) for cid, (a, b) in spans.items()]
 
 
-def quote_lines(lines: Sequence[Line], quote: str) -> tuple[int, int] | None:
+def line_matcher(lines: Sequence[Line]) -> QuoteMatcher:
+    """Return a quote matcher over ``lines`` whose spans name line numbers.
+
+    One matcher serves every quote of one document: it returns the n-th place
+    for the n-th use of the same words, so two notes that quote a repeated
+    sentence get its two places.
+    """
+    # Each line is its own segment, so a match's spans name the lines it touches.
+    return QuoteMatcher(build_basis([(str(line.number), line.text) for line in lines]))
+
+
+def quote_lines(
+    lines: Sequence[Line], quote: str, *, matcher: QuoteMatcher | None = None
+) -> tuple[int, int] | None:
     """Return the line range a quote is found on.
 
     Args:
         lines: The lines to search, such as a document's or the part of it sent.
         quote: The quoted words.
+        matcher: The document's :func:`line_matcher`, when several quotes of
+            one document are looked up; made from ``lines`` when not given.
 
     Returns:
         ``(line_from, line_to)`` of the lines the match touches, or ``None``
@@ -225,10 +240,7 @@ def quote_lines(lines: Sequence[Line], quote: str) -> tuple[int, int] | None:
     """
     if not quote.strip():
         return None
-    # Each line is its own segment, so the match's spans name the lines it touches.
-    match = QuoteMatcher(build_basis([(str(line.number), line.text) for line in lines])).find(
-        quote
-    )
+    match = (matcher or line_matcher(lines)).find(quote)
     numbers = [int(span.chunk_id) for span in match.spans if span.chunk_id is not None]
     if match.status == "failed" or not numbers:
         return None
