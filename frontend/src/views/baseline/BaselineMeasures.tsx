@@ -101,15 +101,19 @@ export function BaselineMeasures({
   // The form that just shut, so focus goes back to its pencil or to "Add a measure".
   const shut = useRef<string | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const level = useContext(SubheadingLevelContext);
+  const data = baseline.data ?? null;
   useEffect(() => {
     const target = shut.current;
-    if (editing !== null || target === null) return;
+    // After a write, wait for the list read again, so the pencil found is one that stays.
+    if (editing !== null || target === null || baseline.isFetching) return;
     shut.current = null;
-    // A removed measure has no pencil; "Add a measure" keeps focus in the list.
-    (document.getElementById(editButtonId(target)) ?? addButton.current)?.focus();
-  }, [editing]);
-  const data = baseline.data ?? null;
+    // A removed measure has no pencil, nor a row that moved into a shut group:
+    // "Add a measure" keeps focus in the list, else the section's own heading.
+    const heading = root.current?.closest("section")?.querySelector<HTMLElement>(":scope > :is(h2, h3) > button");
+    (document.getElementById(editButtonId(target)) ?? addButton.current ?? heading)?.focus();
+  }, [editing, baseline.isFetching, data]);
   if (data === null) return null;
 
   const editable = data.correctable && !publicView && task.data?.is_owner !== false;
@@ -131,7 +135,7 @@ export function BaselineMeasures({
 
   if (groups.length === 0 && !editable) return null;
   return (
-    <div className="mt-2">
+    <div ref={root} className="mt-2">
       {list === "in_force" && (
         <LevelHeading level={level} className="mb-1 text-lead font-bold text-navy max-md:text-body">
           {MEASURES_IN_FORCE}
