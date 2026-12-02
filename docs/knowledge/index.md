@@ -86,6 +86,8 @@ request that changes the code, and run `make okf-validate`.
 * [An earlier honesty rule can defeat a new capability line](prompt-honesty-rules-route-around-new-capability.md) - when you add a prompt capability.
 * [Langfuse usage buckets are exclusive](langfuse-usage-buckets-are-exclusive.md) - when you report usage to Langfuse.
 * [structlog is the only logger](logging-structlog.md) - when you add logging.
+* [A new route step is registered in several places](new-route-step-registration-places.md) - when you add a step to `model_routes.toml`.
+* [A stream that goes silent part-way fails as a raw httpx error](stream-silence-is-a-raw-transport-error.md) - when you retry a streamed call.
 
 ## Evidence search: search and ingest (`evidence_search/sourcing`)
 
@@ -101,6 +103,8 @@ request that changes the code, and run `make okf-validate`.
 * [Per-item isolation belts re-raise configuration errors](isolation-belts-reraise-config-errors.md) - when you add a per-item except.
 * [Byte budgets reserve then shrink](reserve-then-shrink-byte-budgets.md) - when you change ingest budgets.
 * [Full-text chunk hashes depend on a pymupdf4llm patch](fulltext-chunk-hash-determinism.md) - when you upgrade pymupdf4llm.
+* [Chunks join back to the parsed text; headings live only in the locator](chunks-join-to-parsed-text-headings-in-locator.md) - when you show a document as text or lines.
+* [The acquire step embeds the whole task, and any embedding row counts as done](embedding-pass-whole-task-and-any-row-counts.md) - when you turn embedding off or write vectors.
 
 ## Evidence search: screening, grouping and extraction (`assess`, `corpus`, `group`, `extract`)
 
@@ -127,6 +131,7 @@ request that changes the code, and run `make okf-validate`.
 
 * [A link's verdict is a weighted score; a pathway shows its lowest link](lower-grade-colours-the-canvas.md) - when a canvas looks empty.
 * [Study geography from abstracts is mostly unknown](study-geography-from-abstracts-mostly-unknown.md) - when you show where an option was tried.
+* [A document handle is an id prefix; a line range belongs to the task's document row](document-handles-and-line-ranges.md) - when you cite or name documents to a model.
 
 ## Frontend (`frontend/src`)
 
