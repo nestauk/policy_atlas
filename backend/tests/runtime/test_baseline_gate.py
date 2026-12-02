@@ -10,7 +10,7 @@ Four properties carry that:
   can see that nobody confirmed it;
 - an Evidence search walk never reaches it, whatever the mode — the point lives
   on the scoping lattice alone (A2);
-- the card states an absent key assumption instead of hiding it.
+- the card names no key assumption.
 """
 
 from __future__ import annotations
