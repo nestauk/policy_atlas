@@ -35,6 +35,12 @@ ASGI (Asynchronous Server Gateway Interface) is the interface between the web se
 7. **Starlette's test client joins a streamed request body into one message.** A test with
    a generator body proves "no `Content-Length`", not "many chunks". Count across messages
    in a test at the middleware, and check chunked requests on a real uvicorn with `curl`.
+8. **One route can carry its own larger limit.** `LARGER_LIMITS` in `api/body_limit.py`
+   matches the method and the whole path (`fullmatch`). A file sent as base64 text grows by
+   a third, so a 1 MB picture is about 1.4 MB of JSON: the announcement picture route has
+   1,500,000 bytes, leaving room for the route's own "under 1 MB" refusal. Tested in
+   `backend/tests/api/test_body_limit.py`
+   (`test_the_picture_route_alone_takes_a_body_up_to_its_larger_limit`).
 
 # Why
 

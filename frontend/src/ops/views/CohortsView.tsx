@@ -7,7 +7,7 @@ import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { PageHeader, PagePrimary } from "../../ui/brand/PageHeader";
 import { OpsApiError, useCohorts, useDeleteCohort, useSaveCohort, type Cohort } from "../api";
-import { limitWord, plural } from "../format";
+import { limitWord, plural, sentence } from "../format";
 import {
   ACTIONS_TD_CLASS,
   ACTIONS_TH_CLASS,
@@ -22,11 +22,13 @@ import {
   Loading,
   RowMenu,
   SearchField,
+  ShowMoreFoot,
   TABLE_CLASS,
   TABLE_WRAP_CLASS,
   TD_CLASS,
   TH_CLASS,
   useRecordedToast,
+  useShowMore,
   useSort,
 } from "../ui";
 
@@ -84,6 +86,7 @@ export function CohortsView() {
     },
   );
   const th = { sort, onSort };
+  const { setList, ...more } = useShowMore(rows, JSON.stringify([q, sort]));
 
   if (cohorts.isPending) return <Loading />;
 
@@ -121,8 +124,8 @@ export function CohortsView() {
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((cohort) => (
+              <tbody ref={setList}>
+                {more.shown.map((cohort) => (
                   <tr key={cohort.cohort_id} className="bg-paper">
                     <td className={cn(TD_CLASS, "pl-4")}>
                       <Link
@@ -179,6 +182,7 @@ export function CohortsView() {
             {rows.length === 0 && <EmptyRows label={all.length === 0 ? "No cohorts yet." : "No cohorts match."} />}
           </div>
         )}
+        {!cohorts.isError && <ShowMoreFoot more={more} />}
       </div>
 
       {editing !== null && (
@@ -355,10 +359,4 @@ function CohortDialog({
       </form>
     </Dialog>
   );
-}
-
-/** A command's refusal as a sentence: first letter up, a full stop at the end. */
-function sentence(message: string): string {
-  const text = message.charAt(0).toUpperCase() + message.slice(1);
-  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
