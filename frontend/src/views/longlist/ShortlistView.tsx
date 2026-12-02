@@ -35,13 +35,6 @@ import { AssessmentLine, AssessProgress } from "./assessmentParts";
 
 type LonglistOut = components["schemas"]["LonglistOut"];
 type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
-type RunOut = components["schemas"]["RunOut"];
-
-/** A number from one of a walk's stage summaries, when it gave one. */
-function stageNumber(run: RunOut | null, stage: string, key: string): number | null {
-  const value = run?.stages?.findLast((entry) => entry.stage === stage)?.summary?.[key];
-  return typeof value === "number" ? value : null;
-}
 
 /** The risk appetite as the app's dropdown over the three approved answers. It
  *  patches the plan directly (no chat seeding); the server re-proposes when
@@ -150,12 +143,11 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
       ? []
       : [...new Set([...addedByYou, ...picks, ...options])].filter((option) => option.assessment?.capability_run_id === assessRunId);
   const lastRunAssessed = !walkActive && newest !== null && newest.purpose === "assessment" && newest.status !== "running" && newest.status !== "paused";
-  const runFailed = runOptions.filter((option) => option.assessment?.state === "failed").length;
-  const runDone = {
-    total: stageNumber(newest, "option_assessments", "total") ?? runOptions.length,
-    assessed: stageNumber(newest, "assess_options", "assessed") ?? runOptions.filter((option) => option.assessment?.state === "assessed").length,
-    failed: stageNumber(newest, "assess_options", "failed") ?? runFailed,
-  };
+  // The card's count is the shortlist's now, not one run's: a second run
+  // that assessed three more still says how many shortlisted options are assessed.
+  const placedAssessed = placed.filter((option) => isAssessedNow(option.assessment)).length;
+  const placedFailed = placed.filter((option) => option.assessment?.state === "failed").length;
+  const runDone = { assessed: placedAssessed, total: placedAssessed + placedFailed, failed: placedFailed };
   // Assess: the whole shortlist the first time, then the options without an
   // assessment at their current design (a failed one counts).
   const toAssess = placed.filter((option) => !isAssessedNow(option.assessment));
@@ -290,7 +282,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
           options={runOptions}
           running={assessing}
           done={runDone}
-          reportReady={placed.filter((option) => isAssessedNow(option.assessment)).length >= 2}
+          reportReady={placedAssessed >= 2}
         />
       )}
 

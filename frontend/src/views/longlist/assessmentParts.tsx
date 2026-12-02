@@ -108,7 +108,7 @@ function ProgressLine({ taskId, option }: { taskId: string; option: OptionSummar
  *   taskId: The task.
  *   options: The run's options, in shortlist order.
  *   running: The run is still working.
- *   done: How the run ended, once it has: options assessed, in the run, failed.
+ *   done: Once the run has ended, the shortlisted options assessed now, those plus the failed ones, and the failed ones.
  *   reportReady: Two or more options are assessed, so "Open the report" leads somewhere.
  */
 export function AssessProgress({

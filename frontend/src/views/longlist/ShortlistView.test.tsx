@@ -468,7 +468,7 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(screen.queryByRole("link", { name: "Open the report" })).not.toBeInTheDocument();
   });
 
-  it("the progress card lists only the options of its own run", () => {
+  it("the done card counts every shortlisted option assessed now, not only the newest run's", () => {
     renderShortlist(
       {},
       (longlist) => {
@@ -479,7 +479,7 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
       },
       [{ purpose: "assessment", status: "degraded", capability_run_id: "walk" }],
     );
-    expect(screen.getByText("0 of 1 option assessed. One did not finish.")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 options assessed. One did not finish.")).toBeInTheDocument();
   });
 
   it("says how many did not finish in a word", () => {
