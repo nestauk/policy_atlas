@@ -687,6 +687,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   and a run waits at most eight of those for all its options (`ASSESS_WAIT_CEILING_S`). Both are
   starting values, not measured. A cut-off walk stops before its next step; model calls already in
   flight still finish and are paid for. Condition: staging timings of real assessments.
+- A cut-off option walk can, in a narrow race, store its own general failure reason before the
+  parent stores the time-limit reason (the in-memory "abandoned" mark is set before the walk row is
+  ended). And a failed step of a cut-off walk is still tried again, with its model calls, before
+  the check at commit rolls it back. Drop the in-memory shortcut from the check at commit, and
+  check for the cut-off before a retry. Condition: a wrong reason is seen, or the wasted calls
+  show in cost.
 - `options_scoping/assess/limits.py`: Options are assessed five at a time (`ASSESS_WIDTH`) across
   the whole process, against one database connection pool (by default 5 connections plus 10
   overflow). Each option walk can hold one step connection and up to four tool connections (its
@@ -1238,6 +1244,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Limits in the code
 
+- When the baseline's measure form closes while an unrelated reread of the baseline is under way,
+  focus can return to the row's pencil after the user has moved on. Restore focus only when it
+  rests on the page body or inside the list. Condition: a report of lost or stolen focus.
 - `frontend/src/views/longlist/assessmentPresentation.ts`: An option page's Markdown export writes
   all schemes as one table (with a "Comparable because" column when there are relatives), with no
   separate "Comparable policies" part as the page shows. The scoping report and the baseline share
