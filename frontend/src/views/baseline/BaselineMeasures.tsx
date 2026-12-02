@@ -13,7 +13,6 @@ import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
 import { CAPTION_LABEL_CLASS } from "../../ui/brand/label";
 import {
   ADD_MEASURE,
-  CHANGES_ARE_USED,
   changeCount,
   EDIT_MEASURE,
   MEASURE_STATES,
@@ -36,10 +35,8 @@ import {
   dateCell,
   editableDate,
   eventsWithDate,
-  hasCorrections,
   inForceGroups,
   isStruck,
-  measureList,
   type DateCell,
   type Measure,
   type MeasureGroup,
@@ -118,7 +115,6 @@ export function BaselineMeasures({
 
   const editable = data.correctable && !publicView && task.data?.is_owner !== false;
   const groups = list === "in_force" ? inForceGroups(data) : changeGroups(data);
-  const changed = hasCorrections(data.measures.filter((measure) => measureList(measure) === list));
   const close = () => {
     shut.current = editing;
     setEditing(null);
@@ -181,7 +177,6 @@ export function BaselineMeasures({
           {notice}
         </p>
       )}
-      {changed && <p className="mt-3 text-body text-grey">{CHANGES_ARE_USED}</p>}
     </div>
   );
 }
@@ -208,7 +203,7 @@ function GroupRows({
   onWrite: (change: MeasureWrite) => void;
   onOpenSource: (sourceId: string) => void;
 }) {
-  const [open, setOpen] = useState(group.defaultOpen);
+  const [open, setOpen] = useState(false);
   useExpandForPrint(setOpen);
   const [name, applies, date] = COLUMNS[list];
   return (

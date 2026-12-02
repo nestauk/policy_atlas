@@ -27,13 +27,11 @@ export type Measure = components["schemas"]["BaselineMeasureOut"];
 export type Baseline = components["schemas"]["BaselineOut"];
 type MeasureEvent = components["schemas"]["MeasureEventIO"];
 
-/** One group of rows: its heading, its rows in order, and whether it opens
- *  at first. */
+/** One group of rows: its heading and its rows in order. */
 export interface MeasureGroup {
   key: string;
   title: string;
   rows: Measure[];
-  defaultOpen: boolean;
 }
 
 /** Which list a measure is shown in. */
@@ -84,8 +82,7 @@ function isLocal(measure: Measure): boolean {
  * The measures in force, grouped by the first driver each acts on, in the
  * drivers' order; measures no driver names after them; the measures of
  * single councils or places last, as "Local measures". Each group keeps the
- * ledger's order (home government first). Only the first group opens at
- * first.
+ * ledger's order (home government first).
  *
  * Args:
  *   baseline: The stored baseline.
@@ -99,23 +96,19 @@ export function inForceGroups(baseline: Baseline): MeasureGroup[] {
   for (const driver of baseline.drivers) {
     for (const id of driver.measure_ids ?? []) if (!driverOf.has(id)) driverOf.set(id, driver.driver_id);
   }
-  const groups: MeasureGroup[] = [
+  return [
     ...baseline.drivers.map((driver) => ({
       key: driver.driver_id,
       title: driver.name,
       rows: rows.filter((row) => !isLocal(row) && driverOf.get(row.measure_id) === driver.driver_id),
-      defaultOpen: false,
     })),
     {
       key: "other",
       title: OTHER_MEASURES,
       rows: rows.filter((row) => !isLocal(row) && !driverOf.has(row.measure_id)),
-      defaultOpen: false,
     },
-    { key: "local", title: LOCAL_MEASURES, rows: rows.filter(isLocal), defaultOpen: false },
+    { key: "local", title: LOCAL_MEASURES, rows: rows.filter(isLocal) },
   ].filter((group) => group.rows.length > 0);
-  if (groups.length > 0 && groups[0].key !== "local") groups[0].defaultOpen = true;
-  return groups;
 }
 
 function firstEvent(measure: Measure, marks: MeasureEvent["marks"]): MeasureEvent | undefined {
@@ -132,11 +125,11 @@ function whenEvent(measure: Measure): MeasureEvent | undefined {
 /**
  * What is already changing, grouped by where each change stands ("Announced",
  * "Being consulted on", "Delayed or paused", "Dropped"), soonest date first
- * inside a group and undated last. Only the first group opens at first.
+ * inside a group and undated last.
  */
 export function changeGroups(baseline: Baseline): MeasureGroup[] {
   const rows = baseline.measures.filter((measure) => measureList(measure) === "changing");
-  const groups = CHANGE_GROUPS.map(({ state, title }) => ({
+  return CHANGE_GROUPS.map(({ state, title }) => ({
     key: state,
     title,
     rows: rows
@@ -145,10 +138,7 @@ export function changeGroups(baseline: Baseline): MeasureGroup[] {
       // Stored dates sort as text (`2025` before `2025-04`); ties keep the ledger's order.
       .sort((a, b) => (a.date === b.date ? a.index - b.index : a.date === null ? 1 : b.date === null ? -1 : a.date.localeCompare(b.date)))
       .map(({ row }) => row),
-    defaultOpen: false,
   })).filter((group) => group.rows.length > 0);
-  if (groups.length > 0) groups[0].defaultOpen = true;
-  return groups;
 }
 
 /** A row's date cell: the date in words, or "Not confirmed" with why. */
@@ -204,11 +194,6 @@ export function correctionNote(measure: Measure): { label: string; was: string |
   }
   if (typeof before.name === "string" && before.name !== measure.name) was.push(before.name);
   return { label: CHANGED_BY_YOU, was: was.length > 0 ? wasWords(was) : null };
-}
-
-/** Whether any row carries the reader's correction. */
-export function hasCorrections(measures: readonly Measure[]): boolean {
-  return measures.some((measure) => correctionNote(measure) !== null);
 }
 
 /**

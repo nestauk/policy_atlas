@@ -83,7 +83,6 @@ export const NO_DATE_HINT = "The documents do not give a date for it.";
 export const CHANGED_BY_YOU = "Changed by you";
 export const ADDED_BY_YOU = "Added by you";
 export const REMOVED_BY_YOU = "Removed by you";
-export const CHANGES_ARE_USED = "Your changes are used in the longlist and in every assessment.";
 
 /** "Was: In force." from the values before the reader's change. */
 export function wasWords(values: readonly string[]): string {
