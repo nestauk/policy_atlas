@@ -6,9 +6,10 @@ notes (each with an exact quote and its lines), an outline and a card. A
 document that already has a first read in this task is skipped, so a rerun
 makes no second read. Each note's quote is checked against the text sent with
 the shared ``QuoteMatcher``; a note whose quote is not found is removed and
-counted. The read is stored as one ``document_read`` row and the card on the
-task's document row, in a short transaction of its own when the caller gives
-one, so reads already made outlast a failure of the step. A failed call for one
+counted, and a kept note's lines are the ones its quote is found on. The read
+is stored as one ``document_read`` row and the card on the task's document row,
+in a short transaction of its own when the caller gives one, so reads already
+made outlast a failure of the step. A failed call for one
 document is counted and logged; it does not fail the step.
 """
 
@@ -38,7 +39,6 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
 from policy_atlas.options_scoping.reads.first_read_prompt import (
@@ -56,6 +56,7 @@ from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
     DocumentText,
     load_documents,
+    quote_lines,
     render_lines,
 )
 from policy_atlas.options_scoping.reads.reads_backend import FIRST_READ_STEP, ReadsBackend
@@ -165,8 +166,13 @@ def _call(
 
 def _content(job: _Job, wire: FirstReadWire) -> dict[str, Any]:
     sent = job.document.lines[: job.sent]
-    matcher = QuoteMatcher(build_basis([(None, line.text) for line in sent]))
-    kept = [note for note in wire.notes if matcher.find(note.quote).status != "failed"]
+    # A note's lines are where its quote is found, not the numbers the model gave.
+    found = [(note, quote_lines(sent, note.quote)) for note in wire.notes]
+    kept = [
+        note.model_copy(update={"line_from": at[0], "line_to": at[1]})
+        for note, at in found
+        if at is not None
+    ]
     content = wire.model_dump(mode="json")
     content["notes"] = [note.model_dump(mode="json") for note in kept]
     content["quotes_removed"] = len(wire.notes) - len(kept)

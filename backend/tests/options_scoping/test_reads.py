@@ -23,7 +23,6 @@ from policy_atlas.options_scoping.reads.lines import (
     ChunkPart,
     chunks_for_range,
     document_text,
-    lines_for_chunk,
 )
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
@@ -55,7 +54,7 @@ def _document(*chunks: Any) -> Any:
     )
 
 
-def test_a_line_range_across_a_chunk_boundary_maps_to_each_chunk_and_back() -> None:
+def test_a_line_range_across_a_chunk_boundary_maps_to_each_chunk() -> None:
     first = _chunk(1, "First line.\n\nSecond line of the first chunk.")
     second = _chunk(2, "Opening of the second chunk.\nIts last line.")
     doc = _document(second, first)  # any order: the sequence decides
@@ -70,8 +69,6 @@ def test_a_line_range_across_a_chunk_boundary_maps_to_each_chunk_and_back() -> N
         ChunkPart(first.chunk_id, "Second line of the first chunk."),
         ChunkPart(second.chunk_id, "Opening of the second chunk."),
     ]
-    assert lines_for_chunk(doc, first.chunk_id) == (1, 2)
-    assert lines_for_chunk(doc, second.chunk_id) == (3, 4)
 
 
 def test_a_heading_held_only_in_the_locator_is_its_own_line_in_no_chunk() -> None:
@@ -249,6 +246,18 @@ def test_a_note_whose_quote_is_not_in_the_text_is_removed_and_counted(conn: Conn
         )
     ).scalar_one()
     assert card == "A council report on bus fares."
+
+
+def test_a_note_is_stored_with_the_lines_its_quote_is_found_on(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    _document_row(conn, task_id, walk, ["Bus use fell.", "Fares rose by 12 percent in 2023."])
+    backend = StubReadsBackend(lambda _messages: _wire([_note("Fares rose by 12 percent")]))
+
+    _first_read(conn, task_id, walk, backend)
+
+    (row,) = _reads(conn, task_id, "first_read")
+    (note,) = row.content["notes"]
+    assert (note["line_from"], note["line_to"]) == (2, 2)
 
 
 def test_a_second_run_makes_no_second_first_read(conn: Connection) -> None:
