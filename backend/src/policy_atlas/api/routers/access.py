@@ -952,9 +952,12 @@ def readable_or_public_task(
 ) -> Access:
     """Resolve an active task through its read grade or the public leg.
 
-    This is the only public-leg helper. Its callers are exclusively task
-    037's eleven conditionally-public read routes; listings, cascades and all
-    other access grades deliberately do not consult ``is_public``.
+    This is the only public-leg helper. Its callers are exclusively the
+    conditionally-public read routes: the task itself, the Evidence search
+    read models (``read_models.py``), the scoping reads (the baseline, the
+    longlist, the options, one option, an option's assessment and the
+    report) and the theory-of-change reads. Listings, cascades and all other
+    access grades deliberately do not consult ``is_public``.
 
     Args:
         conn: Open database connection.
