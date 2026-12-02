@@ -392,6 +392,20 @@ and timed out after 644 s on its first attempt, and the write does not try a fai
 writer call again, so the page failed; started again it passed. The writer call now
 gets one more attempt after a transport failure (the fix commit that follows).
 
+### Live check 5 (started 2026-12-02): five options, in progress at the build's close
+
+The owner asked for a five-option live assessment. It was started on pull request 2's
+branch at the merge of `81508272` (three more options put back on the shortlist, then
+`POST /assessments`; cap 15 US dollars) and was still running when the build closed, at
+the owner's word, so that the review phase could start. Its outputs go to
+`research/build/live-check-5/` (gitignored): `poll.log` while it runs, then the step
+tables, the exported pages and `report-5.md`, and a results note. **Its figures are not
+in this record.** The review phase reads that folder, records the result here, and
+treats any fault it shows as a finding. The backend that runs it serves port 8000 from
+pull request 2's worktree without reload: do not start another backend or `make dev`
+until its walks have ended (a backend start marks running walks as interrupted), and do
+not run two test gates at once while it runs (two timing tests fail under load).
+
 ## End-to-end command
 
 The flow was driven through the HTTP routes of a backend started from pull request 2's
@@ -511,6 +525,19 @@ options of a shortlist with one failed option is at once shown as out of date, b
 R4 compares with the whole shortlist. Listed as a deviation: a page rewrite exists as a
 function with a test but has no route (the plan lists only the report rewrite).
 
+**After the owner's rulings.** The `/security-review` command ran once on pull request 1
+at `81508272` (base `origin/dev`): no finding at its bar; one observation below it
+(`_measure_names` in `api/read_models/repository.py` reads a measure's name by id with no
+task filter; not exploitable, left for the review phase). At the owner's word the build
+closed before `/security-review` on pull request 2 and `/code-review` on either branch
+were run as commands: they are the review phase's work. Commits after the exit reviews
+above that no reviewer has read: on pull request 1 `52f7e089` (repair timeout) and
+`81508272` (writer retry on a stalled stream, `call_with_retry` takes a function); on
+pull request 2 `bd44588b` (review fixes), `f69c4d59` (page prompt, timeouts), `e7fc9657`
+(the out-of-date rule) and the merges. The last full gate on pull request 2 ran at
+`e7fc9657` (5,122 backend, 2,071 frontend tests); the merge of `81508272` after it was
+checked with lint, the type check and `tests/options_scoping` (621 tests) only.
+
 ## Simplification (build step 5c)
 
 **Pull request 1.** The `simplify` skill ran on `git diff dev...HEAD` (a deep-reasoner
@@ -573,12 +600,12 @@ code. Assumptions that a reader should know:
 - A3b (the longlist built on the old baseline against the new one): not run. The old
   baseline path is deleted on this branch; the comparison would need a run from `dev`.
 - The migrations were not run on a copy of staging data (round trips pass in the tests).
-- The repair timeout of 180 s and `option_page_v3` have not run on live models.
-- A five-option assessment has not run; the cost and the pool width come from a
-  two-option run and the one-call measurement A3c.
+- The five-option assessment (live check 5) was running at the build's close; its result
+  is not recorded here.
+- The full gate has not run on pull request 2's final merge commit.
 - The evaluation set covers one policy field and two options.
-- The owner's polish pass on the screens, the owner's hand check of the texts (Q6, A7)
-  and the A4 ruling are open.
+- The owner's polish pass on the screens and the owner's hand check of the texts (Q6,
+  A7) are open. The A4 ruling is made (show the plot).
 - No second-family (Codex) review of any part: unavailable in this build.
 - `/code-review` and `/security-review` at each pull request exit (plan Phases 6 and 13):
   see the review handoff.
