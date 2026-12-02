@@ -537,6 +537,45 @@ def test_a_writer_call_that_fails_in_transport_is_not_sent_again_by_the_step(
     assert [step for step, _ in backend.structured_calls] == ["baseline_write"]
 
 
+def _stalls_then(answers: list[BaselineWire | None]) -> Any:
+    """A writer answer that goes silent mid-stream (``None``) or answers, in turn."""
+
+    def answer(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+        reply = answers.pop(0)
+        if reply is None:
+            raise httpx.ReadTimeout("no piece within the step's timeout")
+        return reply
+
+    return answer
+
+
+def test_a_writer_stream_that_goes_silent_once_is_sent_again_and_stored(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    reply = _baseline([_sentence("About it.", "own", [])])
+    backend = StubReadsBackend(answers={"baseline_write": _stalls_then([None, reply])})
+
+    _write(conn, task_id, walk, backend)
+
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
+    assert artefact_out(conn, task_id) is not None
+
+
+def test_a_writer_stream_that_goes_silent_twice_fails_the_write_after_two_calls(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    backend = StubReadsBackend(answers={"baseline_write": _stalls_then([None, None, None])})
+
+    with pytest.raises(WriteFailed):
+        _write(conn, task_id, walk, backend)
+
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
+
+
 def test_a_writer_answer_with_the_wrong_sections_is_asked_for_once_more(
     conn: Connection,
 ) -> None:
