@@ -518,7 +518,7 @@ describe("PastRunLine — a run the stream is not following", () => {
 
   it("words a past assessment walk as the options assessed and the report ready, never the baseline", () => {
     const { container } = past({ run: run({ purpose: "assessment" }), capability: "options_scoping" });
-    expect(screen.getByText("The options are assessed and the report is ready")).toBeInTheDocument();
+    expect(screen.getByText("The options are assessed")).toBeInTheDocument();
     expect(container).not.toHaveTextContent(/baseline/i);
     expect(screen.getByRole("link", { name: "Read it →" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=report`);
   });

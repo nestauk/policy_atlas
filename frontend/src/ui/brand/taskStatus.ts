@@ -162,7 +162,7 @@ export const READY_WORDS: Record<WalkKind, string> = {
   longlist: "The longlist is ready",
   option_search: "The option's search is done",
   shortlist: "The shortlist is proposed",
-  assessment: "The options are assessed and the report is ready",
+  assessment: "The options are assessed",
   toc_draft: "Theory drafted",
   toc_read: "Theory drafted",
   toc_check: "Evidence checked",
