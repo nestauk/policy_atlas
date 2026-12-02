@@ -59,7 +59,7 @@
   "backend/src/policy_atlas/runtime/longlist_verbs_prompt.py": "df927694f4a4c80f396abb58df23505ef57e62a14a06f0662febd47a1441dc45",
   "backend/src/policy_atlas/runtime/option_design_prompt.py": "c6b6f9de355d255b8555ef56189233b40bbcd55398dd2087cfa68fe38de20e58",
   "backend/src/policy_atlas/runtime/task_agent_prompt.py": "fcef5945e88eec127e28937974b79f3dc94be4d6a6ea0122fb7143ae2b5355d7",
-  "backend/src/policy_atlas/runtime/task_agent_scoping_prompt.py": "a8bb043d92a6e96e9941cd034517bf068b876587fbb7b30943897bdd79d1b68b",
+  "backend/src/policy_atlas/runtime/task_agent_scoping_prompt.py": "dc0819f74a74ad73eb106795ffad6d4fa29367463053d03229326128f97bc7b2",
   "backend/src/policy_atlas/runtime/task_agent_toc_prompt.py": "e78a015ba6e653e83c10ab57f2c8175205b46175a383d5d6bbb9faf48da4a599",
   "backend/src/policy_atlas/runtime/task_plan.py": "7ae29574e72a2e4ed41439982d8a71bc9d908d384c4444c14f92c0e6f983f848",
   "backend/src/policy_atlas/runtime/title_prompt.py": "34ff889fbf5878cfceaba4d9a4cab305dabaa987da2643c049dbccd64d597d18",
