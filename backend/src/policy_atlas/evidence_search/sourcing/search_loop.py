@@ -621,11 +621,12 @@ def parse_planned_queries(context: dict[str, Any]) -> list[PlannedQuery] | None:
 
     Returns:
         The queries, each once, in plan order; ``None`` when the directive
-        asks for none.
+        asks for none. A plan with no group is an empty list: it searches
+        nothing.
 
     Raises:
         SearchDirectiveError: If ``planned_queries`` is not ``true``, or the
-            stored plan is missing, malformed or holds no query.
+            stored plan is missing or malformed, or its groups hold no query.
     """
     raw = context.get("search")
     if not isinstance(raw, dict) or "planned_queries" not in raw:
@@ -664,7 +665,7 @@ def parse_planned_queries(context: dict[str, Any]) -> list[PlannedQuery] | None:
             entry = PlannedQuery(source, query.strip(), government, from_year)
             if entry not in planned:
                 planned.append(entry)
-    if not planned:
+    if groups and not planned:
         raise SearchDirectiveError("the stored search plan holds no query")
     return planned
 
@@ -2193,6 +2194,9 @@ def run_search(
             dois=[str(doi) for doi in user_dois],
         )
     depth, raw_filters, guidance = parse_search_directive(context.context)
+    if parse_planned_queries(context.context) == []:
+        # A stored plan with no query searches nothing: no source is asked.
+        backends = []
     constants = DEPTH_CONSTANTS[depth]
     names = [backend.name for backend in backends]
     validated = validate_scope_filters(raw_filters, backend_names=names)

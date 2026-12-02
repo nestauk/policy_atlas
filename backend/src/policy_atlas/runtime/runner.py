@@ -74,7 +74,7 @@ from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
-from policy_atlas.runtime import option_search, steering_events
+from policy_atlas.runtime import assessment, option_search, steering_events
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
     build_watch_discretion_hook,
@@ -102,6 +102,7 @@ from policy_atlas.runtime.harness import run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
 from policy_atlas.runtime.scoping_plan import (
+    ASSESSMENT_PURPOSE,
     BASELINE_GATE_STEP,
     LONGLIST_PURPOSE,
     TARGETED_PURPOSE,
@@ -229,6 +230,18 @@ LLM_BEARING_COMPONENTS = frozenset(
         "measures_ledger",
         "baseline_analysts",
         "baseline_write",
+        # One option's assessment: the search plan, the screen, the ledger,
+        # the map, the six papers, the chain, the page and the preferences.
+        "option_search_plan",
+        "option_screen",
+        "scheme_ledger",
+        "option_map",
+        "option_analysts",
+        "option_claims",
+        "page_write",
+        "option_preferences",
+        # The report over the assessed options.
+        "scoping_report",
     }
 )
 SPINE_COMPONENTS = frozenset(SPINE)
@@ -518,6 +531,10 @@ class RunPlanOutcome:
     collation_render: str = ""
     capability_run_id: uuid.UUID | None = None
     follow_on: str | None = None
+
+
+class _WalkCutOff(Exception):
+    """A child walk's parent cut it off while a step ran; the step rolls back."""
 
 
 @dataclass
@@ -1043,6 +1060,9 @@ def _run_plan_impl(
     # run, on a resumed walk).
     option_search_children: list[uuid.UUID] | None = None
     option_searches_joined = False
+    # An assessment run's option walks: started and waited for once, before
+    # ``assess_options``.
+    options_assessed = False
     # A theory-of-change check walk's item searches (S3): the same
     # two barriers, dispatched before the first step and joined before
     # ``toc_select``. A ToC walk never pauses, so never resumes.
@@ -1201,6 +1221,23 @@ def _run_plan_impl(
 
     while remaining_steps:
         step = remaining_steps.pop(0)
+        # An assessment's option walk its parent cut off (its time ran out,
+        # or the parent ended) stops here: its thread runs on after the cut,
+        # and must not make more calls or write more.
+        if (
+            purpose == ASSESSMENT_PURPOSE
+            and parent_capability_run_id is not None
+        ) and option_search.walk_cut_off(
+            engine, task_id=task_id, capability_run_id=capability_run_id
+        ):
+            return _finish_run(
+                engine,
+                step_outcomes,
+                flagged_events,
+                status="aborted",
+                capability_run_id=capability_run_id,
+                task_id=task_id,
+            )
         # The user stopped a theory-of-change walk: end it before the
         # next step; what finished stays.
         if purpose == TOC_PURPOSE and toc_stop_requested(
@@ -1320,6 +1357,28 @@ def _run_plan_impl(
                             stage,
                             f"{joined.failed} of {joined.total} second searches did not finish",
                         )
+        if (
+            purpose == ASSESSMENT_PURPOSE
+            and step.component == "assess_options"
+            and not options_assessed
+        ):
+            # Every option's walk, started on the assessment pool and waited
+            # for outside any transaction; ``assess_options`` then counts how
+            # they ended. Runner-level, as the option searches are.
+            options_assessed = True
+            assessment.run_option_assessments(
+                engine,
+                task_id=task_id,
+                parent_id=capability_run_id,
+                evidence_scope_id=evidence_scope_id,
+                plan_row={
+                    "plan_id": steering_state.plan_id,
+                    "version": steering_state.plan_version,
+                    "payload": steering_state.plan.model_dump(mode="json"),
+                },
+                backends=backend_bundle,
+                session_id=session_id,
+            )
         if purpose == LONGLIST_PURPOSE:
             # The fan-out: the first step after ``suggest`` (whether it
             # succeeded or not — the user's own options are entrants either
@@ -1900,6 +1959,16 @@ def run_plan(
             steps=step_outcomes,
             flagged_events=flagged_events,
             capability_run_id=capability_run_id,
+        )
+    except _WalkCutOff:
+        # Ends as the before-step check does.
+        return _finish_run(
+            engine,
+            park_context["step_outcomes"],
+            park_context["flagged_events"],
+            status="aborted",
+            capability_run_id=park_context["capability_run_id"],
+            task_id=task_id,
         )
     except Exception:
         # A longlist walk that raised after its fan-out leaves no child
@@ -5753,6 +5822,15 @@ def _open_capability_run(
                 parent_capability_run_id=parent_capability_run_id,
             )
         )
+        if purpose == ASSESSMENT_PURPOSE:
+            # An option's walk is recorded on its assessment row as it opens.
+            assessment.attach_walk(
+                conn,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                evidence_scope_id=evidence_scope_id,
+                scope_context=scope_context,
+            )
         events.append(
             conn,
             task_id=task_id,
@@ -5784,7 +5862,11 @@ def _finish_run(
 ) -> RunPlanOutcome:
     with engine.connect() as conn:
         walk_scope = conn.execute(
-            select(evidence_scope.c.purpose, capability_run.c.parent_capability_run_id)
+            select(
+                evidence_scope.c.purpose,
+                evidence_scope.c.context,
+                capability_run.c.parent_capability_run_id,
+            )
             .select_from(
                 capability_run.join(
                     evidence_scope,
@@ -5796,7 +5878,11 @@ def _finish_run(
             .where(capability_run.c.task_id == task_id)
         ).one_or_none()
     purpose = walk_scope.purpose if walk_scope is not None else None
-    if purpose in (LONGLIST_PURPOSE, TOC_PURPOSE):
+    if purpose in (LONGLIST_PURPOSE, TOC_PURPOSE) or (
+        walk_scope is not None
+        and purpose == ASSESSMENT_PURPOSE
+        and walk_scope.parent_capability_run_id is None
+    ):
         # Every end of a longlist walk — the spine failed, an abort, or the
         # walk's own finish — ends the option searches the join never waited
         # for, before the walk itself. After a join, a no-op.
@@ -5834,11 +5920,12 @@ def _finish_run(
         # but is still an option search: the thread the user is watching
         # is the longlist's, and its end must not close it either (P3).
         is_option_search = walk is not None and walk.purpose == TARGETED_PURPOSE
-        if (
+        cut_off = (
             (is_child or is_option_search)
             and walk is not None
             and walk.status not in ("running", "paused")
-        ):
+        )
+        if cut_off:
             # The parent's join (or its end) cut this option search off and
             # counted it failed; its late finish keeps that
             # record and appends no second terminal event.
@@ -5880,6 +5967,17 @@ def _finish_run(
         # watching belongs to its parent. Nor does any option search.
         # Nor does a theory-of-change walk: the thread stays open
         # through the check and after it.
+        if purpose == ASSESSMENT_PURPOSE and walk_scope is not None and not cut_off:
+            # An assessment the walk leaves on its way ends ``failed``, with why.
+            # A walk cut off by its parent leaves that to the parent, which
+            # gives the reason it was cut.
+            assessment.end_assessment_walk(
+                conn,
+                task_id=task_id,
+                scope_context=walk_scope.context,
+                status=status,
+                outcomes=outcomes,
+            )
         if (
             status in ("succeeded", "degraded")
             and not is_child
@@ -6173,6 +6271,12 @@ def _run_step_attempt(
                         summary=component_summary,
                         root_span=run_span,
                     )
+                # An option walk cut off while this step ran leaves none of
+                # the step's writes behind: the raise rolls the transaction back.
+                if option_search.child_walk_cut_off_before_commit(
+                    conn, task_id=task_id, capability_run_id=capability_run_id
+                ):
+                    raise _WalkCutOff
             if registry_component == "synthesise" and component_summary is not None:
                 try:
                     # Deliberately outside the component transaction (a summary
@@ -6239,6 +6343,18 @@ def _run_step_attempt(
                 run_id=str(run_id),
                 **component_summary,
             )
+    except _WalkCutOff:
+        # The step's run closes failed (never completed); the walk ends at
+        # ``run_plan``'s boundary, with no retry.
+        _record_failure_backstop(
+            engine,
+            task_id=task_id,
+            run_id=run_id,
+            registry_component=registry_component,
+            error="The walk was cut off before this step finished.",
+            stamp=stamp,
+        )
+        raise
     except Exception as exc:
         wall_clock_s = time.monotonic() - started
         error = _bounded_error(exc)

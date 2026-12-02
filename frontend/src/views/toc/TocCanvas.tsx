@@ -24,12 +24,11 @@ import {
 import { prefersReducedMotion } from "../../lib/motion";
 import { ExitFullScreenIcon, FitIcon, FullScreenIcon } from "../../ui/brand/icons";
 import { scrub } from "../../lib/scrub";
-import { cn } from "../../ui/brand/cn";
+import { CriticalMark, TheoryBox } from "../../ui/brand/theoryOfChange";
 import { VERDICT_VAR } from "../../ui/brand/verdictTones";
 import type { Selection } from "./DetailPanel";
 import { imageBounds } from "./exports";
 import { useGlide, type GlideTarget } from "./glide";
-import { CriticalMark } from "./ReadingGuide";
 import {
   BOX_H,
   BOX_W,
@@ -189,15 +188,14 @@ function BoxView({ data }: NodeProps<BoxNode>) {
   const criteria = box.result_criteria;
   const tip = [criteria.definition, criteria.indicator !== null ? `Indicator: ${criteria.indicator}` : null].filter(Boolean).join(" · ");
   return (
-    <div
+    <TheoryBox
+      code={box.code}
+      text={box.text}
       title={tip === "" ? undefined : scrub(tip)}
+      codeClassName={data.landed ? "anim-swap-in" : undefined}
       className={[
-        // Rounded corners stay; the paper weight and the
-        // Line 2 hairline are the cards' (DESIGN.md § Elevation).
-        "relative flex items-center rounded-lg border bg-paper px-3.5 text-meta font-semibold leading-snug text-navy shadow-paper",
         data.live ? "cursor-default" : "cursor-pointer",
         data.arriving ? "anim-rise" : "",
-        box.code !== null ? "pt-3.5" : "",
         data.selected || data.connecting ? "border-blue ring-4 ring-blue-tint" : "border-line-2",
         data.dim ? "opacity-20" : "",
         data.ghost ? "border-dashed !border-blue opacity-60" : "",
@@ -209,10 +207,8 @@ function BoxView({ data }: NodeProps<BoxNode>) {
       ))}
       {/* The box being written: a blue border breathing over the hairline, on the one 1.6 s rhythm (still under reduced motion). */}
       {data.newest && <span aria-hidden="true" data-testid="toc-box-writing" className="pointer-events-none absolute -inset-px rounded-lg border-2 border-blue anim-breathe" />}
-      {box.code !== null && <span className={cn("absolute left-3.5 top-0.5 text-caption leading-none text-grey", data.landed && "anim-swap-in")}>{box.code}</span>}
-      <span className="line-clamp-3">{scrub(box.text)}</span>
       {data.needsEvidence && <span className="absolute bottom-0.5 right-3 text-caption font-normal italic leading-none text-grey">Needs evidence</span>}
-    </div>
+    </TheoryBox>
   );
 }
 

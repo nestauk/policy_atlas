@@ -1,4 +1,4 @@
-"""Pins for the ``task_agent_scoping_v8`` prompt surface (task 044, deliverable 6; task 046)."""
+"""Pins for the ``task_agent_scoping_v9`` prompt surface (task 044, deliverable 6; task 046)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from policy_atlas.runtime.task_agent_scoping_prompt import (
 
 
 def test_version_pinned() -> None:
-    assert TASK_AGENT_SCOPING_PROMPT_VERSION == "task_agent_scoping_v8"
+    assert TASK_AGENT_SCOPING_PROMPT_VERSION == "task_agent_scoping_v9"
 
 
 def test_the_prompt_and_the_draft_offer_no_depth() -> None:

@@ -4,12 +4,13 @@ For each document of the scope that passed the screen, best screen result
 first and up to a limit, one model call reads the numbered text and returns
 notes (each with an exact quote and its lines), an outline and a card. A
 document that already has a first read in this task is skipped, so a rerun
-makes no second read. Each note's quote is checked against the text sent with
-the shared ``QuoteMatcher``; a note whose quote is not found is removed and
-counted, and a kept note's lines are the ones its quote is found on. The read
-is stored as one ``document_read`` row and the card on the task's document row,
-in a short transaction of its own when the caller gives one, so reads already
-made outlast a failure of the step. A failed call for one
+makes no second read; one read by another walk while this call ran is checked
+again just before the store and not stored twice. Each note's quote is checked
+against the text sent with the shared ``QuoteMatcher``; a note whose quote is
+not found is removed and counted, and a kept note's lines are the ones its quote
+is found on. The read is stored as one ``document_read`` row and the card on the
+task's document row, in a short transaction of its own when the caller gives
+one, so reads already made outlast a failure of the step. A failed call for one
 document is counted and logged; it does not fail the step.
 """
 
@@ -134,9 +135,19 @@ def _already_read(conn: Connection, *, task_id: uuid.UUID, ids: list[uuid.UUID])
     )
 
 
-def _metadata(
+def document_metadata(
     conn: Connection, *, task_id: uuid.UUID, ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, dict[str, Any]]:
+    """Return each document's stored source metadata.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        ids: The ``task_source_snapshot_id`` values.
+
+    Returns:
+        The metadata of each document found, by id.
+    """
     if not ids:
         return {}
     rows = conn.execute(
@@ -213,7 +224,8 @@ def first_read_scope(
 
     Returns:
         Counts: ``documents`` (the chosen set), ``read`` (new reads stored),
-        ``already_read``, ``failed`` (a call that failed twice, an answer cut
+        ``already_read`` (a read another walk stored while this one's call ran
+        included), ``failed`` (a call that failed twice, an answer cut
         off at the output limit included), ``failed_documents`` (their titles),
         ``empty`` (no text to read), ``cut`` (texts cut at the line limit),
         ``quotes_removed``, and ``usage_totals``.
@@ -226,7 +238,7 @@ def first_read_scope(
     done = _already_read(conn, task_id=task_id, ids=chosen)
     todo = [tss_id for tss_id in chosen if tss_id not in done]
     documents = load_documents(conn, task_id=task_id, task_source_snapshot_ids=todo)
-    metadata = _metadata(conn, task_id=task_id, ids=todo)
+    metadata = document_metadata(conn, task_id=task_id, ids=todo)
 
     jobs: list[_Job] = []
     empty = cut = 0
@@ -255,11 +267,11 @@ def first_read_scope(
         jobs.append(_Job(tss_id, document, sent, messages))
 
     usage = UsageAccumulator()
-    read = failed = quotes_removed = 0
+    read = failed = raced = quotes_removed = 0
     failed_documents: list[str] = []
 
     def progress() -> None:
-        finished = read + failed
+        finished = read + failed + raced
         liveness.publish_progress(
             activity=activity("first_read.progress", done=finished, total=len(jobs)),
             done=finished,
@@ -294,6 +306,18 @@ def first_read_scope(
             quotes_removed += content["quotes_removed"]
             now = datetime.now(UTC)
             with connect() if connect is not None else nullcontext(conn) as db:
+                # Another walk on the task may have read it meanwhile: the
+                # document's row lock orders the two stores, then the check.
+                db.execute(
+                    select(task_source_snapshot.c.task_source_snapshot_id)
+                    .where(task_source_snapshot.c.task_id == task_id)
+                    .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
+                    .with_for_update()
+                )
+                if _already_read(db, task_id=task_id, ids=[job.tss_id]):
+                    raced += 1
+                    progress()
+                    continue
                 db.execute(
                     document_read.insert().values(
                         document_read_id=uuid.uuid4(),
@@ -322,7 +346,7 @@ def first_read_scope(
     summary = {
         "documents": len(chosen),
         "read": read,
-        "already_read": len(done),
+        "already_read": len(done) + raced,
         "failed": failed,
         "failed_documents": sorted(failed_documents),
         "empty": empty,

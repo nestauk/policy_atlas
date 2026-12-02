@@ -19,6 +19,10 @@ type ConflictCode =
   | "link_source_capability"
   | "nothing_to_propose"
   | "not_included"
+  | "too_many_options"
+  | "nothing_to_assess"
+  | "nothing_to_rewrite"
+  | "options_not_assessed"
   | "user_capacity"
   | "task_quota"
   | "confirm_expired"
@@ -48,6 +52,13 @@ export const conflictSentences: Record<ConflictCode, string> = {
   // The shortlist's refusals.
   nothing_to_propose: "Every included option already has a place or was set aside. There is nothing left to propose.",
   not_included: "Only an included option can be on the shortlist.",
+  // Assess's refusals.
+  // The shortlist says how many to take off (`assessLimitLine`); this is the line without the number.
+  too_many_options: "You can assess up to 10 options. Take some off the shortlist.",
+  nothing_to_assess: "Every shortlisted option is already assessed.",
+  // The report's rewrite.
+  nothing_to_rewrite: "A report needs two assessed options on the shortlist.",
+  options_not_assessed: "Some shortlisted options have no assessment yet. Assess them first.",
   // Per-user caps and the check-in confirmation window.
   // No numbers here: the limits are server settings (RUNS_PER_USER,
   // TASK_QUOTA_PER_YEAR) and the quota banner reads its number from `/me`.

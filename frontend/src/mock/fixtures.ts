@@ -59,6 +59,17 @@ export const STAGE_PRESENTATION: Record<StageKey, readonly [label: string, blurb
   toc_choose: ["Choosing pathways", "The best-evidenced routes kept."],
   toc_summarise: ["Writing titles and summaries", "Plain titles and one sentence per connection."],
   toc_report: ["Writing the report", "The report, as it is written."],
+  option_assessments: ["Assessing each option", "One close reading for each option, a few at a time."],
+  assess_options: ["Assessing each option", "One close reading for each option, a few at a time."],
+  scoping_report: ["Writing the report", "The assessed options compared."],
+  option_search_plan: ["Planning the searches", "Searches for the option's effects, schemes, setting, delivery, critics and relatives."],
+  option_screen: ["Screening", "Reading each abstract against the option."],
+  scheme_ledger: ["Listing the schemes", "Each place and period where the option or a relative was tried."],
+  option_map: ["Mapping the evidence", "What the option's documents cover."],
+  option_analysts: ["Analysing", "Six questions about the option, each answered from the documents."],
+  option_claims: ["Weighing each step", "Each step of how the option would work, against the evidence."],
+  page_write: ["Writing the page", "Each sentence checked against its source."],
+  option_preferences: ["Checking your preferences", "The option against each preference in the plan."],
 };
 
 /** The server's `STAGE_COUNTS`: the done row's counts, each
@@ -104,6 +115,17 @@ export const STAGE_COUNTS: Record<StageKey, ReadonlyArray<readonly [string, stri
   toc_choose: [["kept", "kept"], ["set_aside", "set aside"]],
   toc_summarise: [],
   toc_report: [],
+  option_assessments: [["total", "options"]],
+  assess_options: [["assessed", "assessed"], ["failed", "failed"]],
+  scoping_report: [["written", "written"]],
+  option_search_plan: [["queries", "searches"]],
+  option_screen: [["relevant", "relevant"]],
+  scheme_ledger: [["schemes", "schemes"]],
+  option_map: [["themes", "themes"]],
+  option_analysts: [["papers", "papers"]],
+  option_claims: [["claims", "claims"]],
+  page_write: [["section_count", "sections"]],
+  option_preferences: [["checked", "checked"]],
 };
 
 /** The card row each stage belongs to: classify and appraise share one row;
@@ -149,6 +171,17 @@ export const STAGE_ROW: Record<StageKey, string> = {
   toc_choose: "toc_choose",
   toc_summarise: "toc_summarise",
   toc_report: "toc_report",
+  option_assessments: "assess_options",
+  assess_options: "assess_options",
+  scoping_report: "scoping_report",
+  option_search_plan: "option_search_plan",
+  option_screen: "option_screen",
+  scheme_ledger: "scheme_ledger",
+  option_map: "option_map",
+  option_analysts: "option_analysts",
+  option_claims: "option_claims",
+  page_write: "page_write",
+  option_preferences: "option_preferences",
 };
 
 /** One plan step in the server's words: its label, blurb and row. */
@@ -989,9 +1022,9 @@ const MOCK_BASELINE_SOURCES = [
 
 /** One sentence of the mock baseline: cited by these references, or the
  *  model's own when it cites none; `flagged` when its check failed. */
-type MockSentence = { text: string; cites?: number[]; flagged?: "judge" | "numbers" };
+export type MockSentence = { text: string; cites?: number[]; flagged?: "judge" | "numbers" };
 /** A paragraph, a bullet list, or a sub-heading, as the writer lays a section out. */
-type MockParagraph = MockSentence[] | { bullets: MockSentence[][] } | { subheading: string };
+export type MockParagraph = MockSentence[] | { bullets: MockSentence[][] } | { subheading: string };
 
 /**
  * A written section's one block, laid out as the backend's writer lays it
@@ -999,7 +1032,11 @@ type MockParagraph = MockSentence[] | { bullets: MockSentence[][] } | { subheadi
  * list one "- " line per bullet, each sentence a span carrying a citation (or
  * a reasoning annotation when it cites nothing).
  */
-function mockWrittenBlock(blockId: string, items: MockParagraph[]): components["schemas"]["BlockOut"] {
+export function mockWrittenBlock(
+  blockId: string,
+  items: MockParagraph[],
+  sources: readonly { source_id: string; title: string }[] = MOCK_BASELINE_SOURCES,
+): components["schemas"]["BlockOut"] {
   let prose = "";
   const claims: components["schemas"]["ClaimOut"][] = [];
   const at = () => Array.from(prose).length;
@@ -1026,8 +1063,8 @@ function mockWrittenBlock(blockId: string, items: MockParagraph[]): components["
                 citations: cites.map((n) => ({
                   citation_id: `${claimId.slice(0, -2)}${String(n).padStart(2, "0")}`,
                   n,
-                  source_id: MOCK_BASELINE_SOURCES[n - 1].source_id,
-                  source_title: MOCK_BASELINE_SOURCES[n - 1].title,
+                  source_id: sources[n - 1].source_id,
+                  source_title: sources[n - 1].title,
                   quote: sentence.text,
                 })),
                 grounding_tier: sentence.flagged ? "unsupported_mis_cited" : "tier_2",
@@ -1415,7 +1452,7 @@ export const mockScopingPlanReady: components["schemas"]["ScopingPlanDraft"] = {
       row: "shortlist",
       label: "Shortlist",
       blurb:
-        "Policy Atlas proposes about five places for close reading, one reason each, mixed to your risk appetite. Add, remove, ask for more. Assessment of the shortlisted options is not in this release.",
+        "Policy Atlas proposes about five places for close reading, one reason each, mixed to your risk appetite. Add, remove, ask for more.",
     },
   ],
   time_band: "10-15 minutes",
@@ -2384,6 +2421,7 @@ export function toLonglistOptionSummary(option: OptionOutFixture): OptionSummary
     status_basis: option.status_basis ?? null,
     status_also_in: option.status_also_in ?? [],
     would_be_new: option.would_be_new ?? null,
+    assessment: option.assessment ?? null,
   };
 }
 
@@ -2982,6 +3020,29 @@ export function mockBaseline(): BaselineOut {
         body: "Department for Work and Pensions",
         powers: "Employment support and benefits",
         sources: [],
+      },
+    ],
+    search_plan: [
+      {
+        covers: "Department for Work and Pensions",
+        need: "policy",
+        searches: [
+          { source: "overton", query: "youth guarantee young people not in employment", why: null },
+          { source: "overton", query: "Kickstart scheme evaluation", why: null },
+        ],
+      },
+      {
+        covers: "Department for Education",
+        need: "drivers",
+        searches: [
+          { source: "openalex", query: "level 2 qualifications at 16 and NEET at 18", why: null },
+          { source: "overton", query: "post-16 participation duty England", why: null },
+        ],
+      },
+      {
+        covers: "Scotland",
+        need: "tried",
+        searches: [{ source: "overton", query: "Young Person's Guarantee Scotland", why: null }],
       },
     ],
   };

@@ -267,7 +267,7 @@ describe("rowLink — where a done row points", () => {
       "Applying your constraints",
       "Grouping into themes",
     ]) {
-      expect(link(label)).toEqual({ href: "/tasks/t1/result", label: "Longlist" });
+      expect(link(label)).toEqual({ href: "/tasks/t1/result?view=longlist", label: "Longlist" });
     }
     expect(link("Shortlisting")).toEqual({ href: "/tasks/t1/result?view=shortlist", label: "Shortlist" });
     expect(link("Reading the linked search")).toBeNull();
@@ -367,7 +367,7 @@ describe("rowLink — where the step in progress points", () => {
       ["shortlist", "Shortlisting"],
     ] as const) {
       const { rows, row } = walk([entry({ stage, label, status: "started" })]);
-      expect(rowLink(row, rows, "t1", "longlist", false)).toEqual({ href: "/tasks/t1/result", label: "Longlist" });
+      expect(rowLink(row, rows, "t1", "longlist", false)).toEqual({ href: "/tasks/t1/result?view=longlist", label: "Longlist" });
     }
   });
 
@@ -465,6 +465,12 @@ describe("walk kinds and finished words (tasks 045, 055, 058)", () => {
     expect(walkKind("options_scoping", [{ stage: "suggest" } as never])).toBe("longlist");
     expect(walkKind("options_scoping", [{ stage: "theme" }, { stage: "shortlist" }] as never, null)).toBe("longlist");
     expect(walkKind("options_scoping", [{ stage: "shortlist" } as never], null)).toBe("shortlist");
+  });
+
+  it("reads an assessment walk as one, by its purpose or, before the purpose is known, by its steps", () => {
+    expect(walkKind("options_scoping", [], "assessment")).toBe("assessment");
+    expect(walkKind("options_scoping", [{ stage: "assess_options" } as never], null)).toBe("assessment");
+    expect(walkKind("options_scoping", [{ stage: "scoping_report" } as never])).toBe("assessment");
   });
 
   it("folds an ended run to its finish words, with the Result tab as its one link", () => {

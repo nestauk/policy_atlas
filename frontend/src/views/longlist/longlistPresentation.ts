@@ -773,6 +773,7 @@ const COUNTRIES_WITH_THE: readonly string[] = [
   "dominican republic",
   "democratic republic of the congo",
   "republic of the congo",
+  "european union",
 ];
 
 /** A country's name as it reads in a sentence: "the United Kingdom", "Denmark". */

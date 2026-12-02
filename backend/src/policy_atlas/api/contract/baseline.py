@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from policy_atlas.api.contract.read_models import ThemeSourceOut
+from policy_atlas.api.contract.read_models import AssessmentSearchOut, ThemeSourceOut
 from policy_atlas.core.tags import has_control_character
 from policy_atlas.options_scoping.baseline.ledger_prompt import MeasureEvent, MeasureState
 
@@ -149,6 +149,20 @@ class BaselineBasisOut(BaseModel):
     abstract_only: int
 
 
+class BaselineSearchGroupOut(BaseModel):
+    """One group of the baseline's search plan ("What we searched for").
+
+    Args:
+        covers: The department, policy area, nation or tier it covers.
+        need: ``figures``, ``drivers``, ``policy`` or ``tried``.
+        searches: Its searches, as an assessment lane's are (no ``why``).
+    """
+
+    covers: str
+    need: str
+    searches: list[AssessmentSearchOut]
+
+
 class BaselineOut(BaseModel):
     """The baseline's stored measures (removed ones included), drivers and powers.
 
@@ -159,6 +173,8 @@ class BaselineOut(BaseModel):
         drivers: The drivers, in order.
         powers: The powers, in order.
         basis: What the baseline rests on.
+        search_plan: The searches planned for it, group by group; `null`
+            when no plan is stored.
     """
 
     correctable: bool
@@ -166,6 +182,7 @@ class BaselineOut(BaseModel):
     measures: list[BaselineMeasureOut]
     drivers: list[BaselineDriverOut]
     powers: list[BaselinePowerOut]
+    search_plan: list[BaselineSearchGroupOut] | None = None
 
 
 class MeasureIn(BaseModel):

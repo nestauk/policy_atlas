@@ -22,6 +22,7 @@ import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
 import { GroupCount, GroupName } from "./GroupHeading";
 import { OptionStatusLines } from "./OptionStatusLines";
+import { AssessmentLine } from "./assessmentParts";
 import { ALREADY_IN_PLACE } from "../../ui/brand/measures";
 import { useOpenAtTop } from "../../lib/openAtTop";
 import { InfoHint } from "../../ui/brand/InfoHint";
@@ -320,6 +321,7 @@ function OptionRow({
             <p className={cn("max-w-[44em] text-body", excluded ? "text-grey" : "text-ink")}>{scrub(row.description)}</p>
           )}
           {summary !== null && <OptionStatusLines option={summary} muted={excluded} className="mt-1" />}
+          {summary !== null && <AssessmentLine taskId={taskId} optionId={row.id} assessment={summary.assessment} className="mt-1" />}
           {fields.length > 0 && (
             <p className={cn("mt-0.5 max-w-[44em] text-meta text-grey", (lands("meta") || lands("lever")) && "anim-swap-in")}>
               {fields.map((field, index) => (

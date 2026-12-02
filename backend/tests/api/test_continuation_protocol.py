@@ -817,3 +817,64 @@ def test_a_run_and_its_check_in_answer_touch_the_task(engine: Engine) -> None:
         assert touched(task_id)  # the run's end
     finally:
         _cleanup(engine, task_id)
+
+
+def test_sweep_fails_the_assessments_an_interrupted_assessment_walk_left_on_their_way(
+    engine: Engine,
+) -> None:
+    from policy_atlas.core.schema import option, option_assessment
+    from tests.helpers import now, seed_task_and_run, seed_walk
+
+    task_id: uuid.UUID | None = None
+    try:
+        with engine.begin() as conn:
+            task_id, _ = seed_task_and_run(conn)
+            option_id, assessment_id = uuid.uuid4(), uuid.uuid4()
+            seed_walk(
+                conn,
+                task_id,
+                purpose="assessment",
+                status="running",
+                context={"option_assessment_ids": [str(assessment_id)]},
+            )
+            conn.execute(
+                option.insert().values(
+                    option_id=option_id,
+                    task_id=task_id,
+                    name="An option",
+                    description="An option.",
+                    design={"name": "x", "description": "x", "design_features": []},
+                    outcomes=[],
+                    origin="suggested",
+                    state="included",
+                    secondary_lever_types=[],
+                    shortlist_state="proposed",
+                    created_at=now(),
+                    updated_at=now(),
+                )
+            )
+            conn.execute(
+                option_assessment.insert().values(
+                    option_assessment_id=assessment_id,
+                    task_id=task_id,
+                    option_id=option_id,
+                    design_version=1,
+                    generation=1,
+                    state="reading",
+                    plan_version=1,
+                    created_at=now(),
+                    updated_at=now(),
+                )
+            )
+
+        startup_sweep(engine)
+
+        with engine.connect() as conn:
+            state = conn.execute(
+                select(option_assessment.c.state).where(
+                    option_assessment.c.option_assessment_id == assessment_id
+                )
+            ).scalar_one()
+        assert state == "failed"
+    finally:
+        _cleanup(engine, task_id)

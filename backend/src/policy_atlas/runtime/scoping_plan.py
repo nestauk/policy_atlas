@@ -64,6 +64,8 @@ from policy_atlas.evidence_search.assess.screen import (
     _compose_screen_intent,
 )
 from policy_atlas.evidence_search.sourcing.country_filters import TIER1_GROUPS
+from policy_atlas.options_scoping.assess.limits import OPTION_DOCUMENT_LIMIT
+from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, REPORT_ONLY_KEY
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.longlist_intent import (
     compile_longlist_intent,
@@ -232,6 +234,9 @@ TARGETED_PURPOSE = "targeted"
 #: A shortlist walk: the one ``shortlist`` step, opened by a risk-appetite
 #: change or by Suggest more.
 SHORTLIST_PURPOSE = "shortlist"
+#: An assessment run and each of its option walks: the parent's record lists
+#: its assessment rows, an option walk's names its one row.
+ASSESSMENT_PURPOSE = "assessment"
 
 #: The baseline walk's chain. Every step is spine: a failure fails the walk.
 #: The search runs the planned queries; ``first_read`` reads every document that
@@ -278,6 +283,37 @@ LONGLIST_CHAIN: tuple[tuple[str, bool], ...] = (
 #: The shortlist walk's chain: one non-spine step, so a failed
 #: proposal ends the walk ``degraded`` and leaves the previous places.
 SHORTLIST_CHAIN: tuple[tuple[str, bool], ...] = (("shortlist", False),)
+
+#: An assessment run's chain: every option walk (started and waited for by the
+#: runner just before ``assess_options``), then the report. ``assess_options``
+#: is spine; the report is not, so a failed report degrades the run and the
+#: pages stand.
+ASSESS_CHAIN: tuple[tuple[str, bool], ...] = (("assess_options", True), ("scoping_report", False))
+
+#: A report rewrite: the report step alone, over the options already
+#: assessed (no search, screen, read, analyst or page call).
+REPORT_CHAIN: tuple[tuple[str, bool], ...] = (("scoping_report", False),)
+
+#: One option's walk. Every step is spine: a failure fails the walk and the
+#: option's assessment, never the other options. ``classify`` and ``appraise``
+#: are the built steps: the balance of each claim reads each document's stored
+#: appraisal. ``acquire``, ``ingest_full_text`` and ``first_read`` run on the
+#: option's own intent record, with no embedding.
+ASSESS_OPTION_CHAIN: tuple[str, ...] = (
+    "option_search_plan",
+    "acquire",
+    "option_screen",
+    "classify",
+    "appraise",
+    "ingest_full_text",
+    "first_read",
+    "scheme_ledger",
+    "option_map",
+    "option_analysts",
+    "option_claims",
+    "page_write",
+    "option_preferences",
+)
 
 #: The verb *add*'s option search (a targeted walk with no parent). Every step
 #: is spine for that walk. Its intent is the option's design.
@@ -1448,6 +1484,19 @@ def _scoping_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any
     return {}
 
 
+def _option_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any]:
+    """Return one option-walk step's directive delta.
+
+    The acquire runs the queries the option's search plan stored on its intent
+    record, each source asked for as many documents as the first read covers.
+    """
+    if component == "acquire":
+        return {
+            "search": {**_search_directive(plan, OPTION_DOCUMENT_LIMIT), "planned_queries": True}
+        }
+    return {}
+
+
 def _search_directive(plan: ScopingPlan, record_cap: int) -> dict[str, Any]:
     """Return one acquire directive: the per-backend target and the restrictions.
 
@@ -1521,7 +1570,9 @@ def compose_scoping(
         purpose: The intent record's ``purpose``. ``None`` or ``"baseline"``
             compose the baseline; ``"longlist"`` and ``"targeted"`` compose
             the longlist walk's chain and one option search's chain;
-            ``"shortlist"`` composes the shortlist walk's one step.
+            ``"shortlist"`` composes the shortlist walk's one step;
+            ``"assessment"`` composes an assessment run's chain, or one
+            option's walk when the context names its assessment row.
         context: The intent record's ``context``. A ``targeted`` record whose
             context carries ``acquire_only: true`` (a longlist walk's option
             search, task 046, AM4) composes :data:`ACQUIRE_ONLY_CHAIN`; without
@@ -1565,6 +1616,25 @@ def compose_scoping(
             steps=[
                 ComponentStep(component=component, directive_delta={}, spine=spine)
                 for component, spine in SHORTLIST_CHAIN
+            ]
+        )
+    if purpose == ASSESSMENT_PURPOSE:
+        if context is not None and OPTION_ASSESSMENT_KEY in context:
+            return ComposedChain(
+                steps=[
+                    ComponentStep(
+                        component=component,
+                        directive_delta=_option_directive_delta(component, plan),
+                        spine=True,
+                    )
+                    for component in ASSESS_OPTION_CHAIN
+                ]
+            )
+        report_only = bool(context is not None and context.get(REPORT_ONLY_KEY) is True)
+        return ComposedChain(
+            steps=[
+                ComponentStep(component=component, directive_delta={}, spine=spine)
+                for component, spine in (REPORT_CHAIN if report_only else ASSESS_CHAIN)
             ]
         )
     if purpose == TARGETED_PURPOSE:

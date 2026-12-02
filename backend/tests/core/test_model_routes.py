@@ -60,6 +60,20 @@ STEP_TIER_AND_EFFORT: dict[str, tuple[str, str]] = {
     "baseline_analyst": ("standard", "high"),
     "baseline_write": ("frontier", "medium"),
     "baseline_write_repair": ("standard", "medium"),
+    "option_search_plan": ("standard", "low"),
+    "option_screen": ("fast", "low"),
+    "scheme_ledger": ("standard", "medium"),
+    "option_map": ("standard", "medium"),
+    "option_analyst": ("standard", "high"),
+    "option_chain_repair": ("standard", "low"),
+    "option_placement": ("standard", "low"),
+    "page_write": ("standard", "medium"),
+    "page_write_repair": ("standard", "medium"),
+    "page_write_summary_repair": ("standard", "medium"),
+    "option_preferences": ("standard", "low"),
+    "scoping_report": ("frontier", "medium"),
+    "scoping_report_repair": ("standard", "medium"),
+    "scoping_report_summary_repair": ("standard", "medium"),
     "baseline_write_summary_repair": ("standard", "medium"),
     "classify_document": ("fast", "medium"),
     "extract_vet_iof_findings": ("fast", "medium"),
@@ -184,6 +198,20 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "baseline_analyst": 480.0,
     "baseline_write": 600.0,
     "baseline_write_repair": 180.0,
+    "option_search_plan": 300.0,
+    "option_screen": 120.0,
+    "scheme_ledger": 600.0,
+    "option_map": 600.0,
+    "option_analyst": 480.0,
+    "option_chain_repair": 300.0,
+    "option_placement": 300.0,
+    "page_write": 600.0,
+    "page_write_repair": 180.0,
+    "page_write_summary_repair": 180.0,
+    "option_preferences": 300.0,
+    "scoping_report": 600.0,
+    "scoping_report_repair": 180.0,
+    "scoping_report_summary_repair": 180.0,
     "baseline_write_summary_repair": 180.0,
     "chat_title": 20.0,
 }
@@ -204,7 +232,7 @@ def test_every_step_resolves_todays_model_and_effort_on_every_route(name: str) -
     route = load_route(ROUTE_FILE, name, {})
     assert set(route.steps) == set(STEP_TIER_AND_EFFORT)
     # task 058 adds synthesise_section_emit, task_title, chat_title and shortlist_note
-    assert len(route.steps) == 83
+    assert len(route.steps) == 97
     for step, (tier, effort) in STEP_TIER_AND_EFFORT.items():
         assert route.model_for(step) == TIER_MODELS[name][tier], step
         if name == "bedrock" and step == "judge_grounding":
@@ -729,7 +757,7 @@ def test_first_content_s_is_optional_and_a_route_may_override_it(tmp_path: Path)
     ]
 
 
-def test_stream_is_optional_true_or_false_and_set_on_the_baseline_writer(tmp_path: Path) -> None:
+def test_stream_is_optional_true_or_false_and_set_on_the_three_long_writers(tmp_path: Path) -> None:
     streamed = MINIMAL.replace("timeout_s = 120 }", "timeout_s = 120, stream = true }")
     route = load_route(_write(tmp_path, "r.toml", streamed), "r", {})
     assert route.streams("synthesis") is True
@@ -738,4 +766,8 @@ def test_stream_is_optional_true_or_false_and_set_on_the_baseline_writer(tmp_pat
     with pytest.raises(RuntimeError, match="'stream' must be true or false"):
         load_route(_write(tmp_path, "bad.toml", bad), "r", {})
     committed = load_route(ROUTE_FILE, "bedrock", {})
-    assert [step for step in committed.steps if committed.streams(step)] == ["baseline_write"]
+    assert [step for step in committed.steps if committed.streams(step)] == [
+        "baseline_write",
+        "page_write",
+        "scoping_report",
+    ]

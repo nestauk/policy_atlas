@@ -556,14 +556,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   baseline (wastes some egress when the plan changes). The baseline is written by one call from
   the analysts' papers, so there are no sections to write side by side or to rebuild alone.
   Condition: none recorded.
-- Direction of effect and outcome counts belong to the assessment. A reason may say an option "bears
-  on" an outcome, never that it moves it. A record carries one plan outcome. Condition: the options
-  scoping assessment.
-- What makes a setting comparable (income level, health system, federal structure) is not defined;
-  `tried_only` and the maturity rung compare by country only. Condition: the options scoping
-  assessment.
-- A written option summary at first open (about 10 to 20 seconds once per card). Condition: the
-  options scoping assessment.
+- What makes a setting comparable (income level, health system, federal structure) is not defined
+  as a rule; `tried_only` and the maturity rung compare by country only, and an assessment's `here`
+  paper reasons about it in words. Condition: none recorded.
 - Linked searches are inlined whole (plan, report body, coverage) on every Task Agent turn. Options
   for many links: a digest plus a read tool, or retrieval over the linked tasks' chunks and blocks.
   `runtime/inherit.py::linked_context` is the one seam. Condition: meta-analysis is contracted, or a
@@ -571,9 +566,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - The loop budgets (target size, ceiling, residual passes, records-per-document cap) are constants
   the user cannot see or set. Condition: none recorded.
 - The not-stated flag sits on 76 to 96% of memberships. Condition: an owner decision on its future.
-- A "burden" line on "What it would take". Condition: a test across a range of policy domains.
-- A legal-change line grounded in the baseline or a document (today it would rest on the model's
-  knowledge). Condition: none recorded.
 - On lists that mix rules and programmes, about two thirds of options carry a cost mark. A cap would
   be a quota. Condition: the owner reads the built screen.
 - An instance-of relation (a two-level longlist: a class of option and its implementations).
@@ -590,11 +582,31 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   it back.
 - The template sentence says "studies" ("3 moderate observational studies"), the one place the
   card's copy uses the word. Condition: an owner ruling.
-- Cost of the baseline: about 3.8 US dollars on the full live check, and 5.9 on an earlier run where
-  the analysts were 3.4 of it. The analysts (one tool loop each, on the `standard` tier at `high`
-  effort) are the largest part. Levers: fewer analysts, a cheaper model for the tool turns, a
-  smaller document limit (`BASELINE_READ_LIMIT`, 1,000). Condition: the cost of a scoping task is
-  revisited.
+- Cost of a scoping task: about 18 US dollars for five assessed options at list prices (baseline
+  3.8, longlist 1.8, about 2.4 for each option, report 0.4), above the 10 to 13 first accepted; the
+  owner accepted it for this release. The analysts are the largest part: an option's analysts are
+  about 1.7 of its 2.4 US dollars, and a baseline's analysts were 3.4 of 5.9 on one run. Levers:
+  fewer analysts for an option, a cheaper model for the tool turns, a smaller document limit
+  (`BASELINE_READ_LIMIT`, 1,000; `OPTION_DOCUMENT_LIMIT`, 150). Condition: cost reduction is
+  picked up.
+- The count by scheme beside a chain step's balance (`options_scoping/assess/claims.py`,
+  `by_scheme`) counts a document under every scheme it names, so the count can run above the
+  documents placed: one weak placement on a document that names four schemes reads "4
+  supporting". The fix belongs in the shared balance rule that Theory of change also uses, with
+  the owner's word. Condition: the owner rules on the shared rule.
+- Considerations in the plan (cost, time, workforce) are not checked against an assessed option;
+  only preferences are (`option_preferences`). Condition: people ask whether an option fits their
+  limits.
+- "Rewrite the report" (`POST /tasks/{id}/report/rewrite`) has no cooldown and runs even when
+  nothing changed since the last report. Only a person who can edit the task can start it, and it
+  is one bounded walk. Condition: misuse, or cost per task is capped.
+- On a public task, a reader who is not signed in sees the plan's preferences in words
+  (`preference_checks`) and the search queries (`basis.lanes`) on an option's assessment, as the
+  longlist already shows the plan. Hiding them on the public read is a product choice. Condition:
+  the owner decides what a public scoping task shows.
+- An option page can be rewritten from stored evidence (`options_scoping/assess/page.py`,
+  `rewrite_page`, with a test), but no route calls it; the live checks used it from scripts.
+  Condition: people want a page rewritten without assessing the option again.
 - A compact encoding of the baseline writer's output (short keys, to save output tokens) was
   considered and declined: streaming the writer's answer removed the need. Condition: the writer
   call becomes too slow or too long again.
@@ -667,9 +679,36 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   200 whole documents (`SEARCH_DOCUMENT_LIMIT`). Levers: resolve handles in memory when the list of
   held documents is already known, and a document cache for the life of one tool loop. Condition:
   the tool calls show up in a step's time or in database load.
-- `options_scoping/baseline/analysts.py`: The walk fails when the analysts step fails after its
-  retries (for example connection errors after timeouts). A rerun reuses the papers already stored,
-  but a person must start it. Condition: such failures are seen on staging.
+- `options_scoping/baseline/analysts.py`, `options_scoping/assess/analysts.py`: The walk fails
+  when the analysts step fails after its retries (for example connection errors after timeouts). A
+  rerun reuses the papers already stored, but a person must start it. Condition: such failures are
+  seen on staging.
+- `options_scoping/assess/limits.py`: An option walk may run 90 minutes (`ASSESS_WALK_LIMIT_S`)
+  and a run waits at most eight of those for all its options (`ASSESS_WAIT_CEILING_S`). Both are
+  starting values, not measured. A cut-off walk stops before its next step; model calls already in
+  flight still finish and are paid for. Condition: staging timings of real assessments.
+- A cut-off option walk can, in a narrow race, store its own general failure reason before the
+  parent stores the time-limit reason (the in-memory "abandoned" mark is set before the walk row is
+  ended). And a failed step of a cut-off walk is still tried again, with its model calls, before
+  the check at commit rolls it back. Drop the in-memory shortcut from the check at commit, and
+  check for the cut-off before a retry. Condition: a wrong reason is seen, or the wasted calls
+  show in cost.
+- `options_scoping/assess/limits.py`: Options are assessed five at a time (`ASSESS_WIDTH`) across
+  the whole process, against one database connection pool (by default 5 connections plus 10
+  overflow). Each option walk can hold one step connection and up to four tool connections (its
+  four first analysts run side by side), so peak connections at width 5 are not measured. Until
+  they are, the width is the lever. Condition: before production; measure on staging.
+- `options_scoping/reads/first_read.py`: Option walks that run at the same time can each pay for a
+  first read of the same document: the check for an existing read runs before the model call, and
+  only the store is ordered by the document's row lock, so the row is kept once but the call is
+  made twice. Claim the document before the call. Condition: duplicate first-read calls show in
+  cost.
+- `options_scoping/assess/claims.py`: An option's chain is checked by Theory of change's
+  `check_graph` "as drawn"; the stricter form problems are stored with the chain, not enforced.
+  Condition: the theory of change built from an option needs the stricter form.
+- `options_scoping/assess/report.py`: The report's scope line (which options it compares, and what
+  was not assessed) is written by the model and not checked. Condition: a scope line is seen that
+  names the wrong options; then build it in code.
 - `options_scoping/reads/first_read.py`: A document whose first read fails twice is counted
   (`failed`, with its title) and the walk goes on; there is no automatic second pass. The baseline's
   basis counts only documents actually read, so the counts stay honest. Condition: failed reads
@@ -719,11 +758,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   the template's clauses. Condition: the next cleanup chore.
 - **Now** `suggest` writes its token use to a log line only, not to its summary. Condition: the next
   cleanup chore.
-- **Planned** (options scoping assessment) The shortlist call does not see a breach on a kept place,
-  so the note cannot mention it. One breach line in the card text (prompt-bearing). Condition: the
-  options scoping assessment.
-- **Planned** (options scoping assessment) The reasoned-guess path (a plan with a preference) has no
-  live test. Condition: the options scoping assessment.
+- **Now** One admission path for the three walk openers (`api/assessment_start.py`,
+  `api/longlist_start.py`, `api/toc_start.py`): the assessment opener repeats the longlist
+  opener's admission steps. Condition: the next change to one of them.
 
 ## Theory of change
 
@@ -1120,12 +1157,16 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   it depends on nothing but `pydantic` and the standard library (`api/contract/toc.py` already
   imports from `theory_of_change`). Condition: a change to either module; then move the values to
   a module both import.
-- `core/liveness.py, api/longlist_start.py, api/locks.py`: One API instance and one worker process
-  per environment. The live tail, ticks, the liveness hub's memory, the planning turn lock and the
-  dispatch reservations (`_dispatching_tasks`, `_dispatch_lock`) are all process-local; a second
-  replica turns the live line off silently, and a request's `finally` can clear a newer reservation.
-  See [web-api.md](specs/system/web-api.md). Condition: the scaling task (LISTEN/NOTIFY or pub-sub,
-  reservations as database rows).
+- `core/liveness.py, api/longlist_start.py, api/assessment_start.py, api/locks.py`: One API
+  instance and one worker process per environment. The live tail, ticks, the liveness hub's memory,
+  the planning turn lock and the dispatch reservations (`_dispatching_tasks`, `_dispatch_lock`) are
+  all process-local; a second replica turns the live line off silently, and a request's `finally`
+  can clear a newer reservation. The openers' fallback in the database sees only walks minted after
+  this process started (the assessment opener: also only within the last minute), so with two API
+  processes, or a process replaced mid-start, a second longlist or assessment run can be admitted
+  beside the first, and the second assessment start then fails the first run's rows. See
+  [web-api.md](specs/system/web-api.md). Condition: more than one API process (the scaling task:
+  LISTEN/NOTIFY or pub-sub, reservations as database rows).
 - `api/routers/tasks.py, api/routers/projects.py`: Tasks and projects page by offset over an order
   that moves while runs write, so a row can be skipped. See [web-api.md](specs/system/web-api.md)
   (the opaque `cursor` path). Condition: the scaling task, or cross-task listings.
@@ -1215,6 +1256,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - When the baseline's measure form closes while an unrelated reread of the baseline is under way,
   focus can return to the row's pencil after the user has moved on. Restore focus only when it
   rests on the page body or inside the list. Condition: a report of lost or stolen focus.
+- `frontend/src/views/longlist/assessmentPresentation.ts`: An option page's Markdown export writes
+  all schemes as one table (with a "Comparable because" column when there are relatives), with no
+  separate "Comparable policies" part as the page shows. The scoping report and the baseline share
+  one Show all / Hide all state for the task (`frontend/src/views/ArtefactOutline.tsx`). Condition:
+  the owner's polish pass.
 - `frontend/src/ui/brand/ChoiceRow.tsx`: a radio group built from `ChoiceRow` does not move the
   choice with the arrow keys; each choice is its own button reached with Tab. Condition: an
   accessibility pass on radio groups.
@@ -1646,8 +1692,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   (digital object identifier) and no Overton id, so every recall number is scholarly recall only.
   Label `overton_id` (the gap-map rows hold about 9,500 grey-literature studies), then add the
   `overton` arm. Condition: the owner's ground-truth expansion.
-- **Planned** (options scoping assessment) Shortlist recall as the eval measure: was the option the
-  assessment later finds best on the shortlist? Condition: the options scoping assessment.
+- Shortlist recall as an eval measure (was the best option on the shortlist?) is not built: the
+  report compares options and names no best one, so there is nothing to recall. Condition: the
+  report ranks options.
 - The options scoping evaluation set (`scripts/evals/options_scoping/`) covers one policy field
   (UK childhood obesity) and two options, and has run only on a laptop. Add answer keys in more
   fields, and run it on staging. Condition: the next change to the baseline or assessment prompts.

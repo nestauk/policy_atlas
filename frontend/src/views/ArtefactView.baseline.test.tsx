@@ -43,6 +43,7 @@ vi.mock("../api/queries", async (importOriginal) => {
     useRuns: vi.fn(),
     useLonglist: vi.fn(),
     useBaseline: vi.fn(),
+    useTaskReport: vi.fn(),
   };
 });
 
@@ -61,6 +62,11 @@ vi.mock("./workspace/chat/conversationState", async (importOriginal) => {
 });
 
 vi.mock("../lib/title", () => ({ useDocumentTitle: vi.fn() }));
+
+// The report view has its own tests; the switch only has to mount it.
+vi.mock("./longlist/ReportView", () => ({
+  ReportView: ({ taskId }: { taskId: string }) => <div>Report view for {taskId}</div>,
+}));
 
 // The longlist view is Phase 6.2's; the switch only has to mount it.
 vi.mock("./longlist/LonglistView", () => ({
@@ -88,6 +94,8 @@ function renderBaseline({
   baselineConfirmed = null as { artefact_id: string; plan_version: number } | null,
   artefact = mockBaselineArtefact as unknown,
   hasLonglist = false,
+  options = [] as unknown[],
+  report = null as unknown,
   path = `/tasks/${TASK_ID}/result`,
   baseline = mockBaseline() as ReturnType<typeof mockBaseline> | null,
   readBaseline = undefined as (() => unknown) | undefined,
@@ -107,8 +115,12 @@ function renderBaseline({
   } as unknown as ReturnType<typeof queries.useTask>);
   vi.mocked(queries.useLonglist).mockReturnValue({
     isPending: false,
-    data: hasLonglist ? { run_id: "run-longlist" } : null,
+    data: hasLonglist ? { run_id: "run-longlist", options } : null,
   } as unknown as ReturnType<typeof queries.useLonglist>);
+  vi.mocked(queries.useTaskReport).mockReturnValue({
+    isPending: false,
+    data: { report, reason: report === null ? "not_written" : null, option: null, to_assess: 0 },
+  } as unknown as ReturnType<typeof queries.useTaskReport>);
   vi.mocked(queries.useArtefact).mockReturnValue({
     isPending: false,
     isError: false,
@@ -454,6 +466,17 @@ describe("ArtefactView — the options-scoping baseline", () => {
     renderBaseline();
     expect(screen.getByText("297 documents read: 118 in full, 179 as abstract only.")).toBeInTheDocument();
   });
+
+  it("opens what was searched for at the foot, group by group, and shows nothing without a plan", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderBaseline();
+    await user.click(screen.getByRole("button", { name: "What we searched for" }));
+    expect(screen.getByRole("heading", { level: 3, name: "Department for Education" })).toBeInTheDocument();
+    expect(screen.getByText("Young Person's Guarantee Scotland")).toBeInTheDocument();
+    unmount();
+    renderBaseline({ baseline: { ...mockBaseline(), search_plan: null } });
+    expect(screen.queryByRole("button", { name: "What we searched for" })).not.toBeInTheDocument();
+  });
 });
 
 describe("the baseline's Markdown download", () => {
@@ -521,6 +544,17 @@ describe("ArtefactView — the Result's view switch (task 045, deliverable 9)", 
     ).toBeInTheDocument();
     expect(screen.queryByText(`Longlist view for ${TASK_ID} from run-longlist`)).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Longlist" }));
+    expect(screen.getByText(`Longlist view for ${TASK_ID} from run-longlist`)).toBeInTheDocument();
+  });
+
+  it("opens on the report once one is written, and ?view=longlist still opens the longlist", () => {
+    const assessed = [{ option_id: "o1", assessment: { state: "assessed" } }];
+    const { unmount } = renderBaseline({ hasLonglist: true, options: assessed, report: { report_id: "r1" } });
+    expect(screen.getByRole("tab", { name: "Report" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(`Report view for ${TASK_ID}`)).toBeInTheDocument();
+    unmount();
+    renderBaseline({ hasLonglist: true, options: assessed, report: { report_id: "r1" }, path: `/tasks/${TASK_ID}/result?view=longlist` });
+    expect(screen.getByRole("tab", { name: "Longlist" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText(`Longlist view for ${TASK_ID} from run-longlist`)).toBeInTheDocument();
   });
 

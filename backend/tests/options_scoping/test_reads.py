@@ -320,6 +320,64 @@ def test_a_first_read_outlasts_a_later_failure_of_the_step(engine: Engine) -> No
         _cleanup(engine, task_id)
 
 
+def test_a_document_another_walk_read_during_the_step_is_not_stored_twice(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        with engine.begin() as conn:
+            task_id, walk = _scoping_walk(conn)
+            raced = _document_row(conn, task_id, walk, ["Read by another walk meanwhile."])
+            _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+
+        def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+            if "another walk" in str(messages[-1]["content"]):
+                with engine.begin() as other:
+                    other.execute(
+                        document_read.insert().values(
+                            document_read_id=uuid.uuid4(),
+                            task_id=task_id,
+                            task_source_snapshot_id=raced,
+                            purpose="first_read",
+                            step="first_read",
+                            prompt_version="another walk",
+                            line_policy="another walk",
+                            created_at=now(),
+                        )
+                    )
+                    other.execute(
+                        task_source_snapshot.update()
+                        .where(task_source_snapshot.c.task_source_snapshot_id == raced)
+                        .values(card="The other walk's card.")
+                    )
+            return _wire([])
+
+        with engine.connect() as conn:
+            summary = first_read_scope(
+                conn,
+                task_id=task_id,
+                run_id=walk.run_id,
+                context=ScopeContext(scope_id=walk.scope_id, intent="baseline", context={}),
+                backend=StubReadsBackend(answer),
+                connect=engine.begin,
+            )
+            rows = _reads(conn, task_id, "first_read")
+            card = conn.execute(
+                select(task_source_snapshot.c.card).where(
+                    task_source_snapshot.c.task_source_snapshot_id == raced
+                )
+            ).scalar_one()
+
+        assert (summary["read"], summary["already_read"]) == (1, 1)
+        assert len(rows) == 2
+        assert [row.prompt_version for row in rows if row.task_source_snapshot_id == raced] == [
+            "another walk"
+        ]
+        assert card == "The other walk's card."
+    finally:
+        _cleanup(engine, task_id)
+
+
 def test_a_failed_call_is_counted_and_the_other_documents_are_read(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
     _document_row(conn, task_id, walk, ["This document cannot be read."])

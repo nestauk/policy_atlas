@@ -516,6 +516,13 @@ describe("PastRunLine — a run the stream is not following", () => {
     expect(screen.getByRole("link", { name: "Read it →" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=baseline`);
   });
 
+  it("words a past assessment walk as the options assessed and the report ready, never the baseline", () => {
+    const { container } = past({ run: run({ purpose: "assessment" }), capability: "options_scoping" });
+    expect(screen.getByText("The options are assessed")).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/baseline/i);
+    expect(screen.getByRole("link", { name: "Read it →" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=report`);
+  });
+
   it("folds its steps behind Show steps, as the ended card does, with their counts, times and links", async () => {
     const user = userEvent.setup();
     past({ run: withStages({ purpose: "baseline" }), capability: "options_scoping" });

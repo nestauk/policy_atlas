@@ -84,7 +84,11 @@ from policy_atlas.api.contract import (
     ThemeRefOut,
     ThemeSourceOut,
 )
-from policy_atlas.api.contract.read_models import EvaluatedCountryOut, PlaceSentenceOut
+from policy_atlas.api.contract.read_models import (
+    EvaluatedCountryOut,
+    OptionAssessmentStateOut,
+    PlaceSentenceOut,
+)
 from policy_atlas.api.lifecycle import LIFECYCLE_EVENT_KINDS, both_generations
 from policy_atlas.api.read_models import history
 from policy_atlas.api.stage_vocabulary import activity
@@ -136,6 +140,7 @@ from policy_atlas.evidence_search.extract.quote_verify import build_basis, locat
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     NOT_READ_YET_REASONS as _NOT_READ_YET_REASONS,
 )
+from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_IDS_KEY, latest_assessments
 from policy_atlas.options_scoping.labels import DocumentLabels, labels_for_snapshots
 from policy_atlas.options_scoping.longlist.coverage import (
     ROLE_BUCKETS,
@@ -187,6 +192,7 @@ from policy_atlas.runtime.capability_registry import (
     validate_plan,
 )
 from policy_atlas.runtime.scoping_plan import (
+    ASSESSMENT_PURPOSE,
     PROFILE_LINE_KEYS,
     ScopingPlan,
     longlist_inputs,
@@ -2084,6 +2090,28 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
     synthesis = _latest_synthesis(conn, task_id)
     if synthesis is None:
         return None
+    return artefact_from_spec(conn, task_id, synthesis)
+
+
+def artefact_from_spec(
+    conn: Connection, task_id: uuid.UUID, synthesis: Mapping[str, Any]
+) -> ArtefactOut | None:
+    """Materialize one artefact from its section specs, with batched claims and citations.
+
+    The one read of a written output in the artefact shape: the task's latest
+    synthesis (:func:`artefact_out`), and an option's assessment page.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        synthesis: A ``synthesis_result`` row, or the same keys for another
+            written output: ``artefact_id``, ``evidence_scope_id``, ``blocks``
+            (the section specs), ``counts``, ``characterisation_run_id`` and
+            ``grouping_run_id``.
+
+    Returns:
+        The artefact, or ``None`` when its row is missing.
+    """
     artefact_row = (
         conn.execute(select(artefact).where(artefact.c.artefact_id == synthesis["artefact_id"]))
         .mappings()
@@ -2201,7 +2229,18 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
         tss_id = snapshot_to_tss.get(snapshot_id)
         return tss_to_envelope.get(tss_id, snapshot_id) if tss_id is not None else snapshot_id
 
-    envelope_ids = {_envelope_id(snapshot_id) for snapshot_id in snapshots}
+    # The task's documents a section's table rows cite (an option page's
+    # tables), in table order: one cited by no sentence still gets a reference.
+    row_documents = [
+        row_document
+        for item, _ in parsed_specs
+        for row in item.get("table") or []
+        for cite in row.get("cites") or []
+        if (row_document := uuid.UUID(str(cite["task_source_snapshot_id"]))) in tss_to_envelope
+    ]
+    envelope_ids = {_envelope_id(snapshot_id) for snapshot_id in snapshots} | {
+        tss_to_envelope[row_document] for row_document in row_documents
+    }
     meta = (
         {
             row.source_snapshot_id: (
@@ -2412,6 +2451,11 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
                 ),
             )
         )
+    # A document only a table row cites is numbered after the sentences' ones.
+    for doc_key in row_documents:
+        if doc_key not in refs:
+            refs[doc_key] = len(refs) + 1
+            reference_order.append(doc_key)
     refs_out = []
     for doc_key in reference_order:
         # doc_key is a tss id (envelope via tss_to_envelope) or, for a
@@ -2421,6 +2465,7 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
         refs_out.append(
             ReferenceOut(
                 n=refs[doc_key],
+                source_id=doc_key if doc_key in tss_to_envelope else None,
                 title=_title(ref_meta, ref_locator),
                 year=_year(ref_meta),
                 venue=_venue(ref_meta),
@@ -4026,6 +4071,8 @@ def _option_summary_fields(
     outcomes_total: int = 0,
     where_country: str | None = None,
     measure_names: Mapping[str, str] | None = None,
+    assessment: Any | None = None,
+    assessment_runs: Mapping[str, uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     maturity = maturity_of(coverage, where_country=where_country, today_year=date.today().year)
     return {
@@ -4061,7 +4108,40 @@ def _option_summary_fields(
         "status_basis": _status_basis_out(row.status_basis, measure_names or {}),
         "status_also_in": _string_list(row.status_also_in),
         "would_be_new": row.would_be_new,
+        "assessment": (
+            OptionAssessmentStateOut(
+                state=assessment.state,
+                failure_reason=assessment.failure_reason,
+                current=assessment.design_version == row.design_version,
+                capability_run_id=(assessment_runs or {}).get(str(assessment.option_assessment_id)),
+            )
+            if assessment is not None
+            else None
+        ),
     }
+
+
+def _assessment_runs(conn: Connection, task_id: uuid.UUID) -> dict[str, uuid.UUID]:
+    """Each assessment row's run: the parent walk whose intent record lists it.
+
+    The row itself holds its option walk only once that walk opens, so the
+    parent is read from the run's intent record, which lists every row it
+    queued.
+    """
+    found: dict[str, uuid.UUID] = {}
+    for run_id, context in conn.execute(
+        select(capability_run.c.capability_run_id, evidence_scope.c.context)
+        .join(
+            evidence_scope,
+            evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id,
+        )
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(evidence_scope.c.purpose == ASSESSMENT_PURPOSE)
+    ).tuples():
+        for value in _string_list(_as_mapping(context).get(OPTION_ASSESSMENT_IDS_KEY)):
+            found[value] = run_id
+    return found
 
 
 def _measure_names(conn: Connection, task_id: uuid.UUID, rows: Iterable[Any]) -> dict[str, str]:
@@ -4599,6 +4679,10 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
     merged = _also_found_as(conn, task_id)
     search_labels = _search_labels(conn, task_id, searches.values())
     measure_names = _measure_names(conn, task_id, rows)
+    assessments = latest_assessments(
+        conn, task_id=task_id, design_versions={row.option_id: row.design_version for row in rows}
+    )
+    assessment_runs = _assessment_runs(conn, task_id) if assessments else {}
 
     def coverage_of(oid: uuid.UUID) -> Mapping[str, Any]:
         search = searches.get(oid)
@@ -4629,6 +4713,8 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
                 outcomes_total=len(plan_outcomes),
                 where_country=where_country,
                 measure_names=measure_names,
+                assessment=assessments.get(oid),
+                assessment_runs=assessment_runs,
             )
         )
         for oid in [*themed, *unthemed]
@@ -5218,6 +5304,10 @@ def option_out(conn: Connection, task_id: uuid.UUID, option_id: uuid.UUID) -> Op
             outcomes_total=len(plan_outcomes),
             where_country=where_country,
             measure_names=_measure_names(conn, task_id, [row]),
+            assessment=latest_assessments(
+                conn, task_id=task_id, design_versions={option_id: row.design_version}
+            ).get(option_id),
+            assessment_runs=_assessment_runs(conn, task_id),
         ),
         design=design,
         design_features=list(design.design_features),

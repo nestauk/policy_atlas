@@ -36,6 +36,7 @@ request that changes the code, and run `make okf-validate`.
 ## Runner, plans and Task Agent (`backend/src/policy_atlas/runtime`)
 
 * [Every Evidence search run ends in synthesise](synthesise-is-run-terminus.md) - when you change plan composition.
+* [Child walks outlive their parent: fence on the purpose, fail only owned rows](child-walks-outlive-their-parent.md) - when you start, time or end walks that fan out.
 * [The continuation reducer's plan choice is correct by fencing](plan-lineage-by-fencing-not-custody.md) - when you relax the Task Agent run fence.
 * [A new plan field is carried from the previous version](plan-field-additions-carry-from-previous.md) - when you add a plan field.
 * [Every directive key is plan-mappable or commit-layer](plan-mappable-vs-commit-layer-keys.md) - when you add a steering directive key.
@@ -138,6 +139,7 @@ request that changes the code, and run `make okf-validate`.
 * [A link's verdict is a weighted score; a pathway shows its lowest link](lower-grade-colours-the-canvas.md) - when a canvas looks empty.
 * [Study geography from abstracts is mostly unknown](study-geography-from-abstracts-mostly-unknown.md) - when you show where an option was tried.
 * [A document handle is an id prefix; a line range belongs to the task's document row](document-handles-and-line-ranges.md) - when you cite or name documents to a model.
+* [A chain step needs its source to happen in the document](placement-needs-the-step-source-to-happen.md) - when a final step reads "Not enough evidence".
 
 ## Frontend (`frontend/src`)
 

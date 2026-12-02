@@ -106,6 +106,17 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseFailure,
     synthesise_scope,
 )
+from policy_atlas.options_scoping.assess.analysts import option_analysts_scope
+from policy_atlas.options_scoping.assess.claims import option_claims_scope
+from policy_atlas.options_scoping.assess.first_read import chain_first_read_scope
+from policy_atlas.options_scoping.assess.map import option_map_scope
+from policy_atlas.options_scoping.assess.options import assess_options_scope
+from policy_atlas.options_scoping.assess.page import page_write_scope
+from policy_atlas.options_scoping.assess.preferences import option_preferences_scope
+from policy_atlas.options_scoping.assess.report import scoping_report_scope
+from policy_atlas.options_scoping.assess.scheme_ledger import scheme_ledger_scope
+from policy_atlas.options_scoping.assess.screen import option_screen_scope
+from policy_atlas.options_scoping.assess.search_plan import option_search_plan_scope
 from policy_atlas.options_scoping.baseline.analysts import baseline_analysts_scope
 from policy_atlas.options_scoping.baseline.ledger import measures_ledger_scope
 from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
@@ -115,7 +126,6 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.longlist import longlist_scope
 from policy_atlas.options_scoping.longlist_intent import plan_tagging_context
 from policy_atlas.options_scoping.option_profile.option_profile import option_profile_scope
-from policy_atlas.options_scoping.reads.first_read import first_read_scope
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend, StubReadsBackend
 from policy_atlas.options_scoping.scoping_backend import (
     LonglistBackend,
@@ -512,12 +522,39 @@ _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | Non
     "theme": (theme_scope, "longlist_backend"),
     "shortlist": (shortlist_scope, "longlist_backend"),
     "longlist_status": (longlist_status_scope, "reads_backend"),
-    "first_read": (first_read_scope, "reads_backend"),
+    "first_read": (chain_first_read_scope, "reads_backend"),
     "baseline_search_plan": (baseline_search_plan_scope, "reads_backend"),
     "measures_ledger": (measures_ledger_scope, "reads_backend"),
     "baseline_analysts": (baseline_analysts_scope, "reads_backend"),
     "baseline_write": (baseline_write_scope, "reads_backend"),
+    # An assessment run, then one option's walk.
+    "assess_options": (assess_options_scope, None),
+    "scoping_report": (scoping_report_scope, "reads_backend"),
+    "option_search_plan": (option_search_plan_scope, "reads_backend"),
+    "option_screen": (option_screen_scope, "reads_backend"),
+    "scheme_ledger": (scheme_ledger_scope, "reads_backend"),
+    "option_map": (option_map_scope, "reads_backend"),
+    "option_analysts": (option_analysts_scope, "reads_backend"),
+    "option_claims": (option_claims_scope, "reads_backend"),
+    "page_write": (page_write_scope, "reads_backend"),
+    "option_preferences": (option_preferences_scope, "reads_backend"),
 }
+
+#: The steps that move an option's assessment state in a transaction of their
+#: own as they start, so they are given ``connect``.
+_STATE_MOVING_STEPS = frozenset(
+    {
+        "first_read",
+        "option_search_plan",
+        "option_screen",
+        "scheme_ledger",
+        "option_map",
+        "option_analysts",
+        "option_claims",
+        "page_write",
+        "option_preferences",
+    }
+)
 
 
 def _scoping_node(name: str) -> Any:
@@ -526,7 +563,7 @@ def _scoping_node(name: str) -> Any:
         sources_fn = (
             step if backend_key is None else functools.partial(step, backend=state[backend_key])
         )
-        if name == "baseline_write":
+        if name in ("baseline_write", "page_write", "scoping_report"):
             # The writer's sentences go to the grounding judge and its section
             # summaries to the summary judge, as the Evidence search report's do.
             sources_fn = functools.partial(
@@ -534,9 +571,13 @@ def _scoping_node(name: str) -> Any:
                 judge=state["grounding_judge_backend"],
                 summary_judge=state["synthesis_backend"],
             )
-        if name in ("first_read", "baseline_analysts", "measures_ledger"):
+        if (
+            name in ("first_read", "baseline_analysts", "measures_ledger")
+            or name in _STATE_MOVING_STEPS
+        ):
             # Each finished read, paper or part ledger commits on its own, so a
-            # failed step leaves the others' work for the rerun.
+            # failed step leaves the others' work for the rerun; an option's
+            # state move shows while its step runs.
             sources_fn = functools.partial(sources_fn, connect=state["ingest_connect"])
         return _run_scope_component(state, ScopeContext, sources_fn)
 

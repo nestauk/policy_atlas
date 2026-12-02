@@ -49,6 +49,7 @@ from policy_atlas.options_scoping.baseline.ledger_prompt import (
 )
 from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
 from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSearchPlanWire
+from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
 from policy_atlas.options_scoping.baseline.write_prompt import (
     BASELINE_SECTIONS,
@@ -268,6 +269,34 @@ def test_every_sentence_is_stored_with_its_kind(conn: Connection) -> None:
     assert [citation.quote for citation in sourced.citations] == [
         "Fares rose by 12 percent in 2023."
     ]
+
+
+def test_the_whole_baseline_reads_with_citations_for_the_report_and_without_for_an_option(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    cite = f"{document_handle(doc)} L1-1"
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [
+                    _sentence("Fares rose by 12 percent in 2023.", "sourced", [cite]),
+                    _sentence("The rise is likely to continue.", "own", []),
+                ]
+            )
+        }
+    )
+    _write(conn, task_id, walk, backend)
+
+    cited = baseline_full_text(conn, task_id)
+    plain = baseline_full_text(conn, task_id, cited=False)
+
+    assert f"Fares rose by 12 percent in 2023. [{cite}]" in cited
+    assert "Fares rose by 12 percent in 2023. The rise is likely to continue." in plain
+    assert document_handle(doc) not in plain
+    assert plain.replace(f" [{cite}]", "") == cited.replace(f" [{cite}]", "")
 
 
 def test_a_failed_sentence_gets_one_repair_and_failing_again_stays_visible_and_flagged(
@@ -823,6 +852,41 @@ def test_the_stored_search_plan_names_its_departments_and_tiers(conn: Connection
         "Scotland",
         "Local authorities",
     ]
+
+
+def test_a_planned_query_the_runner_would_refuse_is_dropped_and_counted(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+
+    def plan(_messages: list[ChatCompletionMessageParam]) -> BaselineSearchPlanWire:
+        good = {"source": "overton", "query": "youth guarantee",
+                "government_sources_only": True, "from_year": 2020}
+        return BaselineSearchPlanWire.model_validate(
+            {
+                "groups": [
+                    {"covers": "Lead department", "need": "policy",
+                     "queries": [good, {**good, "from_year": 1700}]},
+                    {"covers": "Scotland", "need": "policy",
+                     "queries": [{**good, "query": "x" * 5000}]},
+                ]
+            }
+        )
+
+    summary = baseline_search_plan_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=StubReadsBackend(answers={"baseline_search_plan": plan}),
+    )
+
+    context = conn.execute(
+        select(evidence_scope.c.context).where(evidence_scope.c.evidence_scope_id == walk.scope_id)
+    ).scalar_one()
+    groups = context["search_plan"]["groups"]
+    assert [len(group["queries"]) for group in groups] == [1, 0]
+    assert summary["queries_dropped"] == 2
 
 
 # --- the measures ledger ------------------------------------------------------
