@@ -3883,9 +3883,9 @@ function ArtefactReport() {
   // deliberately no author line: the backend has no author for an artefact,
   // and inventing one would have the report assert something nobody wrote.
   const lastUpdated = task.data?.latest_run?.ended_at;
-  // A baseline is headed by its question and dated by when it was written.
+  // A baseline is headed by its stored title (the plan's short name) and dated by when it was written.
   const baselineLead = baseline ? baselineDateLine(formatDate(data.created_at, "long")) : null;
-  const pageTitle = baseline ? (nonEmpty(data.question) ?? data.title) : (question ?? data.title);
+  const pageTitle = baseline ? data.title : (question ?? data.title);
   const baselineData = baselineRead.data ?? null;
   const baselineBasis = baselineData === null ? null : basisLine(baselineData.basis);
 
