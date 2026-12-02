@@ -49,8 +49,11 @@ the Theory of change capability's own rules.
 
 4. **No embedding in these chains.** The baseline and the assessment write no vectors. The
    switch is explicit, because leaving the embedder out stores stub vectors in a store that
-   other tasks share. Evidence search is unchanged. Chat on a scoping task reaches the
-   baseline's documents through the analysts' three tools.
+   other tasks share. Evidence search is unchanged. The owner widened this in the build:
+   no scope of a scoping task writes a vector (the baseline, the longlist, the option
+   searches, an added option and the assessment). Chat on a scoping task reaches every
+   document the task holds through the analysts' tools (notes, word search, a line range,
+   and the catalogue of cards).
 
 5. **Line numbers are computed, and citations are stored as built.** A document's text is
    its stored chunks joined in order; a named rule numbers the lines. A cited line range is
@@ -89,13 +92,14 @@ the Theory of change capability's own rules.
 
 ## Consequences
 
-- A scoping task with five options is likely to cost 10 to 13 US dollars, and about twice
-  that with ten. The owner accepted this for staging; the build reports cost for each step.
+- A scoping task with five options costs about 18 US dollars, measured on the laptop
+  (the plan estimated 10 to 13). The owner accepted this for this release; cost reduction
+  is deferred work.
 - The baseline takes longer before its first check-in than the few minutes it takes today.
   Accepted; measured on staging in the build.
-- Shared Evidence search code changes in a few named places (the embedding switch, acquire's
-  embedding pass limited to its own scope, planned search queries, the removal of the old
-  baseline branch). Its behaviour does not change, and its tests must pass with no
+- Shared Evidence search code changes in a few named places (the embedding switch,
+  planned search queries, the removal of the old baseline branch). Acquire's task-wide
+  embedding pass does not run on a scoping task, because no scoping scope embeds. Its behaviour does not change, and its tests must pass with no
   assertion changed.
 - The old baseline path and its "Key assumption" section are deleted. A baseline stored in
   the old shape is not converted; Options scoping is not in production.
@@ -107,8 +111,9 @@ the Theory of change capability's own rules.
 ## Rollback
 
 - Pull requests 1 and 2 add tables and columns and change no other capability's stored
-  data. Each revision has a tested downgrade. After a rollback an old scoping task on
-  staging needs a new baseline.
+  data. Each revision has a tested downgrade, which refuses while rows of the new tables
+  exist: remove the scoping tasks first (`scripts/ops_remove_scoping_tasks.py`). After a
+  rollback an old scoping task on staging needs a new baseline.
 - No Theory of change table is touched.
 
 ## Alternatives considered
