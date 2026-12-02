@@ -496,7 +496,7 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(screen.queryByRole("heading", { name: "Other options" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Add more from the longlist" })).toHaveAttribute(
       "href",
-      `/tasks/${TASK_ID}/result`,
+      `/tasks/${TASK_ID}/result?view=longlist`,
     );
     expect(screen.getByRole("button", { name: "Suggest more" })).toBeInTheDocument();
   });

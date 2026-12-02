@@ -339,7 +339,7 @@ export function rowLink(
   const classified = has("classify") || has("appraise");
   if (kind === "longlist" || kind === "shortlist") {
     if (row.state !== "progress" && row.state !== "done") return null;
-    const longlist = { href: `/tasks/${taskId}/result`, label: "Longlist" };
+    const longlist = { href: `/tasks/${taskId}/result?view=longlist`, label: "Longlist" };
     if (row.state === "done" && has("shortlist")) {
       return { href: `/tasks/${taskId}/result?view=shortlist`, label: "Shortlist" };
     }

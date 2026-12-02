@@ -372,7 +372,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
           >
             Suggest more
           </Button>
-          <Link to={`/tasks/${taskId}/result`} className={cn(LINK_CLASS, "text-meta")}>
+          <Link to={`/tasks/${taskId}/result?view=longlist`} className={cn(LINK_CLASS, "text-meta")}>
             Add more from the longlist
           </Link>
         </div>

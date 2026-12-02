@@ -183,8 +183,10 @@ describe("the longlist and the scoping readers (task 045)", () => {
     expect(isTabOpen("result", "aborted", { hasLonglist: false })).toBe(false);
   });
 
-  it("Result opens on the longlist unless another view is asked for", () => {
+  it("Result opens on the report once one is written, else the longlist, unless another view is asked for", () => {
     expect(resultView(null)).toBe("longlist");
+    expect(resultView(null, true)).toBe("report");
+    expect(resultView("longlist", true)).toBe("longlist");
     expect(resultView("baseline")).toBe("baseline");
     expect(resultView("report")).toBe("report");
     // A view the switch does not have falls back.

@@ -267,7 +267,7 @@ describe("rowLink — where a done row points", () => {
       "Applying your constraints",
       "Grouping into themes",
     ]) {
-      expect(link(label)).toEqual({ href: "/tasks/t1/result", label: "Longlist" });
+      expect(link(label)).toEqual({ href: "/tasks/t1/result?view=longlist", label: "Longlist" });
     }
     expect(link("Shortlisting")).toEqual({ href: "/tasks/t1/result?view=shortlist", label: "Shortlist" });
     expect(link("Reading the linked search")).toBeNull();
@@ -367,7 +367,7 @@ describe("rowLink — where the step in progress points", () => {
       ["shortlist", "Shortlisting"],
     ] as const) {
       const { rows, row } = walk([entry({ stage, label, status: "started" })]);
-      expect(rowLink(row, rows, "t1", "longlist", false)).toEqual({ href: "/tasks/t1/result", label: "Longlist" });
+      expect(rowLink(row, rows, "t1", "longlist", false)).toEqual({ href: "/tasks/t1/result?view=longlist", label: "Longlist" });
     }
   });
 

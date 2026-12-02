@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
 import type { components } from "../api/gen/types";
-import { useApiClient, useArtefact, useBaseline, useConversations, useEvidence, useFindings, useLandscape, useLonglist, usePlan, useRuns, useTask, useSourceDossier } from "../api/queries";
+import { useApiClient, useArtefact, useBaseline, useConversations, useEvidence, useFindings, useLandscape, useLonglist, usePlan, useRuns, useTask, useSourceDossier, useTaskReport } from "../api/queries";
 import { useQuery } from "@tanstack/react-query";
 import {
   baselineMarkdown,
@@ -3430,8 +3430,9 @@ function MostRelevantSources({
 /**
  * The Result tab. An Evidence search's report, or a scoping task's baseline,
  * renders as it always has; once a scoping task has a longlist the Result
- * gains the view switch — **Baseline · Longlist · Report** — and opens on
- * the longlist. The chosen view rides
+ * gains the view switch — **Baseline · Longlist · Shortlist · Report** — and
+ * opens on the report once one is written, else on the longlist. The chosen
+ * view rides
  * `?view=` so a link or a refresh keeps it. The public view switches too
  * once the task has a longlist (a shared scoping task shows
  * its longlist and shortlist), never onto a longlist being built; its views
@@ -3466,21 +3467,27 @@ export function ArtefactView() {
 function ScopingResult({ taskId, building }: { taskId: string; building: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const longlist = useLonglist(taskId);
-  const view = resultView(searchParams.get("view"));
   // Report opens once an option is assessed; before that it is locked.
   const reportOpen = (longlist.data?.options ?? []).some((option) => option.assessment?.state === "assessed");
+  const report = useTaskReport(reportOpen ? taskId : "");
+  const requested = searchParams.get("view");
+  // With no view asked for, a written report is the default.
+  const defaultView = resultView(null, report.data?.report != null);
+  const view = resultView(requested, defaultView === "report");
+  // Until the report read answers, the default is not known yet.
+  const deciding = requested === null && reportOpen && report.isPending;
   const select = (next: string) => {
     setSearchParams((current) => {
       const params = new URLSearchParams(current);
-      // The longlist is the default; the other views need spelling out.
-      if (next !== "longlist") params.set("view", next);
+      // The default view needs no parameter; the others need spelling out.
+      if (next !== defaultView) params.set("view", next);
       else params.delete("view");
       return params;
     });
   };
   return (
     <>
-      <Tabs value={view} onValueChange={select} className="mx-auto w-full max-w-5xl px-6 pt-6 max-md:px-4">
+      <Tabs value={deciding ? "" : view} onValueChange={select} className="mx-auto w-full max-w-5xl px-6 pt-6 max-md:px-4">
         {/* The tab language of the whole app: the
             growing rule, one line on a phone (scrolling sideways if it must),
             and a view still to come locked as a lifecycle stage is, with no
@@ -3503,7 +3510,9 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
           ))}
         </TabsList>
       </Tabs>
-      {view === "baseline" ? (
+      {deciding ? (
+        <main aria-busy="true" aria-label="Loading the result" className={`${LIFECYCLE_PAGE_CLASS} py-8`} />
+      ) : view === "baseline" ? (
         <ArtefactReport />
       ) : building && (view === "longlist" || longlist.data == null) ? (
         <LonglistBuilding taskId={taskId} />

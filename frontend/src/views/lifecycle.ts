@@ -266,9 +266,9 @@ export const RESULT_VIEWS: readonly { key: string; label: string }[] = [
   { key: "report", label: "Report" },
 ];
 
-/** Which view the Result opens on: the longlist unless another is asked
- *  for. */
-export function resultView(requested: string | null): "baseline" | "longlist" | "shortlist" | "report" {
-  if (requested === "baseline" || requested === "shortlist" || requested === "report") return requested;
-  return "longlist";
+/** Which view the Result opens on: the one asked for, else the report once
+ *  one is written, else the longlist. */
+export function resultView(requested: string | null, hasReport = false): "baseline" | "longlist" | "shortlist" | "report" {
+  if (requested === "baseline" || requested === "longlist" || requested === "shortlist" || requested === "report") return requested;
+  return hasReport ? "report" : "longlist";
 }
