@@ -329,14 +329,14 @@
    "text": "71a0333cdd7e7803"
   },
   "path": "/openai/v1/responses",
-  "step": "baseline_write_repair",
+  "step": "baseline_write_summary_repair",
   "timeout": {
    "connect": 180.0,
    "pool": 180.0,
    "read": 180.0,
    "write": 180.0
   },
-  "variant": "summary"
+  "variant": ""
  },
  {
   "body": {

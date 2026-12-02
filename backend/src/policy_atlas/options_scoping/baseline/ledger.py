@@ -501,7 +501,8 @@ def apply_merge(
     from the member with the newest support. A dropped row is left out. A
     state fix changes one row's state. A row not named stays as it is. An id
     the call was not sent, or a row already named by an earlier join or drop,
-    is ignored for that mention and counted.
+    is ignored for that mention and counted. A join left with fewer than two
+    rows it may claim is skipped, its row released, and counted.
 
     Args:
         rows: The rows sent, in order (ids as in :func:`merge_rows_json`).
@@ -509,13 +510,22 @@ def apply_merge(
 
     Returns:
         ``(rows, counts)``: the merged rows in order, and ``joins``,
-        ``rows_joined``, ``dropped``, ``state_fixes``, ``unknown_ids`` and
-        ``repeated_ids``.
+        ``rows_joined``, ``dropped``, ``state_fixes``, ``unknown_ids``,
+        ``repeated_ids`` and ``short_joins``.
     """
     index_of = {_row_id(index): index for index in range(len(rows))}
     claimed: set[int] = set()
     counts = dict.fromkeys(
-        ("joins", "rows_joined", "dropped", "state_fixes", "unknown_ids", "repeated_ids"), 0
+        (
+            "joins",
+            "rows_joined",
+            "dropped",
+            "state_fixes",
+            "unknown_ids",
+            "repeated_ids",
+            "short_joins",
+        ),
+        0,
     )
 
     def claim(row_id: str) -> int | None:
@@ -532,7 +542,10 @@ def apply_merge(
     replaced: dict[int, MeasureRow] = {}
     for join in answer.joins:
         members = [index for index in map(claim, join.rows) if index is not None]
-        if not members:
+        if len(members) < 2:
+            # Not a join: its row stays free for a later drop or state fix.
+            claimed.difference_update(members)
+            counts["short_joins"] += 1
             continue
         newest = max(
             (rows[index] for index in members),
@@ -650,7 +663,7 @@ def measures_ledger_scope(
         Counts: ``documents`` (with measures notes or schemes), ``parts``,
         ``parts_reused``, ``part_rows``, ``merge_calls``, the merge's
         ``joins``, ``rows_joined``, ``dropped``, ``state_fixes``,
-        ``unknown_ids`` and ``repeated_ids``, ``measures``,
+        ``unknown_ids``, ``repeated_ids`` and ``short_joins``, ``measures``,
         ``events_dropped``, ``documents_unresolved``, and ``usage_totals``.
 
     Raises:

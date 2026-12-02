@@ -92,6 +92,7 @@ CACHE_MODES: dict[str, PromptCache] = {
     "baseline_analyst": "auto",
     "baseline_write": "breakpoint",
     "baseline_write_repair": "breakpoint",
+    "baseline_write_summary_repair": "breakpoint",
     "option_profile_line": "breakpoint",
     "option_profile_potential_impact": "breakpoint",
     "option_profile_ambition": "breakpoint",

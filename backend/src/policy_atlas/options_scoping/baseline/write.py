@@ -56,9 +56,10 @@ from policy_atlas.options_scoping.suggest.suggest import walk_plan
 
 log = structlog.get_logger()
 
-#: The route steps of the writer and of its one repair call.
+#: The route steps of the writer and of its sentence and summary repair calls.
 BASELINE_WRITE_STEP = "baseline_write"
 BASELINE_REPAIR_STEP = "baseline_write_repair"
+BASELINE_SUMMARY_REPAIR_STEP = "baseline_write_summary_repair"
 #: The baseline artefact's title.
 BASELINE_ARTEFACT_TITLE = "Do nothing: current policy and trajectory"
 #: What kind of artefact this is, as the artefact read model reports it.
@@ -142,6 +143,7 @@ def baseline_write_scope(
         wire=BaselineWire,
         step=BASELINE_WRITE_STEP,
         repair_step=BASELINE_REPAIR_STEP,
+        summary_repair_step=BASELINE_SUMMARY_REPAIR_STEP,
         prompt_version=BASELINE_WRITE_PROMPT_VERSION,
         max_output_tokens=BASELINE_WRITE_MAX_OUTPUT_TOKENS,
         backend=backend,
@@ -184,7 +186,11 @@ def baseline_write_scope(
                     "summary_repair": SUMMARY_REPAIR_PROMPT_VERSION,
                     "judge": JUDGE_PROMPT_VERSION,
                 },
-                "steps": {"writer": BASELINE_WRITE_STEP, "repair": BASELINE_REPAIR_STEP},
+                "steps": {
+                    "writer": BASELINE_WRITE_STEP,
+                    "repair": BASELINE_REPAIR_STEP,
+                    "summary_repair": BASELINE_SUMMARY_REPAIR_STEP,
+                },
                 "backend_modes": {"writer": getattr(backend, "mode", "unknown")},
             },
             blocks=[section.spec() for section in result.sections],

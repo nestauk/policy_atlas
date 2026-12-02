@@ -17,7 +17,9 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.read_models.repository import artefact_out
 from policy_atlas.core.schema import (
     annotation,
+    baseline_driver,
     baseline_measure,
+    baseline_power,
     block,
     chunk,
     document_read,
@@ -36,6 +38,7 @@ from policy_atlas.options_scoping.baseline.analyst_prompt import (
 )
 from policy_atlas.options_scoping.baseline.analysts import baseline_analysts_scope, stored_papers
 from policy_atlas.options_scoping.baseline.ledger import (
+    apply_merge,
     insert_measures,
     measures_ledger_scope,
 )
@@ -47,7 +50,11 @@ from policy_atlas.options_scoping.baseline.ledger_prompt import (
 from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
 from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSearchPlanWire
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
-from policy_atlas.options_scoping.baseline.write_prompt import BASELINE_SECTIONS, BaselineWire
+from policy_atlas.options_scoping.baseline.write_prompt import (
+    BASELINE_SECTIONS,
+    BaselineWire,
+    DriverLink,
+)
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import run_analyst
 from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
@@ -315,6 +322,39 @@ def test_a_number_not_in_the_cited_lines_is_flagged(conn: Connection) -> None:
     assert payload["numbers_not_found"] == ["15"]
 
 
+def test_a_sentence_the_repair_makes_own_while_it_states_a_figure_stays_flagged(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    text = "Fares rose by 15 percent."
+
+    def repair(_messages: list[ChatCompletionMessageParam]) -> WrittenRepairWire:
+        return WrittenRepairWire.model_validate(
+            {"repaired": [{"id": "S2", "sentence": {"text": text, "kind": "own", "cites": []}}]}
+        )
+
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence(text, "sourced", [f"{document_handle(doc)} L1-1"])]
+            ),
+            "baseline_write_repair": repair,
+        }
+    )
+
+    summary = _write(conn, task_id, walk, backend)
+
+    _, payload = _payloads(conn)[text]
+    assert (payload["kind"], payload["flags"]) == ("own", ["numbers"])
+    assert summary["flagged"] == 1
+    stored = artefact_out(conn, task_id)
+    assert stored is not None
+    (claim,) = [c for c in stored.sections[1].blocks[0].claims if c.text == text]
+    assert (claim.grounding_tier, claim.flags) == ("unsupported_mis_cited", ["numbers"])
+
+
 def test_a_cite_wider_than_one_line_read_is_dropped(conn: Connection) -> None:
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
@@ -452,14 +492,16 @@ def test_a_failed_summary_is_repaired_judged_again_and_stored_verified(
     backend = StubReadsBackend(
         answers={
             "baseline_write": lambda _m: _baseline([_sentence("Fares matter.", "own", [])]),
-            "baseline_write_repair": _summary_repair("Fares matter here."),
+            "baseline_write_summary_repair": _summary_repair("Fares matter here."),
         }
     )
     judge = _SummaryJudge({_OVERSTATED})
 
     _write(conn, task_id, walk, backend, summary_judge=judge)
 
-    (messages,) = [m for step, m in backend.structured_calls if step == "baseline_write_repair"]
+    (messages,) = [
+        m for step, m in backend.structured_calls if step == "baseline_write_summary_repair"
+    ]
     (item,) = json.loads(str(messages[-1]["content"]).split("the section's sentences):", 1)[1])
     assert item == {
         "key": _KEY,
@@ -483,7 +525,7 @@ def test_a_repaired_summary_that_fails_again_stays_failed_and_the_write_succeeds
     backend = StubReadsBackend(
         answers={
             "baseline_write": lambda _m: _baseline([_sentence("Fares matter.", "own", [])]),
-            "baseline_write_repair": _summary_repair("Still overstated."),
+            "baseline_write_summary_repair": _summary_repair("Still overstated."),
         }
     )
 
@@ -509,7 +551,7 @@ def test_a_summary_repair_call_that_errors_leaves_the_summary_failed_and_the_wri
     backend = StubReadsBackend(
         answers={
             "baseline_write": lambda _m: _baseline([_sentence("Fares matter.", "own", [])]),
-            "baseline_write_repair": broken,
+            "baseline_write_summary_repair": broken,
         }
     )
 
@@ -530,6 +572,23 @@ def test_a_writer_call_that_fails_in_transport_is_not_sent_again_by_the_step(
         raise openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
 
     backend = StubReadsBackend(answers={"baseline_write": timeout})
+
+    with pytest.raises(WriteFailed):
+        _write(conn, task_id, walk, backend)
+
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"]
+
+
+def test_a_writer_call_that_fails_with_a_programming_error_is_not_sent_again(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+
+    def broken(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+        raise TypeError("a bug, not a stalled stream")
+
+    backend = StubReadsBackend(answers={"baseline_write": broken})
 
     with pytest.raises(WriteFailed):
         _write(conn, task_id, walk, backend)
@@ -948,6 +1007,34 @@ def test_the_merge_joins_and_drops_part_rows_by_id_and_stores_the_unions(
     assert summary["unknown_ids"] == 1 and summary["repeated_ids"] == 1
 
 
+def test_a_join_with_one_known_row_is_skipped_and_its_row_stays_free() -> None:
+    rows = [_row(f"Measure {index}", [], []) for index in range(2)]
+    answer = MeasuresMergeWire.model_validate(
+        {
+            "joins": [
+                {
+                    "rows": ["R001", "R999"],
+                    "name": "Bus fare cap",
+                    "responsible_body": "Department for Transport",
+                    "tier": "national",
+                    "state": "ended",
+                    "unsure": None,
+                }
+            ],
+            "drops": [],
+            "state_fixes": [{"row": "R001", "state": "announced"}],
+        }
+    )
+
+    merged, counts = apply_merge(rows, answer)
+
+    assert [(row.name, row.state) for row in merged] == [
+        ("Measure 0", "announced"),
+        ("Measure 1", "in_force"),
+    ]
+    assert counts["joins"] == 0 and counts["short_joins"] == 1
+
+
 def test_part_ledgers_outlast_a_failed_merge_and_a_rerun_makes_no_part_call(
     engine: Engine,
 ) -> None:
@@ -1090,6 +1177,74 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
     )
     assert '"name": "Youth Guarantee"' in contested
     assert '"name": "Not a measure"' not in contested
+
+
+def test_drivers_and_powers_are_stored_as_rows_and_the_writer_links_measures_to_drivers(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    doc = _document(conn, task_id, walk, ["A line."])
+    handle = document_handle(doc)
+    insert_measures(
+        conn,
+        [_row("Fare cap", [], [handle])],
+        task_id=task_id,
+        capability_run_id=walk.walk_id,
+        held=None,
+    )
+    base = {
+        "paper_markdown": "A paper.",
+        "how_sure": "Fairly.",
+        "looked_for_not_found": [],
+        "read_closely": [],
+        "used_from_notes": [],
+        "reading_cut_short": "no",
+    }
+    extra: dict[str, dict[str, Any]] = {
+        "drivers": {
+            "drivers": [
+                {"name": "High fares", "evidence": "Fares rose.", "size": None,
+                 "documents": [handle]}
+            ]
+        },
+        "in_place": {
+            "changes": [], "joins": [], "removals": [], "additions": [],
+            "powers": [
+                {"level": "Scottish Government", "body": "Transport Scotland",
+                 "powers": "Sets fares.", "documents": [handle]}
+            ],
+        },
+    }
+
+    def analyst(_s: str, wire: type[AnalystPaperWire], _t: Any, _f: str | None) -> AnalystTurn:
+        values = base
+        if "drivers" in wire.model_fields:
+            values = {**base, **extra["drivers"]}
+        elif wire is InPlacePaperWire:
+            values = {**base, **extra["in_place"]}
+        return {"paper": wire.model_validate(values), "tool_calls": []}
+
+    baseline_analysts_scope(
+        conn,
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=StubReadsBackend(analyst=analyst),
+    )
+    reply = _baseline([_sentence("About it.", "own", [])]).model_copy(
+        update={"driver_links": [DriverLink(driver="High fares", measures=["m001"])]}
+    )
+    _write(conn, task_id, walk, StubReadsBackend(answers={"baseline_write": lambda _m: reply}))
+
+    measure_id = conn.execute(select(baseline_measure.c.baseline_measure_id)).scalar_one()
+    (driver,) = conn.execute(select(baseline_driver)).all()
+    assert (driver.name, driver.sources, driver.measures) == (
+        "High fares",
+        [str(doc)],
+        [str(measure_id)],
+    )
+    (power,) = conn.execute(select(baseline_power)).all()
+    assert (power.body, power.sources) == ("Transport Scotland", [str(doc)])
 
 
 def test_only_the_in_place_analyst_gets_the_whole_ledger_and_each_card_is_one_sentence(

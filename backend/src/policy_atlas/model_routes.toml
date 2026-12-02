@@ -128,13 +128,14 @@ option_profile_place_sentences = { tier = "fast", reasoning_effort = "medium", t
 first_read = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }   # one document's notes, outline and card
 longlist_status = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }   # every option against the stored measures
 # The baseline chain. Starting timeouts, to be set from staging timings:
-# the analyst's 900 s is for one turn request of its tool loop, not the whole loop.
+# the analyst's 480 s is for one turn request of its tool loop, not the whole loop.
 baseline_search_plan = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }
 measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 240 }
 measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
 baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
 baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed: timeout_s is the longest wait between pieces; probes saw one pause of about 225 s mid-answer
 baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
+baseline_write_summary_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # as the sentence repair
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle
 # tier). Effort as the branch sent it: "none" on Terra (the judge was measured at it;
