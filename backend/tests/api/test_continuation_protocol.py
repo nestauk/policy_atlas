@@ -829,8 +829,14 @@ def test_sweep_fails_the_assessments_an_interrupted_assessment_walk_left_on_thei
     try:
         with engine.begin() as conn:
             task_id, _ = seed_task_and_run(conn)
-            seed_walk(conn, task_id, purpose="assessment", status="running")
             option_id, assessment_id = uuid.uuid4(), uuid.uuid4()
+            seed_walk(
+                conn,
+                task_id,
+                purpose="assessment",
+                status="running",
+                context={"option_assessment_ids": [str(assessment_id)]},
+            )
             conn.execute(
                 option.insert().values(
                     option_id=option_id,
