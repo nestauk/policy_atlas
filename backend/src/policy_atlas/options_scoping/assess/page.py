@@ -75,6 +75,7 @@ log = structlog.get_logger()
 #: The route steps of the page writer and of its one repair call.
 PAGE_WRITE_STEP = "page_write"
 PAGE_REPAIR_STEP = "page_write_repair"
+PAGE_SUMMARY_REPAIR_STEP = "page_write_summary_repair"
 
 #: Each table of the page and the key of the section it belongs to.
 TABLE_SECTIONS: dict[str, str] = {"schemes": "tried", "conditions": "here", "takes": "takes"}
@@ -205,6 +206,7 @@ def _write_page(
         wire=OptionPageWire,
         step=PAGE_WRITE_STEP,
         repair_step=PAGE_REPAIR_STEP,
+        summary_repair_step=PAGE_SUMMARY_REPAIR_STEP,
         prompt_version=OPTION_PAGE_PROMPT_VERSION,
         max_output_tokens=OPTION_PAGE_MAX_OUTPUT_TOKENS,
         backend=backend,

@@ -348,9 +348,11 @@ STEP_VERBS: dict[str, str] = {
     "option_placement": "Weighing the documents on each step",
     "page_write": "Writing the page",
     "page_write_repair": "Correcting sentences that failed a check",
+    "page_write_summary_repair": "Correcting section summaries that failed a check",
     "option_preferences": "Checking the preferences",
     "scoping_report": "Writing the report",
     "scoping_report_repair": "Correcting sentences that failed a check",
+    "scoping_report_summary_repair": "Correcting section summaries that failed a check",
     "baseline_write_summary_repair": "Correcting section summaries that failed a check",
     # The theory of change: the trace's own words where it has them
     # (``TocTrace.tsx``), else one plain line per call.

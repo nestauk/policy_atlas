@@ -77,6 +77,7 @@ log = structlog.get_logger()
 #: The route steps of the report writer and of its one repair call.
 SCOPING_REPORT_STEP = "scoping_report"
 SCOPING_REPORT_REPAIR_STEP = "scoping_report_repair"
+SCOPING_REPORT_SUMMARY_REPAIR_STEP = "scoping_report_summary_repair"
 
 #: The fewest options a report compares.
 REPORT_MINIMUM = 2
@@ -314,6 +315,7 @@ def scoping_report_scope(
         wire=ScopingReportWire,
         step=SCOPING_REPORT_STEP,
         repair_step=SCOPING_REPORT_REPAIR_STEP,
+        summary_repair_step=SCOPING_REPORT_SUMMARY_REPAIR_STEP,
         prompt_version=SCOPING_REPORT_PROMPT_VERSION,
         max_output_tokens=SCOPING_REPORT_MAX_OUTPUT_TOKENS,
         backend=backend,
