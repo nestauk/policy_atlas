@@ -12,7 +12,7 @@ This website belongs to Nesta - you can find our full details below. This privac
 
 ## 2. Contact details
 
-Nesta is the data controller and is responsible for your personal data collected in connection with this task. This means that we will be responsible for keeping your information safe and only using it for the purposes set out in this notice.
+Nesta is the data controller and is responsible for your personal data collected in connection with this website. This means that we will be responsible for keeping your information safe and only using it for the purposes set out in this notice.
 
 We have appointed a Data Protection Officer (DPO) who is responsible for overseeing questions in relation to this privacy notice. If you have any questions about this privacy notice, including any requests to exercise your legal rights in relation to your personal data, please contact the DPO and provide enough information to identify yourself (e.g. your name and address):
 
@@ -28,9 +28,9 @@ Policy Atlas is committed to maintaining user privacy and strictly minimising da
 
 **Account details:** We store your email address, your name and, if you belong to one, your organisation. They serve the essential purpose of linking your search activity to your account, allowing you to reliably retrieve your saved search results.
 
-**Search Queries & Results:** We store the text of the queries you input and the results generated, and any files you upload.
+**Search queries, results and feedback:** We store the text of the queries you input, the results generated, and any files you upload. We also store the feedback that you provide us through the in-app feedback features.
 
-**Access requests:** If you ask for access to Policy Atlas through the "Request access" form, we add you to our waitlist. We collect your name, your email address, your organisation (if you give it), and what you tell us about how you would use the tool. We use this information only to review your request and to contact you about access to the beta. We keep it until you ask us to remove it (contact the DPO at the address above). We do not share it outside Nesta. The lawful basis is our legitimate interest in responding to your request.
+**Access requests:** If you ask for access to Policy Atlas through the "Request access" form, we add you to our waitlist. We collect your name, your email address, your organisation (if you provide it), and what you tell us about how you would use the tool. We use this information only to review your request and to contact you about access to the beta. We keep it until you ask us to remove it (contact the DPO at the address above). We do not share it outside Nesta. The lawful basis is our legitimate interest in responding to your request.
 
 **Usage data:** We use PostHog, a product analytics service, to understand how people use Policy Atlas and to improve it. PostHog records how you interact with the app: the Policy Atlas pages you open and the actions you select. We do not send the content of your work to PostHog: not the text of your queries, the files you upload or the generated results. PostHog also records basic details of your browser and device, and an identifier: your email address if you are signed in, or a random one if you are not. PostHog does not store your IP address. PostHog stores this data in the European Union. We do not use it for advertising.
 
@@ -52,7 +52,7 @@ The purpose for which we are processing your personal data is to provide you wit
 
 ## 6. Who has access to your information?
 
-Your information will be accessed by a limited number of administrators in our team working on this task.
+Your information will be accessed by a limited number of administrators in our team working on this app.
 
 In addition, we may disclose your information to third parties in connection with the purposes of processing your personal data set out in this notice. These third parties may include:
 
@@ -63,16 +63,16 @@ We may also disclose your personal information if required by law, or to protect
 
 For authentication & credentials, we use Amazon Cognito to securely manage user identities and logins. Policy Atlas does not directly view or store your password. For further information, see [Amazon Web Services privacy policy](https://aws.amazon.com/privacy/).
 
-For data storage & security, your account details, search queries and results are stored in Amazon Aurora PostgreSQL, and the files you upload are stored in Amazon S3. Both are hosted in Nesta's AWS environment.
+For data storage & security, your account details, search queries and results are stored in Amazon Aurora PostgreSQL, and the files you upload are stored in Amazon S3. Both are hosted in Nesta's AWS environment in the AWS London region, in the United Kingdom.
 
 In relation to AI & Third-Party Processors, we use the following services to operate the tool:
 
-- **Amazon Bedrock:** Processes your search queries and uploaded files to generate summaries, using OpenAI models via the AWS Bedrock API. Bedrock inputs and outputs are not shared with model providers and are not used to train base models.
+- **Amazon Bedrock:** Processes your search queries and uploaded files to generate summaries, using models from OpenAI and Cohere through the Amazon Bedrock service. Bedrock inputs and outputs are not shared with model providers, are not used to train base models, and are not kept by Bedrock after it returns the answer. We send each request to Bedrock in London, but AWS may run the model in the European Union or elsewhere in the world, including the United States. The request stays on the AWS network, is encrypted on the way, and is not stored in that region.
 - **Overton & OpenAlex:** These are our data sources; search keywords are sent to these APIs to retrieve relevant documents, but no personal data is shared with them.
 - **Amazon Simple Email Service (SES):** Sends our emails to your email address, from Nesta's AWS environment.
 - **PostHog:** Provides product analytics (see section 3) and stores the data in the European Union. See [PostHog's privacy notice](https://posthog.com/privacy).
 
-Some of these providers may process data outside the UK. Where they do, the transfer is covered by safeguards that UK data protection law recognises. You can ask the DPO for details of these safeguards.
+Where data is processed outside the UK, the transfer is covered by safeguards that UK data protection law recognises. You can ask the DPO for details of these safeguards.
 
 ## 7. Data retention
 

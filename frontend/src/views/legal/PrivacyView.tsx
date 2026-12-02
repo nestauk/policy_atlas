@@ -20,7 +20,7 @@ export function PrivacyView() {
       <LegalSection title="2. Contact details">
         <p>
           Nesta is the data controller and is responsible for your personal data collected in
-          connection with this task. This means that we will be responsible for keeping your
+          connection with this website. This means that we will be responsible for keeping your
           information safe and only using it for the purposes set out in this notice.
         </p>
         <p>
@@ -54,14 +54,15 @@ export function PrivacyView() {
           activity to your account, allowing you to reliably retrieve your saved search results.
         </p>
         <p>
-          <strong>Search Queries &amp; Results:</strong> We store the text of the queries you input
-          and the results generated, and any files you upload.
+          <strong>Search queries, results and feedback:</strong> We store the text of the queries
+          you input, the results generated, and any files you upload. We also store the feedback
+          that you provide us through the in-app feedback features.
         </p>
         <p>
           <strong>Access requests:</strong> If you ask for access to Policy Atlas through
           the &quot;Request access&quot; form, we add you to our waitlist. We collect your name, your
           email address, your
-          organisation (if you give it), and what you tell us about how you would use the tool. We
+          organisation (if you provide it), and what you tell us about how you would use the tool. We
           use this information only to review your request and to contact you about access to the
           beta. We keep it until you ask us to remove it (contact the DPO at the address
           above). We do not share it outside Nesta. The lawful basis is our
@@ -119,7 +120,7 @@ export function PrivacyView() {
       <LegalSection title="6. Who has access to your information?">
         <p>
           Your information will be accessed by a limited number of administrators in our team working on
-          this task.
+          this app.
         </p>
         <p>
           In addition, we may disclose your information to third parties in connection with the
@@ -146,14 +147,12 @@ export function PrivacyView() {
         <p>
           For data storage &amp; security, your account details, search queries and results are
           stored in Amazon Aurora PostgreSQL, and the files you upload are stored in Amazon S3. Both
-          are hosted in Nesta&apos;s AWS environment.
+          are hosted in Nesta&apos;s AWS environment in the AWS London region, in the United Kingdom.
         </p>
         <p>In relation to AI &amp; Third-Party Processors, we use the following services to operate the tool:</p>
         <LegalList>
           <li>
-            <strong>Amazon Bedrock:</strong> Processes your search queries and uploaded files to generate summaries,
-            using OpenAI models via the AWS Bedrock API. Bedrock inputs and outputs are not shared
-            with model providers and are not used to train base models.
+            <strong>Amazon Bedrock:</strong> Processes your search queries and uploaded files to generate summaries, using models from OpenAI and Cohere through the Amazon Bedrock service. Bedrock inputs and outputs are not shared with model providers, are not used to train base models, and are not kept by Bedrock after it returns the answer. We send each request to Bedrock in London, but AWS may run the model in the European Union or elsewhere in the world, including the United States. The request stays on the AWS network, is encrypted on the way, and is not stored in that region.
           </li>
           <li>
             <strong>Overton &amp; OpenAlex:</strong> These are our data sources; search keywords are
@@ -172,7 +171,7 @@ export function PrivacyView() {
           </li>
         </LegalList>
         <p>
-          Some of these providers may process data outside the UK. Where they do, the transfer is
+          Where data is processed outside the UK, the transfer is
           covered by safeguards that UK data protection law recognises. You can ask the DPO for
           details of these safeguards.
         </p>
