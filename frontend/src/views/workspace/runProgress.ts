@@ -356,11 +356,12 @@ export function rowLink(
     kind === "baseline"
       ? { href: `/tasks/${taskId}/result?view=baseline`, label: "Baseline" }
       : { href: `/tasks/${taskId}/result`, label: "Report" };
+  const writer = kind === "baseline" ? "baseline_write" : "synthesise";
   if (row.state === "progress") {
     if (searched) return { href: `/tasks/${taskId}/sources/all`, label: "Sources" };
     if (classified) return { href: `/tasks/${taskId}/sources/landscape`, label: "Landscape" };
     if (has("characterise")) return { href: `/tasks/${taskId}/sources`, label: "Themes" };
-    if (has("synthesise")) return written;
+    if (has(writer)) return written;
     return null;
   }
   if (row.state !== "done") return null;
@@ -369,7 +370,7 @@ export function rowLink(
   if (has("characterise")) return { href: `/tasks/${taskId}/sources`, label: "Themes" };
   if (classified) return { href: `/tasks/${taskId}/sources/landscape`, label: "Landscape" };
   if (has("extract") && hasFindings) return { href: `/tasks/${taskId}/sources/findings`, label: "Findings" };
-  if (has("synthesise")) return written;
+  if (has(writer)) return written;
   return null;
 }
 

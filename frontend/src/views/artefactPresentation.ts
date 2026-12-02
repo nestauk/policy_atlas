@@ -521,6 +521,49 @@ export function artefactMarkdown(artefact: MarkdownArtefact, question?: string |
   return lines.join("\n");
 }
 
+/**
+ * The baseline as a Markdown file, in the page's order: the question, the
+ * line under it, Key findings, then each section with its citation markers
+ * and the lines a section adds after its prose (the measures in force and the
+ * changes, as lists), the basis line, and the references.
+ *
+ * Args:
+ *   artefact: The committed baseline.
+ *   heading: The page's title, the question.
+ *   lead: The line under the title, or null.
+ *   after: The lines to add after a section's prose, by its title.
+ *   basis: The basis line, or null.
+ *
+ * Returns:
+ *   The Markdown text.
+ */
+export function baselineMarkdown(
+  artefact: MarkdownArtefact,
+  heading: string,
+  lead: string | null,
+  after: (title: string) => string[],
+  basis: string | null,
+): string {
+  const lines: string[] = [`# ${heading}`, ""];
+  if (lead !== null) lines.push(lead, "");
+  for (const section of sectionsInReportOrder(artefact.sections ?? [])) {
+    lines.push(`## ${section.title}`, "");
+    for (const block of section.blocks ?? []) {
+      const prose = proseWithCitationMarkers(block.prose, block.claims ?? []).trim();
+      if (prose !== "") lines.push(markdownKeyFindingsProse(prose), "");
+    }
+    lines.push(...after(section.title));
+  }
+  if (basis !== null) lines.push(basis, "");
+  const references = [...(artefact.references ?? [])].sort((left, right) => left.n - right.n);
+  if (references.length > 0) {
+    lines.push("## References", "");
+    for (const reference of references) lines.push(`${reference.n}. ${referenceCitation(reference)}`);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
 /** A filesystem-safe stem from the report title, with a fallback. */
 export function downloadFilename(title: string, extension: string): string {
   const slug = title

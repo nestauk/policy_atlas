@@ -82,6 +82,8 @@ _CONFLICT_CODES = {
     # Ops-host command refusals.
     "ops_refused",
     "enrolled_elsewhere",
+    # A change to the baseline's measures once its check-in is answered (or before it opens).
+    "check_in_not_open",
     # The list of people an announcement goes to changed after the preview;
     # the details carry the new list.
     "recipients_changed",
@@ -335,6 +337,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
 
     # Imported here so resource routers can use ApiConflict without an import
     # cycle during module initialisation.
+    from policy_atlas.api.routers.baseline import router as baseline_router
     from policy_atlas.api.routers.check_ins import router as check_ins_router
     from policy_atlas.api.routers.conversations import router as conversations_router
     from policy_atlas.api.routers.conversations import (
@@ -370,6 +373,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         sse_router,
         read_models_router,
         longlist_router,
+        baseline_router,
         toc_router,
         waitlist_router,
         email_preferences_router,

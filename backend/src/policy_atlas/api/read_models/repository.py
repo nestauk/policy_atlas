@@ -78,6 +78,7 @@ from policy_atlas.api.contract import (
     SourceDossierOut,
     SourceRecordsOut,
     SourceTagOut,
+    StatusBasisOut,
     ThemeOut,
     ThemeRefItemOut,
     ThemeRefOut,
@@ -93,6 +94,7 @@ from policy_atlas.core.schema import (
     addressable_unit,
     annotation,
     artefact,
+    baseline_measure,
     block,
     capability_run,
     characterisation_result,
@@ -2292,6 +2294,9 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
             weakly_grounded=_weakly_grounded(row.payload),
             gap=_gap_out(row.payload),
             theme=_theme_out(row.payload, characterisation_themes, grouping_themes),
+            flags=[flag for flag in row_flags if isinstance(flag, str)]
+            if isinstance(row_flags := row_payload.get("flags"), list)
+            else [],
         )
         claims_by_block[row.block_id].append(claim_out)
         synthesis_claim_id = row_payload.get("claim_id")
@@ -2496,6 +2501,7 @@ def artefact_out(conn: Connection, task_id: uuid.UUID) -> ArtefactOut | None:
         most_relevant_notes=mrs_notes_out,
         full_report_intro=full_report_intro_out,
         template=raw_template if isinstance(raw_template, str) else None,
+        created_at=artefact_row["created_at"],
         depth_label=raw_depth_label if isinstance(raw_depth_label, str) else None,
     )
 
@@ -4019,6 +4025,7 @@ def _option_summary_fields(
     lever_reason: str | None = None,
     outcomes_total: int = 0,
     where_country: str | None = None,
+    measure_names: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     maturity = maturity_of(coverage, where_country=where_country, today_year=date.today().year)
     return {
@@ -4050,7 +4057,51 @@ def _option_summary_fields(
         "outcomes_total": outcomes_total,
         "shortlist": _shortlist_state_out(row),
         "maturity": MaturityOut(**asdict(maturity)) if maturity is not None else None,
+        "status": row.status,
+        "status_basis": _status_basis_out(row.status_basis, measure_names or {}),
+        "status_also_in": _string_list(row.status_also_in),
+        "would_be_new": row.would_be_new,
     }
+
+
+def _measure_names(conn: Connection, task_id: uuid.UUID, rows: Iterable[Any]) -> dict[str, str]:
+    """The names of the task's measures the options' statuses rest on, by id."""
+    ids = {
+        measure
+        for row in rows
+        for measure in _string_list(_as_mapping(row.status_basis).get("measures"))
+    }
+    parsed = _uuid_members(list(ids))
+    if not parsed:
+        return {}
+    return {
+        str(measure_id): name
+        for measure_id, name in conn.execute(
+            select(baseline_measure.c.baseline_measure_id, baseline_measure.c.name)
+            .where(baseline_measure.c.task_id == task_id)
+            .where(baseline_measure.c.baseline_measure_id.in_(parsed))
+        )
+    }
+
+
+def _status_basis_out(stored: Any, names: Mapping[str, str]) -> StatusBasisOut | None:
+    """An option's stored status basis, its measures by name; ``None`` until it is marked."""
+    if not isinstance(stored, Mapping):
+        return None
+
+    def text(key: str) -> str | None:
+        value = stored.get(key)
+        return value if isinstance(value, str) else None
+
+    return StatusBasisOut(
+        where=text("where"),
+        date=text("date"),
+        phrase=text("phrase"),
+        home_government=text("home_government"),
+        measures=[
+            names[m] for m in _string_list(stored.get("measures")) if m in names
+        ],
+    )
 
 
 def _shortlist_state_out(row: Any) -> ShortlistStateOut | None:
@@ -4547,6 +4598,7 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
     sections = _report_sections(conn, task_id, rows)
     merged = _also_found_as(conn, task_id)
     search_labels = _search_labels(conn, task_id, searches.values())
+    measure_names = _measure_names(conn, task_id, rows)
 
     def coverage_of(oid: uuid.UUID) -> Mapping[str, Any]:
         search = searches.get(oid)
@@ -4576,6 +4628,7 @@ def longlist_out(conn: Connection, task_id: uuid.UUID) -> LonglistOut | None:
                 lever_reason=_lever_reason(result, oid),
                 outcomes_total=len(plan_outcomes),
                 where_country=where_country,
+                measure_names=measure_names,
             )
         )
         for oid in [*themed, *unthemed]
@@ -5164,6 +5217,7 @@ def option_out(conn: Connection, task_id: uuid.UUID, option_id: uuid.UUID) -> Op
             lever_reason=_lever_reason(result, option_id),
             outcomes_total=len(plan_outcomes),
             where_country=where_country,
+            measure_names=_measure_names(conn, task_id, [row]),
         ),
         design=design,
         design_features=list(design.design_features),

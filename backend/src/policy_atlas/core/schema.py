@@ -586,6 +586,8 @@ task_source_snapshot = Table(
     # this task, and the address its bytes came from.
     Column("ingested_by_run_id", UUID(as_uuid=True), nullable=True),
     Column("fetched_from", Text, nullable=True),
+    # The short card an Options scoping first read writes for this document.
+    Column("card", Text, nullable=True),
     UniqueConstraint("task_id", "source_snapshot_id", name="uq_task_source_snapshot"),
     # Composite unique target for source_screening_result FK
     UniqueConstraint("task_source_snapshot_id", "task_id", name="uq_tss_id_task"),
@@ -1806,12 +1808,22 @@ OPTION_RELATION_KINDS: tuple[str, ...] = ("part_of", "variant_of")
 #: Atlas pick, a place the user added, or a pick the user removed. NULL on the
 #: row means the option holds no place.
 OPTION_SHORTLIST_STATES: tuple[str, ...] = ("proposed", "added_by_you", "set_aside")
+#: How an option relates to the measures already in place for the home
+#: government. ``none_found`` covers both "not in place" and "cannot tell".
+OPTION_STATUSES: tuple[str, ...] = (
+    "in_place",
+    "in_place_in_part",
+    "announced",
+    "ended",
+    "none_found",
+)
 
 _OPTION_ORIGINS_SQL = ", ".join(f"'{o}'" for o in OPTION_ORIGINS)
 _OPTION_STATES_SQL = ", ".join(f"'{s}'" for s in OPTION_STATES)
 _OPTION_UNIT_KINDS_SQL = ", ".join(f"'{k}'" for k in OPTION_UNIT_KINDS)
 _OPTION_RELATION_KINDS_SQL = ", ".join(f"'{k}'" for k in OPTION_RELATION_KINDS)
 _OPTION_SHORTLIST_STATES_SQL = ", ".join(f"'{s}'" for s in OPTION_SHORTLIST_STATES)
+_OPTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in OPTION_STATUSES)
 
 option = Table(
     "option",
@@ -1848,6 +1860,14 @@ option = Table(
     # is the one-line reason for a Policy Atlas pick.
     Column("shortlist_state", Text, nullable=True),
     Column("shortlist_reason", Text, nullable=True),
+    # The longlist status: one of ``OPTION_STATUSES`` for the home government,
+    # or NULL when not yet marked; the other places it exists (a JSON array);
+    # and one sentence on what choosing it could still add. The basis (a JSON
+    # object): where, date, phrase, home government and the matched measures.
+    Column("status", Text, nullable=True),
+    Column("status_also_in", JSONB, nullable=True),
+    Column("would_be_new", Text, nullable=True),
+    Column("status_basis", JSONB, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     ForeignKeyConstraint(
@@ -1870,6 +1890,13 @@ option = Table(
     CheckConstraint(
         f"shortlist_state IN ({_OPTION_SHORTLIST_STATES_SQL})",
         name="ck_option_shortlist_state",
+    ),
+    CheckConstraint(f"status IN ({_OPTION_STATUSES_SQL})", name="ck_option_status"),
+    CheckConstraint(
+        "jsonb_typeof(status_also_in) = 'array'", name="ck_option_status_also_in_array"
+    ),
+    CheckConstraint(
+        "jsonb_typeof(status_basis) = 'object'", name="ck_option_status_basis_object"
     ),
     CheckConstraint("design_version >= 1", name="ck_option_design_version"),
     CheckConstraint("jsonb_typeof(outcomes) = 'array'", name="ck_option_outcomes_array"),
@@ -1986,6 +2013,154 @@ longlist_result = Table(
     ),
     UniqueConstraint("evidence_scope_id", "run_id", name="uq_llr_scope_run"),
     Index("ix_llr_task", "task_id"),
+)
+
+# --- Options scoping: document reads and the stored baseline ------------
+#
+# Every walk-owned row carries ``(capability_run_id, task_id)`` as one
+# composite key over ``uq_capr_id_task``, so a row can never name a walk of
+# another task.
+
+#: What a document was read for.
+DOCUMENT_READ_PURPOSES: tuple[str, ...] = ("first_read", "analyst", "chat")
+#: Who put a measure in the ledger.
+BASELINE_MEASURE_ORIGINS: tuple[str, ...] = ("model", "user")
+
+_DOCUMENT_READ_PURPOSES_SQL = ", ".join(f"'{p}'" for p in DOCUMENT_READ_PURPOSES)
+_BASELINE_MEASURE_ORIGINS_SQL = ", ".join(f"'{o}'" for o in BASELINE_MEASURE_ORIGINS)
+
+
+def _walk_fk(name: str) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["capability_run_id", "task_id"],
+        ["capability_run.capability_run_id", "capability_run.task_id"],
+        name=name,
+        match="SIMPLE",
+    )
+
+
+# One row for each read of a document in a task: a first read (its notes and
+# outline in ``content``), an analyst's read of a line range (``content`` NULL,
+# the range in ``line_from``/``line_to``) or a chat read. ``line_policy`` names
+# the line-numbering rule the read used, so a later rule cannot move a cited
+# line. Insert only: no code updates a row.
+document_read = Table(
+    "document_read",
+    metadata,
+    Column("document_read_id", UUID(as_uuid=True), primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("task_source_snapshot_id", UUID(as_uuid=True), nullable=False),
+    Column("purpose", Text, nullable=False),
+    Column("step", Text, nullable=False),
+    Column("prompt_version", Text, nullable=False),
+    Column("line_policy", Text, nullable=False),
+    Column("line_from", Integer, nullable=True),
+    Column("line_to", Integer, nullable=True),
+    Column("content", JSONB, nullable=True),
+    Column("capability_run_id", UUID(as_uuid=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    ForeignKeyConstraint(
+        ["task_source_snapshot_id", "task_id"],
+        ["task_source_snapshot.task_source_snapshot_id", "task_source_snapshot.task_id"],
+        name="fk_dread_tss_task",
+    ),
+    _walk_fk("fk_dread_run_task"),
+    CheckConstraint(f"purpose IN ({_DOCUMENT_READ_PURPOSES_SQL})", name="ck_dread_purpose"),
+    CheckConstraint("line_from <= line_to", name="ck_dread_line_range"),
+    # "The reads of this document in this task, for this purpose."
+    Index("ix_dread_task_doc_purpose", "task_id", "task_source_snapshot_id", "purpose"),
+    comment="Insert only: a stored read is never changed.",
+)
+
+# A working paper: the baseline's analysts write five (``option_assessment_id``
+# NULL), an option's assessment six. ``meta`` holds how sure, what was looked
+# for and not found, what was read, and whether tool calls ran out.
+scoping_paper = Table(
+    "scoping_paper",
+    metadata,
+    Column("scoping_paper_id", UUID(as_uuid=True), primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("capability_run_id", UUID(as_uuid=True), nullable=False),
+    # No foreign key yet: the assessment table arrives in a later revision.
+    Column("option_assessment_id", UUID(as_uuid=True), nullable=True),
+    Column("kind", Text, nullable=False),
+    Column("content", Text, nullable=False),
+    Column("meta", JSONB, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    _walk_fk("fk_spaper_run_task"),
+    Index("ix_spaper_task_run", "task_id", "capability_run_id"),
+)
+
+# One row for each measure in the baseline's ledger. ``events`` is a JSON
+# array of ``{date, marks}`` (announced, due to start, started, ended);
+# ``newest_support`` is the date of the newest document that supports it. A
+# user's correction keeps the value before it in ``changed_from``; a removed
+# measure stays as a row with ``removed`` set.
+baseline_measure = Table(
+    "baseline_measure",
+    metadata,
+    Column("baseline_measure_id", UUID(as_uuid=True), primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("capability_run_id", UUID(as_uuid=True), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("what_it_does", Text, nullable=True),
+    Column("responsible_body", Text, nullable=True),
+    Column("applies_in", Text, nullable=True),
+    Column("tier", Text, nullable=True),
+    Column("state", Text, nullable=True),
+    Column("events", JSONB, nullable=False),
+    Column("newest_support", Date, nullable=True),
+    Column("sources", JSONB, nullable=False),
+    Column("origin", Text, nullable=False),
+    Column("removed", Boolean, nullable=False, server_default=text("false")),
+    Column("changed_from", JSONB, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    _walk_fk("fk_bmeasure_run_task"),
+    CheckConstraint(f"origin IN ({_BASELINE_MEASURE_ORIGINS_SQL})", name="ck_bmeasure_origin"),
+    CheckConstraint("jsonb_typeof(events) = 'array'", name="ck_bmeasure_events_array"),
+    CheckConstraint("jsonb_typeof(sources) = 'array'", name="ck_bmeasure_sources_array"),
+    Index("ix_bmeasure_task_run", "task_id", "capability_run_id"),
+)
+
+# One row for each driver of the problem. ``size`` NULL means no size was
+# found; ``measures`` names the measures that act on it.
+baseline_driver = Table(
+    "baseline_driver",
+    metadata,
+    Column("baseline_driver_id", UUID(as_uuid=True), primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("capability_run_id", UUID(as_uuid=True), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("evidence", Text, nullable=False),
+    Column("size", Text, nullable=True),
+    Column("measures", JSONB, nullable=False),
+    Column("sources", JSONB, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    _walk_fk("fk_bdriver_run_task"),
+    CheckConstraint("jsonb_typeof(measures) = 'array'", name="ck_bdriver_measures_array"),
+    CheckConstraint("jsonb_typeof(sources) = 'array'", name="ck_bdriver_sources_array"),
+    Index("ix_bdriver_task_run", "task_id", "capability_run_id"),
+)
+
+# One row for each power: the level (or tier) of government, the body that
+# holds it, and what it can do.
+baseline_power = Table(
+    "baseline_power",
+    metadata,
+    Column("baseline_power_id", UUID(as_uuid=True), primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("capability_run_id", UUID(as_uuid=True), nullable=False),
+    Column("level", Text, nullable=False),
+    Column("body", Text, nullable=False),
+    Column("powers", Text, nullable=False),
+    Column("sources", JSONB, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    _walk_fk("fk_bpower_run_task"),
+    CheckConstraint("jsonb_typeof(sources) = 'array'", name="ck_bpower_sources_array"),
+    Index("ix_bpower_task_run", "task_id", "capability_run_id"),
 )
 
 chat_turn = Table(

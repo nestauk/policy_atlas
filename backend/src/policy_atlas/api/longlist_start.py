@@ -70,6 +70,7 @@ from policy_atlas.runtime.scoping_plan import (
     ScopingPlan,
     compose_longlist_screen_intent,
     longlist_inputs,
+    scoping_scope_context,
     shortlist_proposal_stale,
 )
 
@@ -242,7 +243,7 @@ def admit_and_mint(
                     evidence_scope_id=scope_id,
                     task_id=task_id,
                     intent=intent,
-                    context=context,
+                    context=scoping_scope_context(context),
                     created_at=datetime.now(UTC),
                     purpose=purpose,
                     plan_id=current["plan_id"],

@@ -3,7 +3,7 @@ type: Capability spec
 title: Options Scoping (OS)
 description: The declarative options-scoping spec — the second v3.0 capability, an instance of the capability framework that reuses the Evidence search's machinery in its own pipeline.
 tags: [capability, options-scoping, compile-target]
-timestamp: 2026-09-07
+timestamp: 2026-11-30
 ---
 
 # Capability spec — Options Scoping (OS)
@@ -34,9 +34,12 @@ Status legend: ✅ settled · 🟡 leaning · ❓ open · ⏸ deferred.
 
 - ✅ **Outcome.** A user asks a scoping-shaped policy question and gets a transparently screened
   **longlist** of intervention options, a **shortlist** that covers the decision space, and, for
-  the shortlisted options, an **assessment** (mechanism, effect as reported, evidence strength,
-  transferability, case studies, assumptions, reported costs) — as a first version to work
-  from, not a finished document (concept § Intent, § Shape 6).
+  the shortlisted options, an in-depth **assessment** of each (what the option is, its potential
+  impact, where it or comparable policies have been tried and what happened, where views differ,
+  whether it would work in the Where, and what it would take), then one **report** that compares
+  the assessed options with current policy continuing — as a first version to work from, not a
+  finished document (concept § Intent, § Shape 6). An option that has not been tried anywhere
+  gets the same care as one that has.
 - ✅ **Users and jobs.** Analysts and policy officials building the options case early
   (departmental longlist work), and senior officials and decision makers choosing between
   options or sense-checking one named option. The two jobs carry equal weight (a
@@ -69,13 +72,15 @@ Status legend: ✅ settled · 🟡 leaning · ❓ open · ⏸ deferred.
   task** (a Link, ruling 22): its question seeds the plan, its screened documents enter the
   pool and are re-screened against the scoping plan, its report's interventions enter the
   longlist as labelled suggestions, and — when the search ran the deep chain — its **extracted
-  findings** are inherited too, so clustering works at finding grain and assessment skips the
-  light extraction for those documents (ruling 31); the run still retrieves beyond the inherited set and the
+  findings** are inherited too, so clustering works at finding grain (ruling 31); the run still
+  retrieves beyond the inherited set and the
   Sources tab states inherited versus added. Otherwise OS assembles its own pool with the ES's
   acquire and screen components inside its own pipeline; it never orchestrates full ES runs per
-  option (concept § Architecture stance). Downstream: a shortlisted option can **spawn an ES
-  task** (the full evidence search, ruling 9) and can seed a Theory-of-Change session (⏸, a
-  dotted-line consumer). ⏸ Meta-analysis across several corpora stays deferred.
+  option (concept § Architecture stance). Downstream: an assessment stores the option's chain as
+  an **early theory of change** that the Theory of change capability can later build on (the
+  storage is recorded by ADR); ⏸ a shortlisted option spawning an ES task (the full evidence
+  search, ruling 9) is deferred to a later task. ⏸ Meta-analysis across several corpora stays
+  deferred.
 
 **Scope boundaries** (concept § Boundaries, § Out of scope):
 - ⏸ Cross-capability triage is the product shell's job: OS assumes it receives scoping-shaped
@@ -110,53 +115,44 @@ Status legend: ✅ settled · 🟡 leaning · ❓ open · ⏸ deferred.
      classify, appraise; no full-text ingest — task 046, R13) once at the plan level, then
      clustering into options with per-option coverage: documents by role, evidence type and
      **quality tier**, where tried, the folded *tried on* and *measures* kinds, counts by plan
-     outcome; then the **option profile** (lever type, ambition, the eight lines of "What it
+     outcome; then the **option profile** (lever type, ambition, the nine lines of "What it
      would take", the place sentences) (owner, 2026-09-07: classify and appraise always run on
      acquired documents, so a **source-quality profile** of the documents that mention an option
      exists before assessment — shown on the option card and as a user-requested sort, never a
      place reason, and **never called "how sure"**, ruling 33). Runs over every option. No
      per-option reading.
-  2. *Assessment depth* — the **mini evidence search**, run on the **shortlist only** and only
-     when the user says so ("Assess these N", with a time estimate). It **reads the full text of
-     the documents it relies on**, capped per option (ruling 16; task 3 fetches the full text of
-     the shortlisted options' documents — about half of the fetches failed in task 046's seven
-     pre-contract runs, and task 3 plans for that). Per option: a targeted acquire if
-     its document set is thin, a light extraction for the countable cells, and synthesise with
-     the profile template. Fills the verdict strip and the option profile. Every cell is labelled
-     *scoping pass*.
-  3. *Full evidence search* — the complete ES pipeline for **one option**, user-triggered, which
-     mints its own ES task (ruling 9).
+  2. *Assessment depth* — the **mini evidence search**, run on the **shortlist only**, at most
+     ten options at a time, and only when the user says so ("Assess these N"). Per option: searches planned for the option, screened, and fetched as full text
+     where it can be had (an abstract where not; nothing is embedded); a **first read** of every
+     held document; analysts with tools write working papers over the held texts; one writer
+     writes the **assessment page** (§ Output structure). Every page states its **basis**:
+     searches run, documents found, read in full, read as abstract only.
+  3. ⏸ *Full evidence search* — the complete ES pipeline for **one option**, user-triggered, which
+     mints its own ES task (ruling 9). Deferred to a later task.
 - ✅ **Claim depth follows reading depth** (ruling 16). Screening stays title-and-abstract; no
   stage-2 confirmation in scoping (that is one of the things "full run" buys). Every claim
   carries the depth of what was read; a section may not assert what the read material does not
   support; abstracts are quotable anywhere; a document with no obtainable full text supports
-  abstract-level claims and is labelled so. "Scoping pass" = screened on titles and abstracts;
-  at the longlist, abstracts only; full text read for the documents an assessment cites;
-  document set not confirmed (task 046, AM12).
-- 🟡 **Assessment shape to check** (concept open question 2, owner 2026-09-07). The countable
-  cells (direction per study, magnitude with its comparator and period, study design, setting)
-  come from a **light per-document extraction** — a small field set, not the ES's full schema —
-  run as a parallel fan-out over the capped set so latency is close to one document's, not the
-  sum. The narrative sections (mechanism, case studies, what it would take, moderator quotes)
-  come from **retrieval-augmented reading** over the read texts. The stage-1 screen's structured
-  fields give an abstract-level strip before any full text is read. The per-option document cap
-  is the latency lever; the **read set under the cap is chosen by the ES's `select` with a scoping
-  strategy so that distinct implementations, the required outcomes and the counter-case
-  survive**, omissions are represented, and a budget-limited result may be explicitly incomplete
-  (rulings 38, 43); the check measures **whole-run** time to a usable result, not extraction alone.
-  The intervention profile records and the abstract-level fields come from `extract`'s
-  **intervention profile** over every screened-in document; the screen is unchanged (ruling 43;
-  named by the owner in task 045, D3). ❓ How "one vote per independent study" detects
-  several papers on one trial is open (a trial or registration identifier in the light
-  extraction is the candidate).
-- ✅ **Depth settings and entry branches are orthogonal** (ruling 25). *Rapid* and *standard*
-  govern retrieval breadth and documents read per option, and apply to both branches; **the plan
-  asks for depth every time, in both branches; there is no default** (owner, 2026-09-07). The
-  words are the Evidence search's user-facing **rapid / standard / deep** (ruling 40). Deep (per-option stress-testing, mechanism-analogy
-  search) ⏸ later. ❓ The rapid latency budget is a number the contract must set (concept open
-  question 3).
-- ✅ **Cost lever.** If a standard run is too expensive the cut is depth, not coverage: a lighter
-  longlist search, and the transferability working only for shortlisted options. ❓ The
+  abstract-level claims and is labelled so. An assessment page and the baseline state their
+  **basis** (searches run, documents found, read in full, read as abstract only); this replaces
+  the *scoping pass* label on assessed content.
+- ✅ **How the assessment reads.** Every held document gets a **first read**: notes in the
+  model's own words, each with an exact quote and its line numbers, an outline of the text, and
+  a one- or two-sentence card. Analysts then work **with tools** over the held texts (a
+  document's notes, a word search, a read of a line range) and write one working paper each.
+  There is no selected read set, no light extraction and no embedding at assessment. Documents
+  are grouped into **schemes** (one real case of the option or of a policy that works through
+  the same mechanism: a place, a period and a state), and the assessment counts schemes, not
+  documents, so several papers on one scheme count once. The intervention profile records stay
+  the longlist's input (ruling 43; named by the owner in task 045, D3).
+- ✅ **One depth for now.** Options scoping runs at one depth, the standard one, in both entry
+  branches: the plan does not ask for a depth, and the baseline, the longlist and the
+  assessment each have one shape. This replaces the earlier ruling that the plan asks for depth
+  every time (ruling 25). ⏸ What a rapid and a deep version of the whole capability should be
+  (ruling 40's rapid / standard / deep) is designed once the capability is complete, as one
+  question for all its stages, not stage by stage.
+- ✅ **Cost lever.** If a run is too expensive the cut is the limits on documents and on options
+  assessed, not coverage of the longlist. ❓ The
   per-run price envelope (≈ N shortlisted options × one mini search) is open question 2.
 
 ## Pipeline and gates
@@ -166,13 +162,13 @@ Stage order (concept § Shape 1–6, rulings 2–6, 14):
 ```
 plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline══▶ longlist
      ──▶ [screens, then themes of the included options] ──▶ shortlist (user adds/removes)
-     ══GATE: "Assess these N"══▶ assessment ──▶ summary ──▶ export
-                                     └──per option──▶ full evidence search (ES task)
+     ══GATE: "Assess these N"══▶ assessment (per option, in parallel) ──▶ report ──▶ export
+                                     └──per option──▶ ⏸ full evidence search (ES task)
 ```
 
 - ✅ **Plan.** A scaffolded conversation fills the plan: the question · what we are trying to
   change · **who or what should change** (the target unit — people, firms, places,
-  organisations, systems; PICO's "population" is the special case) · where · outcomes · depth ·
+  organisations, systems; PICO's "population" is the special case) · where · outcomes ·
   constraints, each tagged *from your question* / *assumed* / *your call*. Presented exactly like
   the ES search plan (ruling 1; see § Product surface). *(Owner ruling 2026-09-09, with
   decision-sheet row D3.)* **Where** is the jurisdiction the policy would apply to — country, UK
@@ -218,15 +214,32 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
 - ✅ **Baseline, and it pauses** (rulings 2, 24). Confirming the plan builds the baseline only. The
   run stops; the user reads it, **questions it in chat**, changes the plan if needed, and
   confirms the plan before any option is generated. The baseline is a **profile of "Do
-  nothing"** (structure in § Output structure): empirical premises sourced, interpretations (the
-  key assumption, what is contested) labelled reasoning (ruling 40). No orientation stage; the
-  baseline's "what is contested" element is how newcomers are served in v1. ❓ Baseline content generation couples to
-  grey-literature and official-statistics sourcing (open question 6). ✅ **The baseline is the
+  nothing"** (structure in § Output structure): sourced sentences cite their documents, and the
+  model's own sentences carry no citation ([trust.md](trust.md)). No orientation stage; the
+  baseline's "what is contested" element is how newcomers are served in v1.
+  ✅ **The baseline reads everything relevant.** Its searches cover the lead department, the
+  other departments that bear on the problem, and each nation or tier of government with
+  relevant powers. Every document that passes the screen gets a first read, from full text
+  where it can be fetched and the abstract where not; nothing is embedded. There is no document
+  target keyed on depth, only one high limit. From the first reads it builds a **measures
+  ledger** (one row per measure a government or public body has done, decided, announced,
+  consulted on or ended, with its responsible body, where it applies, its state from the newest
+  document that speaks to it, and dated events). Analysts with tools then write working papers
+  (the problem now, the drivers and their sizes, what is in place and who holds the powers,
+  how well current measures work, what is contested); the paper on what is in place checks and
+  corrects the ledger. One writer writes the baseline from the papers. Beside the text the
+  baseline stores the **drivers** of the problem (with their evidence and size, or "no size
+  found"), the corrected ledger, and the **powers by level**. A start date the documents do not
+  confirm is stated as not confirmed. ✅ **The user corrects the measures** while the baseline
+  check-in is open, and only then: a correction, addition or removal is stored as the user's,
+  shown as such, and used by every later step. ✅ Chat on the baseline answers from the
+  baseline's documents with the analysts' tools. ❓ Official statistics and departmental
+  pages are not searched yet (open question 6). ✅ **The baseline is the
   reference for every judgement after it**: the longlist, the shortlist and the assessment judge
   an option against what the baseline says is in place (task 046, item 9; owner: "using the
   baseline more to inform judgements at longlist, shortlist, and assessment stages is especially
-  important"). 🟡 Task 3 fetches full text for the shortlisted options only; about half of the
-  fetches failed in the seven pre-contract runs, and task 3 plans for that.
+  important"). Later scoping steps read a **short form** of it (the key findings, the summary of
+  every section, the drivers and the measures); the report reads the whole baseline.
 - ✅ **Longlist.** Two directions into one funnel: bottom-up (**intervention profile records** — not
   documents — cluster into options, many-to-many, since a document may discuss a bundle or, as a
   systematic review does, many interventions; drill-down shows the constituents; ruling 31) and
@@ -244,6 +257,16 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
   may fold into a wider one and shows as *also found as*; a user's option is never folded
   ([task 046 contract](../../../tasks/046-longlist-refinement/contract.md), R1, R2, R14; closes open question 4). ✅ clustering at option grain was shown to work by
   [check 3](../../../tasks/035-options-scoping/checks/check-3-option-grain.md) (ruling 31; the 🟡 closed with task 045).
+  ✅ **Status against what is in place.** Once the longlist is built, one call marks each option
+  against the baseline's measures ledger, so that a user is not offered as new something that
+  already exists: its status for the **home government** (the government that holds the power
+  to bring the option in for the plan's Where — for a devolved matter the nation's, for a
+  reserved matter the whole Where's): *in place* · *in place in part* · *announced* · *ended* ·
+  *none found* ("not in place" and "cannot tell" are one state); the other parts of the Where in
+  which it exists; and one sentence on what choosing it could still add. The call never marks an
+  option in place from memory alone. An option fully in place moves to a group "Already in
+  place here" and can still be shortlisted; for an option in place in part, the assessment
+  covers what would be new and says what exists.
 - ✅ **Screening is a pipeline stage, not a user step** (ruling 4). Screens run on longlist
   metadata as options complete. Hard screens = the plan's boundaries plus three defaults
   (relevant to stated outcomes; distinct, read over the whole list in one judgement; within
@@ -283,56 +306,59 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
   "unresolved: cost not comparable"); the option stays and the user decides (ruling 40).
 - ✅ **Shortlist assembly is separate from screening** (rulings 6, 19, 20). The proposed
   shortlist is a **provisional allocation of reading effort across the decision space, not a
-  top-N** and not a certificate of representative coverage (ruling 37): **one place per primary
-  lever type present among the kept options**, each picked on a **single named axis stated
-  in its reason**. An option's secondary lever types do not fill places but do shape the gap
-  message ("Regulate: no dedicated option; touched by the youth guarantee package") (owner,
-  2026-09-07). Themes group the longlist and label the grid but do not earn places; a
-  single-option theme gets no automatic place unless its primary lever type is otherwise
-  uncovered.
-  Pre-assessment reasons are limited to what coverage knows (distinctness, "widest
-  implementation record" = implementations and countries recorded in the mentioning documents,
-  "only option of its lever type", "thin evidence" = few mentioning documents or none of the
-  required outcome; ruling 37); **study count alone
-  and quality-tier distribution are never reasons** (tiers are display and a user-requested sort
-  only, guarding hierarchy bias — owner, 2026-09-07), **reasoned guesses never feed the
-  proposal**, and thin evidence is a reason to assess. The proposal never fills two places with a package and its own ingredient
-  without saying so, and warns when every place shares one ambition band. "Strongest evidence"
-  arrives with the assessment as a sort. A place is filled in one of two ways — **proposed by
-  Policy Atlas** with its reason, or **added by you**; when the user adds, PA advises on
-  coverage gaps and never removes. "Most promising" is served honestly and **only after
-  assessment**: per-axis sorts on comparable axes and **conditional recommendations** on those
-  axes only. Before assessment the agent describes coverage and gaps and makes no "if your
-  priority is X" statements (owner, 2026-09-07). Fused orderings are permanently out. 🟡 **For
-  task 3:** the shortlist cut reads the limits the plan stores (the considerations with a stated
-  limit) together with each option's lines of "What it would take"; the direction of reported
-  outcomes waits for the assessment (task 046 amendment 2, R47; owner: "the guesses are useful
-  for how the shortlist selects. It needs something to decide how to cut the longlist down").
-  This reopens rulings 12 and 19 for the profile only.
+  top-N** and not a certificate of representative coverage (ruling 37): **five places by
+  default**, picked by model reasoning over the full card of every included option, with a
+  spread of lever types and ambition as a **preference**, not a rule. Each place carries one
+  reason in plain words that names a fact on the card; a reason may cite potential impact,
+  reach, the outcomes the option bears on, fit with the plan and the **risk appetite** (this
+  widens ruling 37). The plan's risk appetite (*Only options tried elsewhere* · *Mostly tried,
+  one or two new* · *Include the biggest ideas, even untested*; the middle by default) sets the
+  **mix** of tried and untried places, never an order. The profile lines, including **Potential
+  impact**, feed the pick (this closes the earlier 🟡 on how the shortlist cut uses the profile).
+  **Study count alone and quality-tier distribution are never reasons** (tiers are display
+  only, guarding hierarchy bias — owner, 2026-09-07); a reason never claims that an option
+  works; labelled conditional estimates on the card may inform the pick ([trust.md](trust.md));
+  thin evidence is a reason to assess. Themes group the longlist and label the grid but do not
+  earn places. In place of gap messages and warnings, the proposal carries a short **note on
+  what it leaves out** and, at a re-proposal, what changed and why. A place is filled in one of
+  two ways — **Policy Atlas's pick** with its reason, or **added by you**; Policy Atlas
+  proposes around the user's places and never removes one. A pick the user removes is **set
+  aside** and not proposed again; a removed place is not refilled. **Suggest more** fills the
+  open places up to five, then adds one place per press. A change of appetite proposes again at
+  once. There is no ordering of options, before or after assessment; the comparison lives in
+  the report (§ Output structure). Fused orderings are permanently out.
 - ✅ **One shortlist action, plain words** (ruling 5). *Add to shortlist* is available from the
   moment an option exists (longlist row, option page, grid); *Remove from shortlist* reverses it;
   *Exclude* and *Include again* are the user's screening actions. An option the user added keeps
   its place through re-runs; screens still run on it and their finding shows on it; assessment
   is unaffected.
-- ✅ **Assessment** runs on the shortlist only, on the user's word. It produces the verdict strip
-  per option and the option profile, all labelled *scoping pass* (see § Output structure and
-  [trust.md](trust.md)). The summary and the export **list every kept option that was not
-  assessed**, by theme (ruling 19).
+- ✅ **Assessment** runs on the shortlist only, on the user's word, for every shortlisted option
+  without a finished assessment of its current design. **At most ten options go to
+  assessment**: the action is off while the shortlist holds more than ten, and the user takes
+  one off to assess another; an assessment already made is kept and stays readable from the
+  option's card. The shortlist itself has no limit. Options are assessed in parallel; a failure
+  of one does not stop the others, and the failed option says why. An option's page can be read
+  as soon as it is ready; the report is written last. The assessment writes the **assessment
+  page** of each option (§ Output structure and [trust.md](trust.md)), checks each plan
+  preference (*met*, *not met* or *cannot be checked*, with one sentence of reason; never an
+  exclusion), and keeps what it found (search plan, documents, schemes, working papers), so a
+  rewrite of a page or the report never searches again.
 - ✅ **The report and export** (rulings 14, 17, 21, 32). The Result is the **report** (§ Output
-  structure): written from the assessment, rewritten by a full run; before assessment the Result is the longlist (ruling 50). Its top-line section
-  is what ruling 14 called the summary — PA's reading, never a ranking: no superlatives across
-  options; each effect with its own comparator, population and period; conditional
-  recommendations only on comparable axes and only after assessment; cost comparisons only on
-  matching bases (ruling 33). Its closing section, **"What needs deciding or commissioning
-  next"**, is built from the unresolved differences, the unassessed options and the conditions
-  verdicts rest on; before assessment it identifies unknowns only and carries no conditional
-  recommendation, and a question never carries an unsupported premise (ruling 39). The "editable
+  structure): written from the assessments; before assessment the Result is the longlist (ruling
+  50). It is never a ranking: no order of options, no number that fuses judgements, no sort;
+  cost comparisons only on matching bases (ruling 33). Its **Next steps** say, for each option,
+  what the evidence would support considering (full appraisal, a pilot with an evaluation, only
+  in some settings, wait for named evidence, or set aside) with the reason, and name no
+  preferred option; a question never carries an unsupported premise (ruling 39). A page, the
+  baseline and the report each download as PDF and Markdown, carrying the scope line, the basis
+  and the citations, so a reader of the file can see what was considered. The fuller "editable
   first version" is delivered by **Export**, a Share concern: the report with its attachments —
-  the option profiles, the baseline profile, the **full longlist with states and reasons**, the
+  the assessment pages, the baseline, the **full longlist with states and reasons**, the
   **shortlist assembly record** (each place, its reason, who filled it) and the Sources statement
   of what was searched; it claims breadth, never exhaustiveness. The author's own steer is
   written outside Atlas.
-- ✅ **The full evidence search mints its own ES task** (rulings 9, 41): seeded from the option,
+- ⏸ **The full evidence search mints its own ES task** (rulings 9, 41) — deferred to a later
+  task. The design that follows predates the assessment page and is revisited when it is built. It is seeded from the option,
   synthesis template = the option-profile sections, listed under the parent scoping task and
   linked both ways, sharing its project and visibility. The child report, written with that
   template and given the scoping task's user context as input, **computes the profile's
@@ -344,7 +370,10 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
   stays owned by scoping (so a cap set by unstated context survives). This widens the Evidence
   search's declared output boundary for the profile-template case only.
 
-### The sense-check branch (ruling 25)
+### ⏸ The sense-check branch (ruling 25)
+
+Deferred to a later task; only the explore branch is built. The design below stands for when
+it is: a ✅ in this section marks settled design, not something built.
 
 - ✅ **Input:** one named option, often a minister's. The agent infers the problem it addresses,
   the target unit, the outcome and the place; the user confirms a short plan. The option enters
@@ -369,40 +398,57 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
 
 ## Output structure
 
-- ✅ **The report** (ruling 32) — the Result artefact, a grounded block written as linear text in
-  the Evidence search report's style with a side outline and collapsible sections carrying
-  one-line takeaways. Sections: **top line** · **the problem and what is contested** · **the
-  approaches** (a paragraph per theme: options in a sentence each, variants and packages,
-  exclusions with their constraints) · **what the evidence base holds** (one verdict strip per
-  option, each effect with its own comparator, population and period, with the comparison table as
-  a working view (ruling 45); the kept-but-unassessed options by theme) · **transferability and
-  assumptions** · **what needs deciding or commissioning next** (plus the questions to put to the
-  department in the sense-check) · **what was searched and not searched**. **Written from the
-  assessment, rewritten by a full run (ruling 50)**; before assessment the Result tab opens on the
-  longlist and the Report view is marked as available after assessment; an on-demand report from
-  the longlist is deferred. Baseline, Longlist (list · grid · shortlist views) and the profiles are
+- ✅ **The report** (ruling 32) — the Result artefact, written as linear text in the Evidence
+  search report's style with a side outline and collapsible sections, each section after the
+  first carrying a summary of one or two sentences for when it is closed. It reads as an
+  **options paper** and stands alone for a reader who has not opened the assessments. Under the
+  title a **scope line** names the options compared, the variant of each, and how many other
+  longlist options were not assessed (the report no longer lists them; this replaces ruling
+  19's list). Sections: **Key findings** · **Background: current policy** (drawn from the
+  baseline, adding nothing to it, with a link to it) · **Options considered** (one paragraph per
+  option, carrying the detail the table leaves out) · **Comparison of options** · **Key
+  differences between the options** · **Cross-cutting issues** (conditions for success, barriers
+  and dependencies that several options share) · **Trade-offs** · **Interactions between
+  options** · **Risks and uncertainties** · **Next steps** · **Questions for decision makers**.
+  The report says which option is stronger on each thing that could matter most, names an
+  option that is clearly weaker, and says so when every assessed option acts on the same
+  driver. **Written after the assessments, from the page and papers of every shortlisted option
+  with a finished assessment of its current design and the whole stored baseline** (an option
+  that failed is named in the scope line as not assessed). When the shortlist no longer matches
+  the options a report covers, the report is marked out of date; the next run rewrites it, and
+  when every shortlisted option is already assessed, "Rewrite the report" does so without a new
+  assessment. **With fewer than two assessed options there is no report**; the Report tab points
+  to that option's assessment. Before assessment the Result tab opens on the longlist and the
+  Report view is marked as available after assessment; an on-demand report from the longlist is
+  deferred. Baseline, Longlist (list · grid · shortlist views) and the assessment pages are
   working views behind it.
+- ✅ **Comparison is in the report only** (rulings 7, 45, as revised). One table, a row for each
+  option with **"Current policy continues" as the first row**, and five columns: Potential
+  impact · Strength of evidence · Cost · Deliverability and timescale · Main risk. It is not
+  widened and must read well with ten options. Ratings are plain words. "Strength of evidence"
+  says what kind of evidence there is (an effect measured on the final outcome, on an earlier
+  step, schemes not evaluated, an argument from relatives, a proposal only) and how sure it
+  leaves us. No table on the Shortlist view, no sorts, **no composite score, ever.** A
+  variant's row shows only the variant's own evidence (ruling 15).
 - ✅ **Baseline profile ("Do nothing")** (rulings 2, 24). Its own structure, different from an
-  option's because the question is different: what is in place · trend if nothing changes · who
-  is affected (where the target unit is checked against the data) · what is already changing ·
-  **what is contested** (rival explanations of the problem; disagreements between sources) ·
-  cost of inaction · key assumption · sources. *(Owner ruling 2026-09-09, task 044 contract: these
-  eight are **required**; the writer may **add up to two problem-specific sections**, labelled and
-  placed after "what is contested" — "a fixed list may miss what a domain needs, while the eight are
-  questions any status quo can answer". The **eight required sections are the same at both depths**;
-  depth sets two things (owner ruling 2026-09-17, task 044 phase 8: "Go with options 2 and 5, targets 20 and 10"; the rapid section merge was measured, then reverted the same day: "Revert the merge, seven sections at both depths"): the acquisition target — 20 documents **per search backend** at standard, 10 at rapid (Overton and OpenAlex each; owner ruling 2026-09-18, "Add per backend to the docs") — and
-  whether the writer may add proposed sections — up to two at standard, none at rapid. This
-  re-revises the 2026-09-09 "one shape at every depth" line after the measured baselines ran 4.3 to
-  7.5 minutes; merging sections was measured not to shorten the write, because the write turn is
-  set by output tokens, not by the number of headings.)* Empirical premises sourced; the key assumption
-  and what is contested are labelled reasoning (ruling 40); the tool does not forecast. In v1 the
-  baseline searches Overton and OpenAlex only, and its coverage statement names live official
-  statistics and departmental pages as not searched; the user may supply them as stated facts
-  (ruling 43). The source-tier skew (grey literature) is visible. "Do nothing" is the
-  reference wherever options appear — a sentence with a link on the longlist, an unremovable
-  reference on the shortlist, and a band above the assessed table worded as **the situation
-  these options would change**, never "compared against" (ruling 17; scoping does not perform
-  the Green Book's shortlist comparison) — **never a grid row** (its cells would be n/a).
+  option's because the question is different. Sections, in this order (the problem and what it
+  costs, then why, then what is being done): **Key findings** · the problem now · who is
+  affected · trend if nothing changes (with what the trend assumes, and for each assumption what
+  would show it to be wrong) · cost of inaction · what drives it · what is in place (the
+  measures in force and who holds the powers) · what is already changing · how well current
+  measures are working · **what is contested** (rival explanations of the problem;
+  disagreements between sources) · what is not known. There is **no "Key assumption" section
+  and no section the writer proposes**; there is **one shape**. Each section
+  after the first carries a summary of one or two sentences for when it is closed. The measures
+  in force and the changes under way are shown **from the stored ledger, in groups**, not from a
+  table the writer writes. Sourced sentences cite their documents sentence by sentence; the
+  model's own sentences carry no citation (ruling 40 as revised; [trust.md](trust.md)); the tool
+  does not forecast. In v1 the baseline searches Overton and OpenAlex only, and its coverage
+  statement names live official statistics and departmental pages as not searched; the user may
+  supply them as stated facts (ruling 43). The source-tier skew (grey literature) is visible.
+  "Do nothing" is the reference wherever options appear — a sentence with a link on the
+  longlist, the fixed line "The situation today: Baseline" on the shortlist view (never a
+  place), and the first row, "Current policy continues", of the report's comparison table.
 - ✅ **Longlist.** The header reads "N options in M themes", with " · K excluded" only when K is
   above zero (task 046, R83). Options grouped by generated theme or by lever type (Group by; no
   facets, R84; owner: "they still feel too granular to be useful filters"); each theme carries a
@@ -425,19 +471,29 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
   A click opens the **option card**, **assembled** from the passes' outputs, not written by the
   synthesiser (an on-demand written summary at first open is a recorded seam — D15; owner:
   "Assembled in task 2, on-demand summary as a seam"). The card ([task 046 contract](../../../tasks/046-longlist-refinement/contract.md), R61–R68, R76–R82):
-  the header (title, description, the grey line, Exclude; no boxes and no "scoping pass" chip);
+  the header (title, description, the grey line, Exclude, Add to shortlist or Remove from
+  shortlist; no boxes and no "scoping pass" chip);
+  under the description, the option's **status** in words and, unless none was found, one line
+  on what would be new and one on the other parts of the Where where it is also in place (a
+  status is never a verdict on the option's worth; options fully in place sit in a closed group
+  "Already in place here" at the foot of the list);
   a user constraint the option fails as a callout under the description, naming the constraint
   and the reason (R78; the built-in checks never show); the evidence signal; then three sections
   in order. **How it works**: the lever line — "Lever: Subsidise, with Provide a service and
   Inform." — with its reason in grey under it; a lead-in from the option's setting kinds,
   "Delivered in schools and at home. It typically involves:", then at most six design features
   (R62, R77). **What it would take, Policy Atlas's estimate** (its heading says it is an
-  estimate before assessment, R44): collapsed, seven cells — Ambition and the six marked lines,
+  estimate before assessment, R44): collapsed, Ambition and the marked lines,
   each with its level word, "Middle" for the middle group (Cheaper · Costlier, Quicker · Slower,
-  Lower · Higher, Simpler · More complex); expanded, Ambition then the eight lines, each a name,
-  a level word and one plain sentence; the authority label beside "Who decides" when the plan
+  Lower · Higher, Simpler · More complex); expanded, Ambition then the nine lines, each a name,
+  a level word where it has one and one plain sentence; the ninth line, **Potential impact**, is
+  a labelled conditional on how big a difference the option could make to the user's outcomes
+  if it works, reasoned from its mechanism, its reach and the baseline's drivers, and marked
+  Lower · Middle · Higher against the list; the authority label beside "Who decides" when the plan
   holds a who-can-act consideration (R65, R70). **Evidence**: an opener by code, "Evaluated in
-  17 documents. 12 more describe or recommend it."; **Your outcomes**, one line per plan outcome
+  17 documents. 12 more describe or recommend it.", with the **maturity rung** computed from
+  coverage (*Proposal only* · *Described* · *Evaluated* · *Reviewed*) and its two modifiers
+  (*none in your setting*; *most recent evaluation before* a year); **Your outcomes**, one line per plan outcome
   in the plan's words with its count of evaluating documents, "none" or "not a target of this
   option" in grey (R79; the word is "targets", never "serves" or "aimed at"); **Where it has
   been evaluated**, one generated sentence per place of the evaluating documents — the plan's
@@ -450,46 +506,48 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
   Evidence search's source dossier with the option's records in its findings slot (R67, R81).
   Thin and empty cards keep the structure and leave out a block with nothing to say (R82). The
   words are "evaluated", "evaluations" and "documents", never "studies" in authored copy
-  (R90). The card never shows "how sure" (ruling 33), no transferability line (R66), no
-  "tried on" line, no where-tried block and no examples block (their coverage keys stay, R80).
-- ✅ **Shortlist view.** Before assessment, the places with their reasons and the assess action;
-  after, the same options with their assessed rows, which live in the report's "what the
-  evidence base holds" section (ruling 32).
-- ✅ **Assessed evidence = verdict strips in the report, a comparison table as a working view**
-  (rulings 7, 45). The report carries one strip per option in its prose column; the longlist's
-  shortlist view after assessment lays the same content out in six columns: Option (with its
-  description) · How big, as reported · How sure · Where tried · Transferability · Key
-  assumption. No study-design labels in the table ("15 studies", not "4 randomised"; owner
-  2026-09-03, recorded in ruling 40). One provenance
-  tag per row (*scoping pass* / *full run*). A variant's row shows only the variant's own
-  evidence (ruling 15). The option name opens the profile; there is no second, expandable
-  layer. "How sure" here means confidence in the specified design–outcome claim from relevant
-  evidence, counting documents until independence is known (ruling 33). Sortable by evidence
-  strength and document count only; direction tallies are per option within one outcome family
-  and **not sortable across options** (ruling 17); cost cells compare only on matching bases;
-  **no composite score, ever.**
-- ✅ **Option profile** (concept § Option click-through; rulings 8, 13). Layered skim → sections
-  → next steps. *At a glance*: what it is in two plain sentences · how big (as reported, native
-  units) · how sure (evidence strength and study count) · where tried · transferability verdict
-  with its cap reason · the key assumption to test first. Deliberately **not** in the strip:
-  cost, mechanism prose, case-study detail. Sections, each collapsible with a one-line summary
-  visible when collapsed ("At a glance" always open): How it works (mechanism and main failure
-  mode, tier-labelled) · What it is made of (constituent interventions, each linking to its
-  documents; for a variant, the parent's evidence appears here as *related evidence for a
-  different design*, ruling 15) · Evidence for and against (tally line; strongest for /
-  strongest against; common criticisms — balance of evidence, never the most supportive
-  studies) · How it varies in
-  practice (design variants observed across implementations) · Case studies (each with what they
-  did, what happened, what made it work or not, and what to watch for; typed by source tier) ·
-  Transferability working (the Factor | Evidence says | Your context | Basis table, with
-  context entries typed retrieved · stated by you · planned by you; a retrieved fact at a
-  containing geography fills a local factor only when the proposition applies at the target
-  unit by its nature, otherwise it is context and the factor stays Unknown, ruling 34) ·
-  Assumptions (load-bearing, strength, the key one) · What it would take (implementation
-  requirements, reported costs, time to impact, distributional notes — provenance-carrying, no
-  analysis). Next steps: run a full evidence search · ✅ start a theory of change ("How would this option work?",
-  with the theories already made from it; task 054, ADR 0042, owner 2026-10-23) ·
-  remove from shortlist. No export from the profile.
+  (R90). Before assessment the card never shows "how sure" (ruling 33), no transferability line
+  (R66), no "tried on" line, no where-tried block and no examples block (their coverage keys
+  stay, R80). Once the option is assessed, the card holds its assessment page.
+- ✅ **Shortlist view.** A third mode of the longlist beside List and Grid. Before assessment:
+  the fixed line "The situation today: Baseline", linking the baseline (never a place); the
+  places, grouped *Added by you* then *Policy Atlas's picks*, alphabetical within each group so
+  no order reads as a ranking, each with its lever type, ambition, maturity rung, reason and
+  *Remove from shortlist*; **Suggest more**; the risk appetite as a control; the note "What this
+  shortlist leaves out"; **Assess these N**; then the other included options with *Add to
+  shortlist*. Each proposal is recorded as one event, the **shortlist assembly record** (each
+  place, its reason, who filled it, the note and the appetite); History shows "Policy Atlas
+  proposed N places". During a run a progress card shows each option's state in words and then
+  the report's; after it, each assessed option reads "Assessed" with a link to its page, and the
+  action offers to assess the options still without an assessment. The shortlist view shows no
+  comparison table.
+- ✅ **Assessment page** (on the option card; rulings 8, 13 as revised). One writer writes it
+  from the working papers, the scheme ledger and the evidence balances. It replaces the verdict
+  strip, the "At a glance" profile and its section list. Top: a **headline sentence** whose verb
+  carries the certainty, and one line of **ratings in plain words** (Potential impact · How
+  sure · Tried · In the Where now · Cost · Main condition). Then: **Key findings** · **The option
+  and where it stands** · **How it is meant to work** · **Potential impact** · **Where it has
+  been tried** (or **Comparable policies** when the option itself has not been brought in
+  anywhere; a relative is a policy that works through the same mechanism, in the same field or
+  in another) · **What the evidence shows** · **Where views differ** · **Would it work in the
+  Where** · **What it would take** · **What is not known**. Key findings are short; every other
+  section takes the space its substance needs, and each section after the first carries a
+  summary for when it is closed. "How it is meant to work" draws the option's **chain** from the
+  first change to the final outcome, stacked top to bottom with the Theory of change canvas's own
+  boxes and its mark for the one link that is the leap; side effects are not steps; the
+  connections carry no verdict, because checking each connection is the Theory of change
+  capability's work. The chain is stored with the assessment as an early theory of change that
+  the Theory of change capability can later build on. "What the evidence shows" has a paragraph
+  for each step of the chain. Counts on the page cover the schemes the page uses. Each sourced
+  sentence cites its documents, with line ranges where read; the model's own sentences carry no
+  citation. After "Would it work in the Where", each plan **preference** reads *met*, *not met*
+  or *cannot be checked*, with its reason. For an option in place in part, the page covers what
+  would be new and says what exists. A **basis line** at the foot states the searches run and the
+  documents found, read in full and read as abstract only. It downloads as PDF and Markdown.
+  Never a score, a traffic light for the option as a whole, or a recommendation. Next steps: ⏸
+  run a full evidence search · ⏸ start a theory of change ("How would this option work?"; a
+  later task, which starts from the chain the assessment stores; design agreed in ADR 0042) ·
+  remove from shortlist.
 - ✅ **Case studies** come from three tiers typed by provenance: the academic corpus (especially
   observational and quasi-experimental implementation accounts), **Overton grey literature (the
   workhorse and the USP)**, and supplementary verified web links (gap-filler, lowest tier). A
@@ -514,7 +572,7 @@ Settled by the owner on the wireframes (rulings 1, 13; source
   the report** (ruling 32), with **Baseline** and **Longlist** (list · grid · shortlist views) as
   working views reachable from it and from the run's progress. The chat is always the left
   column; the right column holds the current content and opens wide for the longlist, the grid
-  and the profiles. ("Assessment" is a state the shortlist is in, not a place.) The grid view's
+  and the assessment pages. ("Assessment" is a state the shortlist is in, not a place.) The grid view's
   rows are the fixed lever types (ruling 20). The boards were redrawn to rulings 15–44 on
   2026-09-07 and refined to rulings 45–50 on 2026-09-08; where a board and a ruling still differ,
   the ruling wins (source README).
@@ -525,7 +583,7 @@ Settled by the owner on the wireframes (rulings 1, 13; source
 - ✅ **Design language follows the ES report**: one body size, grey for secondary text, small
   uppercase labels only where necessary, as few chips and colours as possible (blue for links,
   the primary action and shortlist state; states written as words), no jargon. Outputs (baseline,
-  profile) read as **linear text** with a side contents outline and collapsible sections;
+  assessment page, report) read as **linear text** with a side contents outline and collapsible sections;
   working lists (the longlist) keep the typography but stay **clickable lists** — selectable
   rows with their actions as line icons (add to shortlist · remove · exclude · include again;
   words as tooltips) and no contents sidebar.
@@ -543,21 +601,22 @@ Settled by the owner on the wireframes (rulings 1, 13; source
 
 - ✅ **Plan confirmation** (before anything runs) and **plan re-confirmation against the
   baseline** (before any option is generated; the pause is a place to question the baseline in
-  chat) — the first gate.
+  chat and the only time the user can correct its list of measures) — the first gate.
 - ✅ **"Assess these N"** — the second gate, the only point after the longlist where the user
   commits real time and money on options other than those they chose to keep.
-- ✅ **Full evidence search** — per option, always the user's call.
+- ⏸ **Full evidence search** — per option, always the user's call; deferred to a later task.
 - ✅ **The two gates and the steering mode** *(owner ruling 2026-09-09, task 044 contract)*: the
   gates pause in every attended mode. In **unattended** the run passes them on standing defaults —
   the plan confirmed against the baseline as it stands, "Assess these N" with the proposed
-  shortlist as it stands — each recorded as `decided_by: standing_default` and flagged in the
+  shortlist as it stands (the first ten in its order when it holds more) — each recorded as
+  `decided_by: standing_default` and flagged in the
   end-of-run review. Owner: "allow the user to have an unattended mode where it goes all the way to
   the assessed shortlist and report without input, however this shouldn't be the default." The
   default mode is "At the key decisions". Substance is never silent: the mode moves the decider,
   never the visibility.
 - ✅ Everything else is iteration on living artefacts, not a gate: add or remove from the
-  shortlist, exclude or include again, revise the plan (deltas), ask for a per-axis sort or a
-  conditional recommendation.
+  shortlist, Suggest more, change the risk appetite, exclude or include again, revise the plan
+  (deltas), rewrite the report.
 
 ## Evaluation (❓ shapes the build order)
 
@@ -580,9 +639,13 @@ contracts:
   titles — dedupe first; categories are descriptions, not validated jobs): refineries,
   insolvency, regional disparities, R&D talent, digital infrastructure, waste management,
   university finances, small boats, industrial energy prices.
-- **Screening-reason quality**; **transferability-judgment calibration** (the transferability
-  cell is a first-class eval axis); **effect-cell fidelity** against the studies;
-  **guess-versus-evidence agreement** for the reasoned guesses (ruling 12).
+- **Screening-reason quality**; **guess-versus-evidence agreement** for the reasoned guesses
+  (ruling 12).
+- **The assessment and the baseline** are evaluated against briefings written by people: for an
+  option, the share of a reference briefing's key points that the page states and of its
+  references that the search found, and the points the page adds; for the baseline, the share of
+  a reference list of current measures that it holds with the right state. The measures record;
+  they do not pass or fail.
 - ✅ **Feasibility checks before any contract, in order** (ruling 42, which calls them spikes): 1 advice and commissioning on live asks ·
   2 evidence attribution and confidence · 3 option-grain construction and selection stability ·
   4 local-condition adjudication · 5 balanced reading within a real budget · 6 a
@@ -596,11 +659,12 @@ contracts:
 ## Open decisions and deferred seams
 
 ❓ Open (carried from concept § Open questions, updated by the rulings): 2 mini-search cost
-envelope and the light-extraction-plus-reading shape to check (reading rule settled, ruling 16;
-read-set discipline stated, ruling 38; study-independence detection open) · 3 rapid latency budget · ~~4 option-minting mechanics~~ (closed by task 046,
+envelope (the reading shape is settled: a first read of every held document, then analysts
+with tools; schemes, not documents, are counted) · ~~3 rapid latency budget~~ (no depth setting for now) · ~~4 option-minting mechanics~~ (closed by task 046,
 R1, R2, R14: reader grain, target 20, ceiling 25, the fold) · ~~5 taxonomy storage~~ (closed by task 045,
 D8: one versioned list in code, the taxonomy version on every option, *none fits* counted and shown)
-· 6 baseline generation and grey-literature sourcing · 7 iteration mechanics and versioning ·
+· 6 official-statistics and departmental sourcing for the baseline (the baseline's own chain
+is settled) · 7 iteration mechanics and versioning ·
 8 the entry point from the product's front door (the rest of the product surface is settled) ·
 9 magnitude banding (requires its own eval before any band reaches users) · 10 the similarity
 measure behind "most similar neighbours" in the standard sense-check (settle when that task is
@@ -608,7 +672,8 @@ contracted).
 
 ⏸ Deferred: deep mode · the applicability capability · critical review · the Theory-of-Change
 session · collaborative rating · org-level memory · meta-analysis across several corpora ·
-"Assess all kept options" (ruling 19) · an orientation / domain-primer capability (ruling 24).
+"Assess all kept options" (ruling 19) · an orientation / domain-primer capability (ruling 24) ·
+a full evidence search for one option (ruling 9) · the sense-check branch (ruling 25).
 Considered and rejected (ruling 29): a primary-author / senior-reader hierarchy; an
 argument-only transferability cell; removing the do-nothing band; assessing every kept option
 by default; evidence restrictions as plan Settings.

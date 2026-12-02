@@ -33,6 +33,7 @@ from sqlalchemy.engine import Connection, Engine, RowMapping
 from policy_atlas.core.schema import capability_run, evidence_scope, task, task_plan
 from policy_atlas.runtime.scoping_plan import (
     BASELINE_CONFIRM,
+    BASELINE_GATE_STEP,
     ScopingPlan,
     compose_scoping,
 )
@@ -204,7 +205,7 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
         # scoping chain and nowhere else, so an Evidence search walk can
         # never resolve it. Its options, card, unattended recording and
         # end-walk disposition live in the runner.
-        lattice={BASELINE_CONFIRM: PausePoint("after_component", "synthesise")},
+        lattice={BASELINE_CONFIRM: PausePoint("after_component", BASELINE_GATE_STEP)},
         load_task_agent=_options_scoping_task_agent,
     ),
     THEORY_OF_CHANGE: CapabilitySpec(

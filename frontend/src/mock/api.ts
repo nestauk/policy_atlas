@@ -68,6 +68,7 @@ import {
   MOCK_TASK_ID,
   MOCK_RUN_ID,
   mockAuthorships,
+  mockBaseline,
   mockBaselineArtefact,
   buildMockAddedOption,
   mockLonglist,
@@ -333,8 +334,12 @@ export function setMockMe(me: MeOut) {
   currentMe = { ...me };
 }
 
+/** The baseline's measures, drivers and powers, as the corrections leave them. */
+let mockBaselineState = mockBaseline();
+
 /** Reset every scripted scenario; useful for isolated mock tests. */
 export function resetMockScenario() {
+  mockBaselineState = mockBaseline();
   checkInAnswer = createDeferred();
   checkInAnswered = false;
   baselineGateAnswer = createDeferred();
@@ -1111,6 +1116,49 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     if (mockFinishedWalk !== null) return json(mockFinishedWalkLonglist());
     return json(mockLonglist());
   }
+  // The baseline's measures, drivers and powers, and the user's corrections
+  // (409 `check_in_not_open` once the list is read-only).
+  if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/baseline`)) {
+    return json(mockBaselineState);
+  }
+  const measureMatch = new RegExp(`^/api/v1/tasks/${MOCK_TASK_ID}/baseline/measures(?:/([^/]+))?$`).exec(path);
+  if (measureMatch && method !== "GET") {
+    if (!mockBaselineState.correctable) {
+      return mockConflict("check_in_not_open", "The list of measures can be changed only while the baseline check-in is open.");
+    }
+    const body = ((await requestBody(request, init)) ?? {}) as Partial<components["schemas"]["MeasureIn"]>;
+    if (method === "POST" && measureMatch[1] === undefined) {
+      const added: components["schemas"]["BaselineMeasureOut"] = {
+        measure_id: crypto.randomUUID(),
+        name: body.name ?? "",
+        what_it_does: body.what_it_does ?? null,
+        responsible_body: body.responsible_body ?? null,
+        applies_in: body.applies_in ?? null,
+        tier: body.tier ?? null,
+        state: body.state ?? null,
+        events: (body.events ?? []).map((event) => ({ ...event, confirmed: event.confirmed ?? false })),
+        newest_support: null,
+        sources: [],
+        origin: "user",
+        removed: false,
+        changed_from: null,
+      };
+      mockBaselineState.measures.push(added);
+      return json(added, 201);
+    }
+    const measure = mockBaselineState.measures.find((candidate) => candidate.measure_id === measureMatch[1]);
+    if (measure === undefined) return json({ detail: "resource not found" }, 404);
+    const before = { ...measure };
+    if (method === "PATCH") {
+      Object.assign(measure, body, body.events ? { events: body.events.map((event) => ({ ...event, confirmed: event.confirmed ?? false })) } : {});
+    } else if (method === "DELETE") {
+      measure.removed = true;
+    }
+    if (measure.origin === "model" && measure.changed_from == null) {
+      measure.changed_from = { name: before.name, state: before.state, applies_in: before.applies_in, events: before.events, removed: before.removed };
+    }
+    return method === "DELETE" ? new Response(null, { status: 204 }) : json(measure);
+  }
   // The options read, served from the end of the suggest stage.
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/options`)) {
     return json({ options: mockOptionRows });
@@ -1852,9 +1900,13 @@ async function walkStage(
 async function scopingBaselineWalk(emit: (frame: SseFrame) => void, nextSequence: () => number) {
   emit(runStatus("running", nextSequence()));
   const steps: Array<[StageKey, Record<string, number>]> = [
-    ["acquire", { acquired: 74 }],
-    ["screen", { relevant: 28, screened_out: 46 }],
-    ["synthesise", { section_count: 4 }],
+    ["baseline_search_plan", { queries: 42 }],
+    ["acquire", { acquired: 709 }],
+    ["screen", { relevant: 297, screened_out: 412 }],
+    ["first_read", { read: 297 }],
+    ["measures_ledger", { measures: 15 }],
+    ["baseline_analysts", { papers: 5 }],
+    ["baseline_write", { section_count: 11 }],
   ];
   for (const [stage, summary] of steps) {
     emit(stageStarted(stage, nextSequence()));
@@ -1887,7 +1939,7 @@ async function scopingBaselineWalk(emit: (frame: SseFrame) => void, nextSequence
   emit(runStatus(decision.optionId === "change_plan" ? "aborted" : "succeeded", nextSequence()));
 }
 
-/** Records the artefact this walk wrote, once synthesise completes — before
+/** Records the artefact this walk wrote, once the baseline is written — before
  *  the walk necessarily reaches a terminal status (the baseline gate pauses
  *  it first). */
 function setRunArtefact(artefactId: string) {
@@ -2431,6 +2483,9 @@ async function mockLonglistWalk(
     mockLonglistWalkStage = "longlist";
     mockLonglistBuilding = false;
   }, () => names("longlist", finalList.options ?? []));
+  await runStage("longlist_status", [{ activity: `Checking ${counts.options} options against the measures in place` }], { marked: counts.options }, () => {
+    mockLonglistWalkStage = "longlist_status";
+  });
   await runStage("option_profile", [
     { activity: "Typing options · batch 1 of 1", done: 1, total: 1, unit: "batches" },
     { activity: `Describing the places · ${counts.options} of ${counts.options} options`, done: counts.options, total: counts.options, unit: "options" },

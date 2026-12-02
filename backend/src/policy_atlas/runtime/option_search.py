@@ -72,6 +72,7 @@ from policy_atlas.runtime.scoping_plan import (
     OPTION_SEARCH_CAP,
     TARGETED_PURPOSE,
     ScopingPlan,
+    scoping_scope_context,
 )
 from policy_atlas.runtime.toc_plan import TOC_LINK_SCALE_KEY, TOC_REFORMULATE_KEY
 from policy_atlas.runtime.walk_pool import TOC_ITEM_WIDTH, option_search_pool, toc_item_pool
@@ -181,7 +182,9 @@ def run_option_search(
     Returns:
         The child walk's ``capability_run_id``.
     """
-    scope_context: dict[str, Any] = {"capability": OPTIONS_SCOPING, "option_id": str(option_id)}
+    scope_context = scoping_scope_context(
+        {"capability": OPTIONS_SCOPING, "option_id": str(option_id)}
+    )
     if parent_capability_run_id is not None:
         # A longlist walk's option search only acquires: the
         # composer reads this key; the parent's one screen judges the pool.

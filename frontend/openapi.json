@@ -75,7 +75,7 @@
         "type": "object"
       },
       "ArtefactOut": {
-        "description": "The `artefact` read model \u2014 the synthesised evidence base.\n\nArgs:\n    artefact_id: The artefact's durable identity \u2014 the id a chat's\n        entry-context chip binds to (029 strand 6).\n    title: Artefact title.\n    question: The evidence question the artefact answers.\n    coverage_snapshot: Embedded coverage snapshot.\n    sections: Artefact sections, in final page order.\n    references: Numbered reference list.\n    most_relevant_notes: Grounded notes for top cited sources.\n    full_report_intro: Generated introduction to the full-report body, when present.\n    summary: Artefact-level summary, if produced.\n    summary_status: Artefact-level summary production state.\n    template: Which write-up template produced this artefact\n        (`\"baseline\"` for an options-scoping baseline; absent on every\n        Evidence search report). Read straight off the roll-up \u2014 the\n        client never derives it (task 044, C18).\n    depth_label: How deep the pass behind this artefact went, in the\n        words the roll-up recorded (`\"scoping pass\"` for a baseline).",
+        "description": "The `artefact` read model \u2014 the synthesised evidence base.\n\nArgs:\n    artefact_id: The artefact's durable identity \u2014 the id a chat's\n        entry-context chip binds to (029 strand 6).\n    title: Artefact title.\n    question: The evidence question the artefact answers.\n    coverage_snapshot: Embedded coverage snapshot.\n    sections: Artefact sections, in final page order.\n    references: Numbered reference list.\n    most_relevant_notes: Grounded notes for top cited sources.\n    full_report_intro: Generated introduction to the full-report body, when present.\n    summary: Artefact-level summary, if produced.\n    summary_status: Artefact-level summary production state.\n    template: Which write-up template produced this artefact\n        (`\"baseline\"` for an options-scoping baseline; absent on every\n        Evidence search report). Read straight off the roll-up \u2014 the\n        client never derives it (task 044, C18).\n    depth_label: How deep the pass behind this artefact went, in the\n        words the roll-up recorded (`\"scoping pass\"` for a baseline).\n    created_at: When the artefact was written.",
         "properties": {
           "artefact_id": {
             "format": "uuid",
@@ -84,6 +84,11 @@
           },
           "coverage_snapshot": {
             "$ref": "#/components/schemas/CoverageSnapshotOut"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "depth_label": {
             "anyOf": [
@@ -179,7 +184,8 @@
           "artefact_id",
           "title",
           "question",
-          "coverage_snapshot"
+          "coverage_snapshot",
+          "created_at"
         ],
         "title": "ArtefactOut",
         "type": "object"
@@ -661,6 +667,30 @@
         "title": "AuthorshipOut",
         "type": "object"
       },
+      "BaselineBasisOut": {
+        "description": "What the baseline rests on: the documents given a first read.\n\nArgs:\n    documents_read: Documents read for the baseline.\n    in_full: Of those, read from their full text.\n    abstract_only: Of those, read from the abstract only.",
+        "properties": {
+          "abstract_only": {
+            "title": "Abstract Only",
+            "type": "integer"
+          },
+          "documents_read": {
+            "title": "Documents Read",
+            "type": "integer"
+          },
+          "in_full": {
+            "title": "In Full",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "documents_read",
+          "in_full",
+          "abstract_only"
+        ],
+        "title": "BaselineBasisOut",
+        "type": "object"
+      },
       "BaselineConfirmedOut": {
         "description": "The record that a plan version was confirmed against a baseline.\n\nArgs:\n    artefact_id: The baseline artefact the user read.\n    plan_version: The plan version they confirmed.",
         "properties": {
@@ -679,6 +709,271 @@
           "plan_version"
         ],
         "title": "BaselineConfirmedOut",
+        "type": "object"
+      },
+      "BaselineDriverOut": {
+        "description": "One driver of the problem.\n\nArgs:\n    driver_id: The driver.\n    name: Its name.\n    evidence: Its evidence.\n    size: Its size, or `null` when no document gives one.\n    measure_ids: The measures that act on it.\n    sources: The task's documents behind it.",
+        "properties": {
+          "driver_id": {
+            "format": "uuid",
+            "title": "Driver Id",
+            "type": "string"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "measure_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Measure Ids",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "driver_id",
+          "name",
+          "evidence"
+        ],
+        "title": "BaselineDriverOut",
+        "type": "object"
+      },
+      "BaselineMeasureOut": {
+        "description": "One measure of the baseline's ledger.\n\nArgs:\n    measure_id: The measure.\n    name: Its usual name.\n    what_it_does: One sentence: what it does, to whom.\n    responsible_body: The body it belongs to.\n    applies_in: Where it applies.\n    tier: The level of government.\n    state: Its state.\n    events: Its dated events.\n    newest_support: The date of the newest document that supports it.\n    sources: The task's documents behind it.\n    origin: `model` (from the documents) or `user` (added by the user).\n    removed: Removed by the user; the row is kept.\n    changed_from: The values before the user's first change; `null` when\n        the user has not changed a model row.",
+        "properties": {
+          "applies_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies In"
+          },
+          "changed_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed From"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/MeasureEventIO"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "measure_id": {
+            "format": "uuid",
+            "title": "Measure Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "newest_support": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Support"
+          },
+          "origin": {
+            "enum": [
+              "model",
+              "user"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "removed": {
+            "default": false,
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "responsible_body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Body"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_force",
+                  "announced",
+                  "consulted_on",
+                  "paused_or_delayed",
+                  "ended",
+                  "not_clear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "what_it_does": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What It Does"
+          }
+        },
+        "required": [
+          "measure_id",
+          "name",
+          "origin"
+        ],
+        "title": "BaselineMeasureOut",
+        "type": "object"
+      },
+      "BaselineOut": {
+        "description": "The baseline's stored measures (removed ones included), drivers and powers.\n\nArgs:\n    correctable: Whether the baseline check-in is open, so the measures\n        can be corrected now.\n    measures: Every measure, in the ledger's order.\n    drivers: The drivers, in order.\n    powers: The powers, in order.\n    basis: What the baseline rests on.",
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/BaselineBasisOut"
+          },
+          "correctable": {
+            "title": "Correctable",
+            "type": "boolean"
+          },
+          "drivers": {
+            "items": {
+              "$ref": "#/components/schemas/BaselineDriverOut"
+            },
+            "title": "Drivers",
+            "type": "array"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/BaselineMeasureOut"
+            },
+            "title": "Measures",
+            "type": "array"
+          },
+          "powers": {
+            "items": {
+              "$ref": "#/components/schemas/BaselinePowerOut"
+            },
+            "title": "Powers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "correctable",
+          "basis",
+          "measures",
+          "drivers",
+          "powers"
+        ],
+        "title": "BaselineOut",
+        "type": "object"
+      },
+      "BaselinePowerOut": {
+        "description": "Who holds a power, by level.\n\nArgs:\n    power_id: The row.\n    level: The level of government.\n    body: The body.\n    powers: What it can do.\n    sources: The task's documents behind it.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "power_id": {
+            "format": "uuid",
+            "title": "Power Id",
+            "type": "string"
+          },
+          "powers": {
+            "title": "Powers",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "power_id",
+          "level",
+          "body",
+          "powers"
+        ],
+        "title": "BaselinePowerOut",
         "type": "object"
       },
       "BlockOut": {
@@ -1562,7 +1857,7 @@
         "type": "object"
       },
       "ClaimOut": {
-        "description": "One span-anchored claim annotation within a block.\n\nArgs:\n    claim_id: The claim's identity.\n    claim_type: Annotation type.\n    text: The spanned text.\n    span: Character offsets `[start, end]` into the block's `prose`, or\n        `None`.\n    citations: Citations attached to this claim (citation-type only).\n    grounding_tier: The grounding judge's verdict on the claim, when it\n        was checked (task 058, round 13: the claim's, not each citation's).\n    grounding_rationale: The judge's recorded reason for the verdict.\n    theme: Named themes or groups referenced by a theme claim.",
+        "description": "One span-anchored claim annotation within a block.\n\nArgs:\n    claim_id: The claim's identity.\n    claim_type: Annotation type.\n    text: The spanned text.\n    span: Character offsets `[start, end]` into the block's `prose`, or\n        `None`.\n    citations: Citations attached to this claim (citation-type only).\n    grounding_tier: The grounding judge's verdict on the claim, when it\n        was checked (task 058, round 13: the claim's, not each citation's).\n    grounding_rationale: The judge's recorded reason for the verdict.\n    theme: Named themes or groups referenced by a theme claim.\n    flags: Why a baseline sentence was flagged (for example ``numbers``:\n        a figure not found in the cited lines); empty when it was not.",
         "properties": {
           "citations": {
             "items": {
@@ -1587,6 +1882,13 @@
             ],
             "title": "Claim Type",
             "type": "string"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
           },
           "gap": {
             "anyOf": [
@@ -3777,10 +4079,16 @@
                   "option_searches",
                   "extract_interventions",
                   "longlist",
+                  "longlist_status",
                   "option_profile",
                   "constrain",
                   "theme",
                   "shortlist",
+                  "baseline_search_plan",
+                  "first_read",
+                  "measures_ledger",
+                  "baseline_analysts",
+                  "baseline_write",
                   "toc_draft",
                   "toc_read",
                   "toc_item_searches",
@@ -4249,6 +4557,234 @@
           "is_admin"
         ],
         "title": "MeOut",
+        "type": "object"
+      },
+      "MeasureEventIO": {
+        "additionalProperties": false,
+        "description": "One dated event in a measure's life.\n\nArgs:\n    date: ``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD``.\n    marks: What it marks: announced, consulted on, due to start, started, ended.\n    confirmed: Whether a document written after the date says it happened.",
+        "properties": {
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "date": {
+            "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$",
+            "title": "Date",
+            "type": "string"
+          },
+          "marks": {
+            "enum": [
+              "announced",
+              "consulted_on",
+              "due_to_start",
+              "started",
+              "ended"
+            ],
+            "title": "Marks",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "marks"
+        ],
+        "title": "MeasureEventIO",
+        "type": "object"
+      },
+      "MeasureIn": {
+        "additionalProperties": false,
+        "description": "A measure the user adds.\n\nArgs:\n    name: Its name.\n    what_it_does: What it does, to whom.\n    responsible_body: The body it belongs to.\n    applies_in: Where it applies.\n    tier: The level of government.\n    state: Its state.\n    events: Its dated events.",
+        "properties": {
+          "applies_in": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies In"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/MeasureEventIO"
+            },
+            "maxItems": 20,
+            "title": "Events",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "responsible_body": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Body"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_force",
+                  "announced",
+                  "consulted_on",
+                  "paused_or_delayed",
+                  "ended",
+                  "not_clear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "what_it_does": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What It Does"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "MeasureIn",
+        "type": "object"
+      },
+      "MeasurePatch": {
+        "additionalProperties": false,
+        "description": "The user's correction of a measure: omitted fields stay as they are.\n\nArgs:\n    name: Its name.\n    what_it_does: What it does, to whom.\n    responsible_body: The body it belongs to.\n    applies_in: Where it applies.\n    tier: The level of government.\n    state: Its state.\n    events: Its dated events, replacing the stored list.",
+        "properties": {
+          "applies_in": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies In"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MeasureEventIO"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "responsible_body": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Body"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_force",
+                  "announced",
+                  "consulted_on",
+                  "paused_or_delayed",
+                  "ended",
+                  "not_clear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "what_it_does": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What It Does"
+          }
+        },
+        "title": "MeasurePatch",
         "type": "object"
       },
       "MostRelevantNoteOut": {
@@ -4849,6 +5385,41 @@
             "title": "State",
             "type": "string"
           },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_place",
+                  "in_place_in_part",
+                  "announced",
+                  "ended",
+                  "none_found"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "status_also_in": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Status Also In",
+            "type": "array"
+          },
+          "status_basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusBasisOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "taxonomy_version": {
             "anyOf": [
               {
@@ -4859,6 +5430,17 @@
               }
             ],
             "title": "Taxonomy Version"
+          },
+          "would_be_new": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Be New"
           }
         },
         "required": [
@@ -5105,7 +5687,7 @@
         "type": "object"
       },
       "OptionSummaryOut": {
-        "description": "One option as the list view and the grid show it.\n\nArgs:\n    option_id: Stable option identity.\n    name: Option name.\n    description: One-sentence description.\n    outcomes_served: The plan's outcomes the option serves.\n    origin: Where it came from.\n    state: Included or excluded.\n    exclusion: Why it is excluded; `null` when included.\n    no_in_scope_evidence: Included, but none of its documents passes the\n        plan's evidence restriction.\n    primary_lever_type: The primary lever type; `null` when none fits or\n        the option is not typed yet.\n    lever_none_fits_reason: Why no lever type fits.\n    secondary_lever_types: The other lever types it also touches.\n    ambition: `less` \u00b7 `more` \u00b7 `null`: how big a proposal the option is\n        against the baseline, compared with the other options of the list;\n        `null` when it does not stand out or is not profiled yet.\n    ambition_reason: The one-line justification.\n    profile: What the option would take (task 046); `null` when the\n        option has no complete profile.\n    authority: Who can act on it (task 046, R43); `null` when none was\n        recorded.\n    taxonomy_version: The lever-type list version it was typed under.\n    document_count: Its documents (DOI-collapsed).\n    evaluated_count: Documents that evaluate it.\n    relations: Its relations to other options.\n    search_pending: An option added since the build whose own option\n        search is still running or paused; its counts read zero until it ends.\n    from_section: The Evidence search report section a *from your\n        evidence search* option was drawn from; `null` for any other\n        origin, or when the section was not recorded (task 045, F3).\n    also_found_as: The names of the duplicates merged into this option\n        (their documents are its documents); empty when none.\n    lever_reason: One sentence on why the option has its lever type,\n        when the typing pass recorded one; `null` otherwise (task 046,\n        R29).\n    evaluated_countries: The countries of its evaluating documents, the\n        plan's Where country first, then most documents first (task 046,\n        amendment 4, R76); empty when no evaluation gives a country.\n    outcomes_evaluated: The plan outcomes at least one evaluating\n        document measured (R76).\n    outcomes_total: The outcome count of the plan the longlist was built\n        from (R76).\n    shortlist: Its place on the shortlist (task 055); `null` when it\n        holds none.\n    maturity: Its maturity rung (task 055); `null` for a longlist\n        written before the rung existed.",
+        "description": "One option as the list view and the grid show it.\n\nArgs:\n    option_id: Stable option identity.\n    name: Option name.\n    description: One-sentence description.\n    outcomes_served: The plan's outcomes the option serves.\n    origin: Where it came from.\n    state: Included or excluded.\n    exclusion: Why it is excluded; `null` when included.\n    no_in_scope_evidence: Included, but none of its documents passes the\n        plan's evidence restriction.\n    primary_lever_type: The primary lever type; `null` when none fits or\n        the option is not typed yet.\n    lever_none_fits_reason: Why no lever type fits.\n    secondary_lever_types: The other lever types it also touches.\n    ambition: `less` \u00b7 `more` \u00b7 `null`: how big a proposal the option is\n        against the baseline, compared with the other options of the list;\n        `null` when it does not stand out or is not profiled yet.\n    ambition_reason: The one-line justification.\n    profile: What the option would take (task 046); `null` when the\n        option has no complete profile.\n    authority: Who can act on it (task 046, R43); `null` when none was\n        recorded.\n    taxonomy_version: The lever-type list version it was typed under.\n    document_count: Its documents (DOI-collapsed).\n    evaluated_count: Documents that evaluate it.\n    relations: Its relations to other options.\n    search_pending: An option added since the build whose own option\n        search is still running or paused; its counts read zero until it ends.\n    from_section: The Evidence search report section a *from your\n        evidence search* option was drawn from; `null` for any other\n        origin, or when the section was not recorded (task 045, F3).\n    also_found_as: The names of the duplicates merged into this option\n        (their documents are its documents); empty when none.\n    lever_reason: One sentence on why the option has its lever type,\n        when the typing pass recorded one; `null` otherwise (task 046,\n        R29).\n    evaluated_countries: The countries of its evaluating documents, the\n        plan's Where country first, then most documents first (task 046,\n        amendment 4, R76); empty when no evaluation gives a country.\n    outcomes_evaluated: The plan outcomes at least one evaluating\n        document measured (R76).\n    outcomes_total: The outcome count of the plan the longlist was built\n        from (R76).\n    shortlist: Its place on the shortlist (task 055); `null` when it\n        holds none.\n    maturity: Its maturity rung (task 055); `null` for a longlist\n        written before the rung existed.\n    status: How it relates to the measures already in place; `null`\n        until it is marked. Any status can be shortlisted.\n    status_basis: What the status rests on; `null` until it is marked.\n    status_also_in: The other places it is already in force.\n    would_be_new: One sentence on what choosing it could still add;\n        `null` until it is marked.",
         "properties": {
           "also_found_as": {
             "items": {
@@ -5323,6 +5905,41 @@
             "title": "State",
             "type": "string"
           },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_place",
+                  "in_place_in_part",
+                  "announced",
+                  "ended",
+                  "none_found"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "status_also_in": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Status Also In",
+            "type": "array"
+          },
+          "status_basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusBasisOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "taxonomy_version": {
             "anyOf": [
               {
@@ -5333,6 +5950,17 @@
               }
             ],
             "title": "Taxonomy Version"
+          },
+          "would_be_new": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Be New"
           }
         },
         "required": [
@@ -6349,10 +6977,16 @@
               "option_searches",
               "extract_interventions",
               "longlist",
+              "longlist_status",
               "option_profile",
               "constrain",
               "theme",
               "shortlist",
+              "baseline_search_plan",
+              "first_read",
+              "measures_ledger",
+              "baseline_analysts",
+              "baseline_write",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -7073,10 +7707,16 @@
               "option_searches",
               "extract_interventions",
               "longlist",
+              "longlist_status",
               "option_profile",
               "constrain",
               "theme",
               "shortlist",
+              "baseline_search_plan",
+              "first_read",
+              "measures_ledger",
+              "baseline_analysts",
+              "baseline_write",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -7415,7 +8055,7 @@
         "type": "object"
       },
       "ScopingPlanDraft": {
-        "description": "Draft or approved options-scoping plan, as surfaced to the client.\n\nMirrors the runtime `ScopingPlan` field-by-field. Every field except\n`steps`/`ready` may be `None`/absent while drafting.\n\nArgs:\n    title: Short user-visible name for the task.\n    question: The user's ask.\n    intended_change: What we are trying to change.\n    target_unit: Who or what should change.\n    where: The jurisdiction the policy would apply to.\n    outcomes: The outcomes evidence is read against.\n    depth: The scoping depth the user chose.\n    constraints: Typed constraints and preferences, including the default\n        transferability preference (marked by `default`).\n    your_context: The user's own situation, verbatim.\n    your_options: Options the user already has in mind, each with its\n        proposed design.\n    entry_branch: `explore` is the only branch in this release.\n    linked_task_ids: The tasks this plan starts from.\n    steering_mode: Check-in cadence for the run.\n    steer_point_defaults: Standing instructions.\n    assumptions: Every guess the plan is making.\n    steps: The three display steps, in order.\n    time_band: The coarse compute band for the baseline.\n    baseline_confirmed: The confirm-baseline record, once written.\n    risk_appetite: How far the shortlist may reach beyond options tried\n        elsewhere (task 055); set on every approved plan.\n    ready: Whether the draft has validated into an executable plan.",
+        "description": "Draft or approved options-scoping plan, as surfaced to the client.\n\nMirrors the runtime `ScopingPlan` field-by-field. Every field except\n`steps`/`ready` may be `None`/absent while drafting.\n\nArgs:\n    title: Short user-visible name for the task.\n    question: The user's ask.\n    intended_change: What we are trying to change.\n    target_unit: Who or what should change.\n    where: The jurisdiction the policy would apply to.\n    outcomes: The outcomes evidence is read against.\n    constraints: Typed constraints and preferences, including the default\n        transferability preference (marked by `default`).\n    your_context: The user's own situation, verbatim.\n    your_options: Options the user already has in mind, each with its\n        proposed design.\n    entry_branch: `explore` is the only branch in this release.\n    linked_task_ids: The tasks this plan starts from.\n    steering_mode: Check-in cadence for the run.\n    steer_point_defaults: Standing instructions.\n    assumptions: Every guess the plan is making.\n    steps: The three display steps, in order.\n    time_band: The coarse compute band for the baseline.\n    baseline_confirmed: The confirm-baseline record, once written.\n    risk_appetite: How far the shortlist may reach beyond options tried\n        elsewhere (task 055); set on every approved plan.\n    ready: Whether the draft has validated into an executable plan.",
         "properties": {
           "assumptions": {
             "anyOf": [
@@ -7457,22 +8097,6 @@
             ],
             "default": null,
             "title": "Constraints"
-          },
-          "depth": {
-            "anyOf": [
-              {
-                "enum": [
-                  "rapid",
-                  "standard"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Depth"
           },
           "entry_branch": {
             "anyOf": [
@@ -7685,7 +8309,7 @@
       },
       "ScopingPlanPatch": {
         "additionalProperties": false,
-        "description": "Typed replace-field edits for a scoping plan.\n\nOmitted fields stay as they are; a supplied field replaces its counterpart\noutright. The merged result must still be a valid executable scoping plan.\n\nArgs:\n    intended_change: Replacement intended change.\n    target_unit: Replacement target unit.\n    where: Replacement jurisdiction.\n    outcomes: Replacement outcome list.\n    depth: Replacement depth.\n    constraints: Replacement constraint list. Omitting the default\n        transferability preference removes it for good.\n    your_context: Replacement Your context list.\n    your_options: Replacement options list, by the user's words.\n    steering_mode: Replacement check-in cadence.\n    steer_point_defaults: Replacement standing instructions.\n    assumptions: Replacement assumptions.\n    risk_appetite: Replacement risk appetite (task 055). The longlist\n        does not read it, so a patch carrying only this field never makes\n        the longlist out of date.",
+        "description": "Typed replace-field edits for a scoping plan.\n\nOmitted fields stay as they are; a supplied field replaces its counterpart\noutright. The merged result must still be a valid executable scoping plan.\n\nArgs:\n    intended_change: Replacement intended change.\n    target_unit: Replacement target unit.\n    where: Replacement jurisdiction.\n    outcomes: Replacement outcome list.\n    constraints: Replacement constraint list. Omitting the default\n        transferability preference removes it for good.\n    your_context: Replacement Your context list.\n    your_options: Replacement options list, by the user's words.\n    steering_mode: Replacement check-in cadence.\n    steer_point_defaults: Replacement standing instructions.\n    assumptions: Replacement assumptions.\n    risk_appetite: Replacement risk appetite (task 055). The longlist\n        does not read it, so a patch carrying only this field never makes\n        the longlist out of date.",
         "properties": {
           "assumptions": {
             "anyOf": [
@@ -7714,21 +8338,6 @@
               }
             ],
             "title": "Constraints"
-          },
-          "depth": {
-            "anyOf": [
-              {
-                "enum": [
-                  "rapid",
-                  "standard"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depth"
           },
           "intended_change": {
             "anyOf": [
@@ -8871,10 +9480,16 @@
               "option_searches",
               "extract_interventions",
               "longlist",
+              "longlist_status",
               "option_profile",
               "constrain",
               "theme",
               "shortlist",
+              "baseline_search_plan",
+              "first_read",
+              "measures_ledger",
+              "baseline_analysts",
+              "baseline_write",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -9000,10 +9615,16 @@
               "option_searches",
               "extract_interventions",
               "longlist",
+              "longlist_status",
               "option_profile",
               "constrain",
               "theme",
               "shortlist",
+              "baseline_search_plan",
+              "first_read",
+              "measures_ledger",
+              "baseline_analysts",
+              "baseline_write",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -9091,10 +9712,16 @@
               "option_searches",
               "extract_interventions",
               "longlist",
+              "longlist_status",
               "option_profile",
               "constrain",
               "theme",
               "shortlist",
+              "baseline_search_plan",
+              "first_read",
+              "measures_ledger",
+              "baseline_analysts",
+              "baseline_write",
               "toc_draft",
               "toc_read",
               "toc_item_searches",
@@ -9129,6 +9756,64 @@
           "blurb"
         ],
         "title": "StageStartedFrame",
+        "type": "object"
+      },
+      "StatusBasisOut": {
+        "description": "What an option's status rests on.\n\nArgs:\n    where: Where the matching measure applies; `null` for `none_found`.\n    date: When it started, is due to start or ended (`YYYY`, `YYYY-MM`\n        or `YYYY-MM-DD`); `null` when the measures give none.\n    phrase: A few words naming what exists (`in_place_in_part`) or what\n        was announced (`announced`); `null` otherwise.\n    home_government: The government the status is for.\n    measures: The names of the matching measures.",
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "home_government": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Government"
+          },
+          "measures": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Measures",
+            "type": "array"
+          },
+          "phrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phrase"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
+          }
+        },
+        "title": "StatusBasisOut",
         "type": "object"
       },
       "TaggedOut": {
@@ -10260,10 +10945,16 @@
                   "option_searches",
                   "extract_interventions",
                   "longlist",
+                  "longlist_status",
                   "option_profile",
                   "constrain",
                   "theme",
                   "shortlist",
+                  "baseline_search_plan",
+                  "first_read",
+                  "measures_ledger",
+                  "baseline_analysts",
+                  "baseline_write",
                   "toc_draft",
                   "toc_read",
                   "toc_item_searches",
@@ -15029,6 +15720,233 @@
         "summary": "Artefact",
         "tags": [
           "read-models"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/baseline": {
+      "get": {
+        "description": "Return the baseline's measures (removed ones marked), drivers and powers, or 404.",
+        "operationId": "get_baseline_api_v1_tasks__task_id__baseline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaselineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Baseline",
+        "tags": [
+          "baseline"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/baseline/measures": {
+      "post": {
+        "description": "Add a measure as the user's, while the baseline check-in is open.",
+        "operationId": "post_measure_api_v1_tasks__task_id__baseline_measures_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeasureIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaselineMeasureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Measure",
+        "tags": [
+          "baseline"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/baseline/measures/{measure_id}": {
+      "delete": {
+        "description": "Remove a measure: it is marked removed and kept, and leaves every later step's input.",
+        "operationId": "delete_measure_api_v1_tasks__task_id__baseline_measures__measure_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "measure_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Measure Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Measure",
+        "tags": [
+          "baseline"
+        ]
+      },
+      "patch": {
+        "description": "Correct a measure; the value before the first change is kept in `changed_from`.",
+        "operationId": "patch_measure_api_v1_tasks__task_id__baseline_measures__measure_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "measure_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Measure Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeasurePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaselineMeasureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Patch Measure",
+        "tags": [
+          "baseline"
         ]
       }
     },

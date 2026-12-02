@@ -123,10 +123,16 @@ OPTIONS_SCOPING_STEPS: tuple[str, ...] = (
     "suggest",
     "extract_interventions",
     "longlist",
+    "longlist_status",
     "option_profile",
     "constrain",
     "theme",
     "shortlist",
+    "baseline_search_plan",
+    "first_read",
+    "measures_ledger",
+    "baseline_analysts",
+    "baseline_write",
 )
 #: The steps only a theory-of-change chain composes (S3).
 TOC_STEPS: tuple[str, ...] = (

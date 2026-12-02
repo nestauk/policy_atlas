@@ -290,6 +290,90 @@ def test_parse_structured_refusal_raises_model_refusal() -> None:
     assert caught.value.label == "test parse"
 
 
+def _parse_streamed(client: openai.OpenAI) -> Any:
+    return parse_structured(
+        client,
+        messages=[{"role": "user", "content": "say hi"}],
+        response_format=_Answer,
+        usage_event="test.usage",
+        label="test parse",
+        model="gpt-test",
+        reasoning_effort="none",
+        prompt_cache="auto",
+        timeout_s=20,
+        stream=True,
+        max_completion_tokens=100,
+    )
+
+
+def test_a_streamed_structured_call_gathers_its_pieces_into_the_same_answer() -> None:
+    whole = _Answer(text="hi there").model_dump_json()
+    pieces = [whole[:5], whole[5:11], whole[11:]]
+    client, sent = _client(_streaming(text_stream_events(pieces, usage=_USAGE)))
+    plain_client, plain_sent = _client(
+        lambda: httpx.Response(200, json=structured_response(_Answer(text="hi there")).to_dict())
+    )
+
+    with capture_logs() as logs:
+        parsed, usage = _parse_streamed(client)
+
+    plain, _usage = parse_structured(
+        plain_client,
+        messages=[{"role": "user", "content": "say hi"}],
+        response_format=_Answer,
+        usage_event="test.usage",
+        label="test parse",
+        model="gpt-test",
+        reasoning_effort="none",
+        prompt_cache="auto",
+        timeout_s=20,
+        max_completion_tokens=100,
+    )
+    assert parsed == plain == _Answer(text="hi there")
+    assert usage == _TOKENS
+    assert [entry["event"] for entry in logs] == ["test.usage"]
+    assert sent[0].pop("stream") is True
+    assert sent == plain_sent
+
+
+def test_a_streamed_structured_call_cut_off_raises_answer_cut_off_and_logs_usage() -> None:
+    client, _sent = _client(
+        _streaming(text_stream_events(['{"text": ', '"h'], ending="incomplete", usage=_USAGE))
+    )
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff) as caught:
+        _parse_streamed(client)
+    assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
+    assert [entry["event"] for entry in logs] == ["test.usage"]
+    assert not tracing._retryable(caught.value)
+
+
+class _SilentAfter(httpx.SyncByteStream):
+    """Server-sent events, then a wait past the read timeout."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self._events = events
+
+    def __iter__(self) -> Iterator[bytes]:
+        for event in self._events:
+            yield f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+        raise httpx.ReadTimeout("no piece within the timeout")
+
+
+def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_not_tried_again_here(
+) -> None:
+    events = [event.to_dict() for event in text_stream_events(['{"text": '], usage=_USAGE)[:-1]]
+    client, _sent = _client(
+        lambda: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=_SilentAfter(events)
+        )
+    )
+
+    with pytest.raises(httpx.ReadTimeout) as caught:
+        _parse_streamed(client)
+    assert not tracing._retryable(caught.value)
+
+
 def test_send_turn_cut_off_raises_answer_cut_off() -> None:
     client, _sent = _client(
         lambda: httpx.Response(200, json=cut_off_response("half", usage=_USAGE).to_dict())

@@ -523,8 +523,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Planned** (synthesis refinement) `block.summary_status` says `failed` but the judge's reason
   lives only in logs and traces. Add a `summary_reason` column (a schema change). Condition:
   synthesis refinement.
-- **Planned** (synthesis refinement) The baseline writer asks for tools the scoping chain never
-  fills (4 to 7 `characterisation_summary` errors per baseline). Condition: synthesis refinement.
+- **Planned** (synthesis refinement) A check of the model's own sentences for facts stated without
+  a source. The grounding judge checks a claim against a cited source, so a sentence the writer
+  marks as its own judgement is not checked at all; this is a new kind of check. In Options scoping
+  (`options_scoping/reads/write.py`) a sentence that fails its check and comes back from repair as
+  the model's own judgement keeps a flag only when it still states a figure; otherwise it is shown
+  as reasoning, unchecked. Condition: synthesis refinement.
 
 ## Options scoping
 
@@ -536,6 +540,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - "Assess all kept options" beside "Assess these N": see
   [options-scoping/capability.md](specs/capabilities/options-scoping/capability.md) (ruling 19).
   Condition: live runs show what a standard run costs.
+- "Assess an option I describe": a second way into Options scoping for a user who already has
+  one option in mind (plan, baseline, the stated option, its assessment; no longlist and no
+  report). It needs a place to describe the option and a step that makes the same option record
+  the longlist makes. It would also let a user state a novel option, or an extension of a measure
+  already in place. Condition: the options scoping assessment is merged.
 - A report written from the longlist alone: the report comes from the assessment, so before it the
   Result is the longlist
   ([options-scoping/capability.md](specs/capabilities/options-scoping/capability.md), ruling 50).
@@ -543,14 +552,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - "Search further" at the baseline gate: an additive re-acquire that rewrites the sections that
   gained sources (build it once for the longlist too). Today a request in words is refused as not
   yet available. Condition: none recorded.
-- Baseline latency levers not taken: start the longlist's retrieval while the user reads the
-  baseline (wastes some egress when the plan changes), a faster model tier for the baseline
-  sections, and rebuilding only the sections a plan change touched. Parallel section writing needs
-  an owner revision of the durability rule ([plan-as-object.md](specs/system/plan-as-object.md)).
+- Baseline latency lever not taken: start the longlist's retrieval while the user reads the
+  baseline (wastes some egress when the plan changes). The baseline is written by one call from
+  the analysts' papers, so there are no sections to write side by side or to rebuild alone.
   Condition: none recorded.
-- No longlist chain fetches full text; chat answers from abstracts and says so. About half the
-  fetches failed in the pre-contract runs (52 of 74 on the obesity list), so the next step must plan
-  for missing full text. Condition: the options scoping assessment.
 - Direction of effect and outcome counts belong to the assessment. A reason may say an option "bears
   on" an outcome, never that it moves it. A record carries one plan outcome. Condition: the options
   scoping assessment.
@@ -585,6 +590,14 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   it back.
 - The template sentence says "studies" ("3 moderate observational studies"), the one place the
   card's copy uses the word. Condition: an owner ruling.
+- Cost of the baseline: about 3.8 US dollars on the full live check, and 5.9 on an earlier run where
+  the analysts were 3.4 of it. The analysts (one tool loop each, on the `standard` tier at `high`
+  effort) are the largest part. Levers: fewer analysts, a cheaper model for the tool turns, a
+  smaller document limit (`BASELINE_READ_LIMIT`, 1,000). Condition: the cost of a scoping task is
+  revisited.
+- A compact encoding of the baseline writer's output (short keys, to save output tokens) was
+  considered and declined: streaming the writer's answer removed the need. Condition: the writer
+  call becomes too slow or too long again.
 
 ### Limits in the code
 
@@ -648,6 +661,36 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   Condition: the price envelope is decided; then a per-task cap.
 - `runtime/option_search.py`: No per-option reading counts before clustering: the option-search
   children do not publish document counts. Condition: none recorded.
+- `options_scoping/reads/tools.py`, `options_scoping/baseline/ledger.py`: The analysts' tools do
+  more database work than they need. `resolve_sources` runs one query for each document handle;
+  `read_lines` loads the whole document again on every call; one `search_text` call can load up to
+  200 whole documents (`SEARCH_DOCUMENT_LIMIT`). Levers: resolve handles in memory when the list of
+  held documents is already known, and a document cache for the life of one tool loop. Condition:
+  the tool calls show up in a step's time or in database load.
+- `options_scoping/baseline/analysts.py`: The walk fails when the analysts step fails after its
+  retries (for example connection errors after timeouts). A rerun reuses the papers already stored,
+  but a person must start it. Condition: such failures are seen on staging.
+- `options_scoping/reads/first_read.py`: A document whose first read fails twice is counted
+  (`failed`, with its title) and the walk goes on; there is no automatic second pass. The baseline's
+  basis counts only documents actually read, so the counts stay honest. Condition: failed reads
+  become common.
+- `options_scoping/reads/first_read_prompt.py`: A scheme named by a first read (`NamedScheme`)
+  carries no quote, yet it feeds the measures ledger. The `in_place` analyst corrects the ledger by
+  reading the documents' lines, which covers most of the risk. A quote on each scheme needs a change
+  to the first-read prompt (lead work). Condition: a ledger row is seen that rests on a named scheme
+  no line supports.
+- `options_scoping/baseline/ledger.py`: The ledger's `unsure` clause (why the model is not sure of a
+  row) is not stored on the measure: `baseline_measure` has no column for it. Only the part ledgers
+  kept for a rerun hold it. Condition: a reader or a later step wants it.
+- `options_scoping/baseline/measures.py`: There is no limit on how many measures a person adds at
+  the baseline check-in. Only a person who can edit the task can add one, at their own cost.
+  Condition: misuse, or a ledger too long for the later prompts.
+- `api/routers/baseline.py`: After a measure is added or changed, the route reads the whole baseline
+  again to return one row. Condition: the check-in feels slow on a long ledger; then a one-row read.
+- `api/longlist_actions.py`: "Add an option" marks the option's status against the measures inside
+  the request, with a database transaction open through the model call (`_mark_added_status`).
+  Split `mark_status` (read, call, write) or run it in the background. Condition: the add feels
+  slow, or the connection pool runs short.
 
 ### Work to do
 
@@ -663,6 +706,13 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Now** `_constraint_lists` and `_checks` build one list by undoing each other; a user requirement
   whose id matches a screen id is dropped silently. Build the list once. Condition: the next cleanup
   chore.
+- **Now** The planning step can store a wish about what the option achieves as a consideration, not
+  a preference. Seen on a live plan: "Prefer options that can show results within five years" was
+  stored as a consideration on time to effect. A consideration is never checked as met or not met,
+  so the assessment page gives no answer to it and the preference lines stay empty. Not fixed
+  because the plan prompt serves every scoping task and a wording fix can mistype other
+  constraints. Condition: the next change to the scoping plan prompt, with a check of constraint
+  kinds on several real questions.
 - **Now** `theme.py` imports private names from `longlist.py` (`_engine_stats`, `_forbidden_label`,
   `_key`). Make them public or move them. Condition: the next cleanup chore.
 - **Now** Template sentences are not length-checked (238 and 334 characters seen). Add a ceiling on
@@ -797,6 +847,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   proceeds silently. Resolve the id. Condition: the next cleanup chore.
 - **Now** Event-payload display strings are stored NUL-scrubbed only. Use `sanitize_prompt_field` on
   model-written display strings. Condition: the next cleanup chore.
+- **Now** `no_primary_parts` in the capability profile (`runtime/capability_registry.py`, read in
+  `api/routers/task_agent.py`) is dead configuration: no profile sets it since depth left the
+  scoping plan. Delete it. Condition: the next cleanup chore.
 
 ## Chat
 
@@ -873,6 +926,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `runtime/runner.py`: `component.started` commits before the component transaction, so a hard kill
   in that gap leaves the pair open on the `runs` row (the walk is still marked interrupted).
   Condition: that trail must be self-consistent.
+- `api/continuation.py` (`startup_sweep`): Starting the backend marks every running walk as
+  interrupted, so a restart (also a reload during `make dev`) ends a long scoping walk, and a person
+  must start it again. Condition: deploys or restarts during long walks become common; then walks
+  that resume from their last finished step.
 - `runtime/harness.py`: `_run_scope_component`, `_run_characterise` and `_run_synthesise` share
   about 30 lines of bookkeeping. Condition: a fourth node of this shape; then add a failure-payload
   hook.
@@ -921,7 +978,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `longlist_authority`, `option_profile_potential_impact`, `option_profile_ambition`) were raised
   from no reasoning to `low` with no prompt change and no live comparison, as an accepted exception
   to [prompting.md](specs/system/prompting.md). Run the comparison (answers and cost at `none`
-  against `low`, on a judged set). Condition: the options scoping assessment reworks that area.
+  against `low`, on a judged set). Condition: none recorded (the assessment did not rework
+  these steps).
 - `extract_interventions` has a 35-second timeout on the `bedrock` route; on staging one answer
   genuinely needed longer and failed all its attempts (2 timeouts in 10,367 calls over 14 days).
   Re-size it by the rule of [ADR 0043](adr/0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md)
@@ -942,7 +1000,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   the planning stream covers a failure at request open only. The fix is to turn those errors into
   the SDK's connection and timeout errors in `core/openai_client.py`'s stream reader; it needs an
   `httpx` import there, which the zero-egress guard (`test_acquire_module_has_no_http_client`)
-  forbids. Condition: the owner allows that module to name `httpx` exception classes.
+  forbids. The options scoping writer resends its own call by matching the error's class name
+  (`options_scoping/reads/write.py::_stream_went_silent`); see
+  [stream-silence-is-a-raw-transport-error](knowledge/stream-silence-is-a-raw-transport-error.md).
+  Condition: the owner allows that module to name `httpx` exception classes.
 - A tool loop has no second try with rebuilt history when the provider rejects a request that
   carries earlier turns (a 400 is not retried, so the section or chat answer fails, and the trace
   shows the rebuilt messages, not what was sent). No request was rejected in the probes or the live
@@ -983,8 +1044,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   them beside the turn (the `carried` key in the turn dictionaries, `CarriedHistory` and its count
   matching then go); one helper for the two "try again before the first text" loops; one helper
   for the seven hand-opened trace generations, so request ids are recorded in one place; a neutral
-  home for the loop that chat and the section writer share, which sits under the section writer's
-  hash-pinned prompt file. Condition: the next change to either tool loop.
+  home for the loop that chat, the section writer and the options scoping analysts share
+  (`run_tool_loop`), which sits in the section writer's module
+  (`evidence_search/synthesis/synthesis_tools.py`). Condition: the next change to the tool loop.
 - `stream_options` is a dead request key (the send module drops it; six sites still pass it).
   Removing it changes the Theory of change request builder. Condition: its owner's next change.
 - Two comments in hash-pinned prompt files (`classify_prompt.py`, `iof_prompt.py`) name the SDK's
@@ -1004,7 +1066,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   reasoning effort is set; `scripts/evals/screening/checks/run_screen.py` ignores its effort
   override; `scripts/feasibility_checks/options_scoping/run_checks_2_3.py` and
   `run_extra_checks.py` pass `timeout=` and `max_retries=` to `resolve_openai_client`, which takes
-  neither. Fix or delete each. Condition: the next use of one of them.
+  neither. Also `scripts/feasibility_checks/options_scoping/run_check_7_writing_mode.py` imports
+  the old baseline prompt module, which is deleted. Fix or delete each. Condition: the next use of
+  one of them.
 - **Now** Dependency direction: `core/tracing.py` imports Evidence search modules for its
   `*_score_summary` renderers (about 400 lines); the options scoping and API read models import each
   other. Move the renderers into their phase modules. Condition: the next cleanup chore.
@@ -1051,6 +1115,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Limits in the code
 
+- `api/contract/baseline.py`: The contract package imports the ledger's state and event values
+  from an options scoping prompt module (`ledger_prompt.py`), against the package's own note that
+  it depends on nothing but `pydantic` and the standard library (`api/contract/toc.py` already
+  imports from `theory_of_change`). Condition: a change to either module; then move the values to
+  a module both import.
 - `core/liveness.py, api/longlist_start.py, api/locks.py`: One API instance and one worker process
   per environment. The live tail, ticks, the liveness hub's memory, the planning turn lock and the
   dispatch reservations (`_dispatching_tasks`, `_dispatch_lock`) are all process-local; a second
@@ -1143,6 +1212,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Limits in the code
 
+- When the baseline's measure form closes while an unrelated reread of the baseline is under way,
+  focus can return to the row's pencil after the user has moved on. Restore focus only when it
+  rests on the page body or inside the list. Condition: a report of lost or stolen focus.
 - `frontend/src/ui/brand/ChoiceRow.tsx`: a radio group built from `ChoiceRow` does not move the
   choice with the arrow keys; each choice is its own button reached with Tab. Condition: an
   accessibility pass on radio groups.
@@ -1576,6 +1648,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `overton` arm. Condition: the owner's ground-truth expansion.
 - **Planned** (options scoping assessment) Shortlist recall as the eval measure: was the option the
   assessment later finds best on the shortlist? Condition: the options scoping assessment.
+- The options scoping evaluation set (`scripts/evals/options_scoping/`) covers one policy field
+  (UK childhood obesity) and two options, and has run only on a laptop. Add answer keys in more
+  fields, and run it on staging. Condition: the next change to the baseline or assessment prompts.
 - **Now** The replay tool: running `suggest --fresh` before `longlist --fresh` on a clone makes the
   clone's options count as seeds. Reset the clone per round for the option stages. Condition: the
   next cleanup chore.
@@ -1627,9 +1702,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `tests`). Add `scripts/` or move long-lived scripts under `backend/src/policy_atlas/ops/`.
   Condition: the next cleanup chore.
 - **Now** Stale text in pinned prompt files: `agent_prompt.py`'s docstring cites `planner_prompt.py`
-  and `planner_v5`; `baseline_prompt.py` names `synthesis_backend.py` as the shared core's home;
-  `task_agent_toc_prompt.py` says "Suggestions, above the canvas". Condition: the next deliberate
-  re-pin (lead-only).
+  and `planner_v5`; `task_agent_toc_prompt.py` says "Suggestions, above the canvas". Condition:
+  the next deliberate re-pin (lead-only).
 
 ## Proposed for removal
 
@@ -1661,8 +1735,8 @@ The owner rules on each. Delete an entry here when the owner agrees; move it bac
   after stage 1. Condition: none recorded.
 - **Drop?** Evaluations — Thumbs feedback as Langfuse scores (the gold-set seam). Condition: none
   recorded.
-- **Drop?** Evaluations — Gate sort and baseline template checks: mixed utterances against the gate
-  sort, and whether the reasoning label should show in the prose. Condition: none recorded.
+- **Drop?** Evaluations — Gate sort checks: mixed utterances against the gate sort. Condition:
+  none recorded.
 - **Drop?** Evaluations — Read the feature rule on the whole tuning set with a from-scratch replay
   (a clone with its option rows dropped). Condition: none recorded.
 - **Drop?** Evaluations — Upload `scripts/evals/search/results/cache/` (about 25 MB) to S3; today

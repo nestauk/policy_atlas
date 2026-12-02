@@ -1,0 +1,756 @@
+{
+  "as_of": "26 November 2026",
+  "question": "Which government measures on childhood obesity are in force, announced, consulted on, delayed or ended in the four UK nations?",
+  "how_made": "A researcher opened government, legislation and public-body pages for the four nations and listed each measure with its state and dates; the House of Commons Library briefing could not be opened, so measures only it lists may be missing.",
+  "measures": [
+    {
+      "id": "m01",
+      "name": "Soft Drinks Industry Levy (SDIL): a levy on drinks with added sugar, 5g+ sugar per 100ml; from 1 Apr 2026 the lower band (5g to under 8g) is £2.08 per 10 litres and the higher band (8g+) £2.78",
+      "nation": "UK",
+      "nations_as_written": "UK",
+      "state": "in_force",
+      "reference_state": "In force",
+      "state_note": null,
+      "dates": "Rates from 1 Apr 2026",
+      "source_date": "Updated 25 Mar 2026",
+      "sources": [
+        "https://www.gov.uk/guidance/check-if-your-drink-is-liable-for-the-soft-drinks-industry-levy"
+      ]
+    },
+    {
+      "id": "m02",
+      "name": "Soft Drinks Industry Levy (SDIL) changes: threshold cut from 5g to 4.5g per 100ml; the exemption for milk-based and milk-substitute drinks with added sugar is removed; registration rules change",
+      "nation": "UK",
+      "nations_as_written": "UK (the policy paper does not state extent; the levy guidance says UK)",
+      "state": "announced",
+      "reference_state": "Announced (final policy confirmed). Legislation not confirmed",
+      "state_note": null,
+      "dates": "Registration change 1 Apr 2027; threshold and milk-drinks change 1 Jan 2028; policy announced 25 Nov 2025",
+      "source_date": "Updated 28 Oct 2026; 25 Nov 2025",
+      "sources": [
+        "https://www.gov.uk/government/publications/changes-to-the-soft-drinks-industry-levy/soft-drink-industry-levy-changes",
+        "https://www.gov.uk/government/news/soft-drink-levy-extended-to-protect-children-and-improve-health"
+      ]
+    },
+    {
+      "id": "m03",
+      "name": "TV advertising of less healthy food and drink restricted before 9pm",
+      "nation": "UK",
+      "nations_as_written": "UK",
+      "state": "in_force",
+      "reference_state": "In force (delayed from 1 Oct 2025; industry complied voluntarily from Oct 2025)",
+      "state_note": null,
+      "dates": "5 Jan 2026",
+      "source_date": "5 Jan 2026",
+      "sources": [
+        "https://www.gov.uk/government/news/landmark-junk-food-ad-ban-to-protect-kids-health"
+      ]
+    },
+    {
+      "id": "m04",
+      "name": "Paid online advertising of identifiable less healthy products banned at all times (Communications Act 2003 s.368Z14)",
+      "nation": "UK",
+      "nations_as_written": "UK (the brand exemption SI in row 5 extends to all four nations)",
+      "state": "in_force",
+      "reference_state": "In force (start date moved by SI 2025/641)",
+      "state_note": null,
+      "dates": "5 Jan 2026",
+      "source_date": "Current text read Nov 2026",
+      "sources": [
+        "https://www.legislation.gov.uk/ukpga/2003/21/section/368Z14"
+      ]
+    },
+    {
+      "id": "m05",
+      "name": "Brand advertising exemption from the TV and online restrictions",
+      "nation": "UK",
+      "nations_as_written": "UK",
+      "state": "in_force",
+      "reference_state": "In force",
+      "state_note": null,
+      "dates": "Made 9 Sep 2025; in force 31 Oct 2025",
+      "source_date": "9 Sep 2025",
+      "sources": [
+        "https://www.legislation.gov.uk/uksi/2025/1011/made"
+      ]
+    },
+    {
+      "id": "m06",
+      "name": "IPTV (TV delivered over the internet) brought into the ad restrictions: Ofcom-regulated services follow the TV rules, unregulated services the online rules",
+      "nation": "UK",
+      "nations_as_written": "UK",
+      "state": "in_force",
+      "reference_state": "In force with rows 3–4. Conflict: the consultation page still says 1 Oct 2025, which the later delay to 5 Jan 2026 replaced",
+      "state_note": null,
+      "dates": "Response 3 Dec 2024",
+      "source_date": "12 Sep 2024 (response 3 Dec 2024)",
+      "sources": [
+        "https://www.gov.uk/government/consultations/introducing-further-advertising-restrictions-on-tv-and-online-for-less-healthy-food-and-drink-internet-protocol-television-iptv"
+      ]
+    },
+    {
+      "id": "m07",
+      "name": "Move the ad and promotion restrictions to the 2018 nutrient profiling model (NPM), which brings more high-sugar foods into scope, with a 12-month run-in",
+      "nation": "UK",
+      "nations_as_written": "Ads UK; promotions England",
+      "state": "consulted_on",
+      "reference_state": "Consulted on. Outcome not confirmed",
+      "state_note": null,
+      "dates": "Consultation 25 Mar – 17 Jun 2026",
+      "source_date": "25 Mar 2026",
+      "sources": [
+        "https://www.gov.uk/government/consultations/applying-the-new-npm-to-advertising-and-promotions-restrictions/applying-the-new-npm-to-advertising-and-promotions-restrictions"
+      ]
+    },
+    {
+      "id": "m08",
+      "name": "Promotions by location: high in fat, sugar or salt (HFSS) products kept away from store entrances, checkouts and aisle ends, and from prominent online pages (medium and large businesses)",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "in_force",
+      "reference_state": "In force",
+      "state_note": null,
+      "dates": "1 Oct 2022",
+      "source_date": "Updated 29 Sep 2023 (older than this note's late-2026 cut-off)",
+      "sources": [
+        "https://www.gov.uk/government/publications/restricting-promotions-of-products-high-in-fat-sugar-or-salt-by-location-and-by-volume-price/restricting-promotions-of-products-high-in-fat-sugar-or-salt-by-location-and-by-volume-price-implementation-guidance"
+      ]
+    },
+    {
+      "id": "m09",
+      "name": "Volume price promotions on high in fat, sugar or salt (HFSS) products (buy-one-get-one-free, 3-for-2) and free refills of sugary drinks restricted",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "in_force",
+      "reference_state": "In force (delayed twice, from 2022 and then 2023)",
+      "state_note": null,
+      "dates": "1 Oct 2025; stock already carrying the offer on its packaging could be sold until 30 Sep 2026",
+      "source_date": "30 Aug 2023; 29 Sep 2023",
+      "sources": [
+        "https://www.legislation.gov.uk/uksi/2023/949/made"
+      ]
+    },
+    {
+      "id": "m10",
+      "name": "Food (Promotion and Placement) (Scotland) Regulations 2025: high in fat, sugar or salt (HFSS) location, multibuy and free-refill limits; prepacked food only; meal deals not covered",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "In force",
+      "state_note": null,
+      "dates": "Laid 31 Oct 2025; in force 1 Oct 2026",
+      "source_date": "21 Sep 2026",
+      "sources": [
+        "https://www.gov.scot/publications/food-promotion-rules-scotland/"
+      ]
+    },
+    {
+      "id": "m11",
+      "name": "Food (Promotion and Presentation) (Wales) Regulations 2025: volume price, location, online and free-refill limits; businesses with 50+ employees",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "in_force",
+      "reference_state": "In force",
+      "state_note": null,
+      "dates": "Made 26 Mar 2025; in force 26 Mar 2026",
+      "source_date": "26 Mar 2025; 26 Mar 2026",
+      "sources": [
+        "https://www.legislation.gov.uk/wsi/2025/395/made",
+        "https://media.service.gov.wales/news/healthier-choices-made-easier-as-new-rules-take-effect"
+      ]
+    },
+    {
+      "id": "m12",
+      "name": "high in fat, sugar or salt (HFSS) volume price, placement and free-refill restrictions",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "consulted_on",
+      "reference_state": "Consulted on (closed). Outcome not confirmed",
+      "state_note": null,
+      "dates": "Consultation 29 Jul – 21 Oct 2026",
+      "source_date": "29 Jul 2026",
+      "sources": [
+        "https://www.health-ni.gov.uk/consultations/consultation-restricting-promotions-products-high-fat-sugar-and-salt-hfss",
+        "https://www.health-ni.gov.uk/news/northern-ireland-moves-tackle-obesity-new-restrictions-unhealthy-food-promotions"
+      ]
+    },
+    {
+      "id": "m13",
+      "name": "Calorie labelling out of home (OOH), for businesses with 250+ employees",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "in_force",
+      "reference_state": "In force",
+      "state_note": null,
+      "dates": "Made 27 Jul 2021; in force 6 Apr 2022",
+      "source_date": "27 Jul 2021 (older than the cut-off; still current)",
+      "sources": [
+        "https://www.legislation.gov.uk/uksi/2021/909/made"
+      ]
+    },
+    {
+      "id": "m14",
+      "name": "Mandatory out of home (OOH) calorie labelling",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "paused_or_delayed",
+      "reference_state": "Delayed (paused). The Scottish Government paused it in May 2023. In Sep 2024 Food Standards Scotland agreed it could \"no longer continue with the original recommendation\"",
+      "state_note": null,
+      "dates": "Consulted Apr–Jul 2022; pause May 2023; FSS paper 18 Sep 2024",
+      "source_date": "30 May 2023; 18 Sep 2024",
+      "sources": [
+        "https://www.gov.scot/publications/calorie-labelling-out-home-sector-scotland-analysis-consultation-responses-final-report/",
+        "https://www.foodstandards.gov.scot/sites/default/files/migration/downloads/2_-_FSS_position_on_calorie_information_in_the_OOH_sector_-_2024_September_18_-_240902.pdf"
+      ]
+    },
+    {
+      "id": "m15",
+      "name": "Mandatory out of home (OOH) calorie labelling",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "consulted_on",
+      "reference_state": "Consulted on in 2022. Current state not confirmed: no decision found, and the 2025–27 delivery plan does not mention it",
+      "state_note": null,
+      "dates": "Consultation 2022 (dates not confirmed on an opened page)",
+      "source_date": "Updated 17 Feb 2026",
+      "sources": [
+        "https://www.gov.wales/healthy-weight-healthy-wales-delivery-plan-2025-2027-html"
+      ]
+    },
+    {
+      "id": "m16",
+      "name": "Consider and scope out of home (OOH) calorie labelling; work with the UK Government on front-of-pack labelling",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "announced",
+      "reference_state": "Announced (scoping action in strategy, \"medium\" timescale = years 3–5)",
+      "state_note": null,
+      "dates": "Strategy Nov 2025",
+      "source_date": "Nov 2025",
+      "sources": [
+        "https://www.health-ni.gov.uk/sites/default/files/2025-11/Final%20-%20Healthy%20Futures%20-%20Final%20strategy%20document%20-%202025.PDF"
+      ]
+    },
+    {
+      "id": "m17",
+      "name": "Revised school food standards: new breakfast standards, less sugar and high in fat, sugar or salt (HFSS) food, more fibre; national compliance framework",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "consulted_on",
+      "reference_state": "Consulted on; government response published. Whether the regulations were laid in Oct 2026 is not confirmed",
+      "state_note": null,
+      "dates": "Consultation 13 Apr – 12 Jun 2026; intention to lay regulations Oct 2026; apply from Sep 2027 (some secondary rules phased later, per search snippet only)",
+      "source_date": "Sep 2026",
+      "sources": [
+        "https://assets.publishing.service.gov.uk/media/6aa7af366d3764db1690455b/school-food-standards-updating-the-legislative-framework-government-consultation-response.pdf"
+      ]
+    },
+    {
+      "id": "m18",
+      "name": "Nutritional Requirements for Food and Drink in Schools (Scotland) Regulations 2020",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "In force (amended 2023)",
+      "state_note": null,
+      "dates": "Made 14 May 2020; in force 8 Apr 2021; amended 16 Nov 2023",
+      "source_date": "14 May 2020 (older than the cut-off; still current)",
+      "sources": [
+        "https://www.legislation.gov.uk/ssi/2020/153"
+      ]
+    },
+    {
+      "id": "m19",
+      "name": "New Healthy Eating in Schools regulations for maintained nursery and primary schools",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "in_force",
+      "reference_state": "In force. The 2013 rules still apply to secondary schools. A review of the secondary rules is not confirmed on an opened page",
+      "state_note": null,
+      "dates": "Laid 17 Dec 2025; in force 31 Oct 2026",
+      "source_date": "17 Dec 2025",
+      "sources": [
+        "https://www.gov.wales/written-statement-laying-healthy-eating-schools-regulations"
+      ]
+    },
+    {
+      "id": "m20",
+      "name": "School nutritional standards: the current standards stay; revised standards wait for funding",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "in_force",
+      "reference_state": "Current standards in force; revision delayed",
+      "state_note": "The cell gives two states: the current standards are in force and their revision is delayed. The measure is the standards, so in force.",
+      "dates": "Review consultation 2020",
+      "source_date": "Undated page",
+      "sources": [
+        "https://www.education-ni.gov.uk/articles/nutritional-standards"
+      ]
+    },
+    {
+      "id": "m21",
+      "name": "National Child Measurement Programme (NCMP): children measured in Reception and Year 6; nationally mandated",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "in_force",
+      "reference_state": "In force (ongoing)",
+      "state_note": null,
+      "dates": "Operational guidance 1 Jul 2026; 2025–26 annual report 3 Nov 2026",
+      "source_date": "Updated 3 Nov 2026",
+      "sources": [
+        "https://www.gov.uk/government/collections/national-child-measurement-programme"
+      ]
+    },
+    {
+      "id": "m22",
+      "name": "Primary 1 body mass index (BMI) statistics, from Primary 1 health reviews",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "In force (ongoing)",
+      "state_note": null,
+      "dates": "2024/25 release 16 Dec 2025; next Dec 2026",
+      "source_date": "16 Dec 2025 (updated 6 Apr 2026)",
+      "sources": [
+        "https://publichealthscotland.scot/publications/primary-1-body-mass-index-bmi-statistics-scotland/primary-1-body-mass-index-bmi-statistics-scotland-school-year-2024-to-2025/"
+      ]
+    },
+    {
+      "id": "m23",
+      "name": "Child Measurement Programme for Wales (Reception class)",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "in_force",
+      "reference_state": "In force (ongoing)",
+      "state_note": null,
+      "dates": "2024/25 release 12 May 2026; next 11 May 2027",
+      "source_date": "12 May 2026",
+      "sources": [
+        "https://www.gov.wales/child-measurement-programme-september-2024-august-2025"
+      ]
+    },
+    {
+      "id": "m24",
+      "name": "Child weight measurement in Primary 1 and Year 8. No named programme found; the Department of Health reports 2024/25 obesity gaps by deprivation for both years",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "not_clear",
+      "reference_state": "Not confirmed as a named programme",
+      "state_note": null,
+      "dates": "Report 25 Mar 2026",
+      "source_date": "25 Mar 2026",
+      "sources": [
+        "https://www.health-ni.gov.uk/news/health-inequalities-annual-report-2026"
+      ]
+    },
+    {
+      "id": "m25",
+      "name": "Healthy Start value restored: £4.65 a week for pregnancy and ages 1–4 (was £4.25); £9.30 for under-1s (was £8.50)",
+      "nation": "England",
+      "nations_as_written": "England (page says England). Wales and Northern Ireland not confirmed",
+      "state": "announced",
+      "reference_state": "Announced for the 2026–27 financial year. Start date of April 2026 not confirmed on an opened government page",
+      "state_note": null,
+      "dates": "From 2026–27",
+      "source_date": "Updated 12 Sep 2025",
+      "sources": [
+        "https://www.gov.uk/government/publications/giving-every-child-the-best-start-in-life/giving-every-child-the-best-start-in-life"
+      ]
+    },
+    {
+      "id": "m26",
+      "name": "Healthy Start scheme (prepaid card): the Department of Health in Northern Ireland holds the legislation; NHS Business Services Authority runs it in England, Wales and NI",
+      "nation": "Northern Ireland",
+      "nations_as_written": "NI (also England and Wales)",
+      "state": "in_force",
+      "reference_state": "In force. NI 2026 value not confirmed",
+      "state_note": null,
+      "dates": "–",
+      "source_date": "Undated page",
+      "sources": [
+        "https://www.health-ni.gov.uk/articles/healthy-start-scheme"
+      ]
+    },
+    {
+      "id": "m27",
+      "name": "Healthy Start review",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "announced",
+      "reference_state": "Announced (under review; no date)",
+      "state_note": null,
+      "dates": "Delivery plan 2025–27",
+      "source_date": "Updated 17 Feb 2026",
+      "sources": [
+        "https://www.gov.wales/healthy-weight-healthy-wales-delivery-plan-2025-2027-html"
+      ]
+    },
+    {
+      "id": "m28",
+      "name": "Best Start Foods (Scotland's version of Healthy Start), uprated 3.8%: £5.60 a week lower rate, £11.20 higher rate",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "In force. Rates for 2026–27, \"by April 2026\" (exact date not confirmed on the opened page)",
+      "state_note": null,
+      "dates": "2026–27",
+      "source_date": "2 Feb 2026",
+      "sources": [
+        "https://www.gov.scot/publications/social-security-assistance-scotland-up-rating-inflation-2026-27/pages/7/"
+      ]
+    },
+    {
+      "id": "m29",
+      "name": "free school meals (FSM) for every child in a Universal Credit (UC) household, whatever the earnings; universal infant FSM continues",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "in_force",
+      "reference_state": "In force (legislated by the Children's Wellbeing and Schools Act 2026)",
+      "state_note": null,
+      "dates": "From the 2026–27 academic year (Sep 2026)",
+      "source_date": "Updated 7 Oct 2026",
+      "sources": [
+        "https://www.gov.uk/government/publications/free-school-meals-guidance-for-schools-and-local-authorities/free-school-meals-guidance-for-local-authorities-local-authority-maintained-schools-academies-and-free-schools"
+      ]
+    },
+    {
+      "id": "m30",
+      "name": "free school meals (FSM): universal for P1–5; Primary 6–7 pupils in families getting Scottish Child Payment (expansion from Feb 2025); a test for S1–3 in 60 schools",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "In force (P1–5 and P6–7 expansion); S1–3 test was planned for Aug 2025 – Jul 2026, and its outcome is not confirmed",
+      "state_note": null,
+      "dates": "P6–7 from Feb 2025",
+      "source_date": "28 Nov 2025; 9 Dec 2025",
+      "sources": [
+        "https://www.gov.scot/publications/scottish-government-high-level-action-plan-response-committee-economic-social-cultural-rights/pages/18/",
+        "https://www.gov.scot/publications/national-improvement-framework-2026/pages/3/"
+      ]
+    },
+    {
+      "id": "m31",
+      "name": "Universal primary free school meals (FSM) (every pupil up to Year 6 in maintained schools)",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "in_force",
+      "reference_state": "In force (rollout complete)",
+      "state_note": null,
+      "dates": "Complete Sep 2024; per-meal rate £3.20 to £3.40 (announced 10 Dec 2025)",
+      "source_date": "3 Sep 2024",
+      "sources": [
+        "https://www.gov.wales/roll-out-free-school-meals-all-primary-school-children-wales-complete"
+      ]
+    },
+    {
+      "id": "m32",
+      "name": "Free school meals income threshold for Universal Credit families raised; universal free school meals ruled out for now",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "in_force",
+      "reference_state": "In force (threshold £15,390 for 2025/26). The 2026/27 figure of £15,900 came from a search snippet and is not confirmed",
+      "state_note": null,
+      "dates": "2025/26 academic year",
+      "source_date": "8 Jul 2025",
+      "sources": [
+        "https://www.education-ni.gov.uk/news/education-minister-supports-households-raising-free-school-meals-and-uniform-grant-threshold"
+      ]
+    },
+    {
+      "id": "m33",
+      "name": "National Planning Policy Framework (NPPF) Policy HC5: refuse hot food takeaways within reasonable walking distance of schools and places where children and young people gather, except in designated town centres",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "in_force",
+      "reference_state": "In force (new NPPF replaces the Dec 2024 version)",
+      "state_note": null,
+      "dates": "NPPF published 17 Aug 2026; chapter page 29 Sep 2026",
+      "source_date": "29 Sep 2026",
+      "sources": [
+        "https://www.gov.uk/guidance/national-planning-policy-framework-chapter-16-promoting-healthy-communities-hc1-8",
+        "https://www.gov.uk/guidance/national-planning-policy-framework"
+      ]
+    },
+    {
+      "id": "m34",
+      "name": "National Planning Framework 4 (NPF4) Policy 27(c)(i): hot food takeaways not supported where more would harm the health and wellbeing of communities, especially in disadvantaged areas. No school-distance rule",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "In force",
+      "state_note": null,
+      "dates": "NPF4 13 Feb 2023",
+      "source_date": "13 Feb 2023 (older than the cut-off; still current)",
+      "sources": [
+        "https://www.gov.scot/publications/national-planning-framework-4/pages/3/"
+      ]
+    },
+    {
+      "id": "m35",
+      "name": "Consult on the balance of healthier food outlets, including limits on takeaways near schools",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "announced",
+      "reference_state": "Announced (consultation planned; no date)",
+      "state_note": null,
+      "dates": "Delivery plan 2025–27",
+      "source_date": "Updated 17 Feb 2026",
+      "sources": [
+        "https://www.gov.wales/healthy-weight-healthy-wales-delivery-plan-2025-2027-html"
+      ]
+    },
+    {
+      "id": "m36",
+      "name": "Planning rules on hot food takeaways near schools",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "not_clear",
+      "reference_state": "Not confirmed (no source found)",
+      "state_note": null,
+      "dates": "–",
+      "source_date": "–",
+      "sources": []
+    },
+    {
+      "id": "m37",
+      "name": "Ban on selling high-caffeine energy drinks (over 150mg per litre, excluding tea and coffee) to under-16s, in shops, vending machines and online; fines up to £2,500",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "announced",
+      "reference_state": "Announced (decision made). Not yet legislated: no SI found on legislation.gov.uk",
+      "state_note": null,
+      "dates": "Consultation 3 Sep – 26 Nov 2025; decision 16 Jul 2026; intended start April 2027, subject to Parliament",
+      "source_date": "16 Jul 2026",
+      "sources": [
+        "https://www.gov.uk/government/news/childrens-health-further-protected-with-energy-drinks-ban"
+      ]
+    },
+    {
+      "id": "m38",
+      "name": "Ban on selling high-caffeine energy drinks to under-16s",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "consulted_on",
+      "reference_state": "Consulted on (enforcement consultation open; policy decided \"subject to the outcome of this consultation\")",
+      "state_note": null,
+      "dates": "Opened 5 Nov 2026; closing 17 Dec 2026 per search snippet (the opened page gives no closing date)",
+      "source_date": "5 Nov 2026",
+      "sources": [
+        "https://www.gov.wales/written-statement-restricting-sale-high-caffeine-energy-drinks-children-under-16-consultation"
+      ]
+    },
+    {
+      "id": "m39",
+      "name": "Mandatory restriction on energy drink sales to children",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "ended",
+      "reference_state": "Dropped \"at this time\" (voluntary bans continue in leisure centres and NHS sites)",
+      "state_note": "The reference says dropped; the ledger has no such state, so this counts as ended.",
+      "dates": "Consultation Oct 2019 – Feb 2020; decision 30 May 2023",
+      "source_date": "30 May 2023; 4 Aug 2019 (both older than the cut-off)",
+      "sources": [
+        "https://consult.gov.scot/health-and-social-care/ending-the-sale-of-energy-drinks/",
+        "https://www.gov.scot/news/gym-ban-on-sale-of-high-energy-drinks-to-under-16s/"
+      ]
+    },
+    {
+      "id": "m40",
+      "name": "Energy drink sales to children",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "not_clear",
+      "reference_state": "Not confirmed (no source found)",
+      "state_note": null,
+      "dates": "–",
+      "source_date": "–",
+      "sources": []
+    },
+    {
+      "id": "m41",
+      "name": "10 Year Health Plan for England: obesity \"moonshot\"; ad limits, energy drinks ban, Soft Drinks Industry Levy (SDIL) changes, healthy sales reporting, Healthy Start restored, free school meals (FSM) extended, school food standards updated, wider access to weight-loss medicines",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "announced",
+      "reference_state": "Announced (strategy). Parts are now in force (rows 3, 29) or announced (rows 37, 42)",
+      "state_note": null,
+      "dates": "Published 3 Jul 2025; updated 30 Jul 2025",
+      "source_date": "3 Jul 2025",
+      "sources": [
+        "https://www.gov.uk/government/publications/10-year-health-plan-for-england-fit-for-the-future",
+        "https://www.gov.uk/government/publications/10-year-health-plan-for-england-fit-for-the-future/fit-for-the-future-10-year-health-plan-for-england-executive-summary"
+      ]
+    },
+    {
+      "id": "m42",
+      "name": "Mandatory healthy food sales reporting and mandatory healthiness targets for large food businesses (the \"healthy food standard\" for supermarket baskets)",
+      "nation": "England",
+      "nations_as_written": "England (the HFTR page header lists England, Wales and NI; its body says the scheme is for England, with devolved ministers to decide)",
+      "state": "announced",
+      "reference_state": "Announced. DHSC consultation \"later in the year\" (2026) not confirmed as published",
+      "state_note": null,
+      "dates": "Announced 29 Jun 2025; HFTR (Healthier Food Targets and Reporting) status page 25 Jun 2026",
+      "source_date": "29 Jun 2025; 25 Jun 2026",
+      "sources": [
+        "https://www.gov.uk/government/news/healthy-food-revolution-to-tackle-obesity-epidemic",
+        "https://www.gov.uk/government/publications/fsa-260306-healthier-food-targets-and-reporting-hftr/healthier-food-targets-and-reporting-hftr"
+      ]
+    },
+    {
+      "id": "m43",
+      "name": "Population Health Framework 2025–2035 (Priority 2: improving healthy weight). The 2018 Diet and Healthy Weight Delivery Plan aims to halve childhood obesity by 2030",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "Framework in force; 2018 plan still the policy page's reference",
+      "state_note": "The cell starts with 'Framework in force'; the framework is the measure.",
+      "dates": "Framework 17 Jun 2025; plan 2 Jul 2018",
+      "source_date": "17 Jun 2025; 2 Jul 2018",
+      "sources": [
+        "https://www.gov.scot/publications/scotlands-population-health-framework/pages/8/",
+        "https://www.gov.scot/news/diet-and-healthy-weight-plan/"
+      ]
+    },
+    {
+      "id": "m44",
+      "name": "New Diet and Healthy Weight Implementation Plan",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "announced",
+      "reference_state": "Announced; due \"summer/autumn 2026\". Publication not confirmed (no gov.scot page found), so it may be delayed",
+      "state_note": null,
+      "dates": "Due summer/autumn 2026",
+      "source_date": "28 Nov 2025; 21 Oct 2025",
+      "sources": [
+        "https://www.gov.scot/publications/scottish-government-high-level-action-plan-response-committee-economic-social-cultural-rights/pages/18/",
+        "https://www.gov.scot/publications/scottish-health-survey-2024-volume-1-main-report/pages/10--obesity/"
+      ]
+    },
+    {
+      "id": "m45",
+      "name": "Healthy Weight: Healthy Wales delivery plan 2025–2027 (23 actions)",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "in_force",
+      "reference_state": "In force (current plan)",
+      "state_note": null,
+      "dates": "Published 30 Sep 2025; updated 17 Feb 2026",
+      "source_date": "17 Feb 2026",
+      "sources": [
+        "https://www.gov.wales/healthy-weight-healthy-wales-delivery-plan-2025-2027-html"
+      ]
+    },
+    {
+      "id": "m46",
+      "name": "Healthy Futures: obesity strategic framework (at least 10 years; replaces A Fitter Future for All)",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "in_force",
+      "reference_state": "In force (current strategy)",
+      "state_note": null,
+      "dates": "Nov 2025",
+      "source_date": "Nov 2025",
+      "sources": [
+        "https://www.health-ni.gov.uk/sites/default/files/2025-11/Final%20-%20Healthy%20Futures%20-%20Final%20strategy%20document%20-%202025.PDF"
+      ]
+    },
+    {
+      "id": "m47",
+      "name": "Complications from Excess Weight (CEW) clinics for ages 2–18 with severe obesity: 36 clinics, run as a pilot",
+      "nation": "England",
+      "nations_as_written": "England",
+      "state": "in_force",
+      "reference_state": "In force (pilot)",
+      "state_note": null,
+      "dates": "Pilot from 2021 (date per search snippet); clinic map labelled April 2026",
+      "source_date": "Undated page, about Apr–May 2026",
+      "sources": [
+        "https://www.england.nhs.uk/get-involved/cyp/specialist-clinics-for-children-and-young-people-living-with-obesity/"
+      ]
+    },
+    {
+      "id": "m48",
+      "name": "Child and adult weight management services funded through health boards, to Public Health Scotland standards",
+      "nation": "Scotland",
+      "nations_as_written": "Scotland",
+      "state": "in_force",
+      "reference_state": "In force (funding \"permanently baselined\" from 2025/26)",
+      "state_note": null,
+      "dates": "2025/26",
+      "source_date": "21 Oct 2025",
+      "sources": [
+        "https://www.gov.scot/publications/scottish-health-survey-2024-volume-1-main-report/pages/10--obesity/"
+      ]
+    },
+    {
+      "id": "m49",
+      "name": "All-Wales weight management pathway: continuous improvement, including a task and finish group on weight-loss drugs",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "in_force",
+      "reference_state": "In force (pathway); improvement work announced, no date",
+      "state_note": null,
+      "dates": "Delivery plan 2025–27",
+      "source_date": "Updated 17 Feb 2026",
+      "sources": [
+        "https://www.gov.wales/healthy-weight-healthy-wales-delivery-plan-2025-2027-html"
+      ]
+    },
+    {
+      "id": "m50",
+      "name": "Children's weight management services",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "not_clear",
+      "reference_state": "Not confirmed. Healthy Futures includes weight management in scope, but I did not read its \"Healthy People\" actions",
+      "state_note": null,
+      "dates": "–",
+      "source_date": "Nov 2025",
+      "sources": [
+        "https://www.health-ni.gov.uk/sites/default/files/2025-11/Final%20-%20Healthy%20Futures%20-%20Final%20strategy%20document%20-%202025.PDF"
+      ]
+    },
+    {
+      "id": "m51",
+      "name": "Consult on banning high in fat, sugar or salt (HFSS) advertising in public spaces (Transport for Wales has restricted it since 2023)",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "announced",
+      "reference_state": "Announced (consultation planned; no date)",
+      "state_note": null,
+      "dates": "Delivery plan 2025–27",
+      "source_date": "Updated 17 Feb 2026",
+      "sources": [
+        "https://www.gov.wales/healthy-weight-healthy-wales-delivery-plan-2025-2027-html"
+      ]
+    },
+    {
+      "id": "m52",
+      "name": "Explore fiscal measures to make healthier products cheaper",
+      "nation": "Wales",
+      "nations_as_written": "Wales",
+      "state": "announced",
+      "reference_state": "Announced",
+      "state_note": null,
+      "dates": "Plan due by Mar 2027",
+      "source_date": "Updated 17 Feb 2026",
+      "sources": [
+        "https://www.gov.wales/healthy-weight-healthy-wales-delivery-plan-2025-2027-html"
+      ]
+    },
+    {
+      "id": "m53",
+      "name": "Restrict high in fat, sugar or salt (HFSS) promotions and advertising: work with the UK Government on broadcast and online ads; scope NI powers and legislation on promotions",
+      "nation": "Northern Ireland",
+      "nations_as_written": "Northern Ireland",
+      "state": "announced",
+      "reference_state": "Announced (strategy actions, \"short\" to \"medium\" timescale); promotions now consulted on (row 12)",
+      "state_note": null,
+      "dates": "Nov 2025",
+      "source_date": "Nov 2025",
+      "sources": [
+        "https://www.health-ni.gov.uk/sites/default/files/2025-11/Final%20-%20Healthy%20Futures%20-%20Final%20strategy%20document%20-%202025.PDF"
+      ]
+    }
+  ]
+}

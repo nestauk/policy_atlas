@@ -324,12 +324,10 @@ describe("CheckInCard — the baseline gate", () => {
   }
 
   const bundle = {
-    key_assumption: "Careers advice reaches those still in school, not those who have left.",
     settings: {
       target_unit: "16-24 year-olds at risk of becoming NEET",
       where: "United Kingdom",
       outcomes: ["NEET rate at 6 months", "Sustained employment at 12 months"],
-      depth: "standard",
       risk_appetite: "Proven options only",
     },
   };
@@ -348,13 +346,12 @@ describe("CheckInCard — the baseline gate", () => {
     // The baseline gate's facts include the plan's risk appetite (N19).
     // Each field carries a screen reader's comma in place of its middot.
     expect(facts.textContent?.replace(/,/g, "").replace(/\s+/g, " ").trim()).toBe(
-      "16-24 year-olds at risk of becoming NEET · United Kingdom · 2 outcomes · Standard scoping · Proven options only · Baseline →",
+      "16-24 year-olds at risk of becoming NEET · United Kingdom · 2 outcomes · Proven options only · Baseline →",
     );
     expect(within(facts).getByRole("link", { name: "Baseline →" })).toHaveAttribute(
       "href",
       `/tasks/${TASK_ID}/result?view=baseline`,
     );
-    expect(screen.queryByText(bundle.key_assumption)).not.toBeInTheDocument();
     for (const label of ["Key assumption", "Settings", "Who or what should change", "Risk appetite"]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
@@ -363,7 +360,6 @@ describe("CheckInCard — the baseline gate", () => {
   it("drops the facts line in the sidebar's compact card", () => {
     renderCard(gateCheckIn(bundle), [], true, true);
     expect(screen.queryByTestId("check-in-facts")).not.toBeInTheDocument();
-    expect(screen.queryByText(bundle.key_assumption)).not.toBeInTheDocument();
   });
 
   it("counts one outcome in the singular and keeps settings the bundle lacks out", () => {
@@ -401,12 +397,6 @@ describe("CheckInCard — the baseline gate", () => {
       checkInId: CHECK_IN_ID,
       body: { kind: "option", option_id: "change_plan", params: null },
     });
-  });
-
-  it("says nothing about a key assumption when the baseline records none", () => {
-    renderCard(gateCheckIn({ key_assumption: "   ", settings: {} }));
-
-    expect(screen.queryByText("The baseline records no key assumption.")).not.toBeInTheDocument();
   });
 });
 

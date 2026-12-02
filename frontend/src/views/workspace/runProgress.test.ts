@@ -287,7 +287,7 @@ describe("rowLink — where a done row points", () => {
   });
 
   it("maps the baseline walk as an Evidence search, its Writing row to the baseline (round 10, D4)", () => {
-    const rows = done([...searchScreen, entry({ stage: "synthesise", label: "Writing", status: "completed" })]);
+    const rows = done([...searchScreen, entry({ stage: "baseline_write", label: "Writing", status: "completed" })]);
     expect(rowLink(rows[0], rows, "t1", "baseline", false)).toEqual({ href: "/tasks/t1/sources/all", label: "Sources" });
     const writing = rows.find((row) => row.label === "Writing")!;
     expect(rowLink(writing, rows, "t1", "baseline", false)).toEqual({
@@ -372,7 +372,7 @@ describe("rowLink — where the step in progress points", () => {
   });
 
   it("points the baseline walk's Writing at the baseline while it runs", () => {
-    const { rows, row } = live("synthesise", "Writing");
+    const { rows, row } = live("baseline_write", "Writing");
     expect(rowLink(row, rows, "t1", "baseline", false)).toEqual({ href: "/tasks/t1/result?view=baseline", label: "Baseline" });
   });
 

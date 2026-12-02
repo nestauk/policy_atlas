@@ -71,6 +71,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     write_summaries_after_commit,
 )
 from policy_atlas.options_scoping.labels import labels_for_snapshots
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
 from policy_atlas.runtime import option_search, steering_events
@@ -100,7 +101,12 @@ from policy_atlas.runtime.conversation_lifecycle import close_task_agent_convers
 from policy_atlas.runtime.harness import run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
-from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE, TARGETED_PURPOSE, ScopingPlan
+from policy_atlas.runtime.scoping_plan import (
+    BASELINE_GATE_STEP,
+    LONGLIST_PURPOSE,
+    TARGETED_PURPOSE,
+    ScopingPlan,
+)
 from policy_atlas.runtime.steering import (
     BASELINE_CONFIRM,
     DEEPENING_SELECTION,
@@ -214,6 +220,15 @@ LLM_BEARING_COMPONENTS = frozenset(
         "toc_report",
         # Shortlist makes the one proposal call (and its re-ask).
         "shortlist",
+        # One status call over the longlist's options.
+        "longlist_status",
+        # One first-read call for each document.
+        "first_read",
+        # The baseline chain: the search plan, the ledger, the five papers and the writer.
+        "baseline_search_plan",
+        "measures_ledger",
+        "baseline_analysts",
+        "baseline_write",
     }
 )
 SPINE_COMPONENTS = frozenset(SPINE)
@@ -331,6 +346,8 @@ class RunnerBackends:
         longlist: Optional model seam for the options-scoping ``longlist``
             step; ``None`` lets the harness resolve the
             deterministic ``StubLonglistBackend``.
+        reads: Optional model seam for the options-scoping reads and the
+            baseline chain; ``None`` lets the harness resolve ``StubReadsBackend``.
         toc: Optional model seam for every theory-of-change step;
             ``None`` lets the harness resolve ``StubTocBackend``.
         queue: The full-text ingest queue client. ``None`` lets the
@@ -358,6 +375,7 @@ class RunnerBackends:
     langfuse_client: Langfuse | None = None
     suggest: SuggestBackend | None = None
     longlist: LonglistBackend | None = None
+    reads: ReadsBackend | None = None
     toc: TocBackend | None = None
     queue: QueueClient | None = None
     connect: ConnectFactory | None = None
@@ -2064,7 +2082,7 @@ def _handle_after_component_boundary(
     # a failed synthesise reaches this handler (anomalous) before the spine
     # check ends the walk, and a gate card over a baseline that was never
     # written would invite a user to confirm a plan against no evidence.
-    if steer_point_name == BASELINE_CONFIRM and successful_runs.get("synthesise") is None:
+    if steer_point_name == BASELINE_CONFIRM and successful_runs.get(BASELINE_GATE_STEP) is None:
         steer_point_name = None
         triggers = None
     # Run-id attachment (plan pin, review M2): an after_component event attaches
@@ -2562,7 +2580,7 @@ def _pause_options_and_bundle(
                 synthesise_run_id=(
                     boundary_run_id
                     if boundary_run_id is not None
-                    else successful_runs.get("synthesise")
+                    else successful_runs.get(BASELINE_GATE_STEP)
                 ),
             ),
         )
@@ -6122,6 +6140,7 @@ def _run_step_attempt(
                     grounding_judge_backend=backends.grounding_judge,
                     suggest_backend=backends.suggest,
                     longlist_backend=backends.longlist,
+                    reads_backend=backends.reads,
                     toc_backend=backends.toc,
                     search_backends=backends.search_backends,
                     search_generation_backend=backends.search_generation,

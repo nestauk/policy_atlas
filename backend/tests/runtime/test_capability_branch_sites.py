@@ -66,6 +66,9 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("api/longlist_start.py", "admit_and_mint"): (1, "OS-only route: ToC refused"),
     ("api/longlist_start.py", "longlist_walk_exists"): (1, "OS-only: longlist walks"),
     ("api/longlist_turns.py", "read_longlist_surface"): (1, "OS-only: ToC has no longlist"),
+    ("api/answer_core.py", "answer_over_scope"): (
+        1, "OS-only: a ToC task's chat keeps passage search; its walks still embed"
+    ),
     ("api/routers/check_ins.py", "respond_to_check_in"): (1, "OS-only: a toc walk never pauses"),
     ("api/routers/task_agent.py", "_dispatch_gate_turn"): (2, "OS-only: the baseline gate"),
     ("api/routers/task_agent.py", "_propose_patch_designs"): (1, "OS-only: option designs"),

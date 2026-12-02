@@ -52,6 +52,15 @@ STEP_TIER_AND_EFFORT: dict[str, tuple[str, str]] = {
     "longlist_assign": ("fast", "medium"),
     "option_profile_fold": ("fast", "medium"),
     "option_profile_place_sentences": ("fast", "medium"),
+    "first_read": ("fast", "low"),
+    "longlist_status": ("standard", "medium"),
+    "baseline_search_plan": ("standard", "medium"),
+    "measures_ledger_part": ("standard", "medium"),
+    "measures_ledger_merge": ("standard", "medium"),
+    "baseline_analyst": ("standard", "high"),
+    "baseline_write": ("frontier", "medium"),
+    "baseline_write_repair": ("standard", "medium"),
+    "baseline_write_summary_repair": ("standard", "medium"),
     "classify_document": ("fast", "medium"),
     "extract_vet_iof_findings": ("fast", "medium"),
     "extract_vet_icf_findings": ("fast", "medium"),
@@ -167,6 +176,15 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "task_agent_toc": 180.0,
     "task_title": 20.0,
     "shortlist_note": 30.0,
+    "first_read": 120.0,
+    "longlist_status": 300.0,
+    "baseline_search_plan": 300.0,
+    "measures_ledger_part": 240.0,
+    "measures_ledger_merge": 900.0,
+    "baseline_analyst": 480.0,
+    "baseline_write": 600.0,
+    "baseline_write_repair": 180.0,
+    "baseline_write_summary_repair": 180.0,
     "chat_title": 20.0,
 }
 
@@ -186,7 +204,7 @@ def test_every_step_resolves_todays_model_and_effort_on_every_route(name: str) -
     route = load_route(ROUTE_FILE, name, {})
     assert set(route.steps) == set(STEP_TIER_AND_EFFORT)
     # task 058 adds synthesise_section_emit, task_title, chat_title and shortlist_note
-    assert len(route.steps) == 74
+    assert len(route.steps) == 83
     for step, (tier, effort) in STEP_TIER_AND_EFFORT.items():
         assert route.model_for(step) == TIER_MODELS[name][tier], step
         if name == "bedrock" and step == "judge_grounding":
@@ -709,3 +727,15 @@ def test_first_content_s_is_optional_and_a_route_may_override_it(tmp_path: Path)
         "toc_draft",
         "toc_report",
     ]
+
+
+def test_stream_is_optional_true_or_false_and_set_on_the_baseline_writer(tmp_path: Path) -> None:
+    streamed = MINIMAL.replace("timeout_s = 120 }", "timeout_s = 120, stream = true }")
+    route = load_route(_write(tmp_path, "r.toml", streamed), "r", {})
+    assert route.streams("synthesis") is True
+    assert route.streams("screen") is False
+    bad = streamed.replace("stream = true", 'stream = "yes"')
+    with pytest.raises(RuntimeError, match="'stream' must be true or false"):
+        load_route(_write(tmp_path, "bad.toml", bad), "r", {})
+    committed = load_route(ROUTE_FILE, "bedrock", {})
+    assert [step for step in committed.steps if committed.streams(step)] == ["baseline_write"]

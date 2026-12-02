@@ -1318,7 +1318,7 @@ describe("mock API", () => {
         // pooled sources are screened and classified (round 11, as the server).
         expect(parentStages.map((frame) => frame.stage)).toEqual([
           "inherit", "suggest", "option_searches", "acquire", "screen", "classify", "appraise",
-          "extract_interventions", "longlist", "option_profile", "constrain", "theme", "shortlist",
+          "extract_interventions", "longlist", "longlist_status", "option_profile", "constrain", "theme", "shortlist",
         ]);
         // Each walk tick names the walk, and none only repeats its row's label
         // (round 11).
@@ -1499,5 +1499,32 @@ describe("mock API", () => {
       expect(deltas.map((entry) => entry.text).join("")).toBe(draft);
       expect(frames.at(-1)).toMatchObject({ type: "run.status", status: "succeeded" });
     });
+  });
+});
+
+describe("the baseline's measures", () => {
+  const base = `http://localhost/api/v1/tasks/${MOCK_TASK_ID}/baseline`;
+
+  it("adds, corrects and removes a measure as the user's", async () => {
+    resetMockScenario();
+    const added = await mockFetch(`${base}/measures`, {
+      method: "POST",
+      body: JSON.stringify({ name: "Youth hubs", state: "in_force" }),
+    });
+    expect(added.status).toBe(201);
+    const { measure_id: addedId, origin } = await added.json();
+    expect(origin).toBe("user");
+
+    const read = await (await mockFetch(base)).json();
+    const modelId = read.measures[0].measure_id;
+    const patched = await (
+      await mockFetch(`${base}/measures/${modelId}`, { method: "PATCH", body: JSON.stringify({ state: "ended" }) })
+    ).json();
+    expect(patched.state).toBe("ended");
+    expect(patched.changed_from.state).toBe("in_force");
+
+    expect((await mockFetch(`${base}/measures/${addedId}`, { method: "DELETE" })).status).toBe(204);
+    const after = await (await mockFetch(base)).json();
+    expect(after.measures.find((m: { measure_id: string }) => m.measure_id === addedId).removed).toBe(true);
   });
 });

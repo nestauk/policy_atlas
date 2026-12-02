@@ -106,16 +106,23 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseFailure,
     synthesise_scope,
 )
+from policy_atlas.options_scoping.baseline.analysts import baseline_analysts_scope
+from policy_atlas.options_scoping.baseline.ledger import measures_ledger_scope
+from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
+from policy_atlas.options_scoping.baseline.write import baseline_write_scope
 from policy_atlas.options_scoping.constrain.constrain import constrain_scope
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.longlist import longlist_scope
 from policy_atlas.options_scoping.longlist_intent import plan_tagging_context
 from policy_atlas.options_scoping.option_profile.option_profile import option_profile_scope
+from policy_atlas.options_scoping.reads.first_read import first_read_scope
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend, StubReadsBackend
 from policy_atlas.options_scoping.scoping_backend import (
     LonglistBackend,
     StubLonglistBackend,
 )
 from policy_atlas.options_scoping.shortlist.shortlist import shortlist_scope
+from policy_atlas.options_scoping.status.status import longlist_status_scope
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend, suggest_options
 from policy_atlas.options_scoping.theme.theme import theme_scope
 from policy_atlas.runtime.agent_backend import StubAgentBackend
@@ -191,6 +198,7 @@ class HarnessState(TypedDict):
     grounding_judge_backend: GroundingJudgeBackend
     suggest_backend: SuggestBackend
     longlist_backend: LonglistBackend
+    reads_backend: ReadsBackend
     toc_backend: TocBackend
     summary: dict[str, Any] | None
     progress_emitter: ProgressEmitter | None
@@ -492,9 +500,9 @@ def _inherit_sources(
 #: ``inherit`` completes even when a link cannot be read, its
 #: ``degrades_walk`` flag making a degraded walk; ``option_profile`` is a
 #: spine step (a failure fails the walk); ``theme`` is not (a failure
-#: degrades the walk), nor is ``shortlist``. ``constrain``,
+#: degrades the walk), nor are ``shortlist`` and ``longlist_status``. ``constrain``,
 #: ``option_profile``, ``theme`` and ``shortlist`` ride the longlist backend.
-_BackendKey = Literal["suggest_backend", "longlist_backend"]
+_BackendKey = Literal["suggest_backend", "longlist_backend", "reads_backend"]
 _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | None]] = {
     "inherit": (_inherit_sources, None),
     "suggest": (suggest_options, "suggest_backend"),
@@ -503,6 +511,12 @@ _SCOPING_STEPS: dict[str, tuple[Callable[..., dict[str, Any]], _BackendKey | Non
     "constrain": (constrain_scope, "longlist_backend"),
     "theme": (theme_scope, "longlist_backend"),
     "shortlist": (shortlist_scope, "longlist_backend"),
+    "longlist_status": (longlist_status_scope, "reads_backend"),
+    "first_read": (first_read_scope, "reads_backend"),
+    "baseline_search_plan": (baseline_search_plan_scope, "reads_backend"),
+    "measures_ledger": (measures_ledger_scope, "reads_backend"),
+    "baseline_analysts": (baseline_analysts_scope, "reads_backend"),
+    "baseline_write": (baseline_write_scope, "reads_backend"),
 }
 
 
@@ -512,6 +526,18 @@ def _scoping_node(name: str) -> Any:
         sources_fn = (
             step if backend_key is None else functools.partial(step, backend=state[backend_key])
         )
+        if name == "baseline_write":
+            # The writer's sentences go to the grounding judge and its section
+            # summaries to the summary judge, as the Evidence search report's do.
+            sources_fn = functools.partial(
+                sources_fn,
+                judge=state["grounding_judge_backend"],
+                summary_judge=state["synthesis_backend"],
+            )
+        if name in ("first_read", "baseline_analysts", "measures_ledger"):
+            # Each finished read, paper or part ledger commits on its own, so a
+            # failed step leaves the others' work for the rerun.
+            sources_fn = functools.partial(sources_fn, connect=state["ingest_connect"])
         return _run_scope_component(state, ScopeContext, sources_fn)
 
     return run
@@ -791,13 +817,7 @@ def build_graph() -> Any:
             "select": "select",
             "extract": "extract",
             "extract_interventions": "extract_interventions",
-            "inherit": "inherit",
-            "suggest": "suggest",
-            "longlist": "longlist",
-            "option_profile": "option_profile",
-            "constrain": "constrain",
-            "theme": "theme",
-            "shortlist": "shortlist",
+            **{name: name for name in _SCOPING_STEPS},
             "group": "group",
             "synthesise": "synthesise",
             **{name: name for name in _TOC_STEPS},
@@ -812,13 +832,8 @@ def build_graph() -> Any:
     g.add_edge("select", "finish")
     g.add_edge("extract", "finish")
     g.add_edge("extract_interventions", "finish")
-    g.add_edge("inherit", "finish")
-    g.add_edge("suggest", "finish")
-    g.add_edge("longlist", "finish")
-    g.add_edge("option_profile", "finish")
-    g.add_edge("constrain", "finish")
-    g.add_edge("theme", "finish")
-    g.add_edge("shortlist", "finish")
+    for name in _SCOPING_STEPS:
+        g.add_edge(name, "finish")
     g.add_edge("group", "finish")
     g.add_edge("synthesise", "finish")
     for name in _TOC_STEPS:
@@ -901,6 +916,7 @@ def run_harness(
     grounding_judge_backend: GroundingJudgeBackend | None = None,
     suggest_backend: SuggestBackend | None = None,
     longlist_backend: LonglistBackend | None = None,
+    reads_backend: ReadsBackend | None = None,
     toc_backend: TocBackend | None = None,
     progress_emitter: ProgressEmitter | None = None,
     stage: StageKey | None = None,
@@ -978,6 +994,10 @@ def run_harness(
         longlist_backend: Model seam for the longlist, option_profile,
             constrain and theme components;
             defaults to ``StubLonglistBackend()`` — no default egress.
+        reads_backend: Model seam for the options-scoping reads and the
+            baseline chain (``longlist_status``, ``first_read``, ``baseline_search_plan``,
+            ``measures_ledger``, ``baseline_analysts``, ``baseline_write``);
+            defaults to ``StubReadsBackend()`` — no default egress.
         toc_backend: Model seam for every theory-of-change step;
             defaults to ``StubTocBackend()`` — no default egress.
         stage: The public stage the runner stamped on this run, when its walk
@@ -1085,6 +1105,7 @@ def run_harness(
         "longlist_backend": (
             longlist_backend if longlist_backend is not None else StubLonglistBackend()
         ),
+        "reads_backend": reads_backend if reads_backend is not None else StubReadsBackend(),
         "toc_backend": toc_backend if toc_backend is not None else StubTocBackend(),
         "summary": None,
         "progress_emitter": progress_emitter,

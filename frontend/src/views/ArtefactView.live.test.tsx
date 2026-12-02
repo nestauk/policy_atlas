@@ -35,6 +35,7 @@ vi.mock("../api/queries", async (importOriginal) => {
     useLandscape: vi.fn(),
     useFunnel: vi.fn(),
     useApiClient: vi.fn(),
+    useBaseline: () => ({ data: undefined }),
     useEvidence: vi.fn(),
     useFindings: vi.fn(),
     useSourceDossier: vi.fn(),

@@ -56,8 +56,9 @@ Companion files: [components.md](components.md) (the skeleton) · [provenance.md
 - **Precise option resolution is out of ES** — ES groups interventions *descriptively*
   (corpus-grounded thematic clusters); resolving them into named, comparable options is
   decision-relative → the **Options scoping** capability
-  ([../options-scoping/](../options-scoping/capability.md)). **One declared widening (owner,
-  2026-09-07, OS ruling 41):** when an Evidence search task is spawned by a scoping task as its
+  ([../options-scoping/](../options-scoping/capability.md)). **One declared widening, ⏸ deferred with the full
+  evidence search for an option (owner, 2026-09-07, OS ruling 41; its judgement cells predate
+  the assessment page and are revisited when it is built):** when an Evidence search task is spawned by a scoping task as its
   "full evidence search" and written with the **option-profile template**, its report carries
   that profile's judgement cells (how sure, transferability and conditions, key assumption),
   computed with the parent's user context under the OS trust rules, and that report **is** the

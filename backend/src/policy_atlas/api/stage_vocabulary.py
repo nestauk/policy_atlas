@@ -42,6 +42,10 @@ STAGE_PRESENTATION: dict[StageKey, tuple[str, str]] = {
         "Clustering into options",
         "Sources grouped into options. Options may be combined or added.",
     ),
+    "longlist_status": (
+        "Checking what is in place",
+        "Each option against the measures already in place.",
+    ),
     "option_profile": (
         "Estimating what each option would take",
         "Cost, time, workforce and who decides, for each option.",
@@ -51,6 +55,21 @@ STAGE_PRESENTATION: dict[StageKey, tuple[str, str]] = {
     # Its own key, so the Evidence search's "select" blurb (a
     # ranking claim) never describes the shortlist proposal.
     "shortlist": ("Shortlisting", "Proposing options for close reading."),
+    # The baseline chain.
+    "baseline_search_plan": (
+        "Planning the searches",
+        "Searches for each department, nation and tier of government.",
+    ),
+    "first_read": ("Reading the documents", "Notes on every document that passed the screen."),
+    "measures_ledger": (
+        "Listing the measures",
+        "What governments have done, decided or announced, with dates.",
+    ),
+    "baseline_analysts": (
+        "Analysing",
+        "The problem, its causes, what is in place and what is contested.",
+    ),
+    "baseline_write": ("Writing the baseline", "Each sentence checked against its source."),
     # The theory of change. A fan-out of
     # item searches has its own key and its step's label, so the two read as
     # one row.
@@ -114,10 +133,16 @@ STAGE_ROW: dict[StageKey, str] = {
     "option_searches": "option_searches",
     "extract_interventions": "extract_interventions",
     "longlist": "longlist",
+    "longlist_status": "longlist_status",
     "option_profile": "option_profile",
     "constrain": "constrain",
     "theme": "theme",
     "shortlist": "shortlist",
+    "baseline_search_plan": "baseline_search_plan",
+    "first_read": "first_read",
+    "measures_ledger": "measures_ledger",
+    "baseline_analysts": "baseline_analysts",
+    "baseline_write": "baseline_write",
     "toc_draft": "toc_draft",
     "toc_read": "toc_read",
     "toc_item_searches": "toc_item_searches",
@@ -155,10 +180,16 @@ STAGE_COUNTS: dict[StageKey, tuple[tuple[str, str], ...]] = {
     "option_searches": (("total", "searches"), ("sources", "sources")),
     "extract_interventions": (("documents", "abstracts"),),
     "longlist": (("options", "options"),),
+    "longlist_status": (("marked", "marked"),),
     "option_profile": (("profiled", "profiled"),),
     "constrain": (("excluded", "excluded"),),
     "theme": (("themes", "themes"),),
     "shortlist": (("shortlisted", "shortlisted"),),
+    "baseline_search_plan": (("queries", "searches"),),
+    "first_read": (("read", "read"),),
+    "measures_ledger": (("measures", "measures"),),
+    "baseline_analysts": (("papers", "papers"),),
+    "baseline_write": (("section_count", "sections"),),
     # The counts the theory-of-change trace once worked out in
     # the browser ("test them", "kept") are summary keys of their own.
     "toc_draft": (("boxes", "boxes"), ("links", "connections"), ("pathways", "pathways")),
@@ -237,6 +268,7 @@ STEP_VERBS: dict[str, str] = {
     "longlist_distinct": "Checking the options are distinct",
     "longlist_authority": "Checking who can act",
     "longlist_shortlist": "Choosing the shortlist",
+    "longlist_status": "Checking what is in place",
     "shortlist_note": "Updating the shortlist note",
     "option_profile_line": "Estimating each option",
     "option_profile_potential_impact": "Judging potential impact",
@@ -244,6 +276,14 @@ STEP_VERBS: dict[str, str] = {
     "option_profile_setting": "Judging the setting",
     "option_profile_fold": "Folding duplicate options",
     "option_profile_place_sentences": "Describing the places",
+    "first_read": "Reading the documents",
+    "baseline_search_plan": "Planning the searches",
+    "measures_ledger_part": "Listing the measures",
+    "measures_ledger_merge": "Merging the list of measures",
+    "baseline_analyst": "Writing a working paper",
+    "baseline_write": "Writing the baseline",
+    "baseline_write_repair": "Correcting sentences that failed a check",
+    "baseline_write_summary_repair": "Correcting section summaries that failed a check",
     # The theory of change: the trace's own words where it has them
     # (``TocTrace.tsx``), else one plain line per call.
     "task_agent_toc": "Drafting the plan",
@@ -302,6 +342,7 @@ ACTIVITY: dict[str, str] = {
     "ingest.progress": "collecting {done} of {total}",
     "extract.progress": "{done} of {total} read for findings",
     "extract_interventions.progress": "{done:,} of {total:,} abstracts read",
+    "first_read.progress": "{done:,} of {total:,} documents read",
     # batch stages: "batch n of M"
     "select.batches": "Ranking sources · batch {done} of {total}",
     "characterise.batches": "Assigning themes · batch {done} of {total}",
@@ -372,10 +413,16 @@ STAGE_BY_REGISTRY: dict[str, StageKey] = {
     "option_searches": "option_searches",
     "extract_interventions": "extract_interventions",
     "longlist": "longlist",
+    "longlist_status": "longlist_status",
     "option_profile": "option_profile",
     "constrain": "constrain",
     "theme": "theme",
     "shortlist": "shortlist",
+    "baseline_search_plan": "baseline_search_plan",
+    "first_read": "first_read",
+    "measures_ledger": "measures_ledger",
+    "baseline_analysts": "baseline_analysts",
+    "baseline_write": "baseline_write",
     # Every theory-of-change step and fan-out by its own name. The
     # upload's read (``toc_read``) is the ``toc_draft`` component: the runner
     # stamps it on the payload (:func:`stage_for_payload`).
@@ -417,9 +464,9 @@ def stage_for_payload(payload: dict[str, Any]) -> StageKey | None:
     from policy_atlas.runtime.task_plan import canonical_steer_point, registry_component_for
 
     # The baseline gate's card is about the baseline, so its stage word is
-    # stated here rather than inherited from the component name (P11).
+    # stated here rather than inherited from the component name.
     if canonical_steer_point(payload.get("steer_point")) == BASELINE_CONFIRM:
-        return "synthesise"
+        return "baseline_write"
     component = payload.get("component")
     if not isinstance(component, str):
         return None

@@ -15,7 +15,6 @@ import {
   RESEARCH_APPROACH_CUSTOM,
   researchApproachId,
   researchApproachLabel,
-  SCOPING_DEPTH_LABEL,
   SCOPING_STEERING_MODE_LABEL,
   scopingPlanSummary,
   SEARCH_EFFORT_LABEL,
@@ -167,12 +166,6 @@ describe("options-scoping plan vocabulary (task 044)", () => {
     expect(vocabLabel(TAG_ORIGIN_LABEL, "assumed")).toBe("assumed, please check");
     expect(vocabLabel(TAG_ORIGIN_LABEL, "your_call")).toBe("your choice");
     expect(vocabLabel(TAG_ORIGIN_LABEL, "unknown")).toBeNull();
-  });
-
-  it("shows the depth screen label, never the internal key", () => {
-    expect(SCOPING_DEPTH_LABEL.rapid).toBe("Rapid scoping");
-    expect(SCOPING_DEPTH_LABEL.standard).toBe("Standard scoping");
-    expect(vocabLabel(SCOPING_DEPTH_LABEL, "deep")).toBeNull();
   });
 
   it("shows the scoping check-ins words, distinct from the ES's own", () => {

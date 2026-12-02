@@ -11,7 +11,6 @@ import { prefersReducedMotion } from "../../ui/motion/motion";
 import {
   PLAN_PARTS,
   RISK_APPETITE_LABELS,
-  SCOPING_DEPTH_LABEL,
   researchApproachId,
   researchApproachLabel,
 } from "./planVocabulary";
@@ -140,7 +139,7 @@ const THOROUGHNESS_OPTION_BY_PRESET: Record<string, string> = {
  * What a settled part's line says: the outcome the
  * plan settled on, not the user's words. A recorded choice names itself;
  * otherwise the question's text, the scope's chips, the thoroughness preset
- * and its band, the scoping depth and risk appetite labels; the user's reply
+ * and its band, the risk appetite label; the user's reply
  * only where the plan has nothing to name.
  *
  * Args:
@@ -207,8 +206,6 @@ export function settledSummary(
       if (label === null) return fallback;
       return one(plan.time_band ? `${label} · ${plan.time_band}` : label);
     }
-    case "depth":
-      return scoping?.depth != null ? one(SCOPING_DEPTH_LABEL[scoping.depth]) : fallback;
     case "appetite":
       return scoping?.risk_appetite != null ? one(RISK_APPETITE_LABELS[scoping.risk_appetite]) : fallback;
     default:

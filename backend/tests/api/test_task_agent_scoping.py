@@ -97,7 +97,7 @@ def _overrides() -> dict[Callable[..., object], Callable[..., object]]:
 # --- the conversation -------------------------------------------------------
 
 
-def test_the_stub_conversation_reaches_a_ready_plan_in_four_turns(
+def test_the_stub_conversation_reaches_a_ready_plan_with_no_depth(
     engine: Engine, tmp_path: Path
 ) -> None:
     with api_client(tmp_path, _overrides()) as (client, owner, _other):
@@ -108,7 +108,7 @@ def test_the_stub_conversation_reaches_a_ready_plan_in_four_turns(
     assert final["plan"] is None
     plan = final["scoping_plan"]
     assert plan["ready"] is True
-    assert plan["depth"] == "standard"
+    assert "depth" not in plan
     assert plan["risk_appetite"] == "mostly_tried"
     assert plan["target_unit"] == {"text": "16 to 24 year olds", "origin": "your_call"}
     assert plan["where"] == {"text": "United Kingdom", "origin": "assumed"}
@@ -121,29 +121,15 @@ def test_the_stub_conversation_reaches_a_ready_plan_in_four_turns(
     ]
 
 
-def test_the_depth_card_carries_no_recommendation(engine: Engine, tmp_path: Path) -> None:
-    """OS ruling 25: neither depth is the recommended one, so no primary."""
-    with api_client(tmp_path, _overrides()) as (client, owner, _other):
-        task_id = create_scoping_task(client, owner)
-        task_agent_turn_ok(client, owner, task_id, "Young people are not getting into work.")
-        second = task_agent_turn_ok(client, owner, task_id, "16 to 24 year olds")
-    options = second["part"]["options"]
-    assert [option["id"] for option in options] == ["rapid_pass", "standard_pass"]
-    assert not any(option["primary"] for option in options)
-
-
 def test_the_appetite_card_offers_three_options_with_the_middle_primary(
     engine: Engine, tmp_path: Path
 ) -> None:
     with api_client(tmp_path, _overrides()) as (client, owner, _other):
         task_id = create_scoping_task(client, owner)
         task_agent_turn_ok(client, owner, task_id, "Young people are not getting into work.")
-        task_agent_turn_ok(client, owner, task_id, "16 to 24 year olds")
-        third = task_agent_turn_ok(
-            client, owner, task_id, "[confirm part=depth option=rapid_pass]"
-        )
-    assert third["scoping_plan"]["ready"] is False
-    part = third["part"]
+        second = task_agent_turn_ok(client, owner, task_id, "16 to 24 year olds")
+    assert second["scoping_plan"]["ready"] is False
+    part = second["part"]
     assert part["id"] == "appetite"
     assert [(o["id"], o["primary"]) for o in part["options"]] == [
         ("appetite_tried", False),
@@ -163,7 +149,6 @@ def test_an_appetite_chosen_by_marker_or_in_words_sets_the_plan(
             task_id = create_scoping_task(client, owner)
             task_agent_turn_ok(client, owner, task_id, "Young people are not getting into work.")
             task_agent_turn_ok(client, owner, task_id, "16 to 24 year olds")
-            task_agent_turn_ok(client, owner, task_id, "[confirm part=depth option=rapid_pass]")
             ready = task_agent_turn_ok(client, owner, task_id, answer)
         assert ready["scoping_plan"]["ready"] is True
         assert ready["scoping_plan"]["risk_appetite"] == expected
@@ -174,7 +159,6 @@ def test_no_appetite_choice_reads_mostly_tried(engine: Engine, tmp_path: Path) -
         task_id = create_scoping_task(client, owner)
         task_agent_turn_ok(client, owner, task_id, "Young people are not getting into work.")
         task_agent_turn_ok(client, owner, task_id, "16 to 24 year olds")
-        task_agent_turn_ok(client, owner, task_id, "[confirm part=depth option=rapid_pass]")
         ready = task_agent_turn_ok(client, owner, task_id, "carry on")
     assert ready["scoping_plan"]["ready"] is True
     assert ready["scoping_plan"]["risk_appetite"] == "mostly_tried"
@@ -188,7 +172,6 @@ def test_a_chosen_appetite_survives_approval_seeding_and_a_later_patch(
         task_id = create_scoping_task(client, owner)
         task_agent_turn_ok(client, owner, task_id, "Young people are not getting into work.")
         task_agent_turn_ok(client, owner, task_id, "16 to 24 year olds")
-        task_agent_turn_ok(client, owner, task_id, "[confirm part=depth option=rapid_pass]")
         task_agent_turn_ok(client, owner, task_id, "[confirm part=appetite option=appetite_open]")
         patched = client.patch(
             f"/api/v1/tasks/{task_id}/plan",
@@ -350,7 +333,7 @@ def test_get_plan_returns_the_scoping_shape(engine: Engine, tmp_path: Path) -> N
     assert body["version"] == 1
     assert body["status"] == "approved"
     assert body["plan"] is None
-    assert body["scoping"]["depth"] == "standard"
+    assert "depth" not in body["scoping"]
 
 
 def test_an_evidence_search_field_on_a_scoping_plan_is_refused(
@@ -377,7 +360,7 @@ def test_a_scoping_patch_on_an_evidence_search_plan_is_refused(
         refused = client.patch(
             f"/api/v1/tasks/{task_id}/plan",
             headers=owner,
-            json={"scoping": {"depth": "rapid"}},
+            json={"scoping": {"risk_appetite": "tried_only"}},
         )
     assert refused.status_code == 422, refused.text
 

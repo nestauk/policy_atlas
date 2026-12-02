@@ -3,7 +3,7 @@ type: System contract
 title: Provenance & grounding
 description: The trust invariant — claims, citations, grounding tiers, produce-grounded-block/verify, gaps, patterns and summaries.
 tags: [system, provenance, grounding, citations, trust]
-timestamp: 2026-07-05
+timestamp: 2026-11-30
 ---
 
 # System contract — Provenance & grounding (the trust invariant)
@@ -34,7 +34,12 @@ Ordered by epistemic strength (inference distance from evidence):
    labelled**. **Not a common-knowledge safe harbour** — policy-specific, empirical, causal,
    comparative, evaluative or "the evidence suggests…" claims must be supported or classified
    Unsupported/mis-cited; they must not escape into Tier 4. Never counts toward
-   evidence-strength roll-ups.
+   evidence-strength roll-ups. **In the outputs of options scoping** (the baseline, an
+   assessment page, the report), a sentence with no citation is the model's own reasoning: the
+   absence of a citation is its label, and no other label is shown
+   ([options-scoping trust rules](../capabilities/options-scoping/trust.md)). ⏸ A check of such
+   sentences for facts stated without a source is deferred; until it exists they are not
+   checked, a known gap.
 
 **Two non-tier outcomes, kept distinct**:
 - **Unsupported / mis-cited** — a **failure state, not a tier**: cited source(s) don't support
@@ -121,24 +126,6 @@ Two further positions relative to the rungs:
 - **Thematic clustering** (`cluster`, LLM-labelled) — an **interpretive shape, not a count**;
   recomputable, never a deterministic fact; a **softer grade below both rungs** (facet grouping
   over findings also inherits the extraction dependency).
-
-## Column-grounded blocks (declared 2026-09-07 for options scoping)
-
-A fourth shape beside claims, gaps and patterns: a **tabular block whose columns are grounded
-differently**. The first instance is options scoping's **transferability working** (Factor ·
-Evidence says · Your context · Basis): the *Evidence says* cell is a claim at tiers 1–3 with its
-citations; the *Your context* cell is typed **retrieved** (a cited fact, applicable at the target
-unit by its nature), **stated by you** (a present fact the user gave) or **planned by you** (a
-commitment, which can only ever be a named condition); the *Basis* cell names which; and a
-**verdict word** is derived deterministically from the rows (the weakest leg decides, no factor
-fractions). Verify checks each cell against its own rule, and the derivation against the rows.
-*(Owner ruling on OS decision-sheet row D3, 2026-09-09, folded into C3.)* The *retrieved* cell
-reads the cited source's own date and the finding's own `study_geography` and `period`; the
-*stated by you* and *planned by you* cells carry the turn's time and the plan's **Where**
-([plan-as-object](plan-as-object.md) § What a plan contains). No further fields; applicability
-and currency are judged per row and checked by verify.
-Declared here so the block kind is shared; the row semantics are the capability's
-([../capabilities/options-scoping/trust.md](../capabilities/options-scoping/trust.md)).
 
 ## `produce-grounded-block` — how verify works
 

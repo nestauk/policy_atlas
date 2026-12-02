@@ -770,6 +770,25 @@ export function useLonglist(taskId: string) {
   });
 }
 
+/** `GET /api/v1/tasks/{task_id}/baseline` — the baseline's stored measures
+ *  (removed ones included), drivers, powers and basis, and whether the
+ *  measures can be corrected now; null before a baseline is stored. */
+export function useBaseline(taskId: string) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...queryKeys.taskRoot(taskId), "baseline"] as const,
+    queryFn: async () => {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/baseline", {
+        params: { path: { task_id: taskId } },
+      });
+      if (response.status === 404) return null;
+      if (error) throw error;
+      return data ?? null;
+    },
+    enabled: Boolean(taskId),
+  });
+}
+
 type TocGraph = components["schemas"]["TocGraphOut"];
 
 /** Whether the draft or the evidence check is still running: the theory's polling rule. */

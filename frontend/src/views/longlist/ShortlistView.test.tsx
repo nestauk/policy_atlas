@@ -328,10 +328,9 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
   it("adds the provenance footer only when it carries a total", async () => {
     await openShortlist({}, (longlist) => {
       longlist.shortlist.note = "A note.";
-      longlist.shortlist.provenance = { document_lines_cut: 12, document_lines_total: 100, baseline_chars_cut: 40 };
+      longlist.shortlist.provenance = { document_lines_cut: 12, document_lines_total: 100 };
     });
     expect(screen.getByText("Policy Atlas read 88 of 100 document lines")).toBeInTheDocument();
-    expect(screen.getByText("The baseline was cut")).toBeInTheDocument();
   });
 
   it("leaves the document-lines footer out when the provenance has no total", async () => {

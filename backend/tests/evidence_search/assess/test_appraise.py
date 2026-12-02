@@ -97,9 +97,9 @@ def test_table_count(conn: Connection) -> None:
     # Link between two tasks); 38 -> 43: task 045 adds `option`,
     # `option_membership`, `option_relation`, `longlist_result` and
     # `intervention_profile_record`; no evidence-search table changed.
-    # The ops and cohort tables, then the three announcement tables
-    # (`announcement`, `announcement_recipient`, `announcement_draft`).
-    assert len(metadata.tables) == 59
+    # The ops and cohort tables, the three announcement tables, then the five
+    # options-scoping read and baseline tables.
+    assert len(metadata.tables) == 64
 
 
 # --- Rubric and labels (pure Python, no DB) ---

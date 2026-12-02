@@ -483,7 +483,7 @@ describe("PastRunLine — a run the stream is not following", () => {
       stages: [
         { stage: "acquire", label: "Searching", status: "completed", started_at: "2026-11-04T10:00:00Z", ended_at: "2026-11-04T10:01:00Z", summary: { acquired: 312 }, counts: [{ value: 312, noun: "found" }] },
         { stage: "screen", label: "Screening", status: "completed", started_at: "2026-11-04T10:01:00Z", ended_at: "2026-11-04T10:02:30Z", summary: { relevant: 118 }, counts: [] },
-        { stage: "synthesise", label: "Writing", status: "completed", started_at: "2026-11-04T10:05:00Z", ended_at: "2026-11-04T10:14:00Z", summary: {} },
+        { stage: "baseline_write", label: "Writing", status: "completed", started_at: "2026-11-04T10:05:00Z", ended_at: "2026-11-04T10:14:00Z", summary: {} },
       ],
     } as Partial<TaskAgentThreadRun>);
 

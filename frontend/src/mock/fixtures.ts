@@ -34,10 +34,16 @@ export const STAGE_PRESENTATION: Record<StageKey, readonly [label: string, blurb
   option_searches: ["Searching for each option", "One search per option."],
   extract_interventions: ["Reading the abstracts", "Which interventions each source covers."],
   longlist: ["Clustering into options", "Sources grouped into options. Options may be combined or added."],
+  longlist_status: ["Checking what is in place", "Each option against the measures already in place."],
   option_profile: ["Estimating what each option would take", "Cost, time, workforce and who decides, for each option."],
   constrain: ["Applying your constraints", "Each option checked against the plan's limits."],
   theme: ["Grouping into themes", "Included options grouped into themes."],
   shortlist: ["Shortlisting", "Proposing options for close reading."],
+  baseline_search_plan: ["Planning the searches", "Searches for each department, nation and tier of government."],
+  first_read: ["Reading the documents", "Notes on every document that passed the screen."],
+  measures_ledger: ["Listing the measures", "What governments have done, decided or announced, with dates."],
+  baseline_analysts: ["Analysing", "The problem, its causes, what is in place and what is contested."],
+  baseline_write: ["Writing the baseline", "Each sentence checked against its source."],
   toc_draft: ["Drafting the theory", "Boxes, connections and pathways from the plan."],
   toc_read: ["Reading your diagram", "Boxes, connections and pathways from your diagram."],
   toc_item_searches: ["Searching for each connection", "One search per connection."],
@@ -73,10 +79,16 @@ export const STAGE_COUNTS: Record<StageKey, ReadonlyArray<readonly [string, stri
   option_searches: [["total", "searches"], ["sources", "sources"]],
   extract_interventions: [["documents", "abstracts"]],
   longlist: [["options", "options"]],
+  longlist_status: [["marked", "marked"]],
   option_profile: [["profiled", "profiled"]],
   constrain: [["excluded", "excluded"]],
   theme: [["themes", "themes"]],
   shortlist: [["shortlisted", "shortlisted"]],
+  baseline_search_plan: [["queries", "searches"]],
+  first_read: [["read", "read"]],
+  measures_ledger: [["measures", "measures"]],
+  baseline_analysts: [["papers", "papers"]],
+  baseline_write: [["section_count", "sections"]],
   toc_draft: [["boxes", "boxes"], ["links", "connections"], ["pathways", "pathways"]],
   toc_read: [["boxes", "boxes"], ["links", "connections"], ["pathways", "pathways"]],
   toc_item_searches: [["total", "searches"], ["sources", "found"]],
@@ -112,10 +124,16 @@ export const STAGE_ROW: Record<StageKey, string> = {
   option_searches: "option_searches",
   extract_interventions: "extract_interventions",
   longlist: "longlist",
+  longlist_status: "longlist_status",
   option_profile: "option_profile",
   constrain: "constrain",
   theme: "theme",
   shortlist: "shortlist",
+  baseline_search_plan: "baseline_search_plan",
+  first_read: "first_read",
+  measures_ledger: "measures_ledger",
+  baseline_analysts: "baseline_analysts",
+  baseline_write: "baseline_write",
   toc_draft: "toc_draft",
   toc_read: "toc_read",
   toc_item_searches: "toc_item_searches",
@@ -824,6 +842,7 @@ export const mockArtefact: components["schemas"]["ArtefactOut"] = {
   artefact_id: "00000000-0000-4000-8000-00000000a001",
   title: "Policy options for healthier childhoods",
   question: mockTask.question ?? "",
+  created_at: "2026-07-16T11:30:00Z",
   // `source_count` is the sources the report cites, its References (the
   // server's `len(refs_out)`), never the included set.
   coverage_snapshot: { source_count: 3, included: 46, screened_out: 82, study_types: { review: 20, evaluation: 14, analysis: 12 }, year_range: [2019, 2024] },
@@ -958,132 +977,196 @@ export const mockSectionClaims: Record<number, components["schemas"]["SectionCla
 };
 
 
+/** The baseline's documents, as its references and its measures name them. */
+const MOCK_BASELINE_SOURCES = [
+  { source_id: "b1000000-0000-4000-8000-000000000001", title: "Young people not in education, employment or training (NEET), UK", year: 2025, venue: "Office for National Statistics" },
+  { source_id: "b1000000-0000-4000-8000-000000000002", title: "Get Britain Working White Paper", year: 2024, venue: "Department for Work and Pensions" },
+  { source_id: "b1000000-0000-4000-8000-000000000003", title: "Participation in education, training and employment age 16-18", year: 2025, venue: "Department for Education" },
+  { source_id: "b1000000-0000-4000-8000-000000000004", title: "The lifetime cost of NEET: an update", year: 2023, venue: "Example Policy Institute" },
+  { source_id: "b1000000-0000-4000-8000-000000000005", title: "Youth Guarantee trailblazers: delivery guidance", year: 2025, venue: "Department for Work and Pensions" },
+  { source_id: "b1000000-0000-4000-8000-000000000006", title: "Evaluation of the Kickstart Scheme", year: 2023, venue: "Department for Work and Pensions" },
+] as const;
+
+/** One sentence of the mock baseline: cited by these references, or the
+ *  model's own when it cites none; `flagged` when its check failed. */
+type MockSentence = { text: string; cites?: number[]; flagged?: "judge" | "numbers" };
+/** A paragraph, a bullet list, or a sub-heading, as the writer lays a section out. */
+type MockParagraph = MockSentence[] | { bullets: MockSentence[][] } | { subheading: string };
+
 /**
- * The options-scoping baseline the mock serves as
- * the scoping task's Result: the seven written sections in their fixed order,
- * one proposed section inserted after "What is contested", and the
- * code-rendered Sources section last. No key findings, no conclusions, no
- * case studies — a baseline mints none of them.
- *
- * `role` is `"standard"` throughout because that is what the read model
- * returns: the Sources block is written with role `"sources"` and coerced
- * (`api/read_models/repository.py`). The section ORDER is what puts Sources
- * last, not its role.
+ * A written section's one block, laid out as the backend's writer lays it
+ * (`options_scoping/reads/write.py`): paragraphs a blank line apart, a bullet
+ * list one "- " line per bullet, each sentence a span carrying a citation (or
+ * a reasoning annotation when it cites nothing).
+ */
+function mockWrittenBlock(blockId: string, items: MockParagraph[]): components["schemas"]["BlockOut"] {
+  let prose = "";
+  const claims: components["schemas"]["ClaimOut"][] = [];
+  const at = () => Array.from(prose).length;
+  items.forEach((item, itemIndex) => {
+    if (itemIndex > 0) prose += "\n\n";
+    const bulleted = !Array.isArray(item) && "bullets" in item;
+    const groups: MockSentence[][] = Array.isArray(item) ? [item] : "bullets" in item ? item.bullets : [[{ text: item.subheading }]];
+    groups.forEach((group, groupIndex) => {
+      if (bulleted) prose += `${groupIndex > 0 ? "\n" : ""}- `;
+      group.forEach((sentence, sentenceIndex) => {
+        if (sentenceIndex > 0) prose += " ";
+        const start = at();
+        prose += sentence.text;
+        const claimId = `${blockId.slice(0, -4)}${String(claims.length + 1).padStart(4, "0")}`;
+        const cites = sentence.cites ?? [];
+        claims.push(
+          cites.length === 0
+            ? { claim_id: claimId, claim_type: "reasoning", text: sentence.text, span: [start, at()], citations: [] }
+            : {
+                claim_id: claimId,
+                claim_type: "citation",
+                text: sentence.text,
+                span: [start, at()],
+                citations: cites.map((n) => ({
+                  citation_id: `${claimId.slice(0, -2)}${String(n).padStart(2, "0")}`,
+                  n,
+                  source_id: MOCK_BASELINE_SOURCES[n - 1].source_id,
+                  source_title: MOCK_BASELINE_SOURCES[n - 1].title,
+                  quote: sentence.text,
+                })),
+                grounding_tier: sentence.flagged ? "unsupported_mis_cited" : "tier_2",
+                flags: sentence.flagged ? [sentence.flagged] : [],
+                grounding_rationale:
+                  sentence.flagged === "numbers"
+                    ? "These figures are not in the cited lines: 1.2 million."
+                    : sentence.flagged === "judge"
+                      ? "The cited lines do not support it as written: the guidance describes the trailblazer areas, not the whole of England."
+                      : MOCK_GROUNDING_RATIONALE,
+              },
+        );
+      });
+    });
+  });
+  return { block_id: blockId, prose, claims };
+}
+
+/** One written section of the mock baseline, with its closed summary. */
+function mockBaselineSection(
+  index: number,
+  title: string,
+  summary: string | null,
+  items: MockParagraph[],
+): components["schemas"]["SectionOut"] {
+  return {
+    title,
+    role: index === 0 ? "key_findings" : "standard",
+    summary,
+    summary_status: summary === null ? null : "verified",
+    blocks: [mockWrittenBlock(`31000000-0000-4000-8000-0000000${String(index + 1).padStart(2, "0")}000`, items)],
+  };
+}
+
+/**
+ * The options-scoping baseline the mock serves as the scoping task's Result,
+ * in the backend writer's shape: "Key findings" first, then the ten sections
+ * in their fixed order, each with its summary for when it is closed. Sourced
+ * sentences carry citations; the rest are the writer's own; one sentence
+ * failed its check and stays, flagged. "Trend if nothing changes" ends with
+ * its sub-heading and a bullet list. The measures in force and the changes
+ * are drawn from `mockBaseline()`, not from this text.
  */
 export const mockBaselineArtefact: components["schemas"]["ArtefactOut"] = {
   artefact_id: "00000000-0000-4000-8000-00000000b001",
-  title: "Do nothing: current policy and trajectory",
-  question:
-    "How can we reduce the number of young people not in education, employment or training?",
+  title: "Baseline",
+  question: "How can we reduce the number of young people not in education, employment or training?",
   template: "baseline",
-  depth_label: "scoping pass",
+  depth_label: null,
+  created_at: "2026-11-30T10:00:00Z",
   coverage_snapshot: {
-    source_count: 18,
-    included: 18,
-    screened_out: 24,
-    study_types: { "policy report": 11, analysis: 5, evaluation: 2 },
-    year_range: [2020, 2026],
+    source_count: 6,
+    included: 297,
+    screened_out: 412,
+    study_types: { "policy report": 180, analysis: 81, evaluation: 36 },
+    year_range: [2018, 2026],
   },
   sections: [
-    {
-      title: "What is in place",
-      nav_label: "In place",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000001",
-        prose: "The borough runs a youth employment hub, a supported-internship offer through the further education college, and the national Youth Offer through Jobcentre Plus. Careers advice reaches school leavers through the schools themselves; there is no single referral route for young people who have already left.",
-        claims: [],
-      }],
-    },
-    {
-      title: "Trend if nothing changes",
-      nav_label: "Trend",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000002",
-        prose: "The NEET and not-known rate for 16-17 year-olds has moved little across the last four years, sitting a little above the London average. No source in the set projects the rate forward beyond the current academic year.",
-        claims: [],
-      }],
-    },
-    {
-      title: "Who is affected",
-      nav_label: "Who",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000003",
-        prose: "Young people with a recorded special educational need, those known to children's social care, and those who left school without a level 2 qualification are over-represented. The plan names 16-24 year-olds; the published figures measure 16-17 year-olds, so the older half of the group is not described by this data.",
-        claims: [],
-      }],
-    },
-    {
-      title: "What is already changing",
-      nav_label: "Changing",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000004",
-        prose: "A devolved adult-skills settlement takes effect from the next financial year, and the college's supported-internship places are due to expand. One employer-partnership programme closes at the end of the current cohort.",
-        claims: [],
-      }],
-    },
-    {
-      title: "What is contested",
-      nav_label: "Contested",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000005",
-        prose: "Sources disagree about whether the binding constraint is the supply of entry-level jobs or the transition support around them. They also disagree about the not-known cohort: one reading treats it as measurement error, another as unrecorded disengagement.",
-        claims: [],
-      }],
-    },
-    {
-      title: "How the transition is tracked",
-      nav_label: "Tracking",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000006",
-        prose: "Destination data is collected at two points in the year and reconciled against school records. Two sources describe the reconciliation as incomplete for young people who move borough.",
-        claims: [],
-      }],
-    },
-    {
-      title: "Cost of inaction",
-      nav_label: "Cost of inaction",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000007",
-        prose: "One national estimate puts the lifetime public-finance cost of a sustained NEET spell in the tens of thousands of pounds per person, at 2021 prices. No source in this set costs the status quo for this borough.",
-        claims: [{
-          claim_id: "41000000-0000-4000-8000-000000000001",
-          claim_type: "gap",
-          text: "No source in this set costs the status quo for this borough.",
-          span: [138, 195],
-          citations: [],
-          gap: { grade: "corpus_absence", caveat: null },
-        }],
-      }],
-    },
-    {
-      title: "Key assumption",
-      nav_label: "Key assumption",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000008",
-        prose: "The assumption most worth checking is that the current offer does not reach the young people driving the trend, rather than reaching them and failing. This rests on the absence of a referral route for those who have already left, and on the incomplete destination reconciliation reported above.",
-        claims: [],
-      }],
-    },
-    {
-      title: "Sources",
-      nav_label: "Sources",
-      role: "standard",
-      blocks: [{
-        block_id: "31000000-0000-4000-8000-000000000009",
-        prose: "18 sources from Overton and OpenAlex, searched for the situation and trend this plan describes, limited to the United Kingdom and other high-income countries.\nLive official statistics and departmental pages were not searched; figures come from the documents above, as at their publication dates.\nSource mix: 13 grey literature (policy reports, official and organisational publications) and 5 academic articles. The profile leans on grey sources.\nA language restriction is recorded in the plan and not yet applied at retrieval.",
-        claims: [],
-      }],
-    },
+    mockBaselineSection(0, "Key findings", null, [
+      {
+        bullets: [
+          [{ text: "Around one young person in eight is not in education, employment or training: 987,000 people aged 16 to 24 in the UK at the end of 2024.", cites: [1] }],
+          [{ text: "The number has risen since 2021, driven by young people who are inactive rather than looking for work.", cites: [1] }, { text: "Long-term sickness is the reason that has grown fastest." }],
+          [{ text: "The main national response is the Youth Guarantee, which began in eight trailblazer areas in April 2025.", cites: [2, 5] }],
+        ],
+      },
+    ]),
+    mockBaselineSection(1, "The problem now", "Nearly a million young people are NEET, and the share who are inactive has grown.", [
+      [
+        { text: "In October to December 2024, 987,000 people aged 16 to 24 were not in education, employment or training, 13.4% of the age group.", cites: [1] },
+        { text: "Just over half of them were economically inactive rather than unemployed.", cites: [1] },
+      ],
+      [{ text: "In England, 1.2 million 16 to 18 year olds were NEET in 2024.", cites: [3], flagged: "numbers" }],
+    ]),
+    mockBaselineSection(2, "Who is affected", "Young people with no level 2 qualification and those with a long-term health condition are most at risk.", [
+      [
+        { text: "Young people who left school without a level 2 qualification are around three times as likely to be NEET at 18.", cites: [3] },
+        { text: "Those with a special educational need, and those known to children's social care, are over-represented." },
+      ],
+    ]),
+    mockBaselineSection(3, "Trend if nothing changes", "Without new action the inactive share is likely to keep rising for some years.", [
+      [
+        { text: "The NEET rate for 16 to 24 year olds has risen in each year since 2021.", cites: [1] },
+        { text: "If the rise in long-term sickness continues, the rate is unlikely to fall back to its 2019 level before 2030." },
+      ],
+      { subheading: "What this trend assumes" },
+      {
+        bullets: [
+          [{ text: "Health-related inactivity among young adults keeps rising at its recent pace." }, { text: "It would be wrong if the rise in reported mental ill health levels off." }],
+          [{ text: "The labour market for entry-level work stays as it is." }, { text: "It would be wrong if entry-level vacancies recover faster than other vacancies." }],
+        ],
+      },
+    ]),
+    mockBaselineSection(4, "Cost of inaction", "Each NEET spell carries a lasting cost to the young person and to public finances.", [
+      [
+        { text: "One estimate puts the lifetime public-finance cost of a sustained NEET spell at around £100,000 per person, at 2022 prices.", cites: [4] },
+        { text: "No source in this set costs the status quo for a single local area." },
+      ],
+    ]),
+    mockBaselineSection(5, "What drives it", "Low qualifications, poor health and few entry-level jobs drive the numbers, and they overlap.", [
+      [
+        { text: "The documents name three drivers that overlap: leaving school without level 2 qualifications, long-term health conditions, and a shortage of entry-level jobs.", cites: [1, 3] },
+        { text: "None of them gives a share of the total to any one driver." },
+      ],
+    ]),
+    mockBaselineSection(6, "What is in place", "A national guarantee, the duty to stay in learning to 18, and local support services are in force.", [
+      [
+        { text: "Young people in England must stay in education or training until 18, and the Youth Guarantee now offers 18 to 21 year olds a job, training or work experience.", cites: [3, 5] },
+        { text: "The Youth Guarantee applies across England, not only in the trailblazer areas.", cites: [5], flagged: "judge" },
+      ],
+    ]),
+    mockBaselineSection(7, "What is already changing", "A new skills levy and foundation apprenticeships are announced; post-16 reforms are being consulted on.", [
+      [
+        { text: "The Get Britain Working White Paper announced changes to apprenticeships and a new levy, and a consultation on post-16 education is open.", cites: [2] },
+      ],
+    ]),
+    mockBaselineSection(8, "How well current measures are working", "The evidence is thin: the main schemes are new or were never evaluated against a comparison group.", [
+      [
+        { text: "The Kickstart Scheme's evaluation found participants were more likely to be in work a year later, but it had no comparison group.", cites: [6] },
+        { text: "The Youth Guarantee is too new to have been evaluated." },
+      ],
+    ]),
+    mockBaselineSection(9, "What is contested", "Sources disagree about whether jobs or health is the binding constraint.", [
+      [
+        { text: "Some sources treat the supply of entry-level jobs as the binding constraint; others point to health and support around the move into work.", cites: [2, 4] },
+      ],
+    ]),
+    mockBaselineSection(10, "What is not known", "The documents do not show how many NEET young people the current measures reach.", [
+      [{ text: "No document reports how many NEET young people the Youth Guarantee or local services reach." }],
+    ]),
   ],
-  references: [],
+  references: MOCK_BASELINE_SOURCES.map((source, index) => ({
+    n: index + 1,
+    title: source.title,
+    year: source.year,
+    venue: source.venue,
+    url: null,
+    authorships: [{ name: source.venue }],
+  })),
 };
 
 export const mockCoverage: components["schemas"]["CoverageOut"] = {
@@ -1217,7 +1300,6 @@ export const mockScopingPlanReady: components["schemas"]["ScopingPlanDraft"] = {
     { text: "NEET rate at 6 months", origin: "from_your_question" },
     { text: "Sustained employment or training at 12 months", origin: "assumed" },
   ],
-  depth: "standard",
   constraints: [
     {
       text: "Only include options a local authority can fund directly",
@@ -1583,8 +1665,53 @@ export function foldMockOptionRows(rows: OptionProgress[]): OptionProgress[] {
   return [...folded, ...added];
 }
 
+type StatusFields = Pick<OptionSummaryOutFixture, "status" | "status_basis" | "status_also_in" | "would_be_new">;
+
+/** Each walk option's status against the baseline's measures, by name; an
+ *  option not named here has none found. */
+const MOCK_WALK_STATUSES: Readonly<Record<string, StatusFields>> = {
+  "Youth guarantee with a job or training offer within four months": {
+    status: "in_place",
+    status_basis: { where: "England", date: "2025-04", phrase: null, home_government: "UK Government", measures: ["Youth Guarantee"] },
+    status_also_in: [],
+    would_be_new: "The offer could start after four months out of work, not only for 18 to 21 year olds.",
+  },
+  "Expanded apprenticeship incentives": {
+    status: "in_place_in_part",
+    status_basis: { where: "England", date: null, phrase: "payments to employers for apprentices aged 16 to 21 in England", home_government: "UK Government", measures: ["Apprenticeship levy"] },
+    status_also_in: ["Scotland", "Wales"],
+    would_be_new: "Incentives could cover older apprentices and smaller employers.",
+  },
+  "Careers advice in every secondary school": {
+    status: "in_place_in_part",
+    status_basis: { where: "England", date: null, phrase: "careers hubs reach most secondary schools in England", home_government: "UK Government", measures: [] },
+    status_also_in: [],
+    would_be_new: "Each school would have a named adviser from year 9.",
+  },
+  "Mental health support in job centres": {
+    status: "announced",
+    status_basis: { where: "England", date: "2026-04", phrase: "mental health advisers in every jobcentre", home_government: "UK Government", measures: [] },
+    status_also_in: [],
+    would_be_new: "Support aimed at under-25s rather than at every claimant.",
+  },
+  "Youth hubs co-located with Jobcentre Plus": {
+    status: "in_place",
+    status_basis: { where: "Great Britain", date: "2021", phrase: null, home_government: "UK Government", measures: ["Jobcentre Plus Youth Offer"] },
+    status_also_in: [],
+    would_be_new: "Hubs could open in the places that have none.",
+  },
+  "Intermediate labour market programmes": {
+    status: "ended",
+    status_basis: { where: "Great Britain", date: "2022-03", phrase: null, home_government: "UK Government", measures: ["Kickstart Scheme"] },
+    status_also_in: [],
+    would_be_new: "A local, longer version of paid placements with support.",
+  },
+};
+
+const MOCK_NONE_FOUND: StatusFields = { status: "none_found", status_basis: null, status_also_in: [], would_be_new: null };
+
 /** The stages after which the longlist read gains something, in order. */
-export const MOCK_WALK_LONGLIST_STAGES = ["longlist", "option_profile", "constrain", "theme", "shortlist"] as const;
+export const MOCK_WALK_LONGLIST_STAGES = ["longlist", "longlist_status", "option_profile", "constrain", "theme", "shortlist"] as const;
 export type MockWalkLonglistStage = (typeof MOCK_WALK_LONGLIST_STAGES)[number];
 
 /** Lever types handed to the walk's options in turn once they are profiled. */
@@ -1668,6 +1795,7 @@ export function mockWalkLonglist(
     const picked = reached("shortlist") && !excluded && MOCK_WALK_SHORTLIST_AT.includes(position);
     const profiled = reached("option_profile");
     return {
+      ...(reached("longlist_status") ? (MOCK_WALK_STATUSES[row.name] ?? MOCK_NONE_FOUND) : {}),
       option_id: row.option_id,
       name: row.name,
       description: row.description,
@@ -1774,24 +1902,19 @@ const MOCK_SCOPING_TURN_IDS = {
   decision: "60000000-0000-4000-8000-000000000013",
 } as const;
 
-/** The gate's key assumption, quoted by the card and by the seeded answer. */
-const MOCK_KEY_ASSUMPTION =
-  "Careers advice reaches the young people already in school, not the ones who have already dropped out.";
-
 /**
  * The baseline gate's check-in (`baseline_confirm`) — the one steer point on
- * the scoping lattice. Its bundle carries what the card shows: the baseline's
- * key assumption and the four plan settings the walk ran from.
+ * the scoping lattice. Its bundle carries what the card shows: the plan
+ * settings the walk ran from.
  */
 export const mockBaselineGateCheckIn: components["schemas"]["CheckInOut"] = {
   check_in_id: MOCK_BASELINE_CHECK_IN_ID,
   kind: "baseline_confirm",
   boundary: "after_component",
-  component: "synthesise",
-  stage: "synthesise",
+  component: "baseline_write",
+  stage: "baseline_write",
   render: [
     "Does the plan still look right now you have the baseline?",
-    `Key assumption: ${MOCK_KEY_ASSUMPTION}`,
     "Settings",
     "Target unit: 16-24 year-olds at risk of becoming NEET",
     "Where: United Kingdom",
@@ -1820,12 +1943,10 @@ export const mockBaselineGateCheckIn: components["schemas"]["CheckInOut"] = {
   ],
   triggers: [],
   bundle: {
-    key_assumption: MOCK_KEY_ASSUMPTION,
     settings: {
       target_unit: "16-24 year-olds at risk of becoming NEET",
       where: "United Kingdom",
       outcomes: ["NEET rate at 6 months", "Sustained employment or training at 12 months"],
-      depth: "standard",
       // The label the user sees, as the server sends it; the mock
       // plan's appetite is `mostly_tried`.
       risk_appetite: "Balanced: mostly evaluated, plus one or two not yet evaluated",
@@ -2259,8 +2380,28 @@ export function toLonglistOptionSummary(option: OptionOutFixture): OptionSummary
     outcomes_total: option.outcomes_total,
     shortlist: option.shortlist ?? null,
     maturity: option.maturity ?? null,
+    status: option.status ?? null,
+    status_basis: option.status_basis ?? null,
+    status_also_in: option.status_also_in ?? [],
+    would_be_new: option.would_be_new ?? null,
   };
 }
+
+// Each option's status against the baseline's measures.
+Object.assign(mockLonglistOptionCards[MOCK_OPTION_ID_EXCLUDED], MOCK_NONE_FOUND);
+Object.assign(mockLonglistOptionCards[MOCK_OPTION_ID_NO_IN_SCOPE], {
+  status: "in_place_in_part",
+  status_basis: { where: "Tower Hamlets", date: null, phrase: "mentoring in some of the borough's secondary schools", home_government: "UK Government", measures: [] },
+  status_also_in: ["Scotland"],
+  would_be_new: "Every secondary school in the borough would offer it.",
+} satisfies StatusFields);
+Object.assign(mockLonglistOptionCards[MOCK_OPTION_ID_PACKAGE], {
+  status: "announced",
+  status_basis: { where: "England", date: "2025-08", phrase: "foundation apprenticeships for 16 to 21 year olds", home_government: "UK Government", measures: ["Foundation apprenticeships"] },
+  status_also_in: [],
+  would_be_new: "One offer joining the guarantee, apprenticeships and local support.",
+} satisfies StatusFields);
+Object.assign(mockLonglistOptionCards[MOCK_OPTION_ID_ADDED_BY_YOU], MOCK_NONE_FOUND);
 
 /** The shortlist's in-memory state: the note, whether the
  *  proposal is stale against the plan's appetite, and the appetite the
@@ -2632,4 +2773,216 @@ export function mockTocSketchFrames({ redraw = false }: { redraw?: boolean } = {
     draw();
   }
   return frames;
+}
+
+// --- The baseline's measures, drivers and powers (`GET /baseline`) ---
+
+type BaselineOut = components["schemas"]["BaselineOut"];
+
+const MOCK_MEASURE_ID_GUARANTEE = "b0000000-0000-4000-8000-000000000001";
+const MOCK_MEASURE_ID_KICKSTART = "b0000000-0000-4000-8000-000000000002";
+
+const [SRC_ONS, SRC_WHITE_PAPER, SRC_DFE, , SRC_GUARANTEE, SRC_KICKSTART] = MOCK_BASELINE_SOURCES.map(({ source_id, title }) => ({ source_id, title }));
+
+type MockMeasure = components["schemas"]["BaselineMeasureOut"];
+
+/** A stored measure as the ledger writes it: the model's, untouched. */
+function mockMeasure(n: number, fields: Partial<MockMeasure> & Pick<MockMeasure, "name">): MockMeasure {
+  return {
+    measure_id: `b0000000-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`,
+    what_it_does: null,
+    responsible_body: null,
+    applies_in: null,
+    tier: "national",
+    state: "in_force",
+    events: [],
+    newest_support: null,
+    sources: [],
+    origin: "model",
+    removed: false,
+    changed_from: null,
+    ...fields,
+  };
+}
+
+/** A fresh baseline read, open for correction: the measures in force, the
+ *  changes under way and one that ended, the drivers they act on, a power
+ *  and the documents read. */
+export function mockBaseline(): BaselineOut {
+  const measures: MockMeasure[] = [
+    mockMeasure(1, {
+      measure_id: MOCK_MEASURE_ID_GUARANTEE,
+      name: "Youth Guarantee",
+      what_it_does: "Offers every 18 to 21 year old a job, training or work experience.",
+      responsible_body: "Department for Work and Pensions",
+      applies_in: "England",
+      events: [{ date: "2025-04", marks: "started", confirmed: true }],
+      newest_support: "2025-06-01",
+      sources: [SRC_WHITE_PAPER, SRC_GUARANTEE],
+    }),
+    mockMeasure(2, {
+      name: "Raising the participation age",
+      what_it_does: "Requires young people to stay in education or training until 18.",
+      responsible_body: "Department for Education",
+      applies_in: "England",
+      events: [{ date: "2015-06", marks: "started", confirmed: true }],
+      sources: [SRC_DFE],
+    }),
+    mockMeasure(3, {
+      name: "16 to 19 Bursary Fund",
+      what_it_does: "Pays towards the costs of staying in education for 16 to 19 year olds on low incomes.",
+      responsible_body: "Department for Education",
+      applies_in: "England",
+      events: [{ date: "2011-09", marks: "started", confirmed: true }],
+      sources: [SRC_DFE],
+    }),
+    mockMeasure(4, {
+      name: "Mental health support teams in schools",
+      what_it_does: "Places mental health practitioners in schools and colleges.",
+      responsible_body: "NHS England and Department for Education",
+      applies_in: "England",
+      events: [{ date: "2019", marks: "started", confirmed: true }],
+      sources: [SRC_WHITE_PAPER],
+    }),
+    mockMeasure(5, {
+      name: "Connect to Work",
+      what_it_does: "Supported employment for disabled people and people with health conditions.",
+      responsible_body: "Department for Work and Pensions, delivered by local areas",
+      applies_in: "England and Wales",
+      events: [{ date: "2025-04", marks: "due_to_start", confirmed: false }],
+      sources: [SRC_WHITE_PAPER],
+    }),
+    mockMeasure(6, {
+      name: "Apprenticeship levy",
+      what_it_does: "Charges large employers 0.5% of their pay bill to fund apprenticeships.",
+      responsible_body: "HM Treasury and Department for Education",
+      applies_in: "United Kingdom",
+      events: [{ date: "2017-04", marks: "started", confirmed: true }],
+      sources: [SRC_WHITE_PAPER],
+    }),
+    mockMeasure(7, {
+      name: "Jobcentre Plus Youth Offer",
+      what_it_does: "Work coach support for 16 to 24 year olds claiming Universal Credit.",
+      responsible_body: "Department for Work and Pensions",
+      applies_in: "Great Britain",
+      events: [{ date: "2021", marks: "started", confirmed: true }],
+      sources: [SRC_ONS],
+    }),
+    mockMeasure(8, {
+      name: "Tower Hamlets youth employment hub",
+      what_it_does: "A drop-in service matching young residents to jobs and training.",
+      responsible_body: "London Borough of Tower Hamlets",
+      applies_in: "Tower Hamlets",
+      tier: "local",
+    }),
+    mockMeasure(9, {
+      name: "Supported internships at the borough's college",
+      what_it_does: "Work placements with a job coach for young people with an education, health and care plan.",
+      responsible_body: "Tower Hamlets College",
+      applies_in: "Tower Hamlets",
+      tier: "local",
+      events: [{ date: "2022-09", marks: "started", confirmed: true }],
+    }),
+    mockMeasure(10, {
+      name: "Growth and Skills Levy",
+      what_it_does: "Would replace the apprenticeship levy and let employers spend part of it on shorter courses.",
+      responsible_body: "Department for Education",
+      applies_in: "England",
+      state: "announced",
+      events: [
+        { date: "2024-09", marks: "announced", confirmed: true },
+        { date: "2026-04", marks: "due_to_start", confirmed: false },
+      ],
+      sources: [SRC_WHITE_PAPER],
+    }),
+    mockMeasure(11, {
+      name: "Foundation apprenticeships",
+      what_it_does: "Would add shorter entry-level apprenticeships for 16 to 21 year olds.",
+      responsible_body: "Department for Education",
+      applies_in: "England",
+      state: "announced",
+      events: [{ date: "2025-08", marks: "due_to_start", confirmed: false }],
+      sources: [SRC_WHITE_PAPER],
+    }),
+    mockMeasure(12, {
+      name: "Jobs guarantee for long-term unemployed young people",
+      what_it_does: "Would offer a paid job to 18 to 21 year olds out of work for 18 months.",
+      responsible_body: "Department for Work and Pensions",
+      applies_in: "Great Britain",
+      state: "announced",
+      sources: [SRC_WHITE_PAPER],
+    }),
+    mockMeasure(13, {
+      name: "Post-16 education and skills reforms",
+      what_it_does: "Would simplify post-16 qualifications and the routes between them.",
+      responsible_body: "Department for Education",
+      applies_in: "England",
+      state: "consulted_on",
+      events: [{ date: "2025-10", marks: "consulted_on", confirmed: true }],
+      sources: [SRC_DFE],
+    }),
+    mockMeasure(14, {
+      name: "Defunding of some level 3 qualifications",
+      what_it_does: "Would remove funding from qualifications that overlap with T levels.",
+      responsible_body: "Department for Education",
+      applies_in: "England",
+      state: "paused_or_delayed",
+      sources: [SRC_DFE],
+    }),
+    mockMeasure(15, {
+      measure_id: MOCK_MEASURE_ID_KICKSTART,
+      name: "Kickstart Scheme",
+      what_it_does: "Funded six-month jobs for 16 to 24 year olds on Universal Credit.",
+      responsible_body: "Department for Work and Pensions",
+      applies_in: "Great Britain",
+      state: "ended",
+      events: [
+        { date: "2020-09", marks: "started", confirmed: true },
+        { date: "2022-03", marks: "ended", confirmed: true },
+      ],
+      newest_support: "2023-05-01",
+      sources: [SRC_KICKSTART],
+    }),
+  ];
+  const id = (n: number) => measures[n - 1].measure_id;
+  return {
+    correctable: true,
+    basis: { documents_read: 297, in_full: 118, abstract_only: 179 },
+    measures,
+    drivers: [
+      {
+        driver_id: "b0000000-0000-4000-8000-000000000010",
+        name: "Leaving school without level 2 qualifications",
+        evidence: "Young people without level 2 at 16 are around three times as likely to be NEET at 18.",
+        size: null,
+        measure_ids: [id(2), id(3)],
+        sources: [SRC_DFE],
+      },
+      {
+        driver_id: "b0000000-0000-4000-8000-000000000011",
+        name: "Long-term health conditions",
+        evidence: "Long-term sickness is the fastest-growing reason for inactivity among 16 to 24 year olds.",
+        size: null,
+        measure_ids: [id(4), id(5)],
+        sources: [SRC_ONS],
+      },
+      {
+        driver_id: "b0000000-0000-4000-8000-000000000012",
+        name: "Few entry-level jobs",
+        evidence: "Entry-level vacancies fell faster than other vacancies.",
+        size: null,
+        measure_ids: [id(1), id(6), id(9), id(10), id(11)],
+        sources: [SRC_WHITE_PAPER],
+      },
+    ],
+    powers: [
+      {
+        power_id: "b0000000-0000-4000-8000-000000000020",
+        level: "UK",
+        body: "Department for Work and Pensions",
+        powers: "Employment support and benefits",
+        sources: [],
+      },
+    ],
+  };
 }

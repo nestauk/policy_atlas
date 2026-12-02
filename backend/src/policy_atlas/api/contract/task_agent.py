@@ -79,10 +79,16 @@ PlanStageKey = Literal[
     "option_searches",
     "extract_interventions",
     "longlist",
+    "longlist_status",
     "option_profile",
     "constrain",
     "theme",
     "shortlist",
+    "baseline_search_plan",
+    "first_read",
+    "measures_ledger",
+    "baseline_analysts",
+    "baseline_write",
     "toc_draft",
     "toc_read",
     "toc_item_searches",
@@ -254,9 +260,6 @@ ConsiderationAspect = Literal[
 
 #: When a constraint bites. Mirrors `scoping_plan.CheckedAt`.
 CheckedAt = Literal["longlist", "assessment", "retrieval"]
-
-#: Scoping depth. Mirrors `scoping_plan.ScopingPlan.depth`.
-ScopingDepth = Literal["rapid", "standard"]
 
 #: How far the shortlist may reach beyond options tried elsewhere.
 #: Mirrors `scoping_plan.RiskAppetite`.
@@ -466,7 +469,6 @@ class ScopingPlanDraft(BaseModel):
         target_unit: Who or what should change.
         where: The jurisdiction the policy would apply to.
         outcomes: The outcomes evidence is read against.
-        depth: The scoping depth the user chose.
         constraints: Typed constraints and preferences, including the default
             transferability preference (marked by `default`).
         your_context: The user's own situation, verbatim.
@@ -491,7 +493,6 @@ class ScopingPlanDraft(BaseModel):
     target_unit: TaggedOut | None = None
     where: TaggedOut | None = None
     outcomes: list[TaggedOut] | None = None
-    depth: ScopingDepth | None = None
     constraints: list[ScopingConstraintOut] | None = None
     your_context: list[YourContextOut] | None = None
     your_options: list[YourOptionOut] | None = None
@@ -553,7 +554,6 @@ class ScopingPlanPatch(BaseModel):
         target_unit: Replacement target unit.
         where: Replacement jurisdiction.
         outcomes: Replacement outcome list.
-        depth: Replacement depth.
         constraints: Replacement constraint list. Omitting the default
             transferability preference removes it for good.
         your_context: Replacement Your context list.
@@ -572,7 +572,6 @@ class ScopingPlanPatch(BaseModel):
     target_unit: TaggedOut | None = None
     where: TaggedOut | None = None
     outcomes: list[TaggedOut] | None = None
-    depth: ScopingDepth | None = None
     constraints: list[ScopingConstraintOut] | None = None
     your_context: list[YourContextOut] | None = None
     your_options: list[YourOptionIn] | None = None

@@ -132,7 +132,6 @@ export const PLAN_PARTS: Record<string, ReadonlyArray<{ id: string; name: string
     { id: "constraints", name: "Constraints" },
     { id: "who_can_act", name: "Who can act", optional: true },
     { id: "your_options", name: "Your options", optional: true },
-    { id: "depth", name: "Depth" },
     { id: "appetite", name: "Risk appetite" },
   ],
 };
@@ -211,12 +210,6 @@ export function scopingPlanSummary(scoping: { time_band?: string | null } | null
   const band = scoping?.time_band?.trim() ?? "";
   return band === "" ? "Scoping plan" : `Scoping plan · ${band}`;
 }
-
-/** Depth screen labels — never the internal `rapid | standard` key. */
-export const SCOPING_DEPTH_LABEL: Record<string, string> = {
-  rapid: "Rapid scoping",
-  standard: "Standard scoping",
-};
 
 /** The shortlist's risk appetite: how far it may reach beyond
  *  options already tried elsewhere. The backend holds the same three answers

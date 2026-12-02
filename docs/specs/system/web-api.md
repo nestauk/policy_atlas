@@ -638,7 +638,7 @@ archived conversations are the same 404.
   (recompile to proceed).
   Check-in kind `baseline_confirm` (task 044; Options scoping only — the
   gate after the baseline, on the scoping lattice only): the render quotes
-  the baseline's key assumption and the plan's Settings; `options[]` are
+  the plan's Settings; `options[]` are
   `confirm_plan` ("Confirm plan and build longlist" → the walk finishes
   `succeeded`; the decision payload records `plan_version` and the baseline
   `artefact_id`; since task 045 (D1) the decision also opens the **longlist
