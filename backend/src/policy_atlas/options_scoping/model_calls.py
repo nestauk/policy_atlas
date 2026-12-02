@@ -39,7 +39,7 @@ def call_with_retry[R, T](
     check: Callable[[R], T | None],
     *,
     final_check: Callable[[R], T | None] | None = None,
-    retry_errors: bool = True,
+    retry_errors: bool | Callable[[Exception], bool] = True,
     event: str,
 ) -> CallOutcome[T]:
     """Make one model call and one retry; never raises.
@@ -59,7 +59,9 @@ def call_with_retry[R, T](
             (by ``check``, or because it does not fit its model) is tried
             again; a call that failed for any other reason (a timeout, a lost
             connection, which the client has already retried) ends the
-            attempts.
+            attempts. A function is asked about each such failure and says
+            whether to try again, so a call site can retry only what the
+            client does not.
         event: The log event prefix (``"<event>.call_failed"``,
             ``"<event>.call_malformed"``).
 
@@ -74,7 +76,8 @@ def call_with_retry[R, T](
             log.warning(
                 f"{event}.call_failed", call=name, attempt=attempt, error_type=type(exc).__name__
             )
-            if not retry_errors and not isinstance(exc, ValidationError):
+            again = retry_errors(exc) if callable(retry_errors) else retry_errors
+            if not again and not isinstance(exc, ValidationError):
                 return CallOutcome(name=name, value=None, attempts=attempt, usages=usages)
             continue
         usages.append(usage)

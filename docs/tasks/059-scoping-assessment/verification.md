@@ -59,6 +59,14 @@ full report is `research/build/facts-f1-f3.md`.
   altogether in future tasks." Recorded as contract BL11 and in plan P6. Chat's word search
   and line read cover every document the task holds. The spec wording for chat (SC17 says
   the baseline's documents) is to be brought to the owner as a numbered spec item.
+- 2026-12-01, after the live checks (asked as four questions with the measured figures):
+  1. Acceptance check A4: show the evidence plot on the assessment page, as built. The
+     count by scheme stays a deferred item for the shared rule.
+  2. Cost: accept about 18 US dollars for a five-option task in this release; cost
+     reduction is deferred work.
+  3. Rule R4: fix it. The report is out of date only against the shortlisted options
+     that are assessed; options not assessed are shown by a separate line.
+  4. Run a five-option live assessment now, as part of the build.
 
 ## Checks beyond the build
 
@@ -368,6 +376,21 @@ at `bd44588b`; 0.57 US dollars.
   One page sentence named a chain step by its id ("Step s3"): the page prompt now forbids
   ids in prose (`option_page_v3`). The report's writer call took 591 s this time (119 s
   in the second check) with no fault recorded; the streamed call's speed varies.
+
+### Live check 4 (2026-12-01): both pages on the final prompts
+
+Files: `research/build/live-check-4/` (gitignored). Pull request 2's branch at `eb49f23a`;
+0.40 US dollars. Both pages were rewritten from stored evidence with `option_page_v3`
+and the 180 s repair timeout. On each page: no chain step id and no talk of the count in
+any sentence, summary or table cell; no flagged sentence (14 and 12 sent to repair; 2
+removed by repair on the sugar page); 9 of 9 summaries verified, 3 of them after repair;
+no repair call timed out (15 s and 12 s). The procurement page took 289 s (writer 245 s),
+the sugar page 109 s (writer 80 s).
+
+Fault seen: the first write of the sugar page failed. The streamed writer call stalled
+and timed out after 644 s on its first attempt, and the write does not try a failed
+writer call again, so the page failed; started again it passed. The writer call now
+gets one more attempt after a transport failure (the fix commit that follows).
 
 ## End-to-end command
 

@@ -8,8 +8,10 @@ writer returns a wire with ``sections: list[Section]``
 1. The section keys must be exactly the expected list, in order; otherwise one
    more call (``call_with_retry``), then the step fails. A call that failed
    (a timeout, a lost connection) is not sent again here: the client has
-   already retried it, and the runner reruns the failed step once. The repair
-   call follows the same rule.
+   already retried it, and the runner reruns the failed step once. The one
+   exception is a streamed answer that went silent part-way, which the client
+   does not resend: the writer call is sent once more. The repair call is
+   never sent again on a failure.
 2. Each citation (``D3F9A2C1 L120-134``) is resolved to the document and to
    the chunks its lines touch. A citation that does not resolve, or spans more
    lines than one ``read_lines`` call returns, is dropped. A
@@ -56,6 +58,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol, cast
 
+import openai
 import structlog
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
@@ -911,6 +914,13 @@ def _repair_summaries(
     return repaired
 
 
+def _stream_went_silent(exc: Exception) -> bool:
+    # The client resends provider and connection errors itself (openai.APIError), and a
+    # cut-off or refused answer (RuntimeError) would fail the same way again. What is
+    # left is a streamed answer gone silent part-way, which nobody else resends.
+    return not isinstance(exc, (openai.APIError, RuntimeError))
+
+
 def write_sections[W: BaseModel](
     conn: Connection,
     *,
@@ -984,7 +994,7 @@ def write_sections[W: BaseModel](
         ),
         check,
         final_check=in_order,
-        retry_errors=False,
+        retry_errors=_stream_went_silent,
         event="written",
     )
     for call_usage in outcome.usages:
