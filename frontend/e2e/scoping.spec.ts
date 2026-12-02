@@ -92,7 +92,7 @@ test.describe("mock options-scoping journey", () => {
    * new task has no run yet — A17's unlock is the baseline's existence, not
    * the walk's ending.
    */
-  test("the scoping task's Result shows the baseline, headed Baseline", async ({ page }) => {
+  test("the scoping task's Result shows the baseline under its question", async ({ page }) => {
     await openScopingTask(page);
 
     await page.getByRole("link", { name: "Result" }).first().click();
@@ -100,7 +100,7 @@ test.describe("mock options-scoping journey", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: mockBaselineArtefact.question }),
     ).toBeVisible();
-    await expect(page.getByText("Baseline", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /download/i })).toBeVisible();
     await expect(page.getByText("scoping pass")).toHaveCount(0);
     await expect(page.getByText(/the situation these options would change/)).toHaveCount(0);
     // Key findings first, with no Executive summary / Full report parts
