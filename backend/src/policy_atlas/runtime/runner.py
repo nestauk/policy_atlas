@@ -1221,10 +1221,13 @@ def _run_plan_impl(
 
     while remaining_steps:
         step = remaining_steps.pop(0)
-        # A child walk its parent cut off (its time ran out, or the parent
-        # ended) stops here: its thread runs on after the cut, and must not
-        # make more calls or write more.
-        if parent_capability_run_id is not None and option_search.walk_cut_off(
+        # An assessment's option walk its parent cut off (its time ran out,
+        # or the parent ended) stops here: its thread runs on after the cut,
+        # and must not make more calls or write more.
+        if (
+            purpose == ASSESSMENT_PURPOSE
+            and parent_capability_run_id is not None
+        ) and option_search.walk_cut_off(
             engine, task_id=task_id, capability_run_id=capability_run_id
         ):
             return _finish_run(
@@ -6268,8 +6271,8 @@ def _run_step_attempt(
                         summary=component_summary,
                         root_span=run_span,
                     )
-                # A child walk cut off while this step ran leaves none of the
-                # step's writes behind: the raise rolls the transaction back.
+                # An option walk cut off while this step ran leaves none of
+                # the step's writes behind: the raise rolls the transaction back.
                 if option_search.child_walk_cut_off_before_commit(
                     conn, task_id=task_id, capability_run_id=capability_run_id
                 ):

@@ -70,6 +70,7 @@ from policy_atlas.runtime.capability_registry import (
 )
 from policy_atlas.runtime.scoping_plan import (
     ACQUIRE_ONLY_KEY,
+    ASSESSMENT_PURPOSE,
     BASELINE_CONFIRM,
     OPTION_SEARCH_CAP,
     TARGETED_PURPOSE,
@@ -1173,12 +1174,13 @@ def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.
 def child_walk_cut_off_before_commit(
     conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
 ) -> bool:
-    """Whether a child walk was cut off, checked inside the step's own transaction.
+    """Whether an assessment's option walk was cut off, checked inside the step's transaction.
 
     :func:`walk_cut_off` runs before a step; a parent can cut the walk off while
     the step runs. Asked just before the step's transaction commits, with the
     walk row locked, so the parent cannot mark the walk between this check and
-    the commit. A walk with no parent is never cut off here.
+    the commit. Only an assessment's option walk (a child under the assessment
+    purpose) is checked; every other walk commits its step as it always has.
 
     Args:
         conn: The step's open transaction.
@@ -1186,15 +1188,22 @@ def child_walk_cut_off_before_commit(
         capability_run_id: The walk.
 
     Returns:
-        Whether the walk is a child its parent has cut off; the caller then
-        rolls the step back.
+        Whether the walk is an option walk its parent has cut off; the caller
+        then rolls the step back.
     """
-    parent = conn.execute(
-        select(capability_run.c.parent_capability_run_id)
+    walk = conn.execute(
+        select(capability_run.c.parent_capability_run_id, evidence_scope.c.purpose)
+        .select_from(
+            capability_run.join(
+                evidence_scope,
+                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                & (evidence_scope.c.task_id == capability_run.c.task_id),
+            )
+        )
         .where(capability_run.c.task_id == task_id)
         .where(capability_run.c.capability_run_id == capability_run_id)
-    ).scalar_one_or_none()
-    if parent is None:
+    ).one_or_none()
+    if walk is None or walk.parent_capability_run_id is None or walk.purpose != ASSESSMENT_PURPOSE:
         return False
     with _handles_lock:
         if capability_run_id in _abandoned:
