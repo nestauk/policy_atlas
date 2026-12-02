@@ -1,7 +1,8 @@
 # Task contract: 072-capability-access
 
-> **Status:** drafted 2026-12-02, revision 2 with the owner rulings of 2026-12-02 (§ Owner
-> rulings). Contract approved (before planning): 2026-12-02 · owner, in chat · Plan approved (before implementation): _date · who_ · ADR: 0052, to write at step 4.
+> **Status:** revision 3: revision 2 (approved) plus the contract-stage adversarial review
+> (Codex, read-only, 12 findings: § Folded findings). The owner confirms the changes of
+> revision 3 together with the plan ([plan.md](plan.md)). Contract approved (before planning): 2026-12-02 · owner, in chat · Plan approved (before implementation): _date · who_ · ADR: 0052, to write at step 4.
 > Branch `task/072-capability-access`. Tier 4 (a migration and production config).
 > Screens and copy: [design-annex.md](design-annex.md) version 2. Rubric:
 > [rubric.md](rubric.md).
@@ -99,14 +100,19 @@ change** that.
 - Grants for `pa_ops`: `SELECT, INSERT, UPDATE, DELETE` on `feature_access`; `SELECT,
   INSERT, UPDATE` on `feature_default`. The test that
   pins the `pa_ops` permission list changes to match and in no other way.
-- The downgrade drops both tables. It refuses when either holds rows, because the rows
-  are operator decisions.
+- A `feature_default` row exists once an operator has changed that feature's default or
+  the order. `position` is written only by C6, which writes every feature's position in
+  one transaction; the database does not check positions.
+- The downgrade drops both tables. At its start it counts the rows of both. If either
+  holds a row it raises a named error before any change, and both tables stay, because
+  the rows are operator decisions.
 
 **A2. Access rule** (one function beside `effective_limits`; every reader uses it):
 - For one person and one feature, the first that exists wins: the person's own setting ·
   a cohort's setting · the organisation's setting · the default.
 - In several cohorts with a setting for the feature, the cohort the person joined last
-  wins (the quota rule).
+  wins. Cohorts joined at the same instant are ordered by cohort id. Both are the quota
+  rule, as `effective_limits` has it.
 - The default is the stored default when it exists, and the starting default (A3) when
   not. A stored default wins over the configuration.
 - The result carries its source.
@@ -116,8 +122,10 @@ change** that.
 
 **A3. Starting defaults:**
 - `infra/pa_config.json` gets a list of features that are on by default: all three on
-  staging, `evidence_search` only on production. The stack passes it to both services as
-  one environment variable.
+  staging, `evidence_search` only on production. The stack passes the same value to both services (the public API and
+  the ops server) as one environment variable, so that both give the same answer (I1).
+- An empty value counts as not set. The configuration cannot say "nothing on"; only
+  stored defaults can.
 - With no value set, the server's starting default is Evidence search only.
 - `make dev` and the test settings turn all three on.
 - **A4. Order.** One function returns the feature keys in order: by stored position, and
@@ -131,8 +139,12 @@ change** that.
 `capability_not_enabled`, as today for Theory of change. This holds for all three
 capabilities and closes M-01 for task creation.
 
-**B2.** Every other route that creates a task of one of the three capabilities gets the
-same check. The plan lists them from a sweep of the code.
+**B2.** The check covers every place where a signed-in person creates a task. The sweep
+of the code (in the plan) found one: `create_task`. Two other places write a task row and
+are exempt, because no signed-in person is involved and neither is reachable from the
+product: the command-line agent (`runtime/agent.py` `_write_plan_row`) and the eval
+scripts. New work on an existing task (a run, a longlist, an option search, a
+theory-of-change check) is not task creation; B5 covers it.
 
 **B3.** `/me` gains `features`: a list in the order of A4, each entry a feature key and
 true or false from A2.
@@ -141,7 +153,13 @@ true or false from A2.
 go from the code, `scripts/deploy.sh`, the `Makefile` and the test configurations. Until
 `/me` answers, and when the answer has no `features`, only Evidence search can be chosen.
 The New page shows the feature rows in the order `/me` gives, and rows that are not
-features after them.
+features after them. The web app reads `/me` once for each load of the app. When task
+creation answers `capability_not_enabled`, the web app reads `/me` again.
+
+The flag removal changes these test lanes, and each keeps a test of the new behaviour:
+the frontend unit tests (`capabilities.test.ts`, `NewTaskView.test.tsx`), the mock API
+fixtures that the browser tests use, the backend settings tests and test settings, and
+the infra unit tests.
 
 **B5.** Routes that read or run an existing task do not check features.
 
@@ -163,7 +181,8 @@ row in the same transaction that names the feature, the subject and the old and 
   `POST /api/v1/ops/organisations/{org_id}/features`: the same shapes as the three quota
   routes. The body gives every feature a value: on, off or null (inherit). A missing
   feature is refused, so a setting cannot be cleared by accident. Null deletes the row.
-  Actions `person.features`, `cohort.features`, `org.features`.
+  Actions `person.features`, `cohort.features`, `org.features`. The people route takes a
+  list of people, as the quota route does, and writes one audit row for each person.
 - **C4.** The people, cohort and organisation read routes each gain the subject's own
   settings. The people route also gains each person's access with its source.
 - **C5.** `frontend/openapi-ops.json` and the generated types change through
@@ -186,7 +205,7 @@ feature keys the API reports.
 | I4 | Every change to a default or a setting leaves one `ops_action` row. |
 | I5 | Only a person with the ops role can read or change defaults and settings. The public API has no route that writes them. |
 | I6 | Deleting a person, cohort or organisation removes its settings. |
-| I7 | A change takes effect on the person's next request. No sign-out, no deploy. |
+| I7 | A change takes effect on the server at the person's next request. No sign-out, no deploy. The New page shows it at the next load of the app, or after a refused creation. |
 | I8 | An existing task stays readable and runnable when its capability is switched off. |
 | I9 | The order is the same for every person in an environment, and it changes no one's access. |
 
@@ -196,8 +215,11 @@ feature keys the API reports.
   `ops/commands.py`, settings, contracts); `frontend/src/ops` (shell, routes, api, three
   views, two new views, mock fixtures); `frontend/src/lib/capabilities.ts` and its
   readers; `infra/pa_config.json` and the stack's environment wiring; `scripts/deploy.sh`,
-  `Makefile`, test configurations (flag removal only); `docs/specs/vocabulary.md`,
-  `product.md`, `web-api.md`; ADR 0052; `docs/deferred.md`.
+  `Makefile`, test configurations (flag removal only);
+  `scripts/evals/theory_of_change/gt_eval.py` (one line: the new setting);
+  `frontend/README.md` and `docs/agentic-ops/environment.md` (the flag text);
+  `docs/specs/vocabulary.md`, `product.md`, `web-api.md`, and the theory-of-change
+  `capability.md`; ADR 0052; `docs/deferred.md`.
 - **Out:**
   - Features that are not capabilities. The table and the pages can hold them; none is added.
   - Versions of a feature ("version 2 of search for this cohort"). On or off only.
@@ -215,9 +237,9 @@ feature keys the API reports.
   flag": B4 removes it.
 - **Leaves:** `docs/deferred.md`, linked source tasks (the readers in
   `api/read_models/repository.py`). Owner ruling 4: not in this slice.
-- **Leaves:** the quota page reads the whole people list to find one person, and
-  `list_people` runs a few queries for each person. The Manage features page and C4 add to
-  both. The condition (a few hundred people) is unchanged.
+- **Leaves:** the quota page reads the whole people list to find one person. The Manage
+  features page does the same. The condition (a few hundred people) is unchanged. C4 adds
+  no query for each person: access for all people is read in two queries.
 
 ## Constraints & approval gates
 
@@ -230,18 +252,21 @@ This slice needs the owner's approval for each of these. Approval of this contra
 | Public interface | `/me` gains `features`; six new ops routes; three ops read routes gain fields |
 | Production config | `pa_config.json`: `theory_of_change` goes, the starting defaults arrive; one environment variable replaces another on both services |
 | Deploy scripts | The two build flags go from `scripts/deploy.sh` and the `Makefile` |
-| Spec | Three spec files change (§ Spec changes) |
+| Spec | Four spec files change (§ Spec changes) |
 
 No new dependency. No change to CI. No runtime egress.
 
-**Deploy order.** The web app must not be deployed before the public API that serves
-`features`. B4's rule (no `features` means Evidence search only) makes the wrong order
-safe: staging would lose the two newer capabilities for a few minutes, and production
-would see no change.
+**Deploy order.** `scripts/deploy.sh` already does what this slice needs: it stops both
+services, runs the migration, starts the public API, publishes the web app, then starts
+the ops server. No change to the script's order. B4's rule (no `features` means Evidence search only) makes a wrong order safe:
+staging would lose the two newer capabilities for a few minutes, and production would see
+no change.
 
-**Rollback.** Deploy the previous release; it reads the old setting, which the previous
-`pa_config.json` still carries. The tables can stay. The migration's downgrade is needed
-only to remove them and refuses while they hold rows.
+**Rollback.** Restore the previous revision of the code **and** of `infra/pa_config.json`
+together (one `git revert` of the merge), then deploy: the previous release reads the old
+setting, which only the previous configuration carries. Then the previous web app. The
+tables stay. The migration's downgrade is needed only to remove them and refuses while
+they hold rows.
 
 ## Spec changes (need the owner's yes)
 
@@ -249,6 +274,10 @@ only to remove them and refuses while they hold rows.
 - `product.md` line 63: replace "only when their build flags are set" with "only for
   people who have the feature (ADR 0052)".
 - `web-api.md`: `/me` gains `features`; the ops host gains the routes in step C.
+- `capabilities/theory-of-change/capability.md` (the lines about the build flag and the
+  server setting): point to features.
+- ADR 0052 amends ADR 0046 decision 2 in one point (`/me` gains a field; the public API
+  still mounts no ops route) and replaces ADR 0042 decision 9 (the server setting).
 
 ## Public / private boundary
 
@@ -347,3 +376,27 @@ giving different answers in two places (I1); a write route reachable without the
 
 Not ruled, so the draft's choice stands: the rule's order is person, then cohort (the one
 joined last), then organisation, then default.
+
+## Folded findings (contract-stage adversarial review, 2026-12-02)
+
+Codex, read-only. The raw record is not committed. It did not report on `docs/deferred.md`
+or on the two closed-list tests; the plan's own sweep covers those.
+
+| # | Finding | Grade | Result |
+|---|---|---|---|
+| 1 | The command-line agent writes a task row with no check | Blocker as reported; minor after a check of the code | It is a local command with no signed-in person, not reachable from the product. B2 names it as exempt |
+| 2 | B2 did not separate "new task" from "new work on an existing task" | Material | B2 rewritten; new work is B5 |
+| 3 | No tie-break for cohorts joined at the same instant | Material | A2 |
+| 4 | The two services could get different starting defaults | Material | A3; rubric 16 |
+| 5 | The rollback text was wrong after the configuration change; deploy order left out the migration and the ops server | Material | § Constraints, both paragraphs |
+| 6 | The downgrade rule did not say "check before any change" | Material | A1; rubric 9 |
+| 7 | Audit rows for the people route, which takes a list | Material | C3; rubric 25 |
+| 8 | Rubric 28 did not test deleting a person | Material | Rubric 28 |
+| 9 | Flag removal: a search alone can pass while tests are lost | Material | B4 lists the lanes; rubric 21 |
+| 10 | ADR 0046 says `/me` is unchanged | Material | § Spec changes: ADR 0052 amends it |
+| 11 | No database check on positions | Minor | A1 states that only C6 writes them |
+| 12 | A simpler design: separate tables for default and order | Minor | Not taken: one row for each feature is the smaller schema. A1 states when a row exists |
+
+Also folded from the plan's sweep of the code: the web app reads `/me` once for each load
+(I7, B4); two more files in scope (`gt_eval.py`, the theory-of-change `capability.md`);
+access for all people costs two queries (§ Deferred work).
