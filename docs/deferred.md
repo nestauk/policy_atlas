@@ -706,6 +706,13 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Now** `_constraint_lists` and `_checks` build one list by undoing each other; a user requirement
   whose id matches a screen id is dropped silently. Build the list once. Condition: the next cleanup
   chore.
+- **Now** The planning step can store a wish about what the option achieves as a consideration, not
+  a preference. Seen on a live plan: "Prefer options that can show results within five years" was
+  stored as a consideration on time to effect. A consideration is never checked as met or not met,
+  so the assessment page gives no answer to it and the preference lines stay empty. Not fixed
+  because the plan prompt serves every scoping task and a wording fix can mistype other
+  constraints. Condition: the next change to the scoping plan prompt, with a check of constraint
+  kinds on several real questions.
 - **Now** `theme.py` imports private names from `longlist.py` (`_engine_stats`, `_forbidden_label`,
   `_key`). Make them public or move them. Condition: the next cleanup chore.
 - **Now** Template sentences are not length-checked (238 and 334 characters seen). Add a ceiling on
