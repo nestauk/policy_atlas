@@ -185,6 +185,25 @@ def test_add_and_remove_work_and_a_removed_measure_leaves_the_short_form(
         _cleanup(engine, task_id)
 
 
+def test_a_measure_with_a_control_character_is_refused(engine: Engine, tmp_path: Path) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        with api_client(tmp_path) as (client, owner, _other):
+            task_id, walk_id, _check_in, _plan = _park_at_gate(engine)
+            _own(engine, task_id, owner)
+            measure_id = _measure(engine, task_id, walk_id, "Youth guarantee")
+
+            added = client.post(_url(task_id), headers=owner, json={"name": "Youth\x00hubs"})
+            changed = client.patch(
+                _url(task_id, measure_id), headers=owner, json={"applies_in": "Wales\x00"}
+            )
+
+            assert (added.status_code, changed.status_code) == (422, 422)
+            assert _row(engine, measure_id).applies_in == "England"
+    finally:
+        _cleanup(engine, task_id)
+
+
 def test_a_correction_is_refused_after_the_check_in_is_answered(
     engine: Engine, tmp_path: Path
 ) -> None:
