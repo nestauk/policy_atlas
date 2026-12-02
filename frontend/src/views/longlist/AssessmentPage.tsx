@@ -5,6 +5,7 @@ import type { components } from "../../api/gen/types";
 import { scrub } from "../../lib/scrub";
 import {
   assessmentBasisLine,
+  COMPARABLE_HEADING,
   CONDITIONS_HEADING,
   EVIDENCE_FOR_STEP,
   laneWord,
@@ -32,6 +33,8 @@ import {
   sectionNavLabel,
 } from "../artefactPresentation";
 import {
+  FullReportExpandAllButton,
+  FullReportExpandProvider,
   requestOpenSection,
   SectionDisclosure,
   sectionAnchor,
@@ -70,7 +73,7 @@ const TD_CLASS = "py-2.5 pr-4 align-top";
 /** The anchor of the preferences, under "Here". */
 const PREFERENCES_ANCHOR = "your-preferences";
 
-/** A table row's citations: the reference numbers of its documents, each opening the document. */
+/** A table row's citations: one marker per document, in reference order, each opening its own document. */
 function RowCites({
   cites,
   referenceOf,
@@ -80,25 +83,24 @@ function RowCites({
   referenceOf: (sourceId: string) => Reference | undefined;
   onOpen: (cite: RowCite) => void;
 }) {
-  const marked = cites.flatMap((cite) => {
+  const byNumber = new Map<number, { cite: RowCite; reference: Reference }>();
+  for (const cite of cites) {
     const reference = referenceOf(cite.task_source_snapshot_id);
-    return reference === undefined ? [] : [{ cite, reference }];
-  });
-  if (marked.length === 0) return null;
-  // One marker per row, as a sourced sentence carries one: "[2,5]".
-  const numbers = [...new Set(marked.map(({ reference }) => reference.n))].sort(
-    (a, b) => a - b,
-  );
-  return (
-    <button
-      type="button"
-      aria-label={`Open ${marked[0].reference.title}`}
-      onClick={() => onOpen(marked[0].cite)}
-      className={cn(CITATION_MARKER_CLASS, "ml-1")}
-    >
-      [{numbers.join(",")}]
-    </button>
-  );
+    if (reference !== undefined && !byNumber.has(reference.n)) byNumber.set(reference.n, { cite, reference });
+  }
+  return [...byNumber.values()]
+    .sort((a, b) => a.reference.n - b.reference.n)
+    .map(({ cite, reference }) => (
+      <button
+        key={reference.n}
+        type="button"
+        aria-label={`Open ${reference.title}`}
+        onClick={() => onOpen(cite)}
+        className={cn(CITATION_MARKER_CLASS, "ml-1")}
+      >
+        [{reference.n}]
+      </button>
+    ));
 }
 
 /** The plain line into a box, with its arrowhead; the critical step's triangle sits on it. */
@@ -295,13 +297,16 @@ function SearchPlan({
   if (lanes.length === 0) return null;
   return (
     <div className="mt-1">
-      <DisclosureToggle
-        open={open}
-        onToggle={() => setOpen((value) => !value)}
-        className="print-hide text-meta"
-      >
-        {SEARCH_PLAN_WORDS}
-      </DisclosureToggle>
+      {/* Its own h2, so the lanes' headings sit under it in the outline, not under the last section. */}
+      <h2>
+        <DisclosureToggle
+          open={open}
+          onToggle={() => setOpen((value) => !value)}
+          className="print-hide text-meta"
+        >
+          {SEARCH_PLAN_WORDS}
+        </DisclosureToggle>
+      </h2>
       {open && (
         <div className="mt-3 space-y-4">
           {lanes.map((lane) => (
@@ -492,6 +497,45 @@ export function AssessmentPage({
     });
   };
 
+  /** The schemes as a ruled list: the name, its place and time, what was done and who evaluated it. */
+  const schemeList = (
+    rows: NonNullable<AssessmentOut["schemes"]>,
+    className: string,
+  ) => (
+    <ul
+      role="list"
+      className={cn("divide-y divide-line border-y border-line", className)}
+    >
+      {rows.map((row, index) => (
+        <li key={index} className="break-inside-avoid py-4">
+          <p className="text-body font-semibold text-navy">
+            {scrub(row.scheme)}
+          </p>
+          <p className="text-meta text-grey">
+            {[row.place, row.period, row.state_now]
+              .filter((part) => part.trim() !== "")
+              .map(scrub)
+              .join("\u00a0· ")}
+          </p>
+          <p className="mt-1.5 max-w-prose-measure text-body text-ink">
+            {scrub(row.what_was_done)}
+            {cites(row)}
+          </p>
+          {row.comparable_because != null && row.comparable_because !== "" && (
+            <p className="mt-1 max-w-prose-measure text-body text-ink">
+              <span className="text-grey">Comparable because </span>
+              {scrub(row.comparable_because)}
+            </p>
+          )}
+          <p className="mt-1 text-meta text-grey">
+            Evaluated by{" "}
+            <span className="text-navy">{scrub(row.evaluated_by)}</span>
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+
   const tables = (key: string | undefined) => {
     if (key === "how") {
       const conditions =
@@ -514,7 +558,7 @@ export function AssessmentPage({
                   <>
                     {scrub(entry.condition)}
                     {entry.state !== null && (
-                      <span className="text-grey"> · {entry.state}</span>
+                      <span className="text-grey">{"\u00a0· "}{entry.state}</span>
                     )}
                   </>
                 ))}
@@ -525,40 +569,21 @@ export function AssessmentPage({
       );
     }
     if (key === "tried" && (assessment.schemes ?? []).length > 0) {
-      return (
-        <ul
-          role="list"
-          className="mt-5 divide-y divide-line border-y border-line"
-        >
-          {(assessment.schemes ?? []).map((row, index) => (
-            <li key={index} className="break-inside-avoid py-4">
-              <p className="text-body font-semibold text-navy">
-                {scrub(row.scheme)}
-              </p>
-              <p className="text-meta text-grey">
-                {[row.place, row.period, row.state_now]
-                  .filter((part) => part.trim() !== "")
-                  .map(scrub)
-                  .join(" · ")}
-              </p>
-              <p className="mt-1.5 max-w-prose-measure text-body text-ink">
-                {scrub(row.what_was_done)}
-                {cites(row)}
-              </p>
-              {row.comparable_because != null &&
-                row.comparable_because !== "" && (
-                  <p className="mt-1 max-w-prose-measure text-body text-ink">
-                    <span className="text-grey">Comparable because </span>
-                    {scrub(row.comparable_because)}
-                  </p>
-                )}
-              <p className="mt-1 text-meta text-grey">
-                Evaluated by{" "}
-                <span className="text-navy">{scrub(row.evaluated_by)}</span>
-              </p>
-            </li>
-          ))}
-        </ul>
+      const schemes = assessment.schemes ?? [];
+      const related = (row: (typeof schemes)[number]) =>
+        row.comparable_because != null && row.comparable_because !== "";
+      const own = schemes.filter((row) => !related(row));
+      const comparable = schemes.filter(related);
+      // Both kinds: the option's own schemes, then the related ones as a part
+      // of this section. One kind: one list under the section's own title.
+      return own.length > 0 && comparable.length > 0 ? (
+        <>
+          {schemeList(own, "mt-5")}
+          <h3 className={cn(SUBHEADING_CLASS, "mt-8")}>{COMPARABLE_HEADING}</h3>
+          {schemeList(comparable, "mt-3")}
+        </>
+      ) : (
+        schemeList(schemes, "mt-5")
       );
     }
     if (key === "here" && (assessment.conditions ?? []).length > 0) {
@@ -666,69 +691,77 @@ export function AssessmentPage({
         )}
       </header>
 
-      {sections.map((section, index) => {
-        const entry = sectionKey(section, keyed);
-        const id = sectionAnchor(section.title, index);
-        return (
-          <Fragment key={id}>
-            <SectionDisclosure
-              id={id}
-              section={section as OutlineSection}
-              collapsible={section.role !== "key_findings"}
-              defaultOpen={false}
-            >
-              {entry?.key === "evidence"
-                ? evidenceProse(section, entry)
-                : proseOf(section)}
-              {tables(entry?.key)}
-            </SectionDisclosure>
-            {entry?.key === "here" && preferences.length > 0 && (
-              <section
-                id={PREFERENCES_ANCHOR}
-                className="mb-9 break-inside-avoid"
+      <FullReportExpandProvider>
+        {sections.length > 0 && (
+          <div className="mb-6 flex justify-end">
+            <FullReportExpandAllButton />
+          </div>
+        )}
+
+        {sections.map((section, index) => {
+          const entry = sectionKey(section, keyed);
+          const id = sectionAnchor(section.title, index);
+          return (
+            <Fragment key={id}>
+              <SectionDisclosure
+                id={id}
+                section={section as OutlineSection}
+                collapsible={section.role !== "key_findings"}
+                defaultOpen={false}
               >
-                <h2 className={REPORT_SECTION_HEADING_CLASS}>
-                  {PREFERENCES_HEADING}
-                </h2>
-                <ul
-                  role="list"
-                  className="mt-3 max-w-prose-measure space-y-2 text-body text-ink"
+                {entry?.key === "evidence"
+                  ? evidenceProse(section, entry)
+                  : proseOf(section)}
+                {tables(entry?.key)}
+              </SectionDisclosure>
+              {entry?.key === "here" && preferences.length > 0 && (
+                <section
+                  id={PREFERENCES_ANCHOR}
+                  className="mb-9 break-inside-avoid"
                 >
-                  {preferences.map((check) => (
-                    <li key={check.id}>
-                      {scrub(check.preference)}
-                      <span aria-hidden="true"> · </span>
-                      <span className="sr-only">, </span>
-                      <span className="font-semibold text-navy">
-                        {PREFERENCE_WORD[check.result]}
-                      </span>
-                      <span aria-hidden="true"> · </span>
-                      <span className="sr-only">, </span>
-                      <span className="text-grey">{scrub(check.reason)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </Fragment>
-        );
-      })}
+                  <h2 className={REPORT_SECTION_HEADING_CLASS}>
+                    {PREFERENCES_HEADING}
+                  </h2>
+                  <ul
+                    role="list"
+                    className="mt-3 max-w-prose-measure space-y-2 text-body text-ink"
+                  >
+                    {preferences.map((check) => (
+                      <li key={check.id}>
+                        {scrub(check.preference)}
+                        <span aria-hidden="true">{"\u00a0· "}</span>
+                        <span className="sr-only">, </span>
+                        <span className="font-semibold text-navy">
+                          {PREFERENCE_WORD[check.result]}
+                        </span>
+                        <span aria-hidden="true">{"\u00a0· "}</span>
+                        <span className="sr-only">, </span>
+                        <span className="text-grey">{scrub(check.reason)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </Fragment>
+          );
+        })}
 
-      {basis !== null && (
-        <div className="mb-9">
-          <p className="max-w-prose-measure text-body text-grey">
-            {assessmentBasisLine(basis)}
-          </p>
-          <SearchPlan assessment={assessment} where={where} />
-        </div>
-      )}
+        {basis !== null && (
+          <div className="mb-9">
+            <p className="max-w-prose-measure text-body text-grey">
+              {assessmentBasisLine(basis)}
+            </p>
+            <SearchPlan assessment={assessment} where={where} />
+          </div>
+        )}
 
-      {references.length > 0 && (
-        <ReferencesSection
-          references={references}
-          onOpenReference={(title) => openSource(title, false)}
-        />
-      )}
+        {references.length > 0 && (
+          <ReferencesSection
+            references={references}
+            onOpenReference={(title) => openSource(title, false)}
+          />
+        )}
+      </FullReportExpandProvider>
 
       <ClaimPanel
         taskId={taskId}

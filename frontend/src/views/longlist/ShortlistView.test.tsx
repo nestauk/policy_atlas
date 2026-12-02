@@ -366,6 +366,32 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(assessMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("offers no Assess while the shortlist is empty", () => {
+    renderShortlist({}, (longlist) => {
+      for (const option of longlist.options!) option.shortlist = null;
+    });
+    expect(screen.queryByRole("button", { name: /^Assess/ })).not.toBeInTheDocument();
+  });
+
+  it("the progress card lists the run's options in the page's order, Added by you first", () => {
+    renderShortlist(
+      { active_run: { capability_run_id: "walk", status: "running", started_at: "2026-01-01T00:00:00Z" } },
+      (longlist) => {
+        longlist.options!.reverse();
+        for (const option of longlist.options!) {
+          if (holdsPlace(option)) option.assessment = { state: "searching", current: true, failure_reason: null, capability_run_id: "walk" };
+        }
+      },
+      [{ purpose: "assessment", status: "running", capability_run_id: "walk" }],
+    );
+    const card = screen.getByRole("heading", { name: "Assessing 2 options" }).parentElement!;
+    const lines = within(card).getAllByRole("listitem").map((line) => line.textContent ?? "");
+    const pageOrder = screen.getAllByRole("listitem").filter((row) => !card.contains(row));
+    const names = pageOrder.map((row) => within(row).getAllByRole("link")[0].textContent ?? "");
+    expect(lines[0]).toContain(names[0]);
+    expect(lines[1]).toContain(names[1]);
+  });
+
   it("shows a refused start in plain words", () => {
     assessError = { code: "too_many_options" };
     renderShortlist();

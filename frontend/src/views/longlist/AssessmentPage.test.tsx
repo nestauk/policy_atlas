@@ -50,6 +50,26 @@ describe("AssessmentPage", () => {
     expect(within(section).getAllByText("Comparable because")).toHaveLength(3);
   });
 
+  it("with both its own schemes and related ones, sets the related ones under Comparable policies inside the tried section", async () => {
+    const user = userEvent.setup();
+    const [first, ...rest] = MOCK_BOILER_ASSESSMENT.schemes!;
+    renderPage({
+      ...MOCK_BOILER_ASSESSMENT,
+      schemes: [...rest, { ...first, scheme: "A related scheme", comparable_because: "it also sets a date for new heating." }],
+    });
+    const section = await openSection(user, /^Where it has been tried/);
+    const part = within(section).getByRole("heading", { level: 3, name: "Comparable policies" });
+    expect(part.nextElementSibling).toHaveTextContent("A related scheme");
+    expect(part.nextElementSibling).not.toHaveTextContent(rest[0].scheme);
+  });
+
+  it("when every scheme is related, the section itself is Comparable policies, with no part of that name inside", async () => {
+    const user = userEvent.setup();
+    renderPage(MOCK_LICENSING_ASSESSMENT);
+    const section = await openSection(user, /^Comparable policies/);
+    expect(within(section).queryByRole("heading", { level: 3, name: "Comparable policies" })).not.toBeInTheDocument();
+  });
+
   it("stacks the chain: every box with its layer, a sentence and the evidence link beside every step, one critical mark", async () => {
     const user = userEvent.setup();
     renderPage(MOCK_LICENSING_ASSESSMENT);
@@ -118,6 +138,36 @@ describe("AssessmentPage", () => {
     expect(screen.getByTestId("location")).toHaveTextContent(`?source=${cite.task_source_snapshot_id}&option=o1`);
   });
 
+  it("gives each document of a table row its own marker, each opening that document", async () => {
+    const user = userEvent.setup();
+    const [one, two] = MOCK_BOILER_ASSESSMENT.page!.references!;
+    const cite = (reference: typeof one) => ({ document: "D001", line_from: 1, line_to: 2, task_source_snapshot_id: reference.source_id! });
+    const [row, ...rest] = MOCK_BOILER_ASSESSMENT.schemes!;
+    renderPage({ ...MOCK_BOILER_ASSESSMENT, schemes: [{ ...row, cites: [cite(two), cite(one)] }, ...rest] });
+    const section = await openSection(user, /^Where it has been tried/);
+    for (const reference of [one, two]) {
+      const marker = within(section).getAllByRole("button", { name: `Open ${reference.title}` })[0];
+      expect(marker).toHaveTextContent(`[${reference.n}]`);
+      await user.click(marker);
+      expect(screen.getByTestId("location")).toHaveTextContent(`?source=${reference.source_id}&option=o1`);
+    }
+  });
+
+  it("opens and closes every section with Show all and Hide all", async () => {
+    const user = userEvent.setup();
+    renderPage(MOCK_BOILER_ASSESSMENT);
+    const toggles = () =>
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .filter((heading) => heading.closest("section") !== null)
+        .flatMap((heading) => within(heading).queryAllByRole("button"));
+    expect(toggles().length).toBeGreaterThan(2);
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    for (const toggle of toggles()) expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "Hide all" }));
+    for (const toggle of toggles()) expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("lists each preference with Met, Not met or Cannot be checked and its reason", () => {
     renderPage({
       ...MOCK_BOILER_ASSESSMENT,
@@ -142,8 +192,10 @@ describe("AssessmentPage", () => {
     const user = userEvent.setup();
     renderPage(MOCK_BOILER_ASSESSMENT);
     expect(screen.getByText("140 documents: 38 read in full, 102 as abstract only. 34 searches.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /What we searched for/ }));
-    expect(screen.getByRole("heading", { name: "Effects" })).toBeInTheDocument();
+    // Its own level-2 heading, so the lanes are not read as part of the last section.
+    const plan = screen.getByRole("heading", { level: 2, name: /What we searched for/ });
+    await user.click(within(plan).getByRole("button"));
+    expect(screen.getByRole("heading", { level: 3, name: "Effects" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "The case against" })).toBeInTheDocument();
   });
 

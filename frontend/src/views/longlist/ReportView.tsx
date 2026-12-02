@@ -3,12 +3,13 @@ import { Link, useSearchParams } from "react-router";
 
 import type { components } from "../../api/gen/types";
 import { useRewriteReport, useStartAssessments } from "../../api/mutations";
-import { useTask, useTaskReport } from "../../api/queries";
+import { useLonglist, useTask, useTaskReport } from "../../api/queries";
 import { actionFailedNotice } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
 import {
   assessLabel,
   COMPARISON_COLUMNS,
+  isAssessing,
   notInReportLine,
   outOfDateLine,
   READ_BASELINE,
@@ -23,8 +24,15 @@ import { Button } from "../../ui/brand/Button";
 import { StatusMark } from "../../ui/brand/Card";
 import { cn } from "../../ui/brand/cn";
 import { LINK_CLASS } from "../../ui/brand/inlineActions";
+import { SOURCE_TITLE_LINK_CLASS } from "../../ui/brand/reference";
 import { CAPTION_LABEL_CLASS } from "../../ui/brand/label";
-import { SectionDisclosure, sectionAnchor, type OutlineSection } from "../ArtefactOutline";
+import {
+  FullReportExpandAllButton,
+  FullReportExpandProvider,
+  SectionDisclosure,
+  sectionAnchor,
+  type OutlineSection,
+} from "../ArtefactOutline";
 import { downloadFilename, sectionNavLabel, triggerTextDownload } from "../artefactPresentation";
 import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, SourceDossier } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
@@ -70,7 +78,7 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
             <tr key={row.option_id ?? `row-${index}`} className={cn("break-inside-avoid align-top max-md:block max-md:py-3", row.current_policy && "bg-paper-2")}>
               <th scope="row" className="py-3 pr-3 text-left text-body font-semibold text-navy max-md:block max-md:p-0 max-md:pb-1.5">
                 {row.option_id != null && !row.current_policy ? (
-                  <Link to={cardPath(taskId, row.option_id)} state={CARD_FROM_SHORTLIST} className={cn(LINK_CLASS, "text-body")}>
+                  <Link to={cardPath(taskId, row.option_id)} state={CARD_FROM_SHORTLIST} className={SOURCE_TITLE_LINK_CLASS}>
                     {name}
                   </Link>
                 ) : (
@@ -104,6 +112,7 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
 export function ReportView({ taskId }: { taskId: string }) {
   const read = useTaskReport(taskId);
   const task = useTask(taskId);
+  const longlist = useLonglist(taskId);
   const assess = useStartAssessments(taskId);
   const rewrite = useRewriteReport(taskId);
   const [claim, setClaim] = useState<Claim | null>(null);
@@ -123,6 +132,8 @@ export function ReportView({ taskId }: { taskId: string }) {
   const data = read.data;
   const running = isRunActive(task.data) || assess.isPending || rewrite.isPending;
   const toAssess = data?.to_assess ?? 0;
+  // The report waits while any option is still being assessed, as the progress card says.
+  const waiting = assess.isPending || (longlist.data?.options ?? []).some((option) => isAssessing(option.assessment));
 
   // The way to bring the report up to date: assess what is new, else rewrite it.
   const action = (
@@ -130,7 +141,7 @@ export function ReportView({ taskId }: { taskId: string }) {
       {running ? (
         <p role="status" className="inline-flex items-center gap-2 text-meta text-grey">
           <StatusMark tone="running" breathing />
-          {REPORT_LINE}: {REPORT_STATE_WORD.writing}
+          {REPORT_LINE}: {waiting ? REPORT_STATE_WORD.waiting : REPORT_STATE_WORD.writing}
         </p>
       ) : toAssess > 0 ? (
         <Button variant="primary" onClick={() => assess.mutate()}>
@@ -214,25 +225,33 @@ export function ReportView({ taskId }: { taskId: string }) {
         )}
       </header>
 
-      {sections.map((section, index) => {
-        const key = sectionKey(section, keyed)?.key;
-        const id = sectionAnchor(section.title, index);
-        return (
-          <SectionDisclosure key={id} id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
-            {(section.blocks ?? []).map((block) => (
-              <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
-            ))}
-            {key === "background" && (
-              <Link to={`/tasks/${taskId}/result?view=baseline`} className={cn(LINK_CLASS, "mt-4 inline-block text-body")}>
-                {READ_BASELINE}
-              </Link>
-            )}
-            {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
-          </SectionDisclosure>
-        );
-      })}
+      <FullReportExpandProvider>
+        {sections.length > 0 && (
+          <div className="mb-6 flex justify-end">
+            <FullReportExpandAllButton />
+          </div>
+        )}
 
-      {(page?.references ?? []).length > 0 && <ReferencesSection references={page?.references ?? []} onOpenReference={setSource} />}
+        {sections.map((section, index) => {
+          const key = sectionKey(section, keyed)?.key;
+          const id = sectionAnchor(section.title, index);
+          return (
+            <SectionDisclosure key={id} id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
+              {(section.blocks ?? []).map((block) => (
+                <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
+              ))}
+              {key === "background" && (
+                <Link to={`/tasks/${taskId}/result?view=baseline`} className={cn(LINK_CLASS, "mt-4 inline-block text-body")}>
+                  {READ_BASELINE}
+                </Link>
+              )}
+              {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
+            </SectionDisclosure>
+          );
+        })}
+
+        {(page?.references ?? []).length > 0 && <ReferencesSection references={page?.references ?? []} onOpenReference={setSource} />}
+      </FullReportExpandProvider>
 
       <ClaimPanel
         taskId={taskId}

@@ -155,10 +155,12 @@ export const TAKES_LABEL: Record<string, string> = {
   delivery_complexity: "Delivery complexity",
 };
 
-/** The chain's link to a step's paragraph, the conditions' heading, the preferences' heading. */
+/** The chain's link to a step's paragraph, the conditions' heading, the preferences' heading,
+ *  and the part of "Where it has been tried" that holds related schemes. */
 export const EVIDENCE_FOR_STEP = "Evidence for this step";
 export const CONDITIONS_HEADING = "Conditions";
 export const PREFERENCES_HEADING = "Your preferences";
+export const COMPARABLE_HEADING = "Comparable policies";
 
 /** A step's documents counted by scheme, in words: "3 schemes support it, 1 is mixed". Null with no scheme. */
 export function schemeCountWords(counts: components["schemas"]["SchemeCountOut"]): string | null {

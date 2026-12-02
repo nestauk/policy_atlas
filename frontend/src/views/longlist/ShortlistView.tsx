@@ -144,7 +144,11 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const assessing = startAssess.isPending || (walkActive && options.some((option) => isAssessing(option.assessment)));
   // The run the card follows: the newest assessment walk, or the one just started.
   const assessRunId = newest?.purpose === "assessment" ? newest.capability_run_id : (startAssess.data?.capability_run_id ?? null);
-  const runOptions = assessRunId === null ? [] : options.filter((option) => option.assessment?.capability_run_id === assessRunId);
+  // In the page's order: "Added by you", then the picks, then any no longer on the shortlist.
+  const runOptions =
+    assessRunId === null
+      ? []
+      : [...new Set([...addedByYou, ...picks, ...options])].filter((option) => option.assessment?.capability_run_id === assessRunId);
   const lastRunAssessed = !walkActive && newest !== null && newest.purpose === "assessment" && newest.status !== "running" && newest.status !== "paused";
   const runFailed = runOptions.filter((option) => option.assessment?.state === "failed").length;
   const runDone = {
@@ -157,7 +161,8 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const toAssess = placed.filter((option) => !isAssessedNow(option.assessment));
   const firstAssess = placed.every((option) => option.assessment == null);
   const assessOver = Math.max(0, placed.length - ASSESS_LIMIT);
-  const showAssess = assessing || placed.length === 0 || toAssess.length > 0;
+  // No Assess while the shortlist is empty: there is nothing to assess.
+  const showAssess = assessing || toAssess.length > 0;
   const assessOff = assessing ? null : assessOver > 0 ? assessLimitLine(assessOver) : walkActive ? "A walk is running." : null;
   const startAssessRun = () => startAssess.mutate();
 
@@ -407,7 +412,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
         <div className="mt-10 border-t border-line pt-6">
           <Button
             variant="primary"
-            disabled={assessing || placed.length === 0 || assessOff !== null}
+            disabled={assessing || assessOff !== null}
             aria-describedby={assessOff !== null ? "shortlist-assess-off" : undefined}
             onClick={startAssessRun}
           >

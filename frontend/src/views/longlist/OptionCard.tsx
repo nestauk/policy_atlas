@@ -609,6 +609,17 @@ export function OptionCard() {
         </h1>
     </>
   );
+  // Why it is excluded, on the card and on its assessment alike.
+  const exclusion = excluded && item.exclusion != null && (
+    <ExclusionBlock
+      facts={exclusionFacts(item.exclusion, who)}
+      addReason={
+        invitesReason(item.exclusion) ? (
+          <AddReason actions={actions} optionId={optionId} current={item.exclusion.reason ?? ""} />
+        ) : null
+      }
+    />
+  );
   const notice = actions.notice !== null && (
     <p role="alert" className="mt-3 text-body text-red">
       {actions.notice.text}
@@ -626,6 +637,7 @@ export function OptionCard() {
           header={
             <>
               {headerTop}
+              {exclusion}
               {notice}
             </>
           }
@@ -659,16 +671,7 @@ export function OptionCard() {
             labelled facts: who excluded it as the Red heading line, then
             Constraint and Why, labels in Meta Grey at a fixed width;
             "Add a reason" after the Why value while it invites one. */}
-        {excluded && item.exclusion != null && (
-          <ExclusionBlock
-            facts={exclusionFacts(item.exclusion, who)}
-            addReason={
-              invitesReason(item.exclusion) ? (
-                <AddReason actions={actions} optionId={optionId} current={item.exclusion.reason ?? ""} />
-              ) : null
-            }
-          />
-        )}
+        {exclusion}
 
         {notice}
       </header>

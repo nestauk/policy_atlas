@@ -135,6 +135,23 @@ describe("OptionCard — its assessment", () => {
     expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
   });
 
+  it("an assessed option that is later excluded keeps its exclusion and reason over the assessment", () => {
+    vi.mocked(queries.useOptionAssessment).mockReturnValueOnce({ data: MOCK_BOILER_ASSESSMENT, isPending: false } as unknown as ReturnType<
+      typeof queries.useOptionAssessment
+    >);
+    renderCard(MOCK_OPTION_ID_EXCLUDED, {
+      assessment: { state: "assessed", current: true, failure_reason: null, capability_run_id: null },
+      exclusion: {
+        by: "constrain",
+        constraint: "Only include options a local authority can fund directly.",
+        reason: "A local authority cannot fund this directly.",
+      },
+    });
+    expect(screen.getByText(MOCK_BOILER_ASSESSMENT.headline!)).toBeInTheDocument();
+    const block = screen.getByTestId("card-exclusion");
+    expect(within(block).getByText("A local authority cannot fund this directly.")).toBeInTheDocument();
+  });
+
   it("while it is assessed, the card as built with the state in words", () => {
     renderCard(optionId, { assessment: { state: "searching", current: true, failure_reason: null, capability_run_id: null } });
     expect(screen.getByText("Searching")).toBeInTheDocument();

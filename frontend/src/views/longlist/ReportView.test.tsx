@@ -11,7 +11,7 @@ import { TooltipProvider } from "../../ui/radix/Tooltip";
 import { reportMarkdown } from "./assessmentPresentation";
 import { ReportView } from "./ReportView";
 
-vi.mock("../../api/queries", () => ({ useTaskReport: vi.fn(), useTask: vi.fn() }));
+vi.mock("../../api/queries", () => ({ useTaskReport: vi.fn(), useTask: vi.fn(), useLonglist: vi.fn() }));
 vi.mock("../../api/mutations", () => ({ useStartAssessments: vi.fn(), useRewriteReport: vi.fn() }));
 
 const TASK_ID = "11111111-1111-1111-1111-111111111111";
@@ -37,6 +37,7 @@ const written = (rows = 4, overrides = {}) => ({ report: { ...mockScopingReport(
 describe("ReportView", () => {
   beforeEach(() => {
     vi.mocked(queries.useTask).mockReturnValue({ data: { name: "Heating", active_run: null } } as unknown as ReturnType<typeof queries.useTask>);
+    vi.mocked(queries.useLonglist).mockReturnValue({ data: { options: [] } } as unknown as ReturnType<typeof queries.useLonglist>);
     vi.mocked(mutations.useStartAssessments).mockReturnValue({ mutate: assessMutate, isPending: false, isError: false } as unknown as ReturnType<typeof mutations.useStartAssessments>);
     vi.mocked(mutations.useRewriteReport).mockReturnValue({ mutate: rewriteMutate, isPending: false, isError: false } as unknown as ReturnType<typeof mutations.useRewriteReport>);
     assessMutate.mockReset();
@@ -101,6 +102,43 @@ describe("ReportView", () => {
     renderReport(written(2, { out_of_date: true }));
     await user.click(screen.getByRole("button", { name: "Rewrite the report" }));
     expect(rewriteMutate).toHaveBeenCalledTimes(1);
+  });
+
+  describe("out of date while a run works", () => {
+    const running = (state: string) => {
+      vi.mocked(queries.useTask).mockReturnValue({
+        data: { name: "Heating", capability: "options_scoping", active_run: { capability_run_id: "walk", status: "running", started_at: "2026-01-01T00:00:00Z" } },
+      } as unknown as ReturnType<typeof queries.useTask>);
+      vi.mocked(queries.useLonglist).mockReturnValue({
+        data: { options: [{ option_id: OPTION_ID, assessment: { state, current: true, failure_reason: null, capability_run_id: "walk" } }] },
+      } as unknown as ReturnType<typeof queries.useLonglist>);
+      renderReport({ ...written(2, { out_of_date: true }), to_assess: 1 });
+    };
+
+    it("says the report waits for the options while one is still assessed", () => {
+      running("searching");
+      expect(screen.getByRole("status")).toHaveTextContent("Report: Waiting for the options");
+    });
+
+    it("says the report is being written once the options are done", () => {
+      running("assessed");
+      expect(screen.getByRole("status")).toHaveTextContent("Report: Writing");
+    });
+  });
+
+  it("opens and closes every section with Show all and Hide all", async () => {
+    const user = userEvent.setup();
+    renderReport(written());
+    const toggles = () =>
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .filter((heading) => heading.closest("section") !== null)
+        .flatMap((heading) => within(heading).queryAllByRole("button"));
+    expect(toggles().length).toBeGreaterThan(2);
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    for (const toggle of toggles()) expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "Hide all" }));
+    for (const toggle of toggles()) expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
   it("not written: one line and Rewrite the report", () => {
