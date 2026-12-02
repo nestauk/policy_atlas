@@ -152,8 +152,9 @@ outcomes of the boiler ban and says so in the scene caption.
 - **Evidence balance, the plot:** the same plot that Theory of change shows for a link
   (the BEAM plot), from the one shared component, with the analyst's words beside it. When
   the two differ: one sentence that starts "The count differs from our judgement because".
-- **Your preferences:** after "Would it work in {where}", one line for each: the preference,
-  then "Met", "Not met" or "Cannot be checked", then the reason.
+- **Your preferences:** in the header under the ratings, only when there are checks: the label
+  "Your preferences", then one line for each: the preference, then "Met", "Not met" or
+  "Cannot tell", then the reason. Not in the contents and never folded.
 - **Basis line** at the foot: "{n} documents: {a} read in full, {b} as abstract only.
   {s} searches." With "What we searched for", which opens the search plan by lane: "Effects" ·
   "Schemes" · "In {where}" · "Delivery" · "The case against" · "Related schemes".
