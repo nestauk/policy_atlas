@@ -57,10 +57,10 @@ describe("the Features tab", () => {
     expect(headers).toEqual(["Name", "Kind", "People", "Evidence search", "Theory of change", "Options scoping", "Actions"]);
     // Organisations, then cohorts, then people, each by name.
     expect(rowsOf("Settings")).toEqual([
-      "NestaOrganisation4——On",
-      "Spring pilotCohort18—OnOn",
-      "Mara Okaformara.okafor@nesta.org.ukPerson——On—",
-      "Tom Ellistom.ellis@nesta.org.ukPerson———Off",
+      "NestaOrganisation4InheritInheritOn",
+      "Spring pilotCohort18InheritOnOn",
+      "Mara Okaformara.okafor@nesta.org.ukPerson—InheritOnInherit",
+      "Tom Ellistom.ellis@nesta.org.ukPerson—InheritInheritOff",
     ]);
   });
 

@@ -16,7 +16,7 @@ cites this file by version. Looks live here, not in the contract.
   shape, same layout, same buttons, same outcomes.
 - The word on the pages is **feature**, never "capability" and never "flag".
 - A state is a mark and a word: a filled square and "On", an empty square and "Off". A
-  row with no setting shows a grey "—".
+  row with no setting shows a grey "Inherit" (owner ruling in the review; a dash read as "off").
 - Every count comes from the server.
 - A page has at most one primary button. The Features tab has none.
 - A menu item that opens a page or a dialog ends in "…". A button does not.
@@ -67,7 +67,7 @@ this person · Options scoping on, from Nesta.
   its own. To add one, open People, Cohorts or Organisations and choose Manage features in
   the row’s menu." A search field "Find a person, cohort or organisation". A table: Name
   (a person also shows the email) · Kind (Person, Cohort or Organisation) · People (the
-  member count; "—" for a person) · one column for each feature (On, Off or "—") · row
+  member count; "—" for a person) · one column for each feature (On, Off or a grey "Inherit") · row
   menu.
   - Row menu, one item: "Manage features…". It opens that row's Manage features page.
   - Sorted by kind (organisations, cohorts, people), then by name. 50 rows, then "Show
@@ -169,7 +169,7 @@ this person · Options scoping on, from Nesta.
 |---|---|---|---|---|
 | 1 | build, agent pass | 2026-12-03 | The "Inherits …" line shows only under Inherit (no blank line under On or Off). The line under a form title is capped at the reading width, which also applies to the quota pages. The People column in the Settings table is wider. Proposals left for the owner: the failed dialog's second sentence; the example table's row order (the build lists organisations first, as the rule says); refusal text as a sentence. | lead |
 | 2 | build, owner pass | | | owner |
-| 3 | review, agent pass | 2026-12-03 | Owner rulings in the review: the example table lists organisations, then cohorts, then people, as the built sort does; a refusal shows as a sentence; the failed dialogs get "The table shows what is saved now. Try again, or close."; a refused creation keeps the form open with a notice. Design lane fixes: the Feature column takes the spare width, so the row menu lines up with the other ops tables; the Inherit · On · Off control is described by its help sentence and its "Inherits …" line for a screen reader; a switch changed while a save runs is kept; a move cannot start while another saves; the Current access panel's rows match the quota page's panel; curly apostrophes in the cohort quota line. | lead |
+| 3 | review, agent pass | 2026-12-03 | Owner rulings in the review: the example table lists organisations, then cohorts, then people, as the built sort does; a refusal shows as a sentence; the failed dialogs get "The table shows what is saved now. Try again, or close."; a refused creation keeps the form open with a notice; a feature with no setting shows "Inherit" in the Settings table, not a dash. Design lane fixes: the Feature column takes the spare width, so the row menu lines up with the other ops tables; the Inherit · On · Off control is described by its help sentence and its "Inherits …" line for a screen reader; a switch changed while a save runs is kept; a move cannot start while another saves; the Current access panel's rows match the quota page's panel; curly apostrophes in the cohort quota line. | lead |
 | 4 | review, owner pass | | | owner |
 
 ## Deferred polish

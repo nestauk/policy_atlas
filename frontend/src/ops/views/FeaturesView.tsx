@@ -59,9 +59,9 @@ const MANAGE_PATH: Record<FeatureSubject["kind"], (id: string) => string> = {
 /** "19 of 25": people with access out of people counted. */
 const ofPeople = (feature: Feature) => `${formatCount(feature.people_with_access)} of ${formatCount(feature.people)}`;
 
-/** A feature's state: the filled mark and "On", the empty mark and "Off", or a grey "—" for no setting. */
+/** A feature's state: the filled mark and "On", the empty mark and "Off", or a grey "Inherit" for no setting. */
 function State({ value }: { value: boolean | null | undefined }) {
-  if (value == null) return <span className="text-grey">—</span>;
+  if (value == null) return <span className="text-grey">Inherit</span>;
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       <StatusMark tone={value ? "complete" : "idle"} className={cn(!value && "border border-grey bg-transparent")} />
