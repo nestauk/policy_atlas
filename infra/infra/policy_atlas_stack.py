@@ -130,6 +130,14 @@ class PolicyAtlasStack(Stack):
         # means every element is off. scripts/deploy.sh reads the same value
         # for the frontend build (VITE_FEEDBACK), so the two sides agree.
         feedback = be_config.get("feedback", "")
+        # The three-week follow-up (the "use_follow_up" element): the days
+        # after an output when its question becomes due and stops being due,
+        # and the first day whose outputs get one. An empty release date
+        # means that no output is ever due. Staging can set the delay to 0 to
+        # test the question on a new output.
+        follow_up_delay_days = str(be_config.get("follow_up_delay_days", 21))
+        follow_up_window_days = str(be_config.get("follow_up_window_days", 60))
+        follow_up_release_date = be_config.get("follow_up_release_date", "")
         # Product analytics (backend/src/policy_atlas/api/analytics.py): the
         # PostHog project key and host. A project key is write-only and not a
         # secret (PostHog puts it in browser code), so it is a plain value.
@@ -272,6 +280,9 @@ class PolicyAtlasStack(Stack):
                 "POLICY_ATLAS_MODEL_ROUTE": model_route,
                 "POLICY_ATLAS_UPLOAD_BUCKET": uploads_bucket.bucket_name,
                 "POLICY_ATLAS_FEEDBACK": feedback,
+                "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS": follow_up_delay_days,
+                "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS": follow_up_window_days,
+                "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE": follow_up_release_date,
                 "POSTHOG_API_KEY": posthog_api_key,
                 "POSTHOG_HOST": posthog_host,
                 "POLICY_ATLAS_VERSION": pa_version,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from datetime import date
 from math import isfinite
 from pathlib import Path
 from typing import Literal
@@ -25,6 +26,8 @@ FEEDBACK_ELEMENTS = frozenset(
         # The use-intent question on a theory of change, and on an options report.
         "use_intent_toc",
         "use_intent_scoping",
+        # "Did you use this in your work?", three weeks after an output.
+        "use_follow_up",
         "claim_flag",
         "problem_report",
         "onboarding",
@@ -70,6 +73,17 @@ class Settings:
         feedback_elements: The in-app feedback elements that are on
             (``POLICY_ATLAS_FEEDBACK``, a comma-separated list of names from
             :data:`FEEDBACK_ELEMENTS`). Empty by default: every element is off.
+        follow_up_delay_days: How many days after an output is completed its
+            follow-up question becomes due
+            (``POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS``). 0 makes a new output due
+            at once, for a test on staging.
+        follow_up_window_days: How many days after an output is completed its
+            follow-up stops being due (``POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS``).
+            More than the delay.
+        follow_up_release_date: The first day whose outputs get a follow-up
+            (``POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE``, an ISO date; the day
+            starts at 00:00 UTC). None by default: no output is ever due, so a
+            missing value never opens the feature.
         pa_version: The version of the running application
             (``POLICY_ATLAS_VERSION``, set from the git tag or commit at
             deploy time). Stored on each feedback event. None when unset.
@@ -119,6 +133,9 @@ class Settings:
     ingest_mode: IngestMode = "in_process"
     ingest_queue_url: str | None = None
     feedback_elements: frozenset[str] = frozenset()
+    follow_up_delay_days: int = 21
+    follow_up_window_days: int = 60
+    follow_up_release_date: date | None = None
     pa_version: str | None = None
     service_role: Literal["api", "ops"] = "api"
     self_signup_enabled: bool = False
@@ -163,6 +180,14 @@ def load_settings() -> Settings:
 
     ingest_mode = ingest_mode_from_env()
 
+    follow_up_delay_days = _nonnegative_int("POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS", default=21)
+    follow_up_window_days = _positive_int("POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS", default=60)
+    if follow_up_window_days <= follow_up_delay_days:
+        raise RuntimeError(
+            "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS must be more than "
+            "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"
+        )
+
     jwks_path = Path(jwks_path_value) if jwks_path_value is not None else None
     if jwks_path is not None and not jwks_path.is_file():
         raise RuntimeError("OIDC_JWKS_PATH must name an existing JWKS file")
@@ -186,6 +211,9 @@ def load_settings() -> Settings:
         ingest_mode=ingest_mode,
         ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
         feedback_elements=feedback_elements_from_env(),
+        follow_up_delay_days=follow_up_delay_days,
+        follow_up_window_days=follow_up_window_days,
+        follow_up_release_date=follow_up_release_date_from_env(),
         pa_version=_optional("POLICY_ATLAS_VERSION"),
         service_role=service_role_from_env(),
         self_signup_enabled=_optional("POLICY_ATLAS_SELF_SIGNUP") == "1",
@@ -223,6 +251,26 @@ def feedback_elements_from_env() -> frozenset[str]:
             f"the elements are {sorted(FEEDBACK_ELEMENTS)}"
         )
     return elements
+
+
+def follow_up_release_date_from_env() -> date | None:
+    """Read ``POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE``: the first day with follow-ups.
+
+    Returns:
+        The date, or ``None`` when the variable is unset or blank.
+
+    Raises:
+        RuntimeError: The value is not an ISO date (``2027-01-12``).
+    """
+    value = _optional("POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE")
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise RuntimeError(
+            "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE must be an ISO date, for example 2027-01-12"
+        ) from exc
 
 
 def features_on_from_env() -> frozenset[str]:

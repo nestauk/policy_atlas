@@ -232,9 +232,83 @@ export interface paths {
          *     Raises:
          *         HTTPException: 404 when the element is off, or when the task, the
          *             report or the document is absent or not readable by the caller.
+         *             404 for a follow-up answer that is not due or not the owner's.
          *             422 for an override of a document that was not screened out.
          */
         post: operations["submit_feedback_api_v1_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Follow Ups
+         * @description List the follow-up questions that are due for the caller.
+         *
+         *     The tasks list reads it with no ``task_id``. An output page reads it with
+         *     its ``task_id``.
+         *
+         *     Args:
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (the flag, and when a follow-up is due).
+         *         task_id: Read one task only. Its follow-up is then returned while it
+         *             is due, answered or not, with the id of the stored answer.
+         *
+         *     Returns:
+         *         The due follow-ups of tasks that the caller owns, newest output first.
+         *         Empty for a task that the caller does not own.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the follow-up is off.
+         */
+        get: operations["list_follow_ups_api_v1_feedback_follow_ups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/follow-ups/shown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Follow Ups Shown
+         * @description Store that the browser showed follow-up questions to the caller.
+         *
+         *     Only the first show of each output is kept. A target that is not a due
+         *     follow-up of the caller is ignored, so the caller cannot mark an output of
+         *     another person.
+         *
+         *     Args:
+         *         body: The outputs whose question was shown.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (the flag, and when a follow-up is due).
+         *
+         *     Returns:
+         *         An empty 204 response.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the follow-up is off.
+         */
+        post: operations["mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4466,7 +4540,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating";
+            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome";
             /** Payload */
             payload: {
                 [key: string]: unknown;
@@ -4481,6 +4555,75 @@ export interface components {
             target_type: string;
         };
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
+        /**
+         * FollowUpListOut
+         * @description The caller's due follow-ups, newest output first.
+         */
+        FollowUpListOut: {
+            /** Data */
+            data: components["schemas"]["FollowUpOut"][];
+        };
+        /**
+         * FollowUpOut
+         * @description One follow-up question that is due for the caller.
+         */
+        FollowUpOut: {
+            /** Capability */
+            capability: string;
+            /**
+             * Completed At
+             * Format: date-time
+             * @description When the output was completed.
+             */
+            completed_at: string;
+            /**
+             * Outcome Event Id
+             * @description The caller's stored answer. Always null in the list of every task, which leaves out an answered follow-up.
+             */
+            outcome_event_id?: string | null;
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "report" | "task";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Task Name */
+            task_name: string;
+        };
+        /**
+         * FollowUpShownIn
+         * @description The follow-ups that the browser has just shown to the caller.
+         */
+        FollowUpShownIn: {
+            /** Targets */
+            targets: components["schemas"]["FollowUpTarget"][];
+        };
+        /**
+         * FollowUpTarget
+         * @description The output that a follow-up is about.
+         */
+        FollowUpTarget: {
+            /**
+             * Target Id
+             * Format: uuid
+             * @description The report's ``artefact_id``, or the ``task_id`` of a theory of change.
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "report" | "task";
+        };
         /**
          * FreeTextCompileOut
          * @description The 202 body returned for a `free_text` check-in response.
@@ -10373,6 +10516,58 @@ export interface components {
             use_intent: "as_is" | "with_edits" | "no" | "dismissed";
         };
         /**
+         * UseOutcomeIn
+         * @description The follow-up: "Did you use this in your work?", three weeks after an output.
+         *
+         *     Only the owner of the task is asked, about the latest completed output of
+         *     the task, while the follow-up is due. The output is named as for
+         *     :class:`UseIntentIn`: ``artefact_id`` for a report, absent for a theory of
+         *     change. A toggle: one answer per user and output, which the owner can
+         *     change while the follow-up is due. ``not_yet`` and ``dismissed`` ("Not
+         *     now") are recorded, so that the question is not asked again.
+         *
+         *     The request has no ``shown_at``: the server stores the first show itself.
+         */
+        UseOutcomeIn: {
+            /**
+             * Artefact Id
+             * @description The report that the answer is about. Absent for a theory of change, where the answer is about the task.
+             */
+            artefact_id?: string | null;
+            /**
+             * How Used
+             * @description How the output was used. Optional, and only with a Yes answer.
+             */
+            how_used?: ("shared" | "informed_briefing" | "starting_point" | "background" | "other")[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "use_outcome";
+            /** Note */
+            note?: string | null;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "tasks_list_follow_up" | "output_follow_up";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Use Outcome
+             * @enum {string}
+             */
+            use_outcome: "as_is" | "with_edits" | "no" | "not_yet" | "dismissed";
+            /**
+             * Why Not
+             * @description Why the output was not used. Optional, and only with the answer ``no``. A change reason must belong to the capability of the task.
+             */
+            why_not?: (("missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("missing_steps" | "implausible_links" | "missing_evidence" | "accuracy_concern" | "other") | ("missing_options" | "wrong_assessment" | "missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("no_longer_needed" | "used_another_source"))[];
+        };
+        /**
          * UserProfileIn
          * @description Inbound body for ``PUT /api/v1/me/profile``.
          *
@@ -10821,7 +11016,7 @@ export interface operations {
         parameters: {
             query: {
                 task_id: string;
-                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating";
+                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome";
             };
             header?: never;
             path?: never;
@@ -10858,7 +11053,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"] | components["schemas"]["RatingIn"];
+                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"] | components["schemas"]["RatingIn"] | components["schemas"]["UseOutcomeIn"];
             };
         };
         responses: {
@@ -10870,6 +11065,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FeedbackOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_follow_ups_api_v1_feedback_follow_ups_get: {
+        parameters: {
+            query?: {
+                task_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpShownIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

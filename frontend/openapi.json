@@ -3615,7 +3615,8 @@
               "use_intent",
               "claim_flag",
               "problem_report",
-              "rating"
+              "rating",
+              "use_outcome"
             ],
             "title": "Kind",
             "type": "string"
@@ -3683,6 +3684,129 @@
             "$ref": "#/components/schemas/IcfFindingOut"
           }
         ]
+      },
+      "FollowUpListOut": {
+        "description": "The caller's due follow-ups, newest output first.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/FollowUpOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FollowUpListOut",
+        "type": "object"
+      },
+      "FollowUpOut": {
+        "description": "One follow-up question that is due for the caller.",
+        "properties": {
+          "capability": {
+            "title": "Capability",
+            "type": "string"
+          },
+          "completed_at": {
+            "description": "When the output was completed.",
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "outcome_event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's stored answer. Always null in the list of every task, which leaves out an answered follow-up.",
+            "title": "Outcome Event Id"
+          },
+          "target_id": {
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "report",
+              "task"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_name",
+          "capability",
+          "target_type",
+          "target_id",
+          "completed_at"
+        ],
+        "title": "FollowUpOut",
+        "type": "object"
+      },
+      "FollowUpShownIn": {
+        "additionalProperties": false,
+        "description": "The follow-ups that the browser has just shown to the caller.",
+        "properties": {
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/FollowUpTarget"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "title": "FollowUpShownIn",
+        "type": "object"
+      },
+      "FollowUpTarget": {
+        "additionalProperties": false,
+        "description": "The output that a follow-up is about.",
+        "properties": {
+          "target_id": {
+            "description": "The report's ``artefact_id``, or the ``task_id`` of a theory of change.",
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "report",
+              "task"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_type",
+          "target_id"
+        ],
+        "title": "FollowUpTarget",
+        "type": "object"
       },
       "FreeTextCompileOut": {
         "description": "The 202 body returned for a `free_text` check-in response.\n\nArgs:\n    render: The compiled fan-out render \u2014 the confirm-gate content of\n        record. Nothing applies until confirmed.\n    confirm_token: Opaque token the client echoes back in a\n        `free_text_confirm` response.",
@@ -16509,6 +16633,139 @@
         "title": "UseIntentIn",
         "type": "object"
       },
+      "UseOutcomeIn": {
+        "additionalProperties": false,
+        "description": "The follow-up: \"Did you use this in your work?\", three weeks after an output.\n\nOnly the owner of the task is asked, about the latest completed output of\nthe task, while the follow-up is due. The output is named as for\n:class:`UseIntentIn`: ``artefact_id`` for a report, absent for a theory of\nchange. A toggle: one answer per user and output, which the owner can\nchange while the follow-up is due. ``not_yet`` and ``dismissed`` (\"Not\nnow\") are recorded, so that the question is not asked again.\n\nThe request has no ``shown_at``: the server stores the first show itself.",
+        "properties": {
+          "artefact_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report that the answer is about. Absent for a theory of change, where the answer is about the task.",
+            "title": "Artefact Id"
+          },
+          "how_used": {
+            "description": "How the output was used. Optional, and only with a Yes answer.",
+            "items": {
+              "enum": [
+                "shared",
+                "informed_briefing",
+                "starting_point",
+                "background",
+                "other"
+              ],
+              "type": "string"
+            },
+            "title": "How Used",
+            "type": "array"
+          },
+          "kind": {
+            "const": "use_outcome",
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "surface": {
+            "enum": [
+              "tasks_list_follow_up",
+              "output_follow_up"
+            ],
+            "title": "Surface",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "use_outcome": {
+            "enum": [
+              "as_is",
+              "with_edits",
+              "no",
+              "not_yet",
+              "dismissed"
+            ],
+            "title": "Use Outcome",
+            "type": "string"
+          },
+          "why_not": {
+            "description": "Why the output was not used. Optional, and only with the answer ``no``. A change reason must belong to the capability of the task.",
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "missing_evidence",
+                    "wrong_emphasis",
+                    "accuracy_concern",
+                    "length",
+                    "tone_or_format",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "missing_steps",
+                    "implausible_links",
+                    "missing_evidence",
+                    "accuracy_concern",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "missing_options",
+                    "wrong_assessment",
+                    "missing_evidence",
+                    "wrong_emphasis",
+                    "accuracy_concern",
+                    "length",
+                    "tone_or_format",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "no_longer_needed",
+                    "used_another_source"
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Why Not",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "surface",
+          "task_id",
+          "use_outcome"
+        ],
+        "title": "UseOutcomeIn",
+        "type": "object"
+      },
       "UserProfileIn": {
         "additionalProperties": false,
         "description": "Inbound body for ``PUT /api/v1/me/profile``.\n\nThe first three questions (the workplace, the role and the uses) are\nrequired. ``profession`` and ``panel_opt_in`` are optional.",
@@ -17448,7 +17705,8 @@
                 "use_intent",
                 "claim_flag",
                 "problem_report",
-                "rating"
+                "rating",
+                "use_outcome"
               ],
               "title": "Kind",
               "type": "string"
@@ -17488,7 +17746,7 @@
         ]
       },
       "post": {
-        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report is resolved on a worker thread. The request waits\nfor the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has\na pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer\nwhen the resolver is done.\n\nArgs:\n    body: The validated record of one kind.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    analytics: The PostHog sender, or ``None`` when analytics is off.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        422 for an override of a document that was not screened out.",
+        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report is resolved on a worker thread. The request waits\nfor the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has\na pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer\nwhen the resolver is done.\n\nArgs:\n    body: The validated record of one kind.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    analytics: The PostHog sender, or ``None`` when analytics is off.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        404 for a follow-up answer that is not due or not the owner's.\n        422 for an override of a document that was not screened out.",
         "operationId": "submit_feedback_api_v1_feedback_post",
         "requestBody": {
           "content": {
@@ -17502,7 +17760,8 @@
                     "problem_report": "#/components/schemas/ProblemReportIn",
                     "rating": "#/components/schemas/RatingIn",
                     "screening_override": "#/components/schemas/ScreeningOverrideIn",
-                    "use_intent": "#/components/schemas/UseIntentIn"
+                    "use_intent": "#/components/schemas/UseIntentIn",
+                    "use_outcome": "#/components/schemas/UseOutcomeIn"
                   },
                   "propertyName": "kind"
                 },
@@ -17527,6 +17786,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/RatingIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UseOutcomeIn"
                   }
                 ],
                 "title": "Body"
@@ -17563,6 +17825,102 @@
           }
         ],
         "summary": "Submit Feedback",
+        "tags": [
+          "feedback"
+        ]
+      }
+    },
+    "/api/v1/feedback/follow-ups": {
+      "get": {
+        "description": "List the follow-up questions that are due for the caller.\n\nThe tasks list reads it with no ``task_id``. An output page reads it with\nits ``task_id``.\n\nArgs:\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (the flag, and when a follow-up is due).\n    task_id: Read one task only. Its follow-up is then returned while it\n        is due, answered or not, with the id of the stored answer.\n\nReturns:\n    The due follow-ups of tasks that the caller owns, newest output first.\n    Empty for a task that the caller does not own.\n\nRaises:\n    HTTPException: 404 when the follow-up is off.",
+        "operationId": "list_follow_ups_api_v1_feedback_follow_ups_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Follow Ups",
+        "tags": [
+          "feedback"
+        ]
+      }
+    },
+    "/api/v1/feedback/follow-ups/shown": {
+      "post": {
+        "description": "Store that the browser showed follow-up questions to the caller.\n\nOnly the first show of each output is kept. A target that is not a due\nfollow-up of the caller is ignored, so the caller cannot mark an output of\nanother person.\n\nArgs:\n    body: The outputs whose question was shown.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (the flag, and when a follow-up is due).\n\nReturns:\n    An empty 204 response.\n\nRaises:\n    HTTPException: 404 when the follow-up is off.",
+        "operationId": "mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowUpShownIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark Follow Ups Shown",
         "tags": [
           "feedback"
         ]

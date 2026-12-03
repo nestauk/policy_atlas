@@ -29,6 +29,9 @@ API_ENVIRONMENT_NAMES = {
     "POLICY_ATLAS_MODEL_ROUTE",
     "POLICY_ATLAS_UPLOAD_BUCKET",
     "POLICY_ATLAS_FEEDBACK",
+    "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS",
+    "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS",
+    "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE",
     "POSTHOG_API_KEY",
     "POSTHOG_HOST",
     "POLICY_ATLAS_VERSION",
@@ -110,6 +113,9 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
     assert environment["POLICY_ATLAS_FEEDBACK"] == ""
+    assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "60"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == ""
     assert environment["POSTHOG_API_KEY"] == ""
     assert environment["POSTHOG_HOST"] == ""
     assert environment["POLICY_ATLAS_VERSION"] == ""

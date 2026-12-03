@@ -8,6 +8,10 @@ Order of work for a submit. The Postgres row commits first, because Postgres
 is the system of record. The Langfuse score is written after the commit. A
 failure of the mirror is logged and does not fail the request.
 
+The three-week follow-up (``use_outcome``) has two more routes: the read of
+the caller's due follow-ups, and the mark that one was shown. The rule for
+"due" is in :mod:`policy_atlas.api.follow_up`.
+
 A problem report is also emailed after the response: one copy to the team
 inbox, and one to the user when they asked for it. A failed email is logged
 and the stored report is not changed.
@@ -27,7 +31,7 @@ from typing import Annotated, Any, NamedTuple, get_args
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from langfuse import Langfuse
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -40,6 +44,9 @@ from policy_atlas.api.contract.feedback import (
     FeedbackKind,
     FeedbackListOut,
     FeedbackOut,
+    FollowUpListOut,
+    FollowUpOut,
+    FollowUpShownIn,
     MissingPaperIn,
     MissingPaperResolutionOut,
     ProblemReportIn,
@@ -49,6 +56,8 @@ from policy_atlas.api.contract.feedback import (
     TocChangeReason,
     UseIntentChangeReason,
     UseIntentIn,
+    UseOutcomeIn,
+    WhyNotOnlyReason,
 )
 from policy_atlas.api.deps import (
     get_analytics_sender,
@@ -59,6 +68,14 @@ from policy_atlas.api.deps import (
     get_optional_mailer,
     get_paper_lookup,
     get_settings,
+)
+from policy_atlas.api.follow_up import (
+    active_record_id,
+    follow_ups,
+    is_due,
+    latest_output,
+    mark_shown,
+    toc_report_walk,
 )
 from policy_atlas.api.identity import provision_user
 from policy_atlas.api.missing_paper import PaperLookup, resolve_and_store
@@ -78,11 +95,8 @@ from policy_atlas.core.schema import (
     block,
     capability_run,
     citation,
-    event_log,
-    evidence_scope,
     feedback_event,
     missing_paper_resolution,
-    runs,
     scoping_report,
     source_snapshot,
     task_source_snapshot,
@@ -93,7 +107,6 @@ from policy_atlas.runtime.capability_registry import (
     OPTIONS_SCOPING,
     THEORY_OF_CHANGE,
 )
-from policy_atlas.runtime.toc_plan import TOC_PURPOSE, TOC_WALK_CHECK, TOC_WALK_KEY
 
 log = structlog.get_logger(__name__)
 
@@ -115,6 +128,7 @@ ELEMENT_OF_KIND: dict[str, str] = {
     # behind the claim flag's element. Give it its own element when a second
     # output takes a rating.
     "rating": "claim_flag",
+    "use_outcome": "use_follow_up",
 }
 
 
@@ -183,6 +197,19 @@ USE_INTENT_SCORE: dict[str, float | str] = {
     "no": 0.0,
     "dismissed": "dismissed",
 }
+#: The Langfuse score values of a follow-up answer. "Not yet" and "Not now"
+#: have no number, so each is a categorical score under the same name.
+USE_OUTCOME_SCORE: dict[str, float | str] = {
+    "as_is": 2.0,
+    "with_edits": 1.0,
+    "no": 0.0,
+    "not_yet": "not_yet",
+    "dismissed": "dismissed",
+}
+#: The follow-up answers that mean "Yes". Only these take "How did you use it?".
+USE_OUTCOME_YES = frozenset({"as_is", "with_edits"})
+#: The "Why not?" codes that every capability has, beside its change reasons.
+WHY_NOT_ONLY = frozenset(get_args(WhyNotOnlyReason))
 #: The Langfuse score value of a claim flag that has a note and no reason.
 CLAIM_FLAG_NO_REASON = "reported"
 #: The Langfuse score values of a rating (thumbs-up, thumbs-down).
@@ -518,51 +545,6 @@ def _screening_override(conn: Connection, body: ScreeningOverrideIn, user_id: st
     )
 
 
-def _toc_report_walk(conn: Connection, task_id: uuid.UUID) -> uuid.UUID | None:
-    """Return the walk that wrote the report of a theory of change.
-
-    This is the latest successful check walk whose ``toc_report`` step
-    completed. A check of named links ("Check again", "Find more evidence")
-    is also a successful check walk, but it does not rewrite the report and
-    has no ``toc_report`` trace, so it is not returned.
-
-    Args:
-        conn: Open database connection.
-        task_id: The theory-of-change task.
-
-    Returns:
-        The ``capability_run_id`` of that walk, or ``None`` when no check has
-        written a report.
-    """
-    wrote_report = exists().where(
-        runs.c.capability_run_id == capability_run.c.capability_run_id,
-        event_log.c.run_id == runs.c.run_id,
-        event_log.c.task_id == runs.c.task_id,
-        event_log.c.event_type == "component.completed",
-        event_log.c.payload["component"].astext == "toc_report",
-    )
-    return conn.execute(
-        select(capability_run.c.capability_run_id)
-        .select_from(
-            capability_run.join(
-                evidence_scope,
-                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
-                & (evidence_scope.c.task_id == capability_run.c.task_id),
-            )
-        )
-        .where(
-            capability_run.c.task_id == task_id,
-            capability_run.c.parent_capability_run_id.is_(None),
-            capability_run.c.status.in_(("succeeded", "degraded")),
-            evidence_scope.c.purpose == TOC_PURPOSE,
-            evidence_scope.c.context[TOC_WALK_KEY].astext == TOC_WALK_CHECK,
-            wrote_report,
-        )
-        .order_by(capability_run.c.started_at.desc())
-        .limit(1)
-    ).scalar_one_or_none()
-
-
 def _use_target(
     conn: Connection, capability: str, task_id: uuid.UUID, artefact_id: uuid.UUID | None
 ) -> tuple[str, str, uuid.UUID]:
@@ -588,10 +570,10 @@ def _use_target(
     if capability == THEORY_OF_CHANGE:
         if artefact_id is not None:
             raise HTTPException(status_code=422, detail="a theory of change has no artefact_id")
-        run_id = _toc_report_walk(conn, task_id)
-        if run_id is None:
+        walk = toc_report_walk(conn, task_id)
+        if walk is None:
             raise _not_found()
-        return "task", str(task_id), run_id
+        return "task", str(task_id), walk.capability_run_id
     if artefact_id is None:
         raise HTTPException(status_code=422, detail="artefact_id is required")
     run_id = _run_of_report(conn, task_id, artefact_id)
@@ -642,6 +624,75 @@ def _use_intent(conn: Connection, body: UseIntentIn, user_id: str) -> _Prepared:
         capability_run_id=run_id,
         component=rules.component,
         score_value=USE_INTENT_SCORE[body.use_intent],
+        score_comment=body.note,
+        score_metadata=answer,
+    )
+
+
+def _use_outcome(
+    conn: Connection, settings: Settings, body: UseOutcomeIn, user_id: str
+) -> _Prepared:
+    """Prepare a follow-up answer. The trace is the trace of a use-intent answer.
+
+    The server stores when the question was first shown (``follow_up_shown``),
+    how many days after the output the answer came, and the id of the caller's
+    use-intent answer on the same output, so that intent and outcome pair.
+
+    Args:
+        conn: Open database connection.
+        settings: The application settings (when a follow-up is due).
+        body: The answer.
+        user_id: The caller.
+
+    Raises:
+        HTTPException: 404 when the caller does not own the task, when the
+            named output is not the latest output of the task, or when no
+            follow-up is due for it. 422 when ``how_used`` comes with an
+            answer that is not a Yes, when ``why_not`` comes with an answer
+            that is not ``no``, or when a ``why_not`` code belongs to another
+            capability.
+    """
+    owned = accessible_task(conn, task_id=body.task_id, user_id=user_id).row
+    if owned["owner_user_id"] != user_id:
+        raise _not_found()
+    rules = USE_INTENT_RULES[owned["capability"]]
+    output = latest_output(conn, owned["capability"], body.task_id)
+    answered_at = datetime.now(UTC)
+    if output is None or not is_due(settings, output.completed_at, answered_at):
+        raise _not_found()
+    # A report is named by its id. A theory of change is the task, with no id.
+    named = None if body.artefact_id is None else str(body.artefact_id)
+    if named != (output.target_id if output.target_type == "report" else None):
+        raise _not_found()
+    if body.how_used and body.use_outcome not in USE_OUTCOME_YES:
+        raise HTTPException(status_code=422, detail="how_used is for a Yes answer")
+    if body.why_not and body.use_outcome != "no":
+        raise HTTPException(status_code=422, detail="why_not is for the answer no")
+    if not set(body.why_not) <= rules.reasons | WHY_NOT_ONLY:
+        raise HTTPException(status_code=422, detail="a reason is for another kind of task")
+    answer: dict[str, Any] = {"use_outcome": body.use_outcome}
+    if body.how_used:
+        answer["how_used"] = body.how_used
+    if body.why_not:
+        answer["why_not"] = body.why_not
+    use_intent_id = active_record_id(conn, user_id, "use_intent", output)
+    payload = {
+        **answer,
+        # An answer with no show before it is its own first show.
+        "shown_at": mark_shown(conn, user_id, output, answered_at).isoformat(),
+        "answered_at": answered_at.isoformat(),
+        "days_since_completed": (answered_at - output.completed_at).days,
+        "use_intent_event_id": str(use_intent_id) if use_intent_id is not None else None,
+    }
+    if body.note:
+        payload["note"] = body.note
+    return _Prepared(
+        target_type=output.target_type,
+        target_id=output.target_id,
+        payload=payload,
+        capability_run_id=output.capability_run_id,
+        component=rules.component,
+        score_value=USE_OUTCOME_SCORE[body.use_outcome],
         score_comment=body.note,
         score_metadata=answer,
     )
@@ -768,6 +819,7 @@ def _rating(conn: Connection, body: RatingIn, user_id: str) -> _Prepared:
 
 
 #: One prepare function per kind. Each checks access and builds the record.
+#: ``use_outcome`` is not here: its function also takes the settings.
 _PREPARE: dict[str, Callable[[Connection, Any, str], _Prepared]] = {
     "citation_flag": _citation_flag,
     "problem_report": _problem_report,
@@ -882,6 +934,7 @@ def submit_feedback(
     Raises:
         HTTPException: 404 when the element is off, or when the task, the
             report or the document is absent or not readable by the caller.
+            404 for a follow-up answer that is not due or not the owner's.
             422 for an override of a document that was not screened out.
     """
     if not isinstance(body, UseIntentIn):
@@ -892,7 +945,11 @@ def submit_feedback(
                 provision_user(conn, user.user_id)
                 if isinstance(body, UseIntentIn):
                     _require_use_intent(conn, settings, body.task_id, user.user_id)
-                prepared = _PREPARE[body.kind](conn, body, user.user_id)
+                prepared = (
+                    _use_outcome(conn, settings, body, user.user_id)
+                    if isinstance(body, UseOutcomeIn)
+                    else _PREPARE[body.kind](conn, body, user.user_id)
+                )
                 if isinstance(body, MissingPaperIn):
                     earlier = _same_report(conn, user.user_id, prepared)
                     if earlier is not None:
@@ -1026,6 +1083,83 @@ def list_feedback(
             .order_by(feedback_event.c.created_at.desc())
         ).mappings().all()
     return FeedbackListOut(data=[_feedback_out(row) for row in rows])
+
+
+# The two follow-up routes are above ``GET /{feedback_event_id}``. FastAPI
+# tries routes in the order of declaration: below it, ``follow-ups`` is read
+# as a record id and the request gets a 422.
+@router.get("/follow-ups", response_model=FollowUpListOut)
+def list_follow_ups(
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    task_id: uuid.UUID | None = None,
+) -> FollowUpListOut:
+    """List the follow-up questions that are due for the caller.
+
+    The tasks list reads it with no ``task_id``. An output page reads it with
+    its ``task_id``.
+
+    Args:
+        user: The authenticated caller.
+        engine: The process engine.
+        settings: The application settings (the flag, and when a follow-up is due).
+        task_id: Read one task only. Its follow-up is then returned while it
+            is due, answered or not, with the id of the stored answer.
+
+    Returns:
+        The due follow-ups of tasks that the caller owns, newest output first.
+        Empty for a task that the caller does not own.
+
+    Raises:
+        HTTPException: 404 when the follow-up is off.
+    """
+    _require_element(settings, "use_follow_up")
+    with engine.connect() as conn:
+        due = follow_ups(conn, settings, user.user_id, task_id=task_id)
+    return FollowUpListOut(
+        data=[
+            FollowUpOut.model_validate(
+                {**follow_up._asdict(), **follow_up.output._asdict()}
+            )
+            for follow_up in due
+        ]
+    )
+
+
+@router.post("/follow-ups/shown", status_code=status.HTTP_204_NO_CONTENT)
+def mark_follow_ups_shown(
+    body: FollowUpShownIn,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> Response:
+    """Store that the browser showed follow-up questions to the caller.
+
+    Only the first show of each output is kept. A target that is not a due
+    follow-up of the caller is ignored, so the caller cannot mark an output of
+    another person.
+
+    Args:
+        body: The outputs whose question was shown.
+        user: The authenticated caller.
+        engine: The process engine.
+        settings: The application settings (the flag, and when a follow-up is due).
+
+    Returns:
+        An empty 204 response.
+
+    Raises:
+        HTTPException: 404 when the follow-up is off.
+    """
+    _require_element(settings, "use_follow_up")
+    shown = {(target.target_type, str(target.target_id)) for target in body.targets}
+    with engine.begin() as conn:
+        provision_user(conn, user.user_id)
+        for follow_up in follow_ups(conn, settings, user.user_id):
+            if (follow_up.output.target_type, follow_up.output.target_id) in shown:
+                mark_shown(conn, user.user_id, follow_up.output, datetime.now(UTC))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{feedback_event_id}", response_model=FeedbackOut)

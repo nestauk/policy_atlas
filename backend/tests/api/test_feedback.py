@@ -35,14 +35,18 @@ Headers = dict[str, str]
 
 @contextmanager
 def feedback_client(
-    tmp_path: Path, *elements: str
+    tmp_path: Path, *elements: str, **settings_values: Any
 ) -> Iterator[tuple[TestClient, Headers, Headers, FakeLangfuse]]:
-    """Yield a client with the named feedback elements on and a fake Langfuse."""
+    """Yield a client with the named feedback elements on and a fake Langfuse.
+
+    ``settings_values`` are other fields of ``Settings`` (the follow-up's delay).
+    """
     langfuse = FakeLangfuse()
     with api_client(
         tmp_path,
         overrides={get_langfuse_client: lambda: langfuse},
         feedback_elements=frozenset(elements),
+        settings_values=settings_values,
     ) as (client, owner, other):
         yield client, owner, other, langfuse
 

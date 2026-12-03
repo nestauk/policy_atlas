@@ -105,8 +105,11 @@ def _seed_check(
     return str(walk.walk_id)
 
 
-def _seed_scoping(engine: Engine, task_id: str) -> dict[str, str]:
-    """Give an options task a baseline and a comparison report, each with its walk."""
+def _seed_scoping(engine: Engine, task_id: str, *, age_days: int = 0) -> dict[str, str]:
+    """Give an options task a baseline and a comparison report, each with its walk.
+
+    ``age_days`` is how long ago the comparison report was written.
+    """
     task_uuid = uuid.UUID(task_id)
     ids = {"baseline": uuid.uuid4(), "report": uuid.uuid4()}
     with engine.begin() as conn:
@@ -132,7 +135,7 @@ def _seed_scoping(engine: Engine, task_id: str) -> dict[str, str]:
                 covers=[],
                 artefact_id=ids["report"],
                 capability_run_id=walk.walk_id,
-                created_at=now(),
+                created_at=now() - timedelta(days=age_days),
             )
         )
     return {

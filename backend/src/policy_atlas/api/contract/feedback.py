@@ -20,6 +20,9 @@ from pydantic import BaseModel, ConfigDict, Field
 FEEDBACK_NOTE_MAX = 2000
 FEEDBACK_DESCRIPTION_MAX = 5000
 FEEDBACK_SHORT_TEXT_MAX = 500
+#: How many follow-ups the card on the tasks list shows, so how many "shown"
+#: marks one request can hold.
+FOLLOW_UP_CARD_ROWS = 3
 
 FeedbackKind = Literal[
     "citation_flag",
@@ -29,6 +32,7 @@ FeedbackKind = Literal[
     "claim_flag",
     "problem_report",
     "rating",
+    "use_outcome",
 ]
 
 MissingPaperFailureStage = Literal[
@@ -70,6 +74,12 @@ ScopingChangeReason = Literal[
     "tone_or_format",
     "other",
 ]
+UseOutcome = Literal["as_is", "with_edits", "no", "not_yet", "dismissed"]
+#: "How did you use it?", after a "Yes" to the follow-up question.
+HowUsed = Literal["shared", "informed_briefing", "starting_point", "background", "other"]
+#: "Why not?", after a "No" to the follow-up question: the change reasons of
+#: the task's capability, and these two.
+WhyNotOnlyReason = Literal["no_longer_needed", "used_another_source"]
 CitationFlagReason = Literal["off_topic", "wrong_population", "not_evidence", "duplicate", "other"]
 
 
@@ -204,6 +214,44 @@ class UseIntentIn(BaseModel):
     shown_at: datetime = Field(description="When the browser first showed the question.")
 
 
+class UseOutcomeIn(BaseModel):
+    """The follow-up: "Did you use this in your work?", three weeks after an output.
+
+    Only the owner of the task is asked, about the latest completed output of
+    the task, while the follow-up is due. The output is named as for
+    :class:`UseIntentIn`: ``artefact_id`` for a report, absent for a theory of
+    change. A toggle: one answer per user and output, which the owner can
+    change while the follow-up is due. ``not_yet`` and ``dismissed`` ("Not
+    now") are recorded, so that the question is not asked again.
+
+    The request has no ``shown_at``: the server stores the first show itself.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["use_outcome"]
+    surface: Literal["tasks_list_follow_up", "output_follow_up"]
+    task_id: uuid.UUID
+    artefact_id: uuid.UUID | None = Field(
+        default=None,
+        description="The report that the answer is about. Absent for a theory of "
+        "change, where the answer is about the task.",
+    )
+    use_outcome: UseOutcome
+    how_used: list[HowUsed] = Field(
+        default_factory=list,
+        description="How the output was used. Optional, and only with a Yes answer.",
+    )
+    why_not: list[
+        UseIntentChangeReason | TocChangeReason | ScopingChangeReason | WhyNotOnlyReason
+    ] = Field(
+        default_factory=list,
+        description="Why the output was not used. Optional, and only with the "
+        "answer ``no``. A change reason must belong to the capability of the task.",
+    )
+    note: str | None = Field(default=None, max_length=FEEDBACK_NOTE_MAX)
+
+
 class ClaimFlagIn(BaseModel):
     """Element D: a report on one claim, from the foot of the claim's evidence sheet.
 
@@ -260,7 +308,8 @@ FeedbackIn = Annotated[
     | ScreeningOverrideIn
     | UseIntentIn
     | ClaimFlagIn
-    | RatingIn,
+    | RatingIn
+    | UseOutcomeIn,
     Field(discriminator="kind"),
 ]
 
@@ -299,3 +348,44 @@ class FeedbackListOut(BaseModel):
     """The caller's active feedback records on one task."""
 
     data: list[FeedbackOut]
+
+
+class FollowUpTarget(BaseModel):
+    """The output that a follow-up is about."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_type: Literal["report", "task"]
+    target_id: uuid.UUID = Field(
+        description="The report's ``artefact_id``, or the ``task_id`` of a theory of change."
+    )
+
+
+class FollowUpShownIn(BaseModel):
+    """The follow-ups that the browser has just shown to the caller."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    targets: list[FollowUpTarget] = Field(min_length=1, max_length=FOLLOW_UP_CARD_ROWS)
+
+
+class FollowUpOut(BaseModel):
+    """One follow-up question that is due for the caller."""
+
+    task_id: uuid.UUID
+    task_name: str
+    capability: str
+    target_type: Literal["report", "task"]
+    target_id: uuid.UUID
+    completed_at: datetime = Field(description="When the output was completed.")
+    outcome_event_id: uuid.UUID | None = Field(
+        default=None,
+        description="The caller's stored answer. Always null in the list of every "
+        "task, which leaves out an answered follow-up.",
+    )
+
+
+class FollowUpListOut(BaseModel):
+    """The caller's due follow-ups, newest output first."""
+
+    data: list[FollowUpOut]

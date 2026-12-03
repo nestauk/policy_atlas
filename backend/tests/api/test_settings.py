@@ -8,6 +8,7 @@ in this file, which drives the real lifespan through `TestClient`.
 from __future__ import annotations
 
 import os
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -112,6 +113,55 @@ def test_an_unknown_feedback_element_fails_at_startup(monkeypatch: pytest.Monkey
     monkeypatch.setenv("POLICY_ATLAS_FEEDBACK", "citation_flag,thumbs")
 
     with pytest.raises(RuntimeError, match="unknown elements \\['thumbs'\\]"):
+        load_settings()
+
+
+def test_the_follow_up_settings_default_to_three_weeks_and_no_release_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unset, and as the deploy sends them: an empty release date opens nothing."""
+    _set_required_env(monkeypatch)
+    for name in ("DELAY_DAYS", "WINDOW_DAYS"):
+        monkeypatch.delenv(f"POLICY_ATLAS_FOLLOW_UP_{name}", raising=False)
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE", "")
+
+    settings = load_settings()
+
+    assert (settings.follow_up_delay_days, settings.follow_up_window_days) == (21, 60)
+    assert settings.follow_up_release_date is None
+
+
+def test_the_follow_up_settings_are_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Staging sets the delay to 0, so that a new output is due at once."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS", "0")
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS", "7")
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE", "2027-01-12")
+
+    settings = load_settings()
+
+    assert (settings.follow_up_delay_days, settings.follow_up_window_days) == (0, 7)
+    assert settings.follow_up_release_date == date(2027, 1, 12)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("WINDOW_DAYS", "21", "WINDOW_DAYS must be more than"),
+        ("DELAY_DAYS", "-1", "DELAY_DAYS must be a non-negative integer"),
+        ("RELEASE_DATE", "12 January", "RELEASE_DATE must be an ISO date"),
+    ],
+)
+def test_a_wrong_follow_up_setting_fails_at_startup(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str, message: str
+) -> None:
+    """A window that never opens, or a date that cannot be read, must not start."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv(f"POLICY_ATLAS_FOLLOW_UP_{name}", value)
+
+    with pytest.raises(RuntimeError, match=message):
         load_settings()
 
 

@@ -41,6 +41,7 @@ def api_client(
     tmp_path: Path,
     overrides: dict[Callable[..., object], Callable[..., object]] | None = None,
     feedback_elements: frozenset[str] = frozenset(),
+    settings_values: dict[str, Any] | None = None,
 ) -> Iterator[tuple[TestClient, dict[str, str], dict[str, str]]]:
     """Yield an application client and bearer headers for two distinct users.
 
@@ -49,6 +50,7 @@ def api_client(
         overrides: Dependency overrides for the application.
         feedback_elements: The in-app feedback elements that are on. Every
             element is off by default, as in a deployment.
+        settings_values: Other fields of ``Settings``, by name.
 
     Yields:
         Client plus owner and other-user authorization headers.
@@ -65,6 +67,7 @@ def api_client(
         # Every feature on, as in `make dev`; the server's own default is
         # Evidence search only.
         features_on=frozenset(FEATURE_KEYS),
+        **(settings_values or {}),
     )
     # Unique subs per client: the test DB is shared across the suite, and
     # owner-scoped listings would otherwise see other tests' tasks.
