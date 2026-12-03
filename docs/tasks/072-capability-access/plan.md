@@ -141,20 +141,24 @@ this sweep and records it in `verification.md`.
 
 | Boundary | Gate | Why |
 |---|---|---|
-| Phase 0 | `make verify` | build-open baseline |
-| Phase 1 | `make verify` | schema |
-| Phase 2 | `make verify` | auth, a reader of every task creation, infra config |
+| Phase 0 | `make verify-fast` | build-open baseline |
+| Phase 1 | `make verify-fast`, and the phase's own tests (migration, grants) | schema |
+| Phase 2 | `make verify-fast`, `make drift-check`, and the phase's own tests (backend and infra) | auth, a reader of every task creation, infra config |
 | Phase 3 | `make verify-fast`, `make drift-check`, `make frontend-verify-fast` | new files and routes; no schema; the ops app is typed against the generated types |
 | Phase 4 | `make frontend-verify-fast`, `make deploy-build-guard-test`, the mock browser lane | frontend and scripts |
 | Phase 5 | `make frontend-verify-fast` | frontend |
 | Phase 7 | `make verify` | exit |
 
-Phases 3 to 5 share the full gate of Phase 7: they add files and touch no schema.
+**Owner ruling, 2026-12-03:** the full `make verify` runs once, at the Phase 7 exit. The
+task cycle's default is a full run also at the build-open baseline and at each schema
+phase; the owner set that aside for this slice. Every other phase ends on the fast checks
+above plus its own new tests. A fault that only the full run finds therefore shows at
+Phase 7, and the fix lands there.
 
 ## Phases
 
 ### Phase 0 — build-open (`lead`)
-`make verify` on the branch. Stop on red.
+`make verify-fast` on the branch. Stop on red.
 
 ### Phase 1 — schema, A1 (`deep-reasoner`)
 - Files: `core/schema.py`, one revision after `d4e7a2c9f1b6`,
