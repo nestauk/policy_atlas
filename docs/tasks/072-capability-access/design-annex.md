@@ -29,8 +29,8 @@ have an account and are not deactivated.
 
 | Name | Kind | People | Evidence search | Theory of change | Options scoping |
 |---|---|---|---|---|---|
-| Spring pilot | Cohort | 18 | — | On | On |
 | Nesta | Organisation | 4 | — | — | On |
+| Spring pilot | Cohort | 18 | — | On | On |
 | Mara Okafor (`mara.okafor@nesta.org.uk`, Nesta, no cohort) | Person | — | — | On | — |
 | Tom Ellis (`tom.ellis@nesta.org.uk`, Nesta) | Person | — | — | — | Off |
 
@@ -88,8 +88,9 @@ this person · Options scoping on, from Nesta.
 - **Buttons:** "Cancel" (ghost) and "Turn on" or "Turn off" (primary).
 - **Done:** the dialog closes, the row and the counts update, a toast says "Theory of
   change is on by default" (or "is off by default").
-- **Failed:** the existing failed dialog: "Could not change the default." with "Close" and
-  "Try again".
+- **Failed:** the existing failed dialog: "Could not change the default." and, under it,
+  "The table shows what is saved now. Try again, or close.", with "Close" and "Try again".
+  The failed dialog for a move has the same second sentence.
 
 ### Row menus on People, Organisations and Cohorts
 
@@ -126,7 +127,7 @@ this person · Options scoping on, from Nesta.
   "Evidence search: on · from the default". It updates after a save, not while the
   operator clicks.
 - **Saved:** toast "Features saved". **Cleared:** toast "Features cleared".
-- **Refused:** a red line with the server's message. **Network or server error:** "Could
+- **Refused:** a red line with the server's message, as a sentence. **Network or server error:** "Could
   not save the features." with "Try again". **Load failure:** "Could not load this
   person’s features." (or "this organisation’s", "this cohort’s").
 
@@ -137,6 +138,9 @@ this person · Options scoping on, from Nesta.
 - The feature rows follow the order set on the Features tab, for everyone. A row that is
   not a feature (Mapping stakeholders) comes after them.
 - Until the first answer from the server, only Evidence search can be chosen.
+- When the server refuses a new task because the feature is off for the person, the form
+  stays open with the person's text and a notice: "This kind of task is not available to
+  you now." The picker shows the row as "Coming soon" when the person goes back.
 
 ## Scenes (mock)
 
@@ -165,7 +169,7 @@ this person · Options scoping on, from Nesta.
 |---|---|---|---|---|
 | 1 | build, agent pass | 2026-12-03 | The "Inherits …" line shows only under Inherit (no blank line under On or Off). The line under a form title is capped at the reading width, which also applies to the quota pages. The People column in the Settings table is wider. Proposals left for the owner: the failed dialog's second sentence; the example table's row order (the build lists organisations first, as the rule says); refusal text as a sentence. | lead |
 | 2 | build, owner pass | | | owner |
-| 3 | review, agent pass | | | lead |
+| 3 | review, agent pass | 2026-12-03 | Owner rulings in the review: the example table lists organisations, then cohorts, then people, as the built sort does; a refusal shows as a sentence; the failed dialogs get "The table shows what is saved now. Try again, or close."; a refused creation keeps the form open with a notice. Design lane fixes: the Feature column takes the spare width, so the row menu lines up with the other ops tables; the Inherit · On · Off control is described by its help sentence and its "Inherits …" line for a screen reader; a switch changed while a save runs is kept; a move cannot start while another saves; the Current access panel's rows match the quota page's panel; curly apostrophes in the cohort quota line. | lead |
 | 4 | review, owner pass | | | owner |
 
 ## Deferred polish

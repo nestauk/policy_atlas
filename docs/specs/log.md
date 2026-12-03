@@ -10,6 +10,9 @@ Owner-accepted spec changes of [the contract](../tasks/072-capability-access/con
   and the server setting for Options scoping and Theory of change are gone. `/me` reports the
   caller's features, task creation refuses a capability whose feature is off, and the ops host
   gains the routes that set defaults, order and settings.
+* **Update** (review, awaits the owner's yes in the pull request):
+  [ToC components](capabilities/theory-of-change/components.md) — the last line said "before the
+  build flag is removed"; it now says "before the feature is turned on by default in production".
 
 ## 2026-11-30 (task 059, the scoping assessment)
 Owner-accepted spec changes SC1 to SC13 and SC15 of [the contract](../tasks/059-scoping-assessment/contract.md)

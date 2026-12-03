@@ -48,7 +48,8 @@ an organisation. A build flag cannot do that, and a change needs a deploy.
 7. **No exemption.** The rule does not read the administrator or ops grades.
 8. **Among several cohorts, the most generous value wins**, for features (on wins) and
    for both quotas ("no limit" first, then the highest number). This replaces "the cohort
-   joined most recently" in ADR 0045 and in ADR 0046's cohorts amendment. The order of
+   joined most recently" in ADR 0046's cohorts amendment, the cohort level of the quota
+   rule that ADR 0045 began. The order of
    the levels does not change: a person's own value still wins over every cohort.
 9. **The order of the features on the New page** is set on the ops pages, one order for
    each environment, the same for every person.
@@ -75,7 +76,8 @@ an organisation. A build flag cannot do that, and a change needs a deploy.
 - An operator can open a capability to a pilot group on production without a deploy, and
   can soft-launch a new version: the new version arrives as a new feature, and the
   operator turns the old one off and the new one on for a group.
-- Each task creation and each `/me` call reads the settings: two small queries.
+- Each task creation reads the settings and the defaults: two small queries. Each `/me`
+  call makes a third, for the order.
 - A change to a setting shows on a person's New page after a reload of the app. The
   server enforces it at the next request.
 - A person in several cohorts with different quotas can get a higher limit after the
@@ -85,3 +87,5 @@ an organisation. A build flag cannot do that, and a change needs a deploy.
   scoping is turned on in production" as its condition. This decision sets no condition
   on turning Options scoping on; that entry stays as it is.
 - Rollback restores the code and `infra/pa_config.json` together. The two tables stay.
+  The previous release has no server check for Options scoping, so after a rollback a
+  hand-made request can create such a task on production again, as before this decision.
