@@ -389,6 +389,8 @@ _EXPECTED_TABLE_GRANTS: dict[str, set[str]] = {
     "announcement": {"SELECT", "INSERT"},
     "announcement_recipient": {"SELECT", "INSERT"},
     "announcement_draft": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "feature_access": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "feature_default": {"SELECT", "INSERT", "UPDATE"},
 }
 _EXPECTED_COLUMN_UPDATES: dict[str, set[str]] = {
     "app_user": {
