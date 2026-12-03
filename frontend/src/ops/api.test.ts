@@ -19,6 +19,8 @@ function person(overrides: Partial<Person>): Person {
     runs_per_user: null,
     tasks_this_year: 0,
     limits: DEFAULT,
+    features: { evidence_search: null, options_scoping: null, theory_of_change: null },
+    feature_access: [],
     ...overrides,
   };
 }

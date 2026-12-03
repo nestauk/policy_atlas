@@ -315,17 +315,30 @@ def feature_access_for(
         if setting["feature"] is not None:
             rows.append(setting)
 
+    defaults = feature_defaults(conn, settings=settings)
+    return {
+        user_id: {key: _resolve_feature(rows, key, defaults[key]) for key in FEATURE_KEYS}
+        for user_id, rows in found.items()
+    }
+
+
+def feature_defaults(conn: Connection, *, settings: Settings) -> dict[str, FeatureAccess]:
+    """Return each feature's default: the one an operator stored, else the starting default.
+
+    Args:
+        conn: Open database connection.
+        settings: Application settings giving the starting defaults.
+
+    Returns:
+        Each feature key mapped to its default, in the order of ``FEATURE_KEYS``.
+    """
     stored = dict(conn.execute(
         select(feature_default.c.feature, feature_default.c.enabled)
         .where(feature_default.c.enabled.is_not(None))
     ).tuples().all())
-    defaults = {
+    return {
         key: FeatureAccess(stored.get(key, key in settings.features_on), LimitSource("default"))
         for key in FEATURE_KEYS
-    }
-    return {
-        user_id: {key: _resolve_feature(rows, key, defaults[key]) for key in FEATURE_KEYS}
-        for user_id, rows in found.items()
     }
 
 

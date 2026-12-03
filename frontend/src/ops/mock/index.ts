@@ -13,9 +13,11 @@ import type {
 } from "../api";
 import {
   cohortFixtures,
+  defaultAccess,
   exampleAudience,
   LATE_UNSUBSCRIBER,
   NESTA,
+  noFeatures,
   OPS_ME,
   organisationFixtures,
   peopleFixtures,
@@ -582,6 +584,7 @@ function route(method: string, path: string, body: Record<string, unknown>, quer
       starts_on: (body.starts_on as string | null) ?? null,
       ends_on: (body.ends_on as string | null) ?? null,
       links: (body.links as string[] | undefined) ?? [],
+      features: existing?.features ?? noFeatures(),
     };
     opsMock.cohorts = [...opsMock.cohorts.filter((entry) => entry.cohort_id !== saved.cohort_id), saved].sort((a, b) =>
       a.name.localeCompare(b.name),
@@ -642,6 +645,8 @@ function route(method: string, path: string, body: Record<string, unknown>, quer
       tasks_this_year: 0,
       limits: { task_quota_per_year: 50, runs_per_user: 3, task_quota_from: { kind: "default" }, runs_from: { kind: "default" } },
       cohorts: [],
+      features: noFeatures(),
+      feature_access: defaultAccess(),
     };
     opsMock.people.push(created);
     return json({ person: created, invitation_sent: true }, 201);
@@ -711,6 +716,7 @@ function route(method: string, path: string, body: Record<string, unknown>, quer
       task_quota_per_year: null,
       runs_per_user: null,
       domains: [],
+      features: noFeatures(),
     };
     opsMock.organisations.push(created);
     return json(created, 201);

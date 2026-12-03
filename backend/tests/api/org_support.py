@@ -22,13 +22,13 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import delete, or_, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.app import create_app
@@ -37,8 +37,11 @@ from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
+    cohort,
+    cohort_member,
     conversation,
     feature_access,
+    feature_default,
     organisation,
     project,
     project_membership,
@@ -330,6 +333,42 @@ def set_feature(
         feature_access.insert().values(feature=feature, enabled=enabled, updated_at=now(),
                                        **subject)
     )
+
+
+def remove_committed(
+    engine: Engine,
+    *,
+    user_ids: Collection[str] = (),
+    cohort_ids: Collection[uuid.UUID] = (),
+    org_ids: Collection[uuid.UUID] = (),
+) -> None:
+    """Delete rows a test committed, children first, and every stored feature default.
+
+    A committed feature setting or default changes the access of later tests on
+    the same worker, and committed people change the counts on the Features
+    page, so a test that commits them calls this in ``finally``.
+
+    Args:
+        engine: The session-scoped engine.
+        user_ids: People to delete, with their settings and memberships.
+        cohort_ids: Cohorts to delete, with their settings and memberships.
+        org_ids: Organisations to delete, with their settings. Their people
+            must be in ``user_ids``.
+    """
+    with engine.begin() as conn:
+        conn.execute(delete(feature_default))
+        conn.execute(delete(feature_access).where(or_(
+            feature_access.c.user_id.in_(list(user_ids)),
+            feature_access.c.cohort_id.in_(list(cohort_ids)),
+            feature_access.c.org_id.in_(list(org_ids)),
+        )))
+        conn.execute(delete(cohort_member).where(or_(
+            cohort_member.c.user_id.in_(list(user_ids)),
+            cohort_member.c.cohort_id.in_(list(cohort_ids)),
+        )))
+        conn.execute(delete(app_user).where(app_user.c.user_id.in_(list(user_ids))))
+        conn.execute(delete(cohort).where(cohort.c.cohort_id.in_(list(cohort_ids))))
+        conn.execute(delete(organisation).where(organisation.c.org_id.in_(list(org_ids))))
 
 
 def unregistered_user() -> str:

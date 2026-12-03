@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -27,6 +27,8 @@ from policy_atlas.api.contract.ops import (
     CohortOut,
     CohortRef,
     CohortSave,
+    FeatureAccessOut,
+    FeatureSettings,
     LimitSourceOut,
     LimitsOut,
     OrganisationCreate,
@@ -41,12 +43,19 @@ from policy_atlas.api.contract.ops import (
 )
 from policy_atlas.api.contract.tenancy import OrganisationRef
 from policy_atlas.api.deps import Identity, get_conn, get_identity, get_settings
-from policy_atlas.api.routers.common import created_in_last_days, effective_limits
+from policy_atlas.api.routers.common import (
+    created_in_last_days,
+    effective_limits,
+    feature_access_for,
+    feature_order,
+)
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     app_user,
     cohort,
     cohort_member,
+    feature_access,
     ops_action,
     organisation,
     organisation_domain,
@@ -160,6 +169,63 @@ def _org(conn: Connection, org_id: uuid.UUID) -> commands.Organisation:
     return commands.Organisation(org_id=org_id, name=str(name))
 
 
+def features_by_subject(
+    conn: Connection, column: str, ids: Sequence[Any] | None = None
+) -> dict[str, dict[str, bool]]:
+    """Read the stored feature settings of one kind of subject, in one query.
+
+    Args:
+        conn: Open database connection.
+        column: The subject's column in ``feature_access``: ``user_id``,
+            ``cohort_id`` or ``org_id``.
+        ids: The subjects to read; ``None`` reads every subject of that kind.
+
+    Returns:
+        Each subject with at least one setting, by its id as text, mapped to
+        its settings (feature key to on or off).
+    """
+    subject = feature_access.c[column]
+    query = select(subject, feature_access.c.feature, feature_access.c.enabled).where(
+        subject.is_not(None)
+    )
+    if ids is not None:
+        query = query.where(subject.in_(list(ids)))
+    found: dict[str, dict[str, bool]] = {}
+    for who, key, enabled in conn.execute(query):
+        found.setdefault(str(who), {})[key] = enabled
+    return found
+
+
+def feature_settings_out(stored: Mapping[str, bool]) -> FeatureSettings:
+    """Every feature's own setting for one subject; a feature with none is ``None``."""
+    return FeatureSettings.model_validate({key: stored.get(key) for key in FEATURE_KEYS})
+
+
+def _people_features(
+    conn: Connection, user_ids: list[str], *, settings: Settings
+) -> dict[str, tuple[FeatureSettings, list[FeatureAccessOut]]]:
+    """Each person's own settings and their access with its source.
+
+    A fixed number of queries for the whole list, never one for each person.
+    """
+    own = features_by_subject(conn, "user_id", user_ids)
+    access = feature_access_for(conn, user_ids, settings=settings)
+    order = feature_order(conn)
+    return {
+        user_id: (
+            feature_settings_out(own.get(user_id, {})),
+            [
+                FeatureAccessOut(
+                    key=key, enabled=access[user_id][key].enabled,
+                    source=LimitSourceOut(**asdict(access[user_id][key].source)),
+                )
+                for key in order
+            ],
+        )
+        for user_id in user_ids
+    }
+
+
 def _organisation_out(conn: Connection, org_id: uuid.UUID) -> OrganisationOut:
     """Project one organisation with its operational counts and domains."""
     row = conn.execute(select(organisation).where(organisation.c.org_id == org_id)).mappings().one()
@@ -170,11 +236,14 @@ def _organisation_out(conn: Connection, org_id: uuid.UUID) -> OrganisationOut:
         select(organisation_domain.c.domain).where(organisation_domain.c.org_id == org_id)
         .order_by(organisation_domain.c.domain)
     ).scalars())
-    return OrganisationOut(people=people, domains=domains, **row)
+    features = features_by_subject(conn, "org_id", [org_id]).get(str(org_id), {})
+    return OrganisationOut(people=people, domains=domains,
+                           features=feature_settings_out(features), **row)
 
 
 def _person_out(
     conn: Connection, row: RowMapping, *, settings: Settings, task_counts: dict[str, int],
+    features: tuple[FeatureSettings, list[FeatureAccessOut]],
     cohorts: dict[str, list[CohortRef]] | None = None,
     last_tasks: dict[str, datetime] | None = None,
 ) -> PersonOut:
@@ -197,6 +266,8 @@ def _person_out(
             runs_from=LimitSourceOut(**asdict(limits.runs_from)),
         ),
         cohorts=(cohorts or {}).get(user_id, []),
+        features=features[0],
+        feature_access=features[1],
     )
 
 
@@ -225,7 +296,11 @@ def _cohort_rows(conn: Connection, cohort_id: uuid.UUID | None = None) -> list[C
     )
     if cohort_id is not None:
         query = query.where(cohort.c.cohort_id == cohort_id)
-    return [CohortOut(**row) for row in conn.execute(query).mappings()]
+    features = features_by_subject(conn, "cohort_id", None if cohort_id is None else [cohort_id])
+    return [
+        CohortOut(features=feature_settings_out(features.get(str(row["cohort_id"]), {})), **row)
+        for row in conn.execute(query).mappings()
+    ]
 
 
 @router.get("/organisations", response_model=list[OrganisationOut])
@@ -244,8 +319,12 @@ def list_organisations(conn: Annotated[Connection, Depends(get_conn)]) -> list[O
         )
     ):
         domains.setdefault(org_id, []).append(domain)
+    features = features_by_subject(conn, "org_id")
     return [
-        OrganisationOut(domains=domains.get(row["org_id"], []), **row)
+        OrganisationOut(
+            domains=domains.get(row["org_id"], []),
+            features=feature_settings_out(features.get(str(row["org_id"]), {})), **row,
+        )
         for row in rows
     ]
 
@@ -426,9 +505,10 @@ def list_people(
     task_counts = {str(owner): int(count) for owner, count, _ in task_rows}
     last_tasks = {str(owner): at for owner, _, at in task_rows}
     cohorts = _cohorts_of(conn, subjects)
+    features = _people_features(conn, subjects, settings=settings)
     return [
         _person_out(conn, row, settings=settings, task_counts=task_counts, cohorts=cohorts,
-                    last_tasks=last_tasks)
+                    last_tasks=last_tasks, features=features[str(row["user_id"])])
         for row in rows
     ]
 
@@ -469,7 +549,12 @@ def create_person(
         .where(app_user.c.user_id == enrolled.user_id)
     ).mappings().one()
     return PersonCreatedOut(
-        person=_person_out(conn, row, settings=settings, task_counts={}),
+        person=_person_out(
+            conn, row, settings=settings, task_counts={},
+            features=_people_features(conn, [enrolled.user_id], settings=settings)[
+                enrolled.user_id
+            ],
+        ),
         invitation_sent=enrolled.invitation_sent,
         reactivated=enrolled.reactivated,
     )

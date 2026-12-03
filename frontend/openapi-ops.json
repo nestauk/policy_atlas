@@ -1113,6 +1113,62 @@
         "title": "BulkEnrol",
         "type": "object"
       },
+      "BulkFeatures": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/people/features``: the same settings for every subject.",
+        "properties": {
+          "evidence_search": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Search"
+          },
+          "options_scoping": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options Scoping"
+          },
+          "theory_of_change": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theory Of Change"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "evidence_search",
+          "options_scoping",
+          "theory_of_change",
+          "user_ids"
+        ],
+        "title": "BulkFeatures",
+        "type": "object"
+      },
       "BulkOut": {
         "description": "Answer to every bulk action: one result per subject, in request order.",
         "properties": {
@@ -1197,7 +1253,7 @@
         "type": "object"
       },
       "CohortOut": {
-        "description": "One cohort as the Cohorts page lists it (owner, 2026-11-18).\n\nArgs:\n    cohort_id: The cohort's identity.\n    name: Its unique display name.\n    description: What the group is for, or ``None``.\n    starts_on: When it starts, or ``None``.\n    ends_on: When it ends, or ``None``.\n    links: Web addresses about it (a plan, a sheet, a channel), in order.\n    created_at: When it was created.\n    people: How many people are in it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).",
+        "description": "One cohort as the Cohorts page lists it (owner, 2026-11-18).\n\nArgs:\n    cohort_id: The cohort's identity.\n    name: Its unique display name.\n    description: What the group is for, or ``None``.\n    starts_on: When it starts, or ``None``.\n    ends_on: When it ends, or ``None``.\n    links: Web addresses about it (a plan, a sheet, a channel), in order.\n    created_at: When it was created.\n    people: How many people are in it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).\n    features: Its own feature settings.",
         "properties": {
           "cohort_id": {
             "format": "uuid",
@@ -1231,6 +1287,9 @@
               }
             ],
             "title": "Ends On"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
           },
           "links": {
             "items": {
@@ -1287,7 +1346,8 @@
           "name",
           "links",
           "created_at",
-          "people"
+          "people",
+          "features"
         ],
         "title": "CohortOut",
         "type": "object"
@@ -1412,6 +1472,217 @@
         "title": "DraftAudience",
         "type": "object"
       },
+      "FeatureAccessOut": {
+        "description": "Whether one feature is on for one person, and where that answer came from.\n\nArgs:\n    key: The feature key.\n    enabled: Whether the person has the feature.\n    source: The setting that decided it: the person's own, a named cohort's,\n        a named organisation's, or the default.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/LimitSourceOut"
+          }
+        },
+        "required": [
+          "key",
+          "enabled",
+          "source"
+        ],
+        "title": "FeatureAccessOut",
+        "type": "object"
+      },
+      "FeatureDefaultOut": {
+        "description": "One feature's row in the Defaults section of the Features page.\n\nArgs:\n    key: The feature key.\n    enabled: The default: the stored one, else the starting default.\n    people_with_access: People who have the feature after every setting,\n        deactivated people not counted.\n    people: Every person who is not deactivated.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "people_with_access": {
+            "title": "People With Access",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "enabled",
+          "people_with_access",
+          "people"
+        ],
+        "title": "FeatureDefaultOut",
+        "type": "object"
+      },
+      "FeatureDefaultSet": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/features/{feature}/default``: on or off, never inherit.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "FeatureDefaultSet",
+        "type": "object"
+      },
+      "FeatureOrderSet": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/features/order``: every feature key once, in the new order.",
+        "properties": {
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Features",
+            "type": "array"
+          }
+        },
+        "required": [
+          "features"
+        ],
+        "title": "FeatureOrderSet",
+        "type": "object"
+      },
+      "FeatureSettings": {
+        "additionalProperties": false,
+        "description": "One subject's own setting for every feature (ADR 0052).\n\n``True`` is on, ``False`` is off, ``None`` is no setting: the subject\ninherits. In a request every feature is sent, so a body that leaves one out\nis refused rather than clearing it by accident. In an answer it is what the\nperson, cohort or organisation has stored.",
+        "properties": {
+          "evidence_search": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Search"
+          },
+          "options_scoping": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options Scoping"
+          },
+          "theory_of_change": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theory Of Change"
+          }
+        },
+        "required": [
+          "evidence_search",
+          "options_scoping",
+          "theory_of_change"
+        ],
+        "title": "FeatureSettings",
+        "type": "object"
+      },
+      "FeatureSubjectOut": {
+        "description": "A person, cohort or organisation with at least one setting of its own.\n\nArgs:\n    kind: ``person``, ``cohort`` or ``organisation``.\n    id: The person's user id, or the cohort's or organisation's id.\n    name: The display name.\n    email: The person's stored address; ``None`` for the other kinds.\n    people: The cohort's or organisation's member count; ``None`` for a person.\n    features: Its own settings.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "cohort",
+              "organisation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "people": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "features"
+        ],
+        "title": "FeatureSubjectOut",
+        "type": "object"
+      },
+      "FeaturesOut": {
+        "description": "Answer to ``GET /api/v1/ops/features`` and to the default and order writes.\n\nArgs:\n    features: Every feature in its order on the New page, with its default\n        and counts.\n    subjects: Every subject with a setting: organisations, then cohorts,\n        then people, each by name.",
+        "properties": {
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureDefaultOut"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureSubjectOut"
+            },
+            "title": "Subjects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "features",
+          "subjects"
+        ],
+        "title": "FeaturesOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1516,7 +1787,7 @@
         "type": "object"
       },
       "OrganisationOut": {
-        "description": "One organisation as the ops pages list it.\n\nArgs:\n    org_id: The organisation's identity.\n    name: Its display name.\n    created_at: When it was created.\n    people: How many ``app_user`` rows belong to it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).\n    domains: Email domains that join it by self-signup (contract C1).\n        Read-only on the ops pages; the CLI edits the table.",
+        "description": "One organisation as the ops pages list it.\n\nArgs:\n    org_id: The organisation's identity.\n    name: Its display name.\n    created_at: When it was created.\n    people: How many ``app_user`` rows belong to it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).\n    domains: Email domains that join it by self-signup (contract C1).\n        Read-only on the ops pages; the CLI edits the table.\n    features: Its own feature settings.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -1529,6 +1800,9 @@
             },
             "title": "Domains",
             "type": "array"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
           },
           "name": {
             "title": "Name",
@@ -1571,7 +1845,8 @@
           "name",
           "created_at",
           "people",
-          "domains"
+          "domains",
+          "features"
         ],
         "title": "OrganisationOut",
         "type": "object"
@@ -1650,7 +1925,7 @@
         "type": "object"
       },
       "PersonOut": {
-        "description": "One person as the ops pages list them (contract B4 \"list people\").\n\nArgs:\n    user_id: The Cognito subject.\n    display_name: The stored name (never derived from the email here).\n    email: The stored address, or ``None`` for a person who only ever\n        signed in. Ops-facing: this shape never leaves the ops host.\n    organisation: Their organisation, or ``None`` when unenrolled.\n    is_admin: Whether they hold the administrator flag.\n    is_ops: Whether they hold the ops role.\n    created_at: When the row was created.\n    invited_at: When Cognito last sent them an invitation through this\n        service, or ``None``. The resend cooldown reads it.\n    first_signed_in_at: When they first opened the app, or ``None``.\n    deactivated_at: When an operator deactivated them, or ``None`` (task 066).\n    task_quota_per_year: Their own override, or ``None``.\n    runs_per_user: Their own override, or ``None``.\n    tasks_this_year: Tasks they created in the last 365 days.\n    last_task_at: When they created their latest task, or ``None``.\n    limits: The limits that apply after resolution.\n    cohorts: The cohorts they are in, by name.",
+        "description": "One person as the ops pages list them (contract B4 \"list people\").\n\nArgs:\n    user_id: The Cognito subject.\n    display_name: The stored name (never derived from the email here).\n    email: The stored address, or ``None`` for a person who only ever\n        signed in. Ops-facing: this shape never leaves the ops host.\n    organisation: Their organisation, or ``None`` when unenrolled.\n    is_admin: Whether they hold the administrator flag.\n    is_ops: Whether they hold the ops role.\n    created_at: When the row was created.\n    invited_at: When Cognito last sent them an invitation through this\n        service, or ``None``. The resend cooldown reads it.\n    first_signed_in_at: When they first opened the app, or ``None``.\n    deactivated_at: When an operator deactivated them, or ``None`` (task 066).\n    task_quota_per_year: Their own override, or ``None``.\n    runs_per_user: Their own override, or ``None``.\n    tasks_this_year: Tasks they created in the last 365 days.\n    last_task_at: When they created their latest task, or ``None``.\n    limits: The limits that apply after resolution.\n    cohorts: The cohorts they are in, by name.\n    features: Their own feature settings.\n    feature_access: Each feature after every setting, with its source, in\n        the order of the New page.",
         "properties": {
           "cohorts": {
             "items": {
@@ -1690,6 +1965,16 @@
               }
             ],
             "title": "Email"
+          },
+          "feature_access": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureAccessOut"
+            },
+            "title": "Feature Access",
+            "type": "array"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
           },
           "first_signed_in_at": {
             "anyOf": [
@@ -1787,7 +2072,9 @@
           "created_at",
           "tasks_this_year",
           "limits",
-          "cohorts"
+          "cohorts",
+          "features",
+          "feature_access"
         ],
         "title": "PersonOut",
         "type": "object"
@@ -2748,6 +3035,65 @@
         ]
       }
     },
+    "/api/v1/ops/cohorts/{cohort_id}/features": {
+      "post": {
+        "description": "Set or clear a cohort's feature settings.",
+        "operationId": "set_cohort_features_api_v1_ops_cohorts__cohort_id__features_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cohort_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Cohort Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Cohort Features",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/api/v1/ops/cohorts/{cohort_id}/quota": {
       "post": {
         "description": "Set or clear a cohort's quota overrides.",
@@ -2802,6 +3148,138 @@
           }
         ],
         "summary": "Set Cohort Quota",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/features": {
+      "get": {
+        "description": "List the features with their defaults and counts, and every subject with a setting.",
+        "operationId": "list_features_api_v1_ops_features_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Features",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/features/order": {
+      "post": {
+        "description": "Save the order of the features on the product's New page, the same for everyone.",
+        "operationId": "set_feature_order_api_v1_ops_features_order_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureOrderSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Feature Order",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/features/{feature}/default": {
+      "post": {
+        "description": "Turn a feature on or off by default for everyone without a setting.",
+        "operationId": "set_feature_default_api_v1_ops_features__feature__default_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feature",
+            "required": true,
+            "schema": {
+              "title": "Feature",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureDefaultSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Feature Default",
         "tags": [
           "ops"
         ]
@@ -2920,6 +3398,65 @@
           }
         ],
         "summary": "Delete Organisation",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/organisations/{org_id}/features": {
+      "post": {
+        "description": "Set or clear an organisation's feature settings.",
+        "operationId": "set_organisation_features_api_v1_ops_organisations__org_id__features_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Organisation Features",
         "tags": [
           "ops"
         ]
@@ -3318,6 +3855,53 @@
           }
         ],
         "summary": "Enrol People",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/people/features": {
+      "post": {
+        "description": "Set the same feature settings for every selected person, one audit row each.",
+        "operationId": "set_people_features_api_v1_ops_people_features_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkFeatures"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set People Features",
         "tags": [
           "ops"
         ]

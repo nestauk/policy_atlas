@@ -337,9 +337,11 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         from policy_atlas.api.routers.ops_announcements import (
             router as ops_announcements_router,
         )
+        from policy_atlas.api.routers.ops_features import router as ops_features_router
 
         app.include_router(ops_router)
         app.include_router(ops_announcements_router)
+        app.include_router(ops_features_router)
         _mount_ops_ui(app, app_settings.ops_ui_dir)
         return app
 

@@ -14,9 +14,26 @@ from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.exc import ProgrammingError
 
-from policy_atlas.core.schema import app_user, ops_action, organisation, waitlist_entry
-from policy_atlas.ops import commands
-from tests.api.org_support import make_org, make_project, make_task, make_user, seeded
+from policy_atlas.api.routers.common import feature_access_for
+from policy_atlas.api.routers.ops import features_by_subject
+from policy_atlas.api.settings import Settings
+from policy_atlas.core.schema import (
+    FEATURE_KEYS,
+    app_user,
+    cohort,
+    ops_action,
+    organisation,
+    waitlist_entry,
+)
+from policy_atlas.ops import commands, features
+from tests.api.org_support import (
+    make_org,
+    make_project,
+    make_task,
+    make_user,
+    remove_committed,
+    seeded,
+)
 from tests.ops.support import (
     POOL_ID,
     cognito,
@@ -352,6 +369,32 @@ def test_pa_ops_runs_every_ops_write_of_this_slice(
             .where(waitlist_entry.c.entry_id == entry_id)
         ).scalar_one() == sub
         stubber.assert_no_pending_responses()
+
+
+def test_pa_ops_runs_the_feature_reads_and_writes(pa_ops_engine: Engine, engine: Engine) -> None:
+    """Settings on each kind of subject, a default, the order and the rule run as the login."""
+    org = _org(engine)
+    cohort_id = uuid.uuid4()
+    with seeded(engine) as conn:
+        person = make_user(conn, org_id=org.org_id)
+        conn.execute(cohort.insert().values(
+            cohort_id=cohort_id, name=f"pa-ops {cohort_id}", created_at=datetime.now(UTC)))
+    settings = Settings("http://issuer.test", "client", None, None, "http://app.test", "")
+    on: dict[str, bool | None] = dict.fromkeys(FEATURE_KEYS, True)
+    try:
+        with _as_pa_ops(pa_ops_engine) as conn:
+            for values in (on, dict.fromkeys(FEATURE_KEYS), on):
+                features.set_features(conn, user_id=person, values=values)
+                features.set_features(conn, cohort_id=cohort_id, values=values)
+                features.set_features(conn, org_id=org.org_id, values=values)
+            features.set_default(conn, feature="options_scoping", enabled=True, settings=settings)
+            features.set_order(conn, order=list(reversed(FEATURE_KEYS)))
+            assert features_by_subject(conn, "user_id", [person]) == {person: on}
+            assert feature_access_for(conn, None, settings=settings)[person][
+                "theory_of_change"].enabled
+    finally:
+        remove_committed(engine, user_ids=[person], cohort_ids=[cohort_id],
+                         org_ids=[org.org_id])
 
 
 def test_pa_ops_cannot_grant_a_role_through_the_command_functions(
