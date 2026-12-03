@@ -1,4 +1,4 @@
-"""Pins for the ``task_agent_scoping_v9`` prompt surface (task 044, deliverable 6; task 046)."""
+"""Pins for the ``task_agent_scoping_v10`` prompt surface (task 044, deliverable 6; task 046)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,19 @@ from policy_atlas.runtime.task_agent_scoping_prompt import (
 
 
 def test_version_pinned() -> None:
-    assert TASK_AGENT_SCOPING_PROMPT_VERSION == "task_agent_scoping_v9"
+    assert TASK_AGENT_SCOPING_PROMPT_VERSION == "task_agent_scoping_v10"
+
+
+def test_the_reply_format_names_only_the_scoping_cards() -> None:
+    schema = json.dumps(ScopingTurnWire.model_json_schema())
+    part = ScopingTurnWire.model_json_schema()["$defs"]["ScopingPartProposalWire"]
+    assert part["properties"]["id"]["enum"] == [
+        "question", "settings", "constraints", "who_can_act", "your_options", "appetite"
+    ]
+    # Another capability's card words in a field description are instructions
+    # the model follows: its card then carries an id this planner drops.
+    for foreign in ("'scope'", "thoroughness", "Thoroughness", "of 3"):
+        assert foreign not in schema
 
 
 def test_the_prompt_and_the_draft_offer_no_depth() -> None:

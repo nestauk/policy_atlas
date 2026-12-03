@@ -1119,7 +1119,7 @@ function mockBaselineSection(
  */
 export const mockBaselineArtefact: components["schemas"]["ArtefactOut"] = {
   artefact_id: "00000000-0000-4000-8000-00000000b001",
-  title: "Baseline",
+  title: "Getting young people into work",
   question: "How can we reduce the number of young people not in education, employment or training?",
   template: "baseline",
   depth_label: null,

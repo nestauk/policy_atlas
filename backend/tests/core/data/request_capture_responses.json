@@ -2538,7 +2538,7 @@
     "effort": "low"
    },
    "store": false,
-   "text": "b1e153f98db1757d"
+   "text": "4ed319ead4c7517b"
   },
   "path": "/openai/v1/responses",
   "step": "task_agent_scoping_turn",
@@ -2563,7 +2563,7 @@
    },
    "store": false,
    "stream": true,
-   "text": "c33ee423f1ac151d"
+   "text": "5a76a2726b4b5315"
   },
   "path": "/openai/v1/responses",
   "step": "task_agent_scoping_turn",
