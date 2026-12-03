@@ -24,7 +24,7 @@ are in the contract's § Terms; item ids (A1, B2, I3) are the contract's.
 | 10 | [ ] The database refuses a row with two subjects, a second row for the same feature and subject, and an unknown feature key | A1, I2 | stored-row test |
 | 11 | [ ] `pa_ops` holds exactly the contract's grants on `feature_access` and `feature_default` | A1 | the grant-list test |
 | 12 | [ ] The rule returns the right value and source at each rung: person, cohort, organisation, stored default, starting default | A2 | one test for each rung |
-| 13 | [ ] In two cohorts with different settings, the cohort joined last wins; cohorts joined at the same instant resolve by cohort id | A2 | test |
+| 13 | [ ] In two cohorts with different settings the feature is on, whichever was joined last; a person's own off still wins, and a single cohort's off wins over an organisation's on | A2 | tests |
 | 14 | [ ] An administrator gets no feature that the rule does not give | A2 | test |
 | 15 | [ ] With no configuration, only Evidence search is on | A3, I2 | test |
 | 16 | [ ] The infra test pins all three on for staging and Evidence search only for production, with the same value on the public API and the ops server; the old Theory of change setting is gone from code and config | A3 | infra unit test, grep |
@@ -52,3 +52,5 @@ are in the contract's § Terms; item ids (A1, B2, I3) are the contract's.
 | 38 | [ ] A saved order comes back from the ops read route and from `/me`, and writes one `ops_action` row; a list with a missing or unknown key is refused and changes nothing | A4, C6, B3, I4 | route tests |
 | 39 | [ ] The New page shows the feature rows in the saved order, with Mapping stakeholders after them | B4, I9 | rendered-component test |
 | 40 | [ ] "Move up" and "Move down" move the row and save; the first row has no "Move up" and the last no "Move down" | D | rendered-component test |
+| 41 | [ ] In two cohorts with different limits a person gets the higher one, and "no limit" over any number, for each of the two limits; the source names that cohort; the other rungs of the quota rule give what they gave before | A5 | tests in `test_effective_limits.py` |
+| 42 | [ ] The cohort quota page and the cohort features page say that the most generous applies | A5, D | rendered-component tests |

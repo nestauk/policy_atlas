@@ -3,7 +3,7 @@
 The script for the ops pages' new Features tab and the Manage features page. The contract
 cites this file by version. Looks live here, not in the contract.
 
-> **Version:** 2 (direction settled by the owner, 2026-12-02; the order control is new in this version) · Mock: <https://claude.ai/artifact/Cn6cZT8ctD9iM4u9s1HbNM>
+> **Version:** 3 (version 2 plus the cohort line of 2026-12-03; direction settled by the owner, 2026-12-02; the order control is new in this version) · Mock: <https://claude.ai/artifact/Cn6cZT8ctD9iM4u9s1HbNM>
 > (source: [mock.html](mock.html)) · Frozen: 2026-12-02 · Polish
 > rounds: _log below_
 
@@ -106,8 +106,9 @@ this person · Options scoping on, from Nesta.
 - **Line under the title:**
   - Person: "{Organisation, or not enrolled} · {in Spring pilot, Priority panel | in no cohort}".
   - Cohort: "Applies to everyone in {cohort} who doesn’t have their own setting, before
-    their organisation’s. If someone is in several cohorts with a setting, the one they
-    joined last applies."
+    their organisation’s. If someone is in several cohorts with a setting, on wins."
+  - The cohort **quota** page (existing) changes its last sentence to match: "If
+    someone is in several cohorts with a quota, the most generous one applies."
   - Organisation: "Applies to everyone in {organisation} who doesn’t have their own
     setting or a cohort’s."
 - **Form card.** One field for each feature: the name, one grey sentence, and a
@@ -153,6 +154,8 @@ this person · Options scoping on, from Nesta.
 - 2026-12-02: the wireframes are good (direction settled on version 1).
 - 2026-12-02: the Defaults section also sets the order of the features on the product's
   New page. New in version 2.
+- 2026-12-03: in several cohorts, the most generous value wins (features and quotas).
+  Replaces "the one they joined last applies" on both cohort pages. Version 3.
 - 2026-12-02: a feature that is off shows as "Coming soon". Evidence search can be
   switched off like the others.
 

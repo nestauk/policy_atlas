@@ -1,9 +1,10 @@
 # Implementation plan: 072-capability-access
 
-> Status: **draft 2, not approved.** The plan-stage adversarial review (Codex, read-only,
-> 7 findings: 6 material, 1 minor) is folded in (§ Folded findings). Contract: [contract.md](contract.md) revision 3.
-> Rubric: [rubric.md](rubric.md), 40 rows. Annex: [design-annex.md](design-annex.md)
-> version 2. ADR: 0052, written after this plan is approved.
+> Status: **draft 3, not approved** (draft 2 plus the cohort rule and the gate map of
+> 2026-12-03). The plan-stage adversarial review (Codex, read-only,
+> 7 findings: 6 material, 1 minor) is folded in (§ Folded findings). Contract: [contract.md](contract.md) revision 4.
+> Rubric: [rubric.md](rubric.md), 42 rows. Annex: [design-annex.md](design-annex.md)
+> version 3. ADR: 0052, written after this plan is approved.
 > Terms, items (A1 to C6), invariants (I1 to I9) and the live checks are the contract's and
 > are not restated. The build runs in a fresh conversation with `task-cycle-build`,
 > opening on Phase 0. Line numbers are from `dev` at `ae720a97`.
@@ -45,7 +46,12 @@ Each names the existing code it reuses, or says that none exists.
    `6727acd9234c_announcements.py:110-115`. The downgrade refusal copies
    `d4e7a2c9f1b6...py:156-172` (count, then raise before any change).
 5. **The rule.** In `api/routers/common.py` (781 lines), after `effective_limits`, which it
-   copies (cohort order `added_at desc, cohort_id`, the no-row branch). It reuses
+   copies (the no-row branch, the source) except for the cohort rule: among a person's
+   cohorts with a setting, on wins (A2). `effective_limits` gets the same change (A5):
+   its cohort query (`:183-196`) stops ordering by `added_at` and takes, for each limit,
+   0 when any cohort has 0 and the highest number otherwise, with the cohort's name as
+   the source (the first by name when equal). `cohort_member.added_at` stays in the
+   schema. It reuses
    `LimitSource` for the source and has no administrator branch. Signatures (lead-owned):
    - `feature_access_for(conn, user_ids: Sequence[str] | None, *, settings) -> dict[str, dict[str, FeatureAccess]]`
      where `None` means every person who is not deactivated. One query reads the
@@ -178,13 +184,16 @@ Phase 7, and the fix lands there.
   mentions marked 2, `frontend/openapi.json` and `gen/types.ts` through
   `make openapi-sync`.
 - Tests: new `tests/api/test_feature_access.py`, copied in shape from
-  `test_effective_limits.py`: each rung with its source (12); last cohort and the tie
-  (13); an administrator (14); no configuration (15); a person with no `app_user` row, a
+  `test_effective_limits.py`: each rung with its source (12); on from one of two cohorts,
+  a person's off over it, a cohort's off over an organisation's on (13); an administrator (14); no configuration (15); a person with no `app_user` row, a
   deactivated person, a person in no organisation; `feature_access(u)` equal to
   `feature_access_for([u])[u]` and to the `None` form for an active person (I1); a stored default over the setting
   (12); the order function with and without positions (38, in part). Route tests: 422 and
   201 for each capability (17); `/me` equals the rule (19); a task reads after its
   capability is switched off (22). Infra: both containers, both environments (16).
+- A5: `tests/api/test_effective_limits.py`: the tests of the last-joined cohort become
+  tests of the higher limit and of "no limit" (41). This replaces tests whose behaviour
+  the owner changed; rubric 5 is met by the new tests.
 - The sweep of § Places that write a task row, repeated and recorded (18).
 - Commit.
 
@@ -218,7 +227,9 @@ Phase 7, and the fix lands there.
 - Files: `ops/views/FeaturesView.tsx`, `ops/views/ManageFeaturesView.tsx`, `ops/api.ts`,
   `ops/routes.tsx`, `ops/OpsShell.tsx:154-155`, one menu line in each of
   `PeopleView.tsx:270`, `OrganisationsView.tsx:181`, `CohortsView.tsx:173`,
-  `ops/mock/index.ts`, `ops/mock/fixtures.ts`.
+  `ops/mock/index.ts`, `ops/mock/fixtures.ts`; the one sentence in
+  `ops/views/QuotaView.tsx:269` and its test (42); the ops mock's quota resolution, if
+  it copies the joined-last rule.
 - Tests, copied in shape from `QuotaView.test.tsx`, `OpsShell.test.tsx` and
   `announcements.journey.test.tsx`: rubric 30 to 35 and 40, and one journey test that
   plays the annex's seven scenes. The label-list test (35) takes the keys from the mocked

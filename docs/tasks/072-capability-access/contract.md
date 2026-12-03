@@ -1,10 +1,11 @@
 # Task contract: 072-capability-access
 
-> **Status:** revision 3: revision 2 (approved) plus the contract-stage adversarial review
-> (Codex, read-only, 12 findings: § Folded findings). The owner confirms the changes of
+> **Status:** revision 4: revision 3 plus the owner ruling of 2026-12-03 on cohorts (A2, A5;
+> § Owner rulings). Revision 3 was revision 2 (approved) plus the contract-stage
+> adversarial review (Codex, read-only, 12 findings: § Folded findings). The owner confirms the changes of
 > revision 3 together with the plan ([plan.md](plan.md)). Contract approved (before planning): 2026-12-02 · owner, in chat · Plan approved (before implementation): _date · who_ · ADR: 0052, to write at step 4.
 > Branch `task/072-capability-access`. Tier 4 (a migration and production config).
-> Screens and copy: [design-annex.md](design-annex.md) version 2. Rubric:
+> Screens and copy: [design-annex.md](design-annex.md) version 3. Rubric:
 > [rubric.md](rubric.md).
 
 ## Goal
@@ -110,9 +111,11 @@ change** that.
 **A2. Access rule** (one function beside `effective_limits`; every reader uses it):
 - For one person and one feature, the first that exists wins: the person's own setting ·
   a cohort's setting · the organisation's setting · the default.
-- In several cohorts with a setting for the feature, the cohort the person joined last
-  wins. Cohorts joined at the same instant are ordered by cohort id. Both are the quota
-  rule, as `effective_limits` has it.
+- In several cohorts with a setting for the feature, the most generous wins: the
+  feature is on when any of those cohorts says on. The source is the cohort that says on
+  (the first by name when there are several).
+- The most generous rule works among cohorts only. A person's own setting still wins over
+  every cohort, and a cohort's off still wins over an organisation's on.
 - The default is the stored default when it exists, and the starting default (A3) when
   not. A stored default wins over the configuration.
 - The result carries its source.
@@ -128,6 +131,14 @@ change** that.
   stored defaults can.
 - With no value set, the server's starting default is Evidence search only.
 - `make dev` and the test settings turn all three on.
+- **A5. The same cohort rule for quotas.** `effective_limits` changes in one point, for
+  each of the two limits (tasks in a year, simultaneous tasks): in several cohorts that
+  set the limit, the most generous wins in place of the cohort joined last. "No limit"
+  (stored as 0) is the most generous; after that, the highest number. The source is the
+  cohort that gave the value (the first by name when equal). Nothing else in the quota
+  rule changes. On deploy, a person in several cohorts with different limits can get a
+  higher limit than before; no one gets a lower one. The cohort quota page's line changes
+  to match (annex).
 - **A4. Order.** One function returns the feature keys in order: by stored position, and
   the features without one after them in the order of the code's list.
 - The key `theory_of_change` in `pa_config.json`, the variable
@@ -227,7 +238,7 @@ feature keys the API reports.
   - A command-line command for features. The ops pages are the only way.
   - Dates on a setting (on until a day). A cohort's dates stay information only.
   - A page for the `ops_action` log (already deferred).
-  - Any change to quotas, to `is_admin`, or to who can read a task.
+  - Any change to quotas other than A5, to `is_admin`, or to who can read a task.
   - Mapping stakeholders.
 
 ## Deferred work this slice touches
@@ -277,7 +288,8 @@ they hold rows.
 - `capabilities/theory-of-change/capability.md` (the lines about the build flag and the
   server setting): point to features.
 - ADR 0052 amends ADR 0046 decision 2 in one point (`/me` gains a field; the public API
-  still mounts no ops route) and replaces ADR 0042 decision 9 (the server setting).
+  still mounts no ops route) and replaces ADR 0042 decision 9 (the server setting). It also amends ADR 0046's cohorts amendment and ADR 0045 in one
+  point: among several cohorts, the most generous value wins, for quotas and features.
 
 ## Public / private boundary
 
@@ -287,7 +299,7 @@ committed file.
 
 ## Design annex
 
-[design-annex.md](design-annex.md) version 2 (mock:
+[design-annex.md](design-annex.md) version 3 (mock:
 <https://claude.ai/artifact/Cn6cZT8ctD9iM4u9s1HbNM>), frozen 2026-12-02. This contract pins behaviours, states, interfaces and invariants;
 looks live in the annex. Polish round budget: 2 rounds at the end of build and 2 at the
 end of review.
@@ -318,7 +330,8 @@ this slice; or the turn or token budget is spent.
 - Deterministic tests, one for each behaviour, at a public boundary:
   - A4, C6 and B3: a saved order comes back from the ops route and from `/me`; a list
     with a missing or unknown key is refused.
-  - A2: each rung of the rule, the last-joined cohort, the stored default over the starting
+  - A5: two cohorts with different limits give the higher one; "no limit" beats a number.
+  - A2: each rung of the rule, on from one of two cohorts, the stored default over the starting
     default, an off on a person over an on from a cohort.
   - B1 and B2: each capability refused when off and accepted when on, for a request made
     without the browser.
@@ -374,8 +387,10 @@ giving different answers in two places (I1); a write route reachable without the
    a new version arrives as a new feature, and an operator turns the old one off and the
    new one on for a group.
 
-Not ruled, so the draft's choice stands: the rule's order is person, then cohort (the one
-joined last), then organisation, then default.
+8. (2026-12-03) A person in several cohorts gets the most generous value among them,
+   for features and for both quotas (A2, A5). The order of the rungs stays: person, then
+   cohort, then organisation, then default.
+9. (2026-12-03) The full `make verify` runs once, at the exit (plan, § Gate map).
 
 ## Folded findings (contract-stage adversarial review, 2026-12-02)
 
@@ -386,7 +401,7 @@ or on the two closed-list tests; the plan's own sweep covers those.
 |---|---|---|---|
 | 1 | The command-line agent writes a task row with no check | Blocker as reported; minor after a check of the code | It is a local command with no signed-in person, not reachable from the product. B2 names it as exempt |
 | 2 | B2 did not separate "new task" from "new work on an existing task" | Material | B2 rewritten; new work is B5 |
-| 3 | No tie-break for cohorts joined at the same instant | Material | A2 |
+| 3 | No tie-break for cohorts joined at the same instant | Material | Overtaken by owner ruling 8: the join time is no longer read |
 | 4 | The two services could get different starting defaults | Material | A3; rubric 16 |
 | 5 | The rollback text was wrong after the configuration change; deploy order left out the migration and the ops server | Material | § Constraints, both paragraphs |
 | 6 | The downgrade rule did not say "check before any change" | Material | A1; rubric 9 |
