@@ -174,8 +174,8 @@ export function FeaturesView() {
         filters={
           <p className="max-w-[44em] text-body text-grey">
             A feature is a part of Policy Atlas (eg, a capability) that is on or off for each person. Personalised
-            settings for an individual overrides their cohort settings, which overrides their organisation settings,
-            which overrides the defaults.
+            settings for an individual override their cohort settings, which override their organisation settings,
+            which override the defaults.
           </p>
         }
       />

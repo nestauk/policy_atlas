@@ -52,8 +52,8 @@ this person · Options scoping on, from Nesta.
 
 - **Title:** "Features".
 - **Line under the title:** "A feature is a part of Policy Atlas (eg, a capability) that is
-  on or off for each person. Personalised settings for an individual overrides their cohort
-  settings, which overrides their organisation settings, which overrides the defaults."
+  on or off for each person. Personalised settings for an individual override their cohort
+  settings, which override their organisation settings, which override the defaults."
 - **Section "Defaults".** Line: "What a person gets when no setting applies to them. The
   order of the rows is the order on the product’s New page." A table, one row for each feature, in that order:
   Feature · Default (On or Off) · People with access ("19 of 25") · row menu.
