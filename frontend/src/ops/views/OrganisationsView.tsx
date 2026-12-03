@@ -179,6 +179,7 @@ export function OrganisationsView() {
                         items={[
                           { label: "Show people", onSelect: () => navigate(`/people?org=${org.org_id}`) },
                           { label: "Set quota defaults…", onSelect: () => navigate(`/organisations/${org.org_id}/quota`) },
+                          { label: "Manage features…", onSelect: () => navigate(`/organisations/${org.org_id}/features`) },
                           {
                             label: "Delete…",
                             onSelect: () => {

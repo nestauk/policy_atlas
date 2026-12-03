@@ -125,10 +125,11 @@ class PolicyAtlasStack(Stack):
         # field to the app secret first, then switch the route in pa_config.json.
         model_route = be_config.get("model_route", "openai-direct")
         ingest_mode = be_config.get("ingest_mode")
-        # The API creates theory-of-change tasks only where this
-        # is "1". On in staging for colleagues to try; off in production until
-        # the capability is complete.
-        theory_of_change = "1" if be_config.get("theory_of_change") else "0"
+        # The features that start on for everyone (ADR 0052): all on staging,
+        # Evidence search only on production. An operator can change a default
+        # on the ops pages, and a stored default wins over this list. The API
+        # and the ops server get the same value, so both give the same answer.
+        features_on = ",".join(be_config["features_on"])
         if ingest_mode not in INGEST_MODES:
             raise ValueError(
                 f"backend.ingest_mode must be one of {INGEST_MODES} in pa_config.json, "
@@ -256,7 +257,7 @@ class PolicyAtlasStack(Stack):
                 "LANGFUSE_TRACING_ENVIRONMENT": env_name,
                 "POLICY_ATLAS_MODEL_ROUTE": model_route,
                 "POLICY_ATLAS_UPLOAD_BUCKET": uploads_bucket.bucket_name,
-                "POLICY_ATLAS_THEORY_OF_CHANGE": theory_of_change,
+                "POLICY_ATLAS_FEATURES_ON": features_on,
                 "POLICY_ATLAS_INGEST_MODE": ingest_mode,
                 "POLICY_ATLAS_INGEST_QUEUE_URL": ingest.queue.queue_url,
             },
@@ -417,10 +418,11 @@ class PolicyAtlasStack(Stack):
                     frame_ancestors="'none'",
                 ),
                 "OPS_CSP_MODE": pa_app_config.get("csp_mode") or "",
-                # The same limits as the API, so the ops pages' resolved
-                # limits agree with /me.
+                # The same limits and starting features as the API, so the
+                # ops pages' resolved limits and access agree with /me.
                 "RUNS_PER_USER": str(be_config["runs_per_user"]),
                 "TASK_QUOTA_PER_YEAR": str(be_config["task_quota_per_year"]),
+                "POLICY_ATLAS_FEATURES_ON": features_on,
                 "DB_POOL_SIZE": "5",
                 "DB_MAX_OVERFLOW": "5",
                 "FORWARDED_ALLOW_IPS": vpc.vpc_cidr_block,

@@ -24,6 +24,25 @@ export function withOpsMock() {
   });
 }
 
+/**
+ * Keep writes to `path` waiting until `release()` is called, to look at the
+ * page while a save runs. `sent()` counts the writes to `path` the page sent.
+ */
+export function holdWrites(path: string) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let sent = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (request.method === "POST" && new URL(request.url).pathname === path) {
+      sent += 1;
+      await held;
+    }
+    return opsMockFetch(request);
+  });
+  return { release: () => release(), sent: () => sent };
+}
+
 /** Render the ops pages at `path`, signed in as the mock's ops person unless `auth` says otherwise. */
 export function renderOps(path: string, auth: AuthApi = mockOpsAuth) {
   const router = createMemoryRouter(opsRoutes, { initialEntries: [path] });

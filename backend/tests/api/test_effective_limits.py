@@ -1,7 +1,7 @@
 """Task 065 (B12): one resolver for a person's task quota and run cap.
 
-``effective_limits`` reads the four override columns (own row, then
-organisation, then settings) and nothing else does. The unit cases drive the
+``effective_limits`` reads the override columns (own row, then the most
+generous cohort, then organisation, then settings) and nothing else does. The unit cases drive the
 resolver on the rolled-back ``conn``; the route cases prove the task-create
 check and ``/me`` read it, through ``tenancy_client`` against committed rows.
 """
@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
+import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import insert, select, update
@@ -76,59 +77,89 @@ def test_precedence_is_person_then_organisation_then_settings_per_field(
     assert _limits(conn, user_id) == Limits(task_quota=50, runs=1)
 
 
-def _cohort(conn: Connection, user_id: str, *, joined_days_ago: int, **values: object) -> None:
-    """One cohort with these overrides, joined by the person that many days ago."""
+def _cohort(
+    conn: Connection, user_id: str, values: dict[str, object], *, joined_days_ago: int = 0,
+    name: str | None = None,
+) -> str:
+    """One cohort with these overrides, joined by the person that many days ago; its name."""
     cohort_id = uuid.uuid4()
+    name = name or f"cohort {cohort_id}"
     now = datetime.now(UTC)
     conn.execute(insert(cohort).values(
-        cohort_id=cohort_id, name=f"cohort {cohort_id}", created_at=now, **values))
+        cohort_id=cohort_id, name=name, created_at=now, **values))
     conn.execute(insert(cohort_member).values(
         cohort_id=cohort_id, user_id=user_id, added_at=now - timedelta(days=joined_days_ago)))
+    return name
 
 
-def latest_cohort(conn: Connection, user_id: str, days_ago: int) -> str:
-    """The id of the cohort the person joined that many days ago (the helper names it after it)."""
-    rows = conn.execute(select(cohort_member.c.cohort_id, cohort_member.c.added_at)
-                        .where(cohort_member.c.user_id == user_id)).all()
-    now = datetime.now(UTC)
-    return str(min(rows, key=lambda r: abs((now - r[1]).days - days_ago))[0])
+def _limit(limits: Limits, column: str) -> tuple[int | None, LimitSource]:
+    """One limit and its source, named by its override column."""
+    if column == "task_quota_per_year":
+        return limits.task_quota, limits.task_quota_from
+    return limits.runs, limits.runs_from
+
+
+LIMIT_COLUMNS = pytest.mark.parametrize("column", ["task_quota_per_year", "runs_per_user"])
 
 
 def test_a_cohort_sits_between_the_person_and_the_organisation(conn: Connection) -> None:
-    """Person, then cohort, then organisation; the latest-joined cohort that sets a field wins."""
+    """Person, then cohort, then organisation, for each limit on its own."""
     org_id = make_org(conn)
     user_id = make_user(conn, org_id=org_id)
     _set_org(conn, org_id, task_quota_per_year=20, runs_per_user=2)
-    _cohort(conn, user_id, joined_days_ago=10, task_quota_per_year=200, runs_per_user=None)
-    assert _limits(conn, user_id) == Limits(task_quota=200, runs=2)
-    # A later cohort that sets only runs leaves tasks to the earlier one.
-    _cohort(conn, user_id, joined_days_ago=1, runs_per_user=5)
-    assert _limits(conn, user_id) == Limits(task_quota=200, runs=5)
-    _cohort(conn, user_id, joined_days_ago=0, task_quota_per_year=0)
-    assert _limits(conn, user_id) == Limits(task_quota=None, runs=5)
+    name = _cohort(conn, user_id, {"task_quota_per_year": 200, "runs_per_user": None})
     limits = _limits(conn, user_id)
-    assert (limits.task_quota_from, limits.runs_from) == (
-        LimitSource("cohort", f"cohort {latest_cohort(conn, user_id, 0)}"),
-        LimitSource("cohort", f"cohort {latest_cohort(conn, user_id, 1)}"),
+    assert limits == Limits(task_quota=200, runs=2)
+    assert (limits.task_quota_from, limits.runs_from.kind) == (
+        LimitSource("cohort", name), "organisation"
     )
     _set_user(conn, user_id, task_quota_per_year=7)
-    assert _limits(conn, user_id) == Limits(task_quota=7, runs=5)
+    assert _limits(conn, user_id) == Limits(task_quota=7, runs=2)
     assert _limits(conn, user_id).task_quota_from == LimitSource("person")
 
 
-def test_cohorts_joined_at_the_same_moment_tie_break_on_id_not_name(conn: Connection) -> None:
-    """Equal join times pick the lowest cohort id; renaming a cohort cannot change the answer."""
+@LIMIT_COLUMNS
+def test_in_several_cohorts_the_higher_limit_wins_whichever_was_joined_last(
+    conn: Connection, column: str
+) -> None:
     user_id = make_user(conn)
-    now = datetime.now(UTC)
-    # Name order and id order disagree, so a name tie-break picks the other one.
-    for number, name, quota in ((1, "zz tie", 11), (2, "aa tie", 22)):
-        cohort_id = uuid.UUID(int=number)
-        conn.execute(insert(cohort).values(cohort_id=cohort_id, name=name, created_at=now,
-                                           task_quota_per_year=quota))
-        conn.execute(insert(cohort_member).values(cohort_id=cohort_id, user_id=user_id,
-                                                  added_at=now))
+    higher = _cohort(conn, user_id, {column: 9}, joined_days_ago=10)
+    _cohort(conn, user_id, {column: 4}, joined_days_ago=0)
+    assert _limit(_limits(conn, user_id), column) == (9, LimitSource("cohort", higher))
+
+
+def test_each_limit_can_come_from_a_different_cohort(conn: Connection) -> None:
+    user_id = make_user(conn)
+    more_tasks = _cohort(conn, user_id, {"task_quota_per_year": 200, "runs_per_user": 3},
+                         joined_days_ago=10)
+    more_runs = _cohort(conn, user_id, {"task_quota_per_year": 100, "runs_per_user": 5})
     limits = _limits(conn, user_id)
-    assert (limits.task_quota, limits.task_quota_from) == (11, LimitSource("cohort", "zz tie"))
+    assert limits == Limits(task_quota=200, runs=5)
+    assert (limits.task_quota_from, limits.runs_from) == (
+        LimitSource("cohort", more_tasks), LimitSource("cohort", more_runs)
+    )
+
+
+@LIMIT_COLUMNS
+def test_in_several_cohorts_no_limit_wins_over_any_number(
+    conn: Connection, column: str
+) -> None:
+    user_id = make_user(conn)
+    _cohort(conn, user_id, {column: 1000}, joined_days_ago=0)
+    unlimited = _cohort(conn, user_id, {column: 0}, joined_days_ago=10)
+    assert _limit(_limits(conn, user_id), column) == (None, LimitSource("cohort", unlimited))
+
+
+@LIMIT_COLUMNS
+def test_cohorts_with_the_same_limit_name_the_first_cohort_by_name(
+    conn: Connection, column: str
+) -> None:
+    user_id = make_user(conn)
+    suffix = uuid.uuid4()
+    # Name order and join order disagree: the first by name was joined first.
+    _cohort(conn, user_id, {column: 5}, joined_days_ago=10, name=f"aa {suffix}")
+    _cohort(conn, user_id, {column: 5}, joined_days_ago=0, name=f"zz {suffix}")
+    assert _limit(_limits(conn, user_id), column) == (5, LimitSource("cohort", f"aa {suffix}"))
 
 
 def test_a_cohort_zero_lifts_one_limit_and_a_cleared_cohort_value_falls_back(
@@ -138,10 +169,9 @@ def test_a_cohort_zero_lifts_one_limit_and_a_cleared_cohort_value_falls_back(
     org_id = make_org(conn)
     user_id = make_user(conn, org_id=org_id)
     _set_org(conn, org_id, task_quota_per_year=20, runs_per_user=2)
-    _cohort(conn, user_id, joined_days_ago=0, runs_per_user=0)
+    name = _cohort(conn, user_id, {"runs_per_user": 0})
     assert _limits(conn, user_id) == Limits(task_quota=20, runs=None)
-    conn.execute(update(cohort).values(runs_per_user=None).where(
-        cohort.c.cohort_id == uuid.UUID(latest_cohort(conn, user_id, 0))))
+    conn.execute(update(cohort).values(runs_per_user=None).where(cohort.c.name == name))
     limits = _limits(conn, user_id)
     assert limits == Limits(task_quota=20, runs=2)
     assert limits.runs_from.kind == "organisation"

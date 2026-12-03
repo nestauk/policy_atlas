@@ -81,9 +81,13 @@ cross-org and — where the route excludes them — archived rows are the same
 404). Visible-but-not-writable → **403 `forbidden`**.
 
 `GET /api/v1/me` → `{user_id, display_name, email, organisation:
-{org_id, name} | null, is_admin, task_quota: {used, limit} | null}` (the
+{org_id, name} | null, is_admin, task_quota: {used, limit} | null,
+features: [{key, enabled}]}` (the
 quota object is `null` for an administrator, who has no quota — task 064a
-Q8) — provisions the caller's `app_user` row
+Q8; `features` lists every feature in the order an operator set, with
+whether it is on for the caller — ADR 0052; `POST /api/v1/tasks` answers
+422 `capability_not_enabled` for a capability whose feature is off, and the
+web app offers only Evidence search when the answer has no `features`) — provisions the caller's `app_user` row
 just-in-time with `ON CONFLICT DO NOTHING` (a once-per-user insert that
 never clobbers ops-set fields; ops enrolment is the deliberate
 `DO UPDATE`). The first call also stamps `app_user.first_signed_in_at`
@@ -121,7 +125,13 @@ image with `POLICY_ATLAS_SERVICE_ROLE=ops`, serves only health,
 lets in only allowlisted addresses. Every ops route needs `app_user.is_ops`,
 which only the CLI grants; no HTTP route sets `is_admin` or `is_ops`.
 `/api/v1/me` is not mounted there. The ops routes have their own OpenAPI
-document (`frontend/openapi-ops.json`). Email addresses are visible to
+document (`frontend/openapi-ops.json`). Feature access (ADR 0052) is set
+there and nowhere else: `GET /api/v1/ops/features` (defaults, counts and
+every subject with a setting), `POST /api/v1/ops/features/{feature}/default`,
+`POST /api/v1/ops/features/order`, and `POST /api/v1/ops/people/features`,
+`/cohorts/{cohort_id}/features` and `/organisations/{org_id}/features`; the
+people, cohort and organisation read routes carry each subject's own
+settings. Each write leaves one `ops_action` row. Email addresses are visible to
 ops-role holders on that host and nowhere else.
 
 ## Error envelope

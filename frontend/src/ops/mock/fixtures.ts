@@ -1,4 +1,4 @@
-import type { AccessRequest, Cohort, Organisation, Person, Requests } from "../api";
+import { noFeatures, type AccessRequest, type Cohort, type FeatureKey, type Organisation, type Person, type Requests } from "../api";
 
 /*
  * The ops mock's fixtures: people with every flag and invitation time the
@@ -17,7 +17,31 @@ export const SPRING = "00000000-0000-4000-8000-00000000000f";
 export const TOMAS = "sub-tomas";
 
 const MINUTE = 60 * 1000;
+
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+
+/** One feature as the mock keeps it: its default, and the fixed count of people with access when it is on and off. */
+export interface MockFeature {
+  key: FeatureKey;
+  enabled: boolean;
+  people: number;
+  whenOn: number;
+  whenOff: number;
+}
+
+/*
+ * The Features tab's example (design annex § Fixed example data): production,
+ * with Evidence search on by default and the other two off, in the order
+ * Evidence search, Theory of change, Options scoping. 25 people are counted;
+ * the counts are fixed numbers, not worked out from the People list.
+ */
+export function featureFixtures(): MockFeature[] {
+  return [
+    { key: "evidence_search", enabled: true, people: 25, whenOn: 25, whenOff: 0 },
+    { key: "theory_of_change", enabled: false, people: 25, whenOn: 25, whenOff: 19 },
+    { key: "options_scoping", enabled: false, people: 25, whenOn: 24, whenOff: 21 },
+  ];
+}
 
 export function organisationFixtures(): Organisation[] {
   return [
@@ -29,6 +53,7 @@ export function organisationFixtures(): Organisation[] {
       task_quota_per_year: 100,
       runs_per_user: null,
       domains: ["nesta.org.uk"],
+      features: { ...noFeatures(), options_scoping: true },
     },
     {
       org_id: POLICY_LAB,
@@ -38,6 +63,7 @@ export function organisationFixtures(): Organisation[] {
       task_quota_per_year: null,
       runs_per_user: 5,
       domains: [],
+      features: noFeatures(),
     },
     {
       org_id: EMPTY_ORG,
@@ -47,6 +73,7 @@ export function organisationFixtures(): Organisation[] {
       task_quota_per_year: null,
       runs_per_user: null,
       domains: ["westbury.gov.uk", "westbury.example"],
+      features: noFeatures(),
     },
   ];
 }
@@ -62,6 +89,7 @@ export function cohortFixtures(): Cohort[] {
       links: ["https://example.org/panel-notes"],
       created_at: iso(30 * 24 * 60 * MINUTE),
       people: 1,
+      features: noFeatures(),
     },
     {
       cohort_id: PILOT,
@@ -72,6 +100,7 @@ export function cohortFixtures(): Cohort[] {
       links: [],
       created_at: iso(2 * 24 * 60 * MINUTE),
       people: 0,
+      features: noFeatures(),
     },
     {
       cohort_id: SPRING,
@@ -82,6 +111,7 @@ export function cohortFixtures(): Cohort[] {
       links: [],
       created_at: iso(20 * 24 * 60 * MINUTE),
       people: 18,
+      features: { ...noFeatures(), theory_of_change: true, options_scoping: true },
     },
   ];
 }
@@ -107,6 +137,8 @@ export function peopleFixtures(): Person[] {
       // An administrator is exempt from both limits.
       limits: { task_quota_per_year: null, runs_per_user: null, task_quota_from: { kind: "administrator" }, runs_from: { kind: "administrator" } },
       cohorts: [{ cohort_id: PANEL, name: "Priority panel" }],
+      features: noFeatures(),
+      feature_access: [],
     },
     {
       user_id: "sub-tom",
@@ -123,6 +155,8 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 12,
       limits: { task_quota_per_year: 100, runs_per_user: 3, task_quota_from: { kind: "organisation", name: "Nesta" }, runs_from: { kind: "default" } },
       cohorts: [],
+      features: { ...noFeatures(), options_scoping: false },
+      feature_access: [],
     },
     {
       user_id: "sub-mara",
@@ -139,6 +173,8 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 64,
       limits: { task_quota_per_year: null, runs_per_user: 6, task_quota_from: { kind: "person" }, runs_from: { kind: "person" } },
       cohorts: [],
+      features: { ...noFeatures(), theory_of_change: true },
+      feature_access: [],
     },
     {
       user_id: "sub-jon",
@@ -155,6 +191,8 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 3,
       limits: { task_quota_per_year: 50, runs_per_user: 5, task_quota_from: { kind: "default" }, runs_from: { kind: "cohort", name: "Policy Lab" } },
       cohorts: [],
+      features: noFeatures(),
+      feature_access: [],
     },
     {
       user_id: "sub-sam",
@@ -171,6 +209,8 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 0,
       limits: { task_quota_per_year: 50, runs_per_user: 3, task_quota_from: { kind: "default" }, runs_from: { kind: "default" } },
       cohorts: [],
+      features: noFeatures(),
+      feature_access: [],
     },
     {
       user_id: "sub-lena",
@@ -187,6 +227,8 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 7,
       limits: { task_quota_per_year: 100, runs_per_user: 3, task_quota_from: { kind: "organisation", name: "Nesta" }, runs_from: { kind: "default" } },
       cohorts: [],
+      features: noFeatures(),
+      feature_access: [],
     },
     {
       user_id: "sub-ada",
@@ -204,6 +246,8 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 4,
       limits: { task_quota_per_year: 100, runs_per_user: 3, task_quota_from: { kind: "organisation", name: "Nesta" }, runs_from: { kind: "default" } },
       cohorts: [],
+      features: noFeatures(),
+      feature_access: [],
     },
     {
       user_id: TOMAS,
@@ -220,6 +264,8 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 2,
       limits: { task_quota_per_year: 50, runs_per_user: 3, task_quota_from: { kind: "default" }, runs_from: { kind: "default" } },
       cohorts: [],
+      features: noFeatures(),
+      feature_access: [],
     },
   ];
 }

@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { POLICY_LAB } from "../mock/fixtures";
+import { POLICY_LAB, SPRING } from "../mock/fixtures";
 import { opsMock } from "../mock";
 import { renderOps, withOpsMock } from "../testing";
 
@@ -66,6 +66,16 @@ describe("Set a quota", () => {
     expect(await screen.findByText("Quota saved")).toBeInTheDocument();
     expect(screen.queryByText("Enter a whole number, or leave it empty.")).toBeNull();
     expect(opsMock.writes.at(-1)?.body).toEqual({ user_ids: ["sub-mara"], task_quota_per_year: null, runs_per_user: 4 });
+  });
+
+  it("a cohort's form says that the most generous of several cohorts applies", async () => {
+    renderOps(`/cohorts/${SPRING}/quota`);
+    expect(await screen.findByRole("heading", { name: "Quota for Spring pilot" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Applies to everyone in Spring pilot who doesn’t have a personalised quota, before their organisation’s. If someone is in several cohorts with a quota, the most generous one applies.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("an organisation's form says who it applies to and inherits the defaults", async () => {

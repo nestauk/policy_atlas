@@ -40,8 +40,19 @@ facts hold when a change adds tables or columns it uses.
    connection of your own engine. The other way, `ALTER ROLE pa_ops LOGIN` and back, flips
    a switch that every database on the server shares, because a role belongs to the whole
    server; a worker that switches it off breaks another worker that is using it.
+6. **A table without a DELETE grant for `pa_ops` is cleared by a null, not by removing the
+   row.** `feature_default` has SELECT, INSERT and UPDATE only. Its migration's downgrade
+   refuses while a row exists, so only the database owner can lift that refusal.
+7. **The ops route tests run as the database owner.** They prove the route's behaviour, not
+   the grants. Only a test that takes `pa_ops`'s rights (`test_pa_ops_login.py`) proves that
+   a write needs no grant beyond the migration's.
+8. **An advisory lock needs no grant.** `pa_ops` can call `pg_advisory_xact_lock` (see
+   [audit-before-value-needs-the-lock-before-the-read](audit-before-value-needs-the-lock-before-the-read.md)).
 
 # Evidence
+
+- `backend/alembic/versions/4a1927bf42cf_feature_access.py` (the grants and the downgrade);
+  `backend/tests/ops/test_pa_ops_login.py::test_pa_ops_runs_the_feature_reads_and_writes`.
 
 - `backend/alembic/versions/6727acd9234c_announcements.py`: the module docstring and
   `server_default=sa.text("gen_random_uuid()")`.

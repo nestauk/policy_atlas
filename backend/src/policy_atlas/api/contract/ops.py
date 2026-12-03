@@ -20,8 +20,9 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
+from policy_atlas.core.schema import FEATURE_KEYS
 from policy_atlas.ops.mail import BODY_MAX, BUTTON_LABEL_MAX, IMAGE_ALT_MAX, SUBJECT_MAX, Kind
 
 from .tenancy import OrganisationRef
@@ -81,6 +82,118 @@ class QuotaSet(BaseModel):
     runs_per_user: int | None = Field(ge=0)
 
 
+class FeatureSettings(BaseModel):
+    """One subject's own setting for every feature (ADR 0052).
+
+    ``True`` is on, ``False`` is off, ``None`` is no setting: the subject
+    inherits. In a request every feature is sent, so a body that leaves one out
+    is refused rather than clearing it by accident. In an answer it is what the
+    person, cohort or organisation has stored.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Required, nullable, and a real true or false: one field for each key of
+    # FEATURE_KEYS, in its order (checked below).
+    evidence_search: StrictBool | None
+    options_scoping: StrictBool | None
+    theory_of_change: StrictBool | None
+
+
+if tuple(FeatureSettings.model_fields) != FEATURE_KEYS:
+    raise RuntimeError("FeatureSettings must have one field for each of FEATURE_KEYS, in order")
+
+
+class FeatureAccessOut(BaseModel):
+    """Whether one feature is on for one person, and where that answer came from.
+
+    Args:
+        key: The feature key.
+        enabled: Whether the person has the feature.
+        source: The setting that decided it: the person's own, a named cohort's,
+            a named organisation's, or the default.
+    """
+
+    key: str
+    enabled: bool
+    source: LimitSourceOut
+
+
+class FeatureDefaultOut(BaseModel):
+    """One feature's row in the Defaults section of the Features page.
+
+    Args:
+        key: The feature key.
+        enabled: The default: the stored one, else the starting default.
+        people_with_access: People who have the feature after every setting,
+            deactivated people not counted.
+        people: Every person who is not deactivated.
+    """
+
+    key: str
+    enabled: bool
+    people_with_access: int
+    people: int
+
+
+class FeatureSubjectOut(BaseModel):
+    """A person, cohort or organisation with at least one setting of its own.
+
+    Args:
+        kind: ``person``, ``cohort`` or ``organisation``.
+        id: The person's user id, or the cohort's or organisation's id.
+        name: The display name.
+        email: The person's stored address; ``None`` for the other kinds.
+        people: The cohort's or organisation's member count; ``None`` for a person.
+        features: Its own settings.
+    """
+
+    kind: Literal["person", "cohort", "organisation"]
+    id: str
+    name: str
+    email: str | None = None
+    people: int | None = None
+    features: FeatureSettings
+
+
+class FeaturesOut(BaseModel):
+    """Answer to ``GET /api/v1/ops/features`` and to the default and order writes.
+
+    Args:
+        features: Every feature in its order on the New page, with its default
+            and counts.
+        subjects: Every subject with a setting: organisations, then cohorts,
+            then people, each by name.
+    """
+
+    features: list[FeatureDefaultOut]
+    subjects: list[FeatureSubjectOut]
+
+
+class FeatureDefaultSet(BaseModel):
+    """Body of ``POST /api/v1/ops/features/{feature}/default``: on or off, never inherit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+
+
+class FeatureOrderSet(BaseModel):
+    """Body of ``POST /api/v1/ops/features/order``: every feature key once, in the new order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    features: list[str]
+
+    @field_validator("features")
+    @classmethod
+    def every_feature_once(cls, features: list[str]) -> list[str]:
+        """Refuse a list that is not exactly the known feature keys, each once."""
+        if sorted(features) != sorted(FEATURE_KEYS):
+            raise ValueError(f"give each feature once: {', '.join(FEATURE_KEYS)}")
+        return features
+
+
 class OrganisationOut(BaseModel):
     """One organisation as the ops pages list it.
 
@@ -93,6 +206,7 @@ class OrganisationOut(BaseModel):
         runs_per_user: Its run-cap override, or ``None`` (inherit).
         domains: Email domains that join it by self-signup (contract C1).
             Read-only on the ops pages; the CLI edits the table.
+        features: Its own feature settings.
     """
 
     org_id: uuid.UUID
@@ -102,6 +216,7 @@ class OrganisationOut(BaseModel):
     task_quota_per_year: int | None = None
     runs_per_user: int | None = None
     domains: list[str]
+    features: FeatureSettings
 
 
 class CohortRef(BaseModel):
@@ -125,6 +240,7 @@ class CohortOut(BaseModel):
         people: How many people are in it.
         task_quota_per_year: Its task-quota override, or ``None`` (inherit).
         runs_per_user: Its run-cap override, or ``None`` (inherit).
+        features: Its own feature settings.
     """
 
     cohort_id: uuid.UUID
@@ -137,6 +253,7 @@ class CohortOut(BaseModel):
     people: int
     task_quota_per_year: int | None = None
     runs_per_user: int | None = None
+    features: FeatureSettings
 
 
 class CohortSave(BaseModel):
@@ -193,6 +310,9 @@ class PersonOut(BaseModel):
         last_task_at: When they created their latest task, or ``None``.
         limits: The limits that apply after resolution.
         cohorts: The cohorts they are in, by name.
+        features: Their own feature settings.
+        feature_access: Each feature after every setting, with its source, in
+            the order of the New page.
     """
 
     user_id: str
@@ -211,6 +331,8 @@ class PersonOut(BaseModel):
     last_task_at: datetime | None = None
     limits: LimitsOut
     cohorts: list[CohortRef]
+    features: FeatureSettings
+    feature_access: list[FeatureAccessOut]
 
 
 class PersonCreate(BaseModel):
@@ -307,6 +429,10 @@ class BulkEnrol(BulkSubjects):
 
 class BulkQuota(BulkSubjects, QuotaSet):
     """Body of ``POST /api/v1/ops/people/quota``: the same two fields for every subject."""
+
+
+class BulkFeatures(BulkSubjects, FeatureSettings):
+    """Body of ``POST /api/v1/ops/people/features``: the same settings for every subject."""
 
 
 #: A waitlist row's state on the Requests page. ``waiting``: no

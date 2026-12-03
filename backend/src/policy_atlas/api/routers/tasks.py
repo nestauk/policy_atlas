@@ -37,6 +37,7 @@ from policy_atlas.api.routers.access import (
 )
 from policy_atlas.api.routers.common import (
     effective_limits,
+    feature_access,
     links_for_tasks,
     memberships_for_tasks,
     task_out,
@@ -52,7 +53,7 @@ from policy_atlas.core.schema import (
     task,
     task_link,
 )
-from policy_atlas.runtime.capability_registry import EVIDENCE_SEARCH, THEORY_OF_CHANGE
+from policy_atlas.runtime.capability_registry import EVIDENCE_SEARCH
 
 log = structlog.get_logger()
 
@@ -413,23 +414,26 @@ def create_task(
     the thing it was created for. So any refusal below rolls the task row back
     with it.
 
-    A theory of change is refused unless the server setting is on (task 054,
-    C15), before anything is written. So is a create past the caller's
-    yearly quota (task 064a, Q8; ADR 0045): administrators are exempt, which
+    A capability whose feature is off for the caller is refused before
+    anything is written, by the same rule that ``/me`` reports (ADR 0052).
+    The capability key is the feature key. So is a create past the caller's
+    yearly quota (ADR 0045): administrators are exempt, which
     makes this route the fifth named reader of the administrator flag.
 
     Raises:
         HTTPException: 404 when a named source task is not readable by the
             caller.
-        ApiUnprocessable: 422 ``capability_not_enabled`` for a theory of
-            change while ``POLICY_ATLAS_THEORY_OF_CHANGE`` is off.
+        ApiUnprocessable: 422 ``capability_not_enabled`` when the feature for
+            the capability is off for the caller.
         ApiConflict: 409 ``task_quota``, ``visibility_conflict``,
             ``link_source_capability``, ``link_project_mismatch`` or
             ``link_source_unfinished``.
     """
-    if payload.capability == THEORY_OF_CHANGE and not settings.theory_of_change_enabled:
+    # A capability with no feature entry is off: a missing value never grants access.
+    access = feature_access(conn, user.user_id, settings=settings).get(payload.capability)
+    if access is None or not access.enabled:
         raise ApiUnprocessable(
-            "capability_not_enabled", "theory of change is not enabled on this server"
+            "capability_not_enabled", f"{payload.capability} is not enabled for you"
         )
     limits = effective_limits(conn, user.user_id, settings=settings)
     if limits.task_quota is not None and tasks_created_since(

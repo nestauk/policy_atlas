@@ -171,6 +171,7 @@ export function CohortsView() {
                           { label: "Show people", onSelect: () => navigate(`/people?cohort=${cohort.cohort_id}`) },
                           { label: "Edit…", onSelect: () => setEditing(cohort) },
                           { label: "Set quota…", onSelect: () => navigate(`/cohorts/${cohort.cohort_id}/quota`) },
+                          { label: "Manage features…", onSelect: () => navigate(`/cohorts/${cohort.cohort_id}/features`) },
                           { label: "Delete…", onSelect: () => setDeleting(cohort) },
                         ]}
                       />

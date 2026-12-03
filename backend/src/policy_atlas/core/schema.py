@@ -202,6 +202,63 @@ cohort_member = Table(
     Index("ix_cohort_member_user_id", "user_id"),
 )
 
+#: The closed list of feature keys, in their starting order on the New page. A new
+#: feature is one more key here and one migration that widens both checks (ADR 0052).
+FEATURE_KEYS: tuple[str, ...] = ("evidence_search", "options_scoping", "theory_of_change")
+_FEATURE_CHECK = "feature IN ({})".format(", ".join(f"'{key}'" for key in FEATURE_KEYS))
+
+# An operator's on or off for one feature on one person, cohort or organisation.
+# No row means the subject inherits. The row goes when its subject is deleted.
+feature_access = Table(
+    "feature_access",
+    metadata,
+    Column("feature", Text, nullable=False),
+    Column(
+        "user_id", Text, ForeignKey("app_user.user_id", ondelete="CASCADE"), nullable=True
+    ),
+    Column(
+        "cohort_id", UUID(as_uuid=True), ForeignKey("cohort.cohort_id", ondelete="CASCADE"),
+        nullable=True,
+    ),
+    Column(
+        "org_id", UUID(as_uuid=True), ForeignKey("organisation.org_id", ondelete="CASCADE"),
+        nullable=True,
+    ),
+    Column("enabled", Boolean, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(_FEATURE_CHECK, name="ck_feature_access_feature"),
+    CheckConstraint(
+        "num_nonnulls(user_id, cohort_id, org_id) = 1", name="ck_feature_access_one_subject"
+    ),
+    # One row at most for each subject and feature. Subject first, so each index
+    # also serves the lookups by subject and the deletes that cascade.
+    Index(
+        "uq_feature_access_user", "user_id", "feature", unique=True,
+        postgresql_where=text("user_id IS NOT NULL"),
+    ),
+    Index(
+        "uq_feature_access_cohort", "cohort_id", "feature", unique=True,
+        postgresql_where=text("cohort_id IS NOT NULL"),
+    ),
+    Index(
+        "uq_feature_access_org", "org_id", "feature", unique=True,
+        postgresql_where=text("org_id IS NOT NULL"),
+    ),
+)
+
+# A feature's environment-wide default and its place on the New page. A row exists
+# once an operator changed either; a null `enabled` means the starting default from
+# the configuration, and a null `position` the order of the code's list.
+feature_default = Table(
+    "feature_default",
+    metadata,
+    Column("feature", Text, primary_key=True),
+    Column("enabled", Boolean, nullable=True),
+    Column("position", Integer, nullable=True),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(_FEATURE_CHECK, name="ck_feature_default_feature"),
+)
+
 # One email text an operator sent to account holders from the ops pages.
 announcement = Table(
     "announcement",

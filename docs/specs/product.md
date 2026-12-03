@@ -60,7 +60,7 @@ the **work product**.
 | Declared capabilities producing inspectable artefacts via bounded plans | Full clearance workflow, Teams/Word replacement |
 | Grounded blocks, structured provenance, gaps, patterns, appraisal | Full RBAC, artefact-scoped visibility, per-item sensitivity gates |
 | Anchored comments, catch-me-up, versioning, lock-on-advance, decision log | Private deployments (seams preserved) |
-| The **Evidence search**, **Options scoping** and **Theory of change** capabilities. The web app shows Options scoping and Theory of change only when their build flags are set (ADR 0042) | All other capabilities (Impact, Transferability, VfM, Risk) |
+| The **Evidence search**, **Options scoping** and **Theory of change** capabilities. The web app shows each of them only for people who have the feature (ADR 0052) | All other capabilities (Impact, Transferability, VfM, Risk) |
 
 The practical rule: when in doubt, favour features that improve the **inspectable body**
 (evidence, artefacts, provenance, comments, versions, audit) over features that imply a

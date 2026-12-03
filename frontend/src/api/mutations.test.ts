@@ -320,6 +320,28 @@ describe("useCreateTask — one create request carrying projects and links", () 
     expect(calledUrls.some((url) => url.includes("/task-agent-turns"))).toBe(false);
   });
 
+  it("reads /me again when the API refuses a capability that is not enabled", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "capability_not_enabled", message: "This capability is not available." },
+          }),
+          { status: 422, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useCreateTask(), { wrapper: wrapper(queryClient) });
+    result.current.mutate({ question: "A question", capability: "options_scoping" });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(invalidateSpy.mock.calls.map((call) => call[0]?.queryKey)).toContainEqual(["me"]);
+  });
+
   it("still succeeds when the caller may assign the chosen project", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const request = input as Request;
