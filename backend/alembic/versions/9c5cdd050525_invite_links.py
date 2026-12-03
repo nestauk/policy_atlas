@@ -10,7 +10,7 @@ no delete right on that table).
 ``waitlist_entry.invite_link_id`` the link that redeemed it.
 
 Revision ID: 9c5cdd050525
-Revises: a3c9e1f7b2d4
+Revises: 4a1927bf42cf
 Create Date: 2026-11-25 00:00:00.000000
 
 """
@@ -22,7 +22,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "9c5cdd050525"
-down_revision: str | Sequence[str] | None = "a3c9e1f7b2d4"
+down_revision: str | Sequence[str] | None = "4a1927bf42cf"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

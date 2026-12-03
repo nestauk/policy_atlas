@@ -44,10 +44,10 @@ from policy_atlas.runtime.runner import (
     run_plan,
 )
 from policy_atlas.runtime.scoping_plan import (
-    LONGLIST_ACQUISITION_TARGETS,
+    BASELINE_CHAIN,
+    LONGLIST_ACQUISITION_TARGET,
     LONGLIST_CHAIN,
     OPTION_SEARCH_TARGET,
-    SCOPING_SPINE,
     TARGETED_CHAIN,
     ScopingPlan,
     compose_scoping,
@@ -93,13 +93,12 @@ def _acquire(chain: ComposedChain) -> dict[str, Any]:
 # --- the three chains --------------------------------------------------------
 
 
-def test_no_purpose_and_baseline_compose_today_s_six_steps_unchanged() -> None:
+def test_no_purpose_and_baseline_compose_the_baseline_chain_every_step_spine() -> None:
     plan = scoping_plan()
     bare = compose_scoping(plan)
     assert compose_scoping(plan, "baseline") == bare
-    assert bare.components == list(SCOPING_SPINE)
-    # The baseline declares no spine of its own: the ES spine set applies.
-    assert all(step.spine is None for step in bare.steps)
+    assert bare.components == list(BASELINE_CHAIN)
+    assert all(step.spine is True for step in bare.steps)
 
 
 def test_the_longlist_chain_and_its_spine() -> None:
@@ -113,6 +112,7 @@ def test_the_longlist_chain_and_its_spine() -> None:
         "appraise",
         "extract_interventions",
         "longlist",
+        "longlist_status",
         "option_profile",
         "constrain",
         "theme",
@@ -122,7 +122,7 @@ def test_the_longlist_chain_and_its_spine() -> None:
     # degrades after the verdicts are stored (task 046, R28); shortlist after
     # the themes are stored (task 055).
     non_spine = [step.component for step in chain.steps if not step.is_spine]
-    assert non_spine == ["inherit", "suggest", "theme", "shortlist"]
+    assert non_spine == ["inherit", "suggest", "longlist_status", "theme", "shortlist"]
     assert all(step.spine is not None for step in chain.steps)
 
 
@@ -143,21 +143,17 @@ def test_a_purpose_with_no_chain_is_refused() -> None:
         compose_scoping(scoping_plan(), "variant")
 
 
-@pytest.mark.parametrize("depth", ["standard", "rapid"])
-def test_the_longlist_acquire_carries_the_depth_target_and_the_restrictions(
-    depth: str,
-) -> None:
-    plan = _restricted_plan(depth=depth)
+def test_the_longlist_acquires_at_its_standard_target_with_the_restrictions() -> None:
+    plan = _restricted_plan()
     search = _acquire(compose_scoping(plan, "longlist"))
-    assert search["record_cap"] == LONGLIST_ACQUISITION_TARGETS[depth]
+    assert search["record_cap"] == LONGLIST_ACQUISITION_TARGET == 50
     assert search["filters"] == _acquire(compose_scoping(plan))["filters"]
     # Parses under acquire's own fail-closed grammar.
     parse_search_directive({"search": search})
 
 
-@pytest.mark.parametrize("depth", ["standard", "rapid"])
-def test_an_option_search_acquires_its_own_target_at_either_depth(depth: str) -> None:
-    plan = _restricted_plan(depth=depth)
+def test_an_option_search_acquires_its_own_target() -> None:
+    plan = _restricted_plan()
     search = _acquire(compose_scoping(plan, "targeted"))
     assert search["record_cap"] == OPTION_SEARCH_TARGET
     assert "filters" in search
@@ -319,6 +315,7 @@ def test_a_walk_under_a_longlist_intent_record_runs_the_longlist_chain(
             ("appraise", "succeeded"),
             ("extract_interventions", "succeeded"),
             ("longlist", "succeeded"),
+            ("longlist_status", "succeeded"),
             ("option_profile", "succeeded"),
             ("constrain", "succeeded"),
             ("theme", "succeeded"),
@@ -354,7 +351,7 @@ def test_a_baseline_walk_still_runs_the_baseline_chain(engine: Engine) -> None:
             backends=_runner_backends(),
             io=NullIO(),
         )
-        assert [step.component for step in outcome.steps] == list(SCOPING_SPINE)
+        assert [step.component for step in outcome.steps] == list(BASELINE_CHAIN)
         assert outcome.status == "succeeded"
     finally:
         _cleanup(engine, task_id)
@@ -393,7 +390,7 @@ def test_the_park_resume_path_recomposes_the_walk_s_own_purpose(engine: Engine) 
     try:
         task_id, scope_id, walk_id = _parked_scoping_walk(engine)
         assert build(engine, task_id=task_id, capability_run_id=walk_id).chain.components == (
-            list(SCOPING_SPINE)
+            list(BASELINE_CHAIN)
         )
         _set_purpose(engine, scope_id, "longlist")
         state = build(engine, task_id=task_id, capability_run_id=walk_id)
@@ -461,7 +458,7 @@ def test_the_api_resume_path_recomposes_the_walk_s_own_purpose(engine: Engine) -
         unchanged = _with_plan(
             state, built.plan, built.plan_id, built.plan_version, OPTIONS_SCOPING
         )
-        assert unchanged.chain.components == list(SCOPING_SPINE)
+        assert unchanged.chain.components == list(BASELINE_CHAIN)
     finally:
         _cleanup(engine, task_id)
 

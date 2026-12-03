@@ -2,7 +2,7 @@
 
 ADR 0039: the longlist walk's second step (after
 ``inherit``, non-spine) makes **one** judgment-model call over the plan, the
-baseline's sections and each linked Evidence search report
+baseline's short form and each linked Evidence search report
 (``longlist_suggest_v1``), and mints the **entrants** as option rows:
 
 - each suggestion, ``origin="suggested"`` (source ``model``) or
@@ -50,9 +50,9 @@ from policy_atlas.core.schema import (
     evidence_scope,
     option,
     runs,
-    synthesis_result,
     task_plan,
 )
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import DESIGN_TEXT_MAX, OptionDesign
 from policy_atlas.options_scoping.suggest.suggest_prompt import (
@@ -64,7 +64,7 @@ from policy_atlas.options_scoping.suggest.suggest_prompt import (
 )
 from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
-from policy_atlas.runtime.inherit import linked_reports, report_sections_from_blocks
+from policy_atlas.runtime.inherit import linked_reports
 from policy_atlas.runtime.scoping_plan import ScopingPlan, YourOption
 
 log = structlog.get_logger()
@@ -88,7 +88,7 @@ class SuggestBackend(Protocol):
         self,
         *,
         plan: SuggestPlanContext,
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         linked_reports: list[LinkedReportContext],
         bound: int = SUGGEST_BOUND,
         session_id: uuid.UUID | None = None,
@@ -97,7 +97,7 @@ class SuggestBackend(Protocol):
 
         Args:
             plan: The plan fields the step reads.
-            baseline_sections: ``(title, markdown)`` per baseline section.
+            baseline: The baseline's short form, one fenced block for each part.
             linked_reports: One entry per linked report, in link order.
             bound: The suggestion bound.
             session_id: Optional Langfuse session id (the task id).
@@ -203,33 +203,6 @@ def suggest_plan_context(
         ],
         existing_options=list(existing_options or []),
     )
-
-
-def baseline_sections(conn: Connection, task_id: uuid.UUID) -> list[tuple[str, str]]:
-    """Return the task's baseline as ``(title, markdown)`` sections.
-
-    The baseline is the scoping task's Result artefact — the latest synthesis
-    the task holds, the one ``artefact_out`` renders (a scoping task
-    synthesises only in its baseline walk). Rendered like a linked report.
-
-    Args:
-        conn: Open connection.
-        task_id: The scoping task.
-
-    Returns:
-        One pair per baseline section in document order; empty when there is
-        no baseline.
-    """
-    blocks = conn.execute(
-        select(synthesis_result.c.blocks)
-        .where(synthesis_result.c.task_id == task_id)
-        .order_by(
-            synthesis_result.c.created_at.desc(),
-            synthesis_result.c.synthesis_result_id.desc(),
-        )
-        .limit(1)
-    ).scalar_one_or_none()
-    return report_sections_from_blocks(conn, blocks)
 
 
 def _own_option_design(own: YourOption) -> tuple[OptionDesign, bool]:
@@ -415,7 +388,7 @@ def suggest_options(
     ]
     response = backend.suggest_options(
         plan=suggest_plan_context(plan, existing_options),
-        baseline_sections=baseline_sections(conn, task_id),
+        baseline=baseline_short_form(conn, task_id),
         linked_reports=reports,
         bound=SUGGEST_BOUND,
         session_id=task_id,

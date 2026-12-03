@@ -41,8 +41,18 @@ def _migrated(engine: Engine) -> None:
 # Routes that intentionally sit outside the bearer-token boundary: process
 # liveness/readiness probes, checked before any agent or auth I/O.
 # `/api/v1/waitlist` is the splash-page Request-access intake — the first
-# intentional public write. Health probes sit outside `/api/v1`.
-_UNAUTHENTICATED_ALLOWLIST = frozenset({"/healthz", "/readyz", "/api/v1/waitlist"})
+# intentional public write. The unsubscribe and resubscribe links in an email
+# are keyed by the person's token, not by a sign-in. Health probes sit
+# outside `/api/v1`.
+_UNAUTHENTICATED_ALLOWLIST = frozenset(
+    {
+        "/healthz",
+        "/readyz",
+        "/api/v1/waitlist",
+        "/api/v1/unsubscribe",
+        "/api/v1/resubscribe",
+    }
+)
 
 # These GET routes are conditionally public: absent Authorization gets an
 # indistinguishable 404 unless the requested active task has is_public.
@@ -67,6 +77,13 @@ _CONDITIONALLY_PUBLIC_GETS = frozenset(
         "/api/v1/tasks/{task_id}/options",
         # Task 046, amendment 3 (R67): the dossier's records, public like the dossier.
         "/api/v1/tasks/{task_id}/sources/{source_id}/records",
+        # The baseline's measures, drivers and powers, public like the longlist.
+        "/api/v1/tasks/{task_id}/baseline",
+        # An option's assessment, public like the option card.
+        "/api/v1/tasks/{task_id}/options/{option_id}/assessment",
+        # The report over the assessed options, public like the longlist; 200
+        # with no report and the reason when there is none.
+        "/api/v1/tasks/{task_id}/report",
         # Task 054 (S14, C17): the theory of change, public like the Result tab.
         "/api/v1/tasks/{task_id}/toc",
         "/api/v1/tasks/{task_id}/toc/evidence",
@@ -86,6 +103,10 @@ _PUBLIC_STRUCTURAL_GETS = _CONDITIONALLY_PUBLIC_GETS - frozenset(
         "/api/v1/tasks/{task_id}/chunks/{chunk_id}/context",
         "/api/v1/tasks/{task_id}/longlist",
         "/api/v1/tasks/{task_id}/options/{option_id}",
+        # 404 before the option has an assessment.
+        "/api/v1/tasks/{task_id}/options/{option_id}/assessment",
+        # 404 before the task has a baseline.
+        "/api/v1/tasks/{task_id}/baseline",
         # 404 ``toc_not_found`` on a task that is not a theory of change.
         "/api/v1/tasks/{task_id}/toc",
         "/api/v1/tasks/{task_id}/toc/evidence",

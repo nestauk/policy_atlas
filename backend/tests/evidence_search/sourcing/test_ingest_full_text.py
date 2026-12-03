@@ -1183,6 +1183,31 @@ def test_binary_content_is_reason_coded_not_chunked() -> None:
     assert all("\x00" not in c["content"] for c in result["chunks"])
 
 
+def test_lone_surrogate_from_a_pdf_is_replaced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run b142a0b0 (2026-12-03): a PDF's text layer gave a lone surrogate (U+DFD3).
+    UTF-8 cannot encode one, so ``content_hash`` raised and the whole
+    ``ingest_full_text`` stage failed. No stored text may carry one: not the chunk
+    content, and not the heading path in the locator."""
+    page = (
+        "# Find\udfd3ings\n\nThe review found \udfd3 that data centre efficiency "
+        "rules differ between the countries it compared."
+    )
+    monkeypatch.setattr("pymupdf.open", lambda **_: None)
+    monkeypatch.setattr(
+        "pymupdf4llm.to_markdown",
+        lambda *_args, **_kwargs: [{"metadata": {"page": 1}, "text": page}],
+    )
+
+    result = parse_and_segment(b"%PDF-", "application/pdf", thin_min=0)
+
+    assert result["status"] == "ok"
+    for chunk in result["chunks"]:
+        for text in [chunk["content"], *chunk["locator"]["heading_path"]]:
+            text.encode()  # raises UnicodeEncodeError on a lone surrogate
+    assert "found � that" in result["chunks"][0]["content"]
+    assert result["chunks"][0]["locator"]["heading_path"] == ["Find�ings"]
+
+
 def test_javascript_wall_is_blocked_by_host_not_full_text() -> None:
     """Issue #74: a publisher's "JavaScript is disabled" page is 284 characters, so
     it cleared the 200-character thin-text floor and was stored as the document's
@@ -1253,7 +1278,11 @@ def test_migration_roundtrip_and_checks(conn: Connection) -> None:
     # Link between two tasks); 38 -> 43: task 045 adds `option`,
     # `option_membership`, `option_relation`, `longlist_result` and
     # `intervention_profile_record`; no evidence-search table changed.
-    assert len(metadata.tables) == 58  # with the ops, cohort and invite-link tables
+    # The ops and cohort tables, the three announcement tables, the five
+    # options-scoping read and baseline tables, then the option assessment
+    # and the scoping report, then the feature settings and defaults,
+    # then the two invite-link tables.
+    assert len(metadata.tables) == 70
     task_id, _ = seed_task_and_run(conn)
     snap_id, tss_id = seed_source(conn, task_id)
 

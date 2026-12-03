@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { boxId, linkId, tocEvidenceFixture, tocGraphFixture } from "./fixture";
-import { visibleLinkIds, BOX_H, BOX_W, COL_GAP, ROW_GAP, evidenceBalance, figureGroups, figureHeadline, layoutToc, withUnit, linkTip, routeEdge, tocTitle } from "./tocModel";
+import { evidenceBalance } from "../../ui/brand/EvidenceBalance";
+import { visibleLinkIds, BOX_H, BOX_W, COL_GAP, ROW_GAP, figureGroups, figureHeadline, layoutToc, withUnit, linkTip, routeEdge, tocTitle } from "./tocModel";
 
 const COL_STEP = BOX_W + COL_GAP;
 

@@ -178,7 +178,7 @@ class LonglistBackend(Protocol):
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         seeds: list[dict[str, object]],
         digest: list[dict[str, object]],
         target_size: int,
@@ -189,7 +189,7 @@ class LonglistBackend(Protocol):
 
         Args:
             plan: The plan fields as data, place stripped.
-            baseline_sections: ``(title, markdown)`` per baseline section.
+            baseline: The baseline's short form, one fenced block for each part.
             seeds: The seed options as data, each with its ``origin`` word.
             digest: The corpus digest (never the unit records).
             target_size: The list's target size, seeds included.
@@ -249,7 +249,7 @@ class LonglistBackend(Protocol):
         *,
         options: list[dict[str, object]],
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
     ) -> UsageResult[LeverTypingResponse]:
         """Type one batch of options (the lever type).
 
@@ -258,7 +258,7 @@ class LonglistBackend(Protocol):
         Args:
             options: The batch's options as data, keyed by ``unit_id``.
             plan: The plan fields as data, place stripped.
-            baseline_sections: ``(title, markdown)`` per baseline section.
+            baseline: The baseline's short form, one fenced block for each part.
 
         Returns:
             The parsed typings and token usage.
@@ -271,7 +271,7 @@ class LonglistBackend(Protocol):
         line_key: str,
         plan: dict[str, object],
         where: str | None,
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
         considerations: list[str] | None = None,
     ) -> UsageResult[MarkedLineResponse | PlainLineResponse]:
@@ -283,7 +283,7 @@ class LonglistBackend(Protocol):
             line_key: One of the eight line keys.
             plan: The plan fields as data, place stripped.
             where: The plan's Where for ``who_decides``; ``None`` otherwise.
-            baseline_sections: ``(title, markdown)`` per baseline section.
+            baseline: The baseline's short form, one fenced block for each part.
             options: Every option as data, keyed by its short ``option_id``.
             considerations: The texts of the plan's constraints on who can
                 act, for ``who_decides`` only; ``None`` otherwise.
@@ -298,7 +298,7 @@ class LonglistBackend(Protocol):
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
     ) -> UsageResult[PotentialImpactResponse]:
         """Write the Potential impact line for every option.
@@ -306,7 +306,7 @@ class LonglistBackend(Protocol):
         Args:
             plan: The plan fields as data, with Where, the target unit and
                 the outcomes as written.
-            baseline_sections: ``(title, markdown)`` per baseline section.
+            baseline: The baseline's short form, one fenced block for each part.
             options: Every option as data, with the units it was tried on,
                 its evaluated countries and its role counts.
 
@@ -319,14 +319,14 @@ class LonglistBackend(Protocol):
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
     ) -> UsageResult[AmbitionResponse]:
         """Write the ambition of every option.
 
         Args:
             plan: The plan fields as data, place stripped.
-            baseline_sections: ``(title, markdown)`` per baseline section.
+            baseline: The baseline's short form, one fenced block for each part.
             options: Every option as data, keyed by its short ``option_id``.
 
         Returns:
@@ -391,7 +391,7 @@ class LonglistBackend(Protocol):
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         requirements: list[dict[str, str]],
         preferences: list[dict[str, str]],
         options: list[dict[str, object]],
@@ -402,7 +402,7 @@ class LonglistBackend(Protocol):
 
         Args:
             plan: The plan fields as data, place stripped.
-            baseline_sections: ``(title, markdown)`` per baseline section.
+            baseline: The baseline's short form, one fenced block for each part.
             requirements: The requirement constraints, then the default screens.
             preferences: The preferences, the transferability preference removed.
             options: The batch's options as data, keyed by ``option_id``.
@@ -540,7 +540,7 @@ class OpenAILonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         seeds: list[dict[str, object]],
         digest: list[dict[str, object]],
         target_size: int,
@@ -551,7 +551,7 @@ class OpenAILonglistBackend:
         return self._call(
             build_longlist_discovery_messages(
                 plan=plan,
-                baseline_sections=baseline_sections,
+                baseline=baseline,
                 seeds=seeds,
                 digest=digest,
                 target_size=target_size,
@@ -607,12 +607,12 @@ class OpenAILonglistBackend:
         *,
         options: list[dict[str, object]],
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
     ) -> UsageResult[LeverTypingResponse]:
         """One typing batch on the judgment model (see :class:`LonglistBackend`)."""
         return self._call(
             build_lever_typing_messages(
-                options=options, plan=plan, baseline_sections=baseline_sections
+                options=options, plan=plan, baseline=baseline
             ),
             response_format=LeverTypingResponse,
             max_output_tokens=LEVER_TYPING_MAX_OUTPUT_TOKENS,
@@ -626,7 +626,7 @@ class OpenAILonglistBackend:
         line_key: str,
         plan: dict[str, object],
         where: str | None,
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
         considerations: list[str] | None = None,
     ) -> UsageResult[MarkedLineResponse | PlainLineResponse]:
@@ -638,7 +638,7 @@ class OpenAILonglistBackend:
             line_key=line_key,
             plan=plan,
             where=where,
-            baseline_sections=baseline_sections,
+            baseline=baseline,
             options=options,
             considerations=considerations,
         )
@@ -656,13 +656,13 @@ class OpenAILonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
     ) -> UsageResult[PotentialImpactResponse]:
         """The Potential impact call on the judgment model (see :class:`LonglistBackend`)."""
         return self._call(
             build_potential_impact_messages(
-                plan=plan, baseline_sections=baseline_sections, options=options
+                plan=plan, baseline=baseline, options=options
             ),
             response_format=PotentialImpactResponse,
             max_output_tokens=OPTION_PROFILE_MAX_OUTPUT_TOKENS,
@@ -674,13 +674,13 @@ class OpenAILonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
     ) -> UsageResult[AmbitionResponse]:
         """The ambition call on the judgment model (see :class:`LonglistBackend`)."""
         return self._call(
             build_ambition_messages(
-                plan=plan, baseline_sections=baseline_sections, options=options
+                plan=plan, baseline=baseline, options=options
             ),
             response_format=AmbitionResponse,
             max_output_tokens=OPTION_PROFILE_MAX_OUTPUT_TOKENS,
@@ -739,7 +739,7 @@ class OpenAILonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         requirements: list[dict[str, str]],
         preferences: list[dict[str, str]],
         options: list[dict[str, object]],
@@ -748,7 +748,7 @@ class OpenAILonglistBackend:
         return self._call(
             build_constrain_messages(
                 plan=plan,
-                baseline_sections=baseline_sections,
+                baseline=baseline,
                 requirements=requirements,
                 preferences=preferences,
                 options=options,
@@ -970,7 +970,7 @@ class StubLonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         seeds: list[dict[str, object]],
         digest: list[dict[str, object]],
         target_size: int,
@@ -978,7 +978,7 @@ class StubLonglistBackend:
         residual: bool = False,
     ) -> UsageResult[OptionDiscoveryResponse]:
         """Propose the one stub option when a digest name matches no seed; fold none."""
-        del plan, baseline_sections, target_size, residual
+        del plan, baseline, target_size, residual
         seed_labels = {fold_text(str(seed["label"])) for seed in seeds}
         unmatched = any(
             fold_text(str(entry.get("name", ""))) not in seed_labels for entry in digest
@@ -1047,10 +1047,10 @@ class StubLonglistBackend:
         *,
         options: list[dict[str, object]],
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
     ) -> UsageResult[LeverTypingResponse]:
         """Type every option ``provide a service``."""
-        del plan, baseline_sections
+        del plan, baseline
         return (
             LeverTypingResponse(
                 typings=[
@@ -1072,7 +1072,7 @@ class StubLonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         requirements: list[dict[str, str]],
         preferences: list[dict[str, str]],
         options: list[dict[str, object]],
@@ -1080,7 +1080,7 @@ class StubLonglistBackend:
         """Answer from the queue, else pass everything and guess ``cannot_say``."""
         inputs = {
             "plan": plan,
-            "baseline_sections": list(baseline_sections),
+            "baseline": baseline,
             "requirements": list(requirements),
             "preferences": list(preferences),
             "options": list(options),
@@ -1121,7 +1121,7 @@ class StubLonglistBackend:
         line_key: str,
         plan: dict[str, object],
         where: str | None,
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
         considerations: list[str] | None = None,
     ) -> UsageResult[MarkedLineResponse | PlainLineResponse]:
@@ -1130,7 +1130,7 @@ class StubLonglistBackend:
             "line_key": line_key,
             "plan": plan,
             "where": where,
-            "baseline_sections": list(baseline_sections),
+            "baseline": baseline,
             "options": list(options),
             "considerations": considerations,
         }
@@ -1142,13 +1142,13 @@ class StubLonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
     ) -> UsageResult[PotentialImpactResponse]:
         """Answer from the queue, else one fixed sentence per option."""
         return self._answer(
             "potential_impact",
-            {"plan": plan, "baseline_sections": list(baseline_sections), "options": list(options)},
+            {"plan": plan, "baseline": baseline, "options": list(options)},
             lambda: PotentialImpactResponse(
                 options=[
                     PotentialImpactWire(
@@ -1163,13 +1163,13 @@ class StubLonglistBackend:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         options: list[dict[str, object]],
     ) -> UsageResult[AmbitionResponse]:
         """Answer from the queue, else a stub reason and no mark."""
         return self._answer(
             "ambition",
-            {"plan": plan, "baseline_sections": list(baseline_sections), "options": list(options)},
+            {"plan": plan, "baseline": baseline, "options": list(options)},
             lambda: AmbitionResponse(
                 options=[
                     AmbitionWire(

@@ -42,6 +42,970 @@
         "title": "ActionResult",
         "type": "object"
       },
+      "AnnouncementCounts": {
+        "description": "How many recipient rows are in each status.",
+        "properties": {
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "left_out": {
+            "default": 0,
+            "title": "Left Out",
+            "type": "integer"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "sending": {
+            "default": 0,
+            "title": "Sending",
+            "type": "integer"
+          },
+          "sent": {
+            "default": 0,
+            "title": "Sent",
+            "type": "integer"
+          }
+        },
+        "title": "AnnouncementCounts",
+        "type": "object"
+      },
+      "AnnouncementCreatedOut": {
+        "description": "Answer to a send: the new announcement's id.",
+        "properties": {
+          "announcement_id": {
+            "format": "uuid",
+            "title": "Announcement Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "announcement_id"
+        ],
+        "title": "AnnouncementCreatedOut",
+        "type": "object"
+      },
+      "AnnouncementDetailOut": {
+        "description": "Answer to ``GET /api/v1/ops/announcements/{announcement_id}``.\n\nArgs:\n    body: The message text.\n    button_label: The button's words, or ``None``.\n    button_url: The button's link, or ``None``.\n    image_url: The picture's address, or ``None``.\n    image_alt: The picture's description, or ``None``.\n    recipients: Each person's result, by name.\n    suppression_unreadable: True when the suppression list could not be\n        read, so no row carries an overlay.",
+        "properties": {
+          "announcement_id": {
+            "format": "uuid",
+            "title": "Announcement Id",
+            "type": "string"
+          },
+          "audience_summary": {
+            "title": "Audience Summary",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "button_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button Label"
+          },
+          "button_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button Url"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AnnouncementCounts"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "image_alt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "recipients": {
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementResultOut"
+            },
+            "title": "Recipients",
+            "type": "array"
+          },
+          "sent_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent By Name"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "suppression_unreadable": {
+            "title": "Suppression Unreadable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "announcement_id",
+          "subject",
+          "kind",
+          "audience_summary",
+          "sent_by_name",
+          "created_at",
+          "counts",
+          "body",
+          "button_label",
+          "button_url",
+          "image_url",
+          "image_alt",
+          "recipients",
+          "suppression_unreadable"
+        ],
+        "title": "AnnouncementDetailOut",
+        "type": "object"
+      },
+      "AnnouncementDraftIn": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/announcement-drafts``: the fields, any of them unfinished.\n\nOnly sizes are checked (the same caps as a send); the message rules wait\nfor the send. Unset text is an empty string.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/DraftAudience"
+          },
+          "body": {
+            "default": "",
+            "maxLength": 10000,
+            "title": "Body",
+            "type": "string"
+          },
+          "button_label": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Button Label",
+            "type": "string"
+          },
+          "button_url": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Button Url",
+            "type": "string"
+          },
+          "image_alt": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Image Alt",
+            "type": "string"
+          },
+          "image_url": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Image Url",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "default": "",
+            "maxLength": 150,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "AnnouncementDraftIn",
+        "type": "object"
+      },
+      "AnnouncementDraftOut": {
+        "description": "A whole draft, as the create, open and save routes answer.\n\nArgs:\n    body: The message text so far.\n    button_label: The button's words, or an empty string.\n    button_url: The button's link, or an empty string.\n    image_url: The picture's address, or an empty string.\n    image_alt: The picture's description, or an empty string.\n    audience: Who it would go to, as chosen so far.\n    version: Goes up by one on every save; send it back with the next save.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/DraftAudience"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "button_label": {
+            "title": "Button Label",
+            "type": "string"
+          },
+          "button_url": {
+            "title": "Button Url",
+            "type": "string"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "image_alt": {
+            "title": "Image Alt",
+            "type": "string"
+          },
+          "image_url": {
+            "title": "Image Url",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Name"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft_id",
+          "subject",
+          "kind",
+          "updated_by_name",
+          "updated_at",
+          "body",
+          "button_label",
+          "button_url",
+          "image_url",
+          "image_alt",
+          "audience",
+          "version"
+        ],
+        "title": "AnnouncementDraftOut",
+        "type": "object"
+      },
+      "AnnouncementDraftSaveIn": {
+        "additionalProperties": false,
+        "description": "Body of ``PUT /api/v1/ops/announcement-drafts/{draft_id}``.\n\nArgs:\n    version: The draft's version the operator last saw; a save against an\n        older one is refused (409 ``draft_changed``).",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/DraftAudience"
+          },
+          "body": {
+            "default": "",
+            "maxLength": 10000,
+            "title": "Body",
+            "type": "string"
+          },
+          "button_label": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Button Label",
+            "type": "string"
+          },
+          "button_url": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Button Url",
+            "type": "string"
+          },
+          "image_alt": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Image Alt",
+            "type": "string"
+          },
+          "image_url": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Image Url",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "default": "",
+            "maxLength": 150,
+            "title": "Subject",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "version"
+        ],
+        "title": "AnnouncementDraftSaveIn",
+        "type": "object"
+      },
+      "AnnouncementDraftSummaryOut": {
+        "description": "One draft on the list.\n\nArgs:\n    draft_id: The draft.\n    subject: Its subject so far (may be empty).\n    kind: Product update or service notice.\n    updated_by_name: The display name of who saved it last, or ``None`` if unknown.\n    updated_at: When it was last saved.",
+        "properties": {
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Name"
+          }
+        },
+        "required": [
+          "draft_id",
+          "subject",
+          "kind",
+          "updated_by_name",
+          "updated_at"
+        ],
+        "title": "AnnouncementDraftSummaryOut",
+        "type": "object"
+      },
+      "AnnouncementImageIn": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/announcement-images``: a PNG or JPEG, base64, at most 1 MB.",
+        "properties": {
+          "content_type": {
+            "enum": [
+              "image/png",
+              "image/jpeg"
+            ],
+            "title": "Content Type",
+            "type": "string"
+          },
+          "data_base64": {
+            "maxLength": 2000000,
+            "minLength": 1,
+            "title": "Data Base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_type",
+          "data_base64"
+        ],
+        "title": "AnnouncementImageIn",
+        "type": "object"
+      },
+      "AnnouncementImageOut": {
+        "description": "The stored picture's public address, for ``image_url``.",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "AnnouncementImageOut",
+        "type": "object"
+      },
+      "AnnouncementRecipientOut": {
+        "description": "One person on the preview.\n\nArgs:\n    user_id: The account.\n    name: The display name.\n    email: The address, or ``None`` when the account has none.\n    organisation: The organisation's name, or ``None``.\n    status: ``pending`` (gets the email) or ``left_out``.\n    reason: Why they are left out, or ``None``.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "organisation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organisation"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "deactivated",
+                  "no_email",
+                  "suppressed_bounce",
+                  "suppressed_complaint",
+                  "not_signed_in",
+                  "unsubscribed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "left_out"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "email",
+          "organisation",
+          "status",
+          "reason"
+        ],
+        "title": "AnnouncementRecipientOut",
+        "type": "object"
+      },
+      "AnnouncementRecipientsIn": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/announcements/recipients``.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/AudienceIn"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "audience"
+        ],
+        "title": "AnnouncementRecipientsIn",
+        "type": "object"
+      },
+      "AnnouncementRecipientsOut": {
+        "description": "The preview: counts, each person, and the list's fingerprint.\n\nAlso the ``details`` of the 409 ``recipients_changed`` answer to a send.\n\nArgs:\n    chosen: How many people the audience gives.\n    will_get: How many of them get the email.\n    left_out: How many are left out, by reason (only reasons that occur).\n    recipients: Each person once, sorted by ``user_id``.\n    fingerprint: A hash of the list; the send must carry it back.",
+        "properties": {
+          "chosen": {
+            "title": "Chosen",
+            "type": "integer"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "left_out": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "deactivated",
+                "no_email",
+                "suppressed_bounce",
+                "suppressed_complaint",
+                "not_signed_in",
+                "unsubscribed"
+              ]
+            },
+            "title": "Left Out",
+            "type": "object"
+          },
+          "recipients": {
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementRecipientOut"
+            },
+            "title": "Recipients",
+            "type": "array"
+          },
+          "will_get": {
+            "title": "Will Get",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chosen",
+          "will_get",
+          "left_out",
+          "recipients",
+          "fingerprint"
+        ],
+        "title": "AnnouncementRecipientsOut",
+        "type": "object"
+      },
+      "AnnouncementResultOut": {
+        "description": "One person's result on an announcement.\n\nArgs:\n    user_id: The account.\n    name: The display name now.\n    email: The address the email went to (as it was at the send).\n    organisation: The organisation's name now, or ``None``.\n    status: ``pending``, ``sending`` (the page says \"Not confirmed\" once\n        the send has stopped), ``sent``, ``failed`` or ``left_out``.\n    reason: The left-out reason, a short failure code, or ``None``.\n    overlay: For a ``sent`` row whose address joined the suppression list\n        after the send: ``bounced`` or ``marked_as_spam``. Not stored.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "organisation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organisation"
+          },
+          "overlay": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bounced",
+                  "marked_as_spam"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlay"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "sending",
+              "sent",
+              "failed",
+              "left_out"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "email",
+          "organisation",
+          "status",
+          "reason",
+          "overlay"
+        ],
+        "title": "AnnouncementResultOut",
+        "type": "object"
+      },
+      "AnnouncementSendIn": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/announcements``.\n\nArgs:\n    fingerprint: The ``fingerprint`` of the preview the operator confirmed.\n    draft_id: The draft this send comes from, or ``None``. The draft is\n        deleted with the send; when it is already gone the send is refused\n        (409 ``draft_gone``) so one draft is never sent twice.\n    draft_version: The draft's version the operator last saw; needed with\n        ``draft_id``. When someone saved the draft since, the send is\n        refused (409 ``draft_changed``).",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/AudienceIn"
+          },
+          "body": {
+            "maxLength": 10000,
+            "title": "Body",
+            "type": "string"
+          },
+          "button_label": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button Label"
+          },
+          "button_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button Url"
+          },
+          "draft_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
+          "draft_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Version"
+          },
+          "fingerprint": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "image_alt": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 150,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "body",
+          "kind",
+          "audience",
+          "fingerprint"
+        ],
+        "title": "AnnouncementSendIn",
+        "type": "object"
+      },
+      "AnnouncementSummaryOut": {
+        "description": "One announcement on the list.\n\nArgs:\n    announcement_id: The announcement.\n    subject: Its subject line.\n    kind: Product update or service notice.\n    audience_summary: The audience in words (\"Everyone\", or the names).\n    sent_by_name: The operator's display name, or ``None`` if unknown.\n    created_at: When it was sent.\n    counts: Recipient rows by status.",
+        "properties": {
+          "announcement_id": {
+            "format": "uuid",
+            "title": "Announcement Id",
+            "type": "string"
+          },
+          "audience_summary": {
+            "title": "Audience Summary",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AnnouncementCounts"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "sent_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent By Name"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "announcement_id",
+          "subject",
+          "kind",
+          "audience_summary",
+          "sent_by_name",
+          "created_at",
+          "counts"
+        ],
+        "title": "AnnouncementSummaryOut",
+        "type": "object"
+      },
+      "AnnouncementTestIn": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/announcements/test``.",
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "title": "Body",
+            "type": "string"
+          },
+          "button_label": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button Label"
+          },
+          "button_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button Url"
+          },
+          "image_alt": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "kind": {
+            "enum": [
+              "product_update",
+              "service_notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 150,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "body",
+          "kind"
+        ],
+        "title": "AnnouncementTestIn",
+        "type": "object"
+      },
+      "AnnouncementsOut": {
+        "description": "Answer to ``GET /api/v1/ops/announcements``: newest first.\n\nArgs:\n    items: Every announcement, newest first.\n    from_address: The sender every announcement goes out from, for example\n        ``Policy Atlas <updates@example.org>``, or ``None`` when this\n        service has no sender settings (it then sends no email).",
+        "properties": {
+          "from_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Address"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AnnouncementsOut",
+        "type": "object"
+      },
       "ApproveRequest": {
         "additionalProperties": false,
         "description": "Body of ``POST /api/v1/ops/requests/{entry_id}/approve``.\n\nThe person joins each cohort in ``cohort_ids``.",
@@ -65,6 +1029,45 @@
           "org_id"
         ],
         "title": "ApproveRequest",
+        "type": "object"
+      },
+      "AudienceIn": {
+        "additionalProperties": false,
+        "description": "Who an announcement goes to: everyone, or any mix of cohorts, organisations and people.\n\nWith ``everyone`` true the three lists must be empty; with it false at least\none id is needed.",
+        "properties": {
+          "cohort_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Cohort Ids",
+            "type": "array"
+          },
+          "everyone": {
+            "default": false,
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "org_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Org Ids",
+            "type": "array"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "title": "AudienceIn",
         "type": "object"
       },
       "BulkCohort": {
@@ -117,6 +1120,62 @@
           "org_id"
         ],
         "title": "BulkEnrol",
+        "type": "object"
+      },
+      "BulkFeatures": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/people/features``: the same settings for every subject.",
+        "properties": {
+          "evidence_search": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Search"
+          },
+          "options_scoping": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options Scoping"
+          },
+          "theory_of_change": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theory Of Change"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "evidence_search",
+          "options_scoping",
+          "theory_of_change",
+          "user_ids"
+        ],
+        "title": "BulkFeatures",
         "type": "object"
       },
       "BulkOut": {
@@ -203,7 +1262,7 @@
         "type": "object"
       },
       "CohortOut": {
-        "description": "One cohort as the Cohorts page lists it (owner, 2026-11-18).\n\nArgs:\n    cohort_id: The cohort's identity.\n    name: Its unique display name.\n    description: What the group is for, or ``None``.\n    starts_on: When it starts, or ``None``.\n    ends_on: When it ends, or ``None``.\n    links: Web addresses about it (a plan, a sheet, a channel), in order.\n    created_at: When it was created.\n    people: How many people are in it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).",
+        "description": "One cohort as the Cohorts page lists it (owner, 2026-11-18).\n\nArgs:\n    cohort_id: The cohort's identity.\n    name: Its unique display name.\n    description: What the group is for, or ``None``.\n    starts_on: When it starts, or ``None``.\n    ends_on: When it ends, or ``None``.\n    links: Web addresses about it (a plan, a sheet, a channel), in order.\n    created_at: When it was created.\n    people: How many people are in it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).\n    features: Its own feature settings.",
         "properties": {
           "cohort_id": {
             "format": "uuid",
@@ -237,6 +1296,9 @@
               }
             ],
             "title": "Ends On"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
           },
           "links": {
             "items": {
@@ -293,7 +1355,8 @@
           "name",
           "links",
           "created_at",
-          "people"
+          "people",
+          "features"
         ],
         "title": "CohortOut",
         "type": "object"
@@ -377,6 +1440,256 @@
           "name"
         ],
         "title": "CohortSave",
+        "type": "object"
+      },
+      "DraftAudience": {
+        "additionalProperties": false,
+        "description": "A draft's audience: the same fields as :class:`AudienceIn`, with no rule yet.\n\nA draft is unfinished, so it may name no one, or both everyone and some ids;\nthe send checks the choice.",
+        "properties": {
+          "cohort_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Cohort Ids",
+            "type": "array"
+          },
+          "everyone": {
+            "default": false,
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "org_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Org Ids",
+            "type": "array"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "title": "DraftAudience",
+        "type": "object"
+      },
+      "FeatureAccessOut": {
+        "description": "Whether one feature is on for one person, and where that answer came from.\n\nArgs:\n    key: The feature key.\n    enabled: Whether the person has the feature.\n    source: The setting that decided it: the person's own, a named cohort's,\n        a named organisation's, or the default.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/LimitSourceOut"
+          }
+        },
+        "required": [
+          "key",
+          "enabled",
+          "source"
+        ],
+        "title": "FeatureAccessOut",
+        "type": "object"
+      },
+      "FeatureDefaultOut": {
+        "description": "One feature's row in the Defaults section of the Features page.\n\nArgs:\n    key: The feature key.\n    enabled: The default: the stored one, else the starting default.\n    people_with_access: People who have the feature after every setting,\n        deactivated people not counted.\n    people: Every person who is not deactivated.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "people_with_access": {
+            "title": "People With Access",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "enabled",
+          "people_with_access",
+          "people"
+        ],
+        "title": "FeatureDefaultOut",
+        "type": "object"
+      },
+      "FeatureDefaultSet": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/features/{feature}/default``: on or off, never inherit.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "FeatureDefaultSet",
+        "type": "object"
+      },
+      "FeatureOrderSet": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/features/order``: every feature key once, in the new order.",
+        "properties": {
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Features",
+            "type": "array"
+          }
+        },
+        "required": [
+          "features"
+        ],
+        "title": "FeatureOrderSet",
+        "type": "object"
+      },
+      "FeatureSettings": {
+        "additionalProperties": false,
+        "description": "One subject's own setting for every feature (ADR 0052).\n\n``True`` is on, ``False`` is off, ``None`` is no setting: the subject\ninherits. In a request every feature is sent, so a body that leaves one out\nis refused rather than clearing it by accident. In an answer it is what the\nperson, cohort or organisation has stored.",
+        "properties": {
+          "evidence_search": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Search"
+          },
+          "options_scoping": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options Scoping"
+          },
+          "theory_of_change": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theory Of Change"
+          }
+        },
+        "required": [
+          "evidence_search",
+          "options_scoping",
+          "theory_of_change"
+        ],
+        "title": "FeatureSettings",
+        "type": "object"
+      },
+      "FeatureSubjectOut": {
+        "description": "A person, cohort or organisation with at least one setting of its own.\n\nArgs:\n    kind: ``person``, ``cohort`` or ``organisation``.\n    id: The person's user id, or the cohort's or organisation's id.\n    name: The display name.\n    email: The person's stored address; ``None`` for the other kinds.\n    people: The cohort's or organisation's member count; ``None`` for a person.\n    features: Its own settings.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "cohort",
+              "organisation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "people": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "features"
+        ],
+        "title": "FeatureSubjectOut",
+        "type": "object"
+      },
+      "FeaturesOut": {
+        "description": "Answer to ``GET /api/v1/ops/features`` and to the default and order writes.\n\nArgs:\n    features: Every feature in its order on the New page, with its default\n        and counts.\n    subjects: Every subject with a setting: organisations, then cohorts,\n        then people, each by name.",
+        "properties": {
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureDefaultOut"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureSubjectOut"
+            },
+            "title": "Subjects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "features",
+          "subjects"
+        ],
+        "title": "FeaturesOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -760,7 +2073,7 @@
         "type": "object"
       },
       "OrganisationOut": {
-        "description": "One organisation as the ops pages list it.\n\nArgs:\n    org_id: The organisation's identity.\n    name: Its display name.\n    created_at: When it was created.\n    people: How many ``app_user`` rows belong to it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).\n    domains: Email domains that join it by self-signup (contract C1).\n        Read-only on the ops pages; the CLI edits the table.",
+        "description": "One organisation as the ops pages list it.\n\nArgs:\n    org_id: The organisation's identity.\n    name: Its display name.\n    created_at: When it was created.\n    people: How many ``app_user`` rows belong to it.\n    task_quota_per_year: Its task-quota override, or ``None`` (inherit).\n    runs_per_user: Its run-cap override, or ``None`` (inherit).\n    domains: Email domains that join it by self-signup (contract C1).\n        Read-only on the ops pages; the CLI edits the table.\n    features: Its own feature settings.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -773,6 +2086,9 @@
             },
             "title": "Domains",
             "type": "array"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
           },
           "name": {
             "title": "Name",
@@ -815,7 +2131,8 @@
           "name",
           "created_at",
           "people",
-          "domains"
+          "domains",
+          "features"
         ],
         "title": "OrganisationOut",
         "type": "object"
@@ -904,7 +2221,7 @@
         "type": "object"
       },
       "PersonOut": {
-        "description": "One person as the ops pages list them (contract B4 \"list people\").\n\nArgs:\n    user_id: The Cognito subject.\n    display_name: The stored name (never derived from the email here).\n    email: The stored address, or ``None`` for a person who only ever\n        signed in. Ops-facing: this shape never leaves the ops host.\n    organisation: Their organisation, or ``None`` when unenrolled.\n    is_admin: Whether they hold the administrator flag.\n    is_ops: Whether they hold the ops role.\n    created_at: When the row was created.\n    invited_at: When Cognito last sent them an invitation through this\n        service, or ``None``. The resend cooldown reads it.\n    first_signed_in_at: When they first opened the app, or ``None``.\n    deactivated_at: When an operator deactivated them, or ``None`` (task 066).\n    task_quota_per_year: Their own override, or ``None``.\n    runs_per_user: Their own override, or ``None``.\n    tasks_this_year: Tasks they created in the last 365 days.\n    last_task_at: When they created their latest task, or ``None``.\n    limits: The limits that apply after resolution.\n    cohorts: The cohorts they are in, by name.",
+        "description": "One person as the ops pages list them (contract B4 \"list people\").\n\nArgs:\n    user_id: The Cognito subject.\n    display_name: The stored name (never derived from the email here).\n    email: The stored address, or ``None`` for a person who only ever\n        signed in. Ops-facing: this shape never leaves the ops host.\n    organisation: Their organisation, or ``None`` when unenrolled.\n    is_admin: Whether they hold the administrator flag.\n    is_ops: Whether they hold the ops role.\n    created_at: When the row was created.\n    invited_at: When Cognito last sent them an invitation through this\n        service, or ``None``. The resend cooldown reads it.\n    first_signed_in_at: When they first opened the app, or ``None``.\n    deactivated_at: When an operator deactivated them, or ``None`` (task 066).\n    task_quota_per_year: Their own override, or ``None``.\n    runs_per_user: Their own override, or ``None``.\n    tasks_this_year: Tasks they created in the last 365 days.\n    last_task_at: When they created their latest task, or ``None``.\n    limits: The limits that apply after resolution.\n    cohorts: The cohorts they are in, by name.\n    features: Their own feature settings.\n    feature_access: Each feature after every setting, with its source, in\n        the order of the New page.",
         "properties": {
           "cohorts": {
             "items": {
@@ -944,6 +2261,16 @@
               }
             ],
             "title": "Email"
+          },
+          "feature_access": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureAccessOut"
+            },
+            "title": "Feature Access",
+            "type": "array"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeatureSettings"
           },
           "first_signed_in_at": {
             "anyOf": [
@@ -1041,7 +2368,9 @@
           "created_at",
           "tasks_this_year",
           "limits",
-          "cohorts"
+          "cohorts",
+          "features",
+          "feature_access"
         ],
         "title": "PersonOut",
         "type": "object"
@@ -1337,6 +2666,540 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/ops/announcement-drafts": {
+      "get": {
+        "description": "Every draft, most recently saved first, with who saved it last.",
+        "operationId": "list_drafts_api_v1_ops_announcement_drafts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AnnouncementDraftSummaryOut"
+                  },
+                  "title": "Response List Drafts Api V1 Ops Announcement Drafts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Drafts",
+        "tags": [
+          "ops"
+        ]
+      },
+      "post": {
+        "description": "Store a new draft at version 1.",
+        "operationId": "create_draft_api_v1_ops_announcement_drafts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementDraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Draft",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/announcement-drafts/{draft_id}": {
+      "delete": {
+        "description": "Delete a draft at ``version``; 409 ``draft_changed`` when someone saved it since.",
+        "operationId": "delete_draft_api_v1_ops_announcement_drafts__draft_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Draft",
+        "tags": [
+          "ops"
+        ]
+      },
+      "get": {
+        "description": "One whole draft.",
+        "operationId": "get_draft_api_v1_ops_announcement_drafts__draft_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Draft",
+        "tags": [
+          "ops"
+        ]
+      },
+      "put": {
+        "description": "Save over the draft when ``version`` is still the stored one, and bump the version.\n\nWhen someone else saved since, answer 409 ``draft_changed`` with who saved\nlast, when, and the version now stored; nothing changes. No audit row (an\nautosave would flood the table); one trace line with ids only.",
+        "operationId": "save_draft_api_v1_ops_announcement_drafts__draft_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementDraftSaveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Draft",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/announcement-images": {
+      "post": {
+        "description": "Store a PNG or JPEG of at most 1 MB under a random name; return its public address.",
+        "operationId": "add_image_api_v1_ops_announcement_images_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementImageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementImageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Image",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/announcements": {
+      "get": {
+        "description": "Every announcement, newest first, with its counts by status, and the sender.",
+        "operationId": "list_announcements_api_v1_ops_announcements_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Announcements",
+        "tags": [
+          "ops"
+        ]
+      },
+      "post": {
+        "description": "Record the announcement and its recipients; the sender starts after the commit.\n\nWith a ``draft_id`` the draft is deleted in the same transaction, only at\n``draft_version``. When someone saved it since, the answer is 409\n``draft_changed``; when it is already gone (another operator sent or\ndeleted it), 409 ``draft_gone``. Nothing is recorded in either case.",
+        "operationId": "send_announcement_api_v1_ops_announcements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementSendIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Announcement",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/announcements/recipients": {
+      "post": {
+        "description": "Who the announcement would go to, and who is left out and why. Writes nothing.",
+        "operationId": "preview_recipients_api_v1_ops_announcements_recipients_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementRecipientsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementRecipientsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Recipients",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/announcements/test": {
+      "post": {
+        "description": "Send one test email to the operator's own address, subject prefixed ``[Test] ``.",
+        "operationId": "send_test_api_v1_ops_announcements_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementTestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Test",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/announcements/{announcement_id}": {
+      "get": {
+        "description": "One announcement and each person's result.\n\nA ``sent`` row whose address joined the suppression list after the send\nshows ``bounced`` or ``marked_as_spam`` as its overlay; nothing is stored.\nWithout a mailer, or when the list cannot be read, no row has an overlay\nand ``suppression_unreadable`` is true.",
+        "operationId": "get_announcement_api_v1_ops_announcements__announcement_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "announcement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Announcement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Announcement",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/announcements/{announcement_id}/retry": {
+      "post": {
+        "description": "Put the failed rows back to pending and start the sender after the commit.",
+        "operationId": "retry_announcement_api_v1_ops_announcements__announcement_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "announcement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Announcement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Announcement",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/api/v1/ops/cohorts": {
       "get": {
         "description": "List cohorts by name with how many people each holds.",
@@ -1512,6 +3375,65 @@
         ]
       }
     },
+    "/api/v1/ops/cohorts/{cohort_id}/features": {
+      "post": {
+        "description": "Set or clear a cohort's feature settings.",
+        "operationId": "set_cohort_features_api_v1_ops_cohorts__cohort_id__features_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cohort_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Cohort Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Cohort Features",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/api/v1/ops/cohorts/{cohort_id}/quota": {
       "post": {
         "description": "Set or clear a cohort's quota overrides.",
@@ -1566,6 +3488,138 @@
           }
         ],
         "summary": "Set Cohort Quota",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/features": {
+      "get": {
+        "description": "List the features with their defaults and counts, and every subject with a setting.",
+        "operationId": "list_features_api_v1_ops_features_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Features",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/features/order": {
+      "post": {
+        "description": "Save the order of the features on the product's New page, the same for everyone.",
+        "operationId": "set_feature_order_api_v1_ops_features_order_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureOrderSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Feature Order",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/features/{feature}/default": {
+      "post": {
+        "description": "Turn a feature on or off by default for everyone without a setting.",
+        "operationId": "set_feature_default_api_v1_ops_features__feature__default_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feature",
+            "required": true,
+            "schema": {
+              "title": "Feature",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureDefaultSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Feature Default",
         "tags": [
           "ops"
         ]
@@ -1868,6 +3922,65 @@
           }
         ],
         "summary": "Delete Organisation",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/organisations/{org_id}/features": {
+      "post": {
+        "description": "Set or clear an organisation's feature settings.",
+        "operationId": "set_organisation_features_api_v1_ops_organisations__org_id__features_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Organisation Features",
         "tags": [
           "ops"
         ]
@@ -2266,6 +4379,53 @@
           }
         ],
         "summary": "Enrol People",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/people/features": {
+      "post": {
+        "description": "Set the same feature settings for every selected person, one audit row each.",
+        "operationId": "set_people_features_api_v1_ops_people_features_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkFeatures"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set People Features",
         "tags": [
           "ops"
         ]

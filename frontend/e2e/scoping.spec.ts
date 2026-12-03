@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { MOCK_LINKABLE_SEARCH_NAME, MOCK_TASK_ID, mockProject } from "../src/mock/fixtures";
+import { MOCK_LINKABLE_SEARCH_NAME, MOCK_TASK_ID, mockBaselineArtefact, mockProject } from "../src/mock/fixtures";
 
 /** New task → Options scoping → the question → Prepare plan, landing on the
  *  Agent tab. */
@@ -92,21 +92,21 @@ test.describe("mock options-scoping journey", () => {
    * new task has no run yet — A17's unlock is the baseline's existence, not
    * the walk's ending.
    */
-  test("the scoping task's Result shows the baseline, headed Baseline", async ({ page }) => {
+  test("the scoping task's Result shows the baseline under its question", async ({ page }) => {
     await openScopingTask(page);
 
     await page.getByRole("link", { name: "Result" }).first().click();
 
     await expect(
-      page.getByRole("heading", { name: "Do nothing: current policy and trajectory" }),
+      page.getByRole("heading", { level: 1, name: mockBaselineArtefact.title }),
     ).toBeVisible();
-    await expect(page.getByText("Baseline", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /download/i })).toBeVisible();
     await expect(page.getByText("scoping pass")).toHaveCount(0);
     await expect(page.getByText(/the situation these options would change/)).toHaveCount(0);
-    // A baseline has no Key findings and no Executive summary / Full report
-    // parts framing it.
+    // Key findings first, with no Executive summary / Full report parts
+    // framing it.
+    await expect(page.getByRole("heading", { name: "Key findings" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Executive summary" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Sources", exact: true }).first()).toBeVisible();
   });
 });
 
@@ -217,7 +217,7 @@ test.describe("mock options-scoping longlist states (task 045)", () => {
     await expect(views.getByRole("tab", { name: /Report/ })).toBeDisabled();
     await views.getByRole("tab", { name: "Baseline" }).click();
     await expect(
-      page.getByRole("heading", { name: "Do nothing: current policy and trajectory" }),
+      page.getByRole("heading", { level: 1, name: mockBaselineArtefact.title }),
     ).toBeVisible();
   });
 
@@ -339,7 +339,7 @@ test.describe("task 058 options scoping: the gate and the longlist build", () =>
     // Result tab shows the baseline, not a longlist.
     expect(await optionRowCount(page)).toBe(0);
     await taskNav(page).getByRole("link", { name: /^Result/ }).click();
-    await expect(page.getByRole("heading", { name: "Do nothing: current policy and trajectory" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: mockBaselineArtefact.title })).toBeVisible();
     await expect(page.getByText("Youth guarantee with a job or training offer")).toHaveCount(0);
     await taskNav(page).getByRole("link", { name: /^Agent/ }).click();
 

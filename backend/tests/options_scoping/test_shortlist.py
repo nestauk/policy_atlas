@@ -24,6 +24,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.read_models.card_text import CardText
 from policy_atlas.core import events
 from policy_atlas.core.schema import evidence_scope, longlist_result, option
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
 from policy_atlas.options_scoping.shortlist import shortlist as shortlist_module
@@ -520,7 +521,6 @@ def test_the_event_carries_the_whole_proposal(conn: Connection) -> None:
         "cleared": 0,
         "input_chars": summary["input_chars"],
         "document_lines_cut": 0,
-        "baseline_chars_cut": 0,
         "attempts": 1,
         "input_tokens": 0,
         "output_tokens": 0,
@@ -629,7 +629,7 @@ def test_the_ceiling_cuts_document_lines_and_counts_the_cut(
     assert provenance["document_lines_cut"] == summary["document_lines_cut"]
     assert set(provenance) == {
         "prompt_version", "model", "appetite", "plan_version", "run_id", "input_chars",
-        "document_lines_cut", "document_lines_total", "baseline_chars_cut", "to_fill",
+        "document_lines_cut", "document_lines_total", "to_fill",
         "attempts", "usage",
     }
     # Oldest first: every card loses its 2000 line before any loses its 2001 line.
@@ -650,21 +650,13 @@ def test_over_the_ceiling_with_every_line_cut_fails(
     assert backend.calls["shortlist"] == 0
 
 
-def test_a_long_baseline_is_cut_and_counted(
-    conn: Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_proposal_reads_the_baseline_short_form_uncut(conn: Connection) -> None:
     walk = _Walk(conn)
     _listed(walk, ["A"])
-    monkeypatch.setattr(shortlist_module, "SHORTLIST_BASELINE_MAX_CHARS", 10)
+    walk.baseline(key_findings="Youth unemployment is high. " * 2_000)
     backend = StubLonglistBackend()
-    _, summary = _shortlist(walk, backend)
-    full = len("No baseline sections.")
-    assert summary["baseline_chars_cut"] == full - 10
-    assert f"cut at 10 characters ({full - 10} not shown)" in _user_text(backend)
-
-
-# --- the walks --------------------------------------------------------------------------
-
+    _shortlist(walk, backend)
+    assert baseline_short_form(conn, walk.task_id) in _user_text(backend)
 
 def _longlist_walk(engine: Engine) -> tuple[uuid.UUID, uuid.UUID, Any]:
     task_id, scope_id = seed_scoping_task(engine)

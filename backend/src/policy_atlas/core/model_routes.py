@@ -79,12 +79,16 @@ class Step:
         first_content_s: For a streamed step only: how many seconds the app
             waits for the first words of the answer before it gives up on the
             stream and falls back to the ordinary call. ``None`` when the step sets no such limit.
+        stream: True when the step's one-shot structured call is sent as a
+            stream (``stream = true``); its ``timeout_s`` then bounds the wait
+            between pieces of the answer.
     """
 
     tier: str
     reasoning_effort: str
     timeout_s: float
     first_content_s: float | None = None
+    stream: bool = False
 
 
 @dataclass(frozen=True)
@@ -226,6 +230,20 @@ class Route:
             return exception.timeout_s
         return default.timeout_s
 
+    def streams(self, step: str) -> bool:
+        """Return whether a step's one-shot structured call is sent as a stream.
+
+        Args:
+            step: A step name from the ``[steps]`` table.
+
+        Returns:
+            The step's ``stream`` value from ``[steps]`` (``False`` when unset).
+
+        Raises:
+            RuntimeError: If the step is not in the ``[steps]`` table.
+        """
+        return self._step(step).stream
+
     def first_content_for(self, step: str) -> float | None:
         """Return how long a streamed step waits for its first words on this route.
 
@@ -316,13 +334,17 @@ def _parse_steps(raw: Mapping[str, Any], where: str) -> dict[str, Step]:
             )
         here = f"{where} step {name!r}"
         _no_stray_keys(
-            value, ("tier", "reasoning_effort", "timeout_s", "first_content_s"), here
+            value, ("tier", "reasoning_effort", "timeout_s", "first_content_s", "stream"), here
         )
+        stream = value.get("stream", False)
+        if not isinstance(stream, bool):
+            raise RuntimeError(f"{here}: 'stream' must be true or false, not {stream!r}")
         steps[name] = Step(
             tier=str(_require(value, "tier", here)),
             reasoning_effort=_choice(value, "reasoning_effort", here, REASONING_EFFORTS),
             timeout_s=_timeout(_require(value, "timeout_s", here), here),
             first_content_s=_first_content(value, here),
+            stream=stream,
         )
     return steps
 

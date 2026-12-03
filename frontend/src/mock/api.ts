@@ -68,6 +68,7 @@ import {
   MOCK_TASK_ID,
   MOCK_RUN_ID,
   mockAuthorships,
+  mockBaseline,
   mockBaselineArtefact,
   buildMockAddedOption,
   mockLonglist,
@@ -84,6 +85,8 @@ import {
   resetMockShortlist,
   mockTocSketchFrames,
 } from "./fixtures";
+import { MOCK_BOILER_ASSESSMENT, MOCK_LICENSING_ASSESSMENT, mockScopingReport } from "./assessmentFixtures";
+import { MOCK_OPTION_ID_ADDED_BY_YOU, MOCK_OPTION_ID_PACKAGE } from "./fixtures";
 
 type MeOut = components["schemas"]["MeOut"];
 type ProjectOut = components["schemas"]["ProjectOut"];
@@ -333,8 +336,12 @@ export function setMockMe(me: MeOut) {
   currentMe = { ...me };
 }
 
+/** The baseline's measures, drivers and powers, as the corrections leave them. */
+let mockBaselineState = mockBaseline();
+
 /** Reset every scripted scenario; useful for isolated mock tests. */
 export function resetMockScenario() {
+  mockBaselineState = mockBaseline();
   checkInAnswer = createDeferred();
   checkInAnswered = false;
   baselineGateAnswer = createDeferred();
@@ -377,6 +384,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const url = new URL(request?.url ?? input.toString(), globalThis.location?.origin ?? "http://localhost");
   const method = init?.method ?? request?.method ?? "GET";
   const path = url.pathname;
+  applyMockAssessedScene();
 
   if (method === "POST" && path.endsWith("/api/v1/waitlist")) {
     const body = await requestBody(request, init);
@@ -1111,9 +1119,100 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     if (mockFinishedWalk !== null) return json(mockFinishedWalkLonglist());
     return json(mockLonglist());
   }
+  // The baseline's measures, drivers and powers, and the user's corrections
+  // (409 `check_in_not_open` once the list is read-only).
+  if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/baseline`)) {
+    return json(mockBaselineState);
+  }
+  const measureMatch = new RegExp(`^/api/v1/tasks/${MOCK_TASK_ID}/baseline/measures(?:/([^/]+))?$`).exec(path);
+  if (measureMatch && method !== "GET") {
+    if (!mockBaselineState.correctable) {
+      return mockConflict("check_in_not_open", "The list of measures can be changed only while the baseline check-in is open.");
+    }
+    const body = ((await requestBody(request, init)) ?? {}) as Partial<components["schemas"]["MeasureIn"]>;
+    if (method === "POST" && measureMatch[1] === undefined) {
+      const added: components["schemas"]["BaselineMeasureOut"] = {
+        measure_id: crypto.randomUUID(),
+        name: body.name ?? "",
+        what_it_does: body.what_it_does ?? null,
+        responsible_body: body.responsible_body ?? null,
+        applies_in: body.applies_in ?? null,
+        tier: body.tier ?? null,
+        state: body.state ?? null,
+        events: (body.events ?? []).map((event) => ({ ...event, confirmed: event.confirmed ?? false })),
+        newest_support: null,
+        sources: [],
+        origin: "user",
+        removed: false,
+        changed_from: null,
+      };
+      mockBaselineState.measures.push(added);
+      return json(added, 201);
+    }
+    const measure = mockBaselineState.measures.find((candidate) => candidate.measure_id === measureMatch[1]);
+    if (measure === undefined) return json({ detail: "resource not found" }, 404);
+    const before = { ...measure };
+    if (method === "PATCH") {
+      Object.assign(measure, body, body.events ? { events: body.events.map((event) => ({ ...event, confirmed: event.confirmed ?? false })) } : {});
+    } else if (method === "DELETE") {
+      measure.removed = true;
+    }
+    if (measure.origin === "model" && measure.changed_from == null) {
+      measure.changed_from = { name: before.name, state: before.state, applies_in: before.applies_in, events: before.events, removed: before.removed };
+    }
+    return method === "DELETE" ? new Response(null, { status: 204 }) : json(measure);
+  }
   // The options read, served from the end of the suggest stage.
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/options`)) {
     return json({ options: mockOptionRows });
+  }
+  // The assessment: an option's state as the mock run moves it, with the
+  // documents it holds once it reads.
+  const assessmentMatch = new RegExp(`^/api/v1/tasks/${MOCK_TASK_ID}/options/([^/]+)/assessment$`).exec(path);
+  if (method === "GET" && assessmentMatch) {
+    const card = mockLonglistOptionCards[assessmentMatch[1]];
+    const assessment = card?.assessment ?? null;
+    if (card === undefined || assessment === null) return json({ detail: "resource not found" }, 404);
+    const held = mockAssessHeld.get(card.option_id) ?? 0;
+    if (assessment.state === "assessed") {
+      const page = card.option_id === MOCK_OPTION_ID_PACKAGE ? MOCK_LICENSING_ASSESSMENT : MOCK_BOILER_ASSESSMENT;
+      return json({ ...page, option_id: card.option_id, current: assessment.current });
+    }
+    return json({
+      option_assessment_id: card.option_id,
+      option_id: card.option_id,
+      ...assessment,
+      generation: 1,
+      design_version: 1,
+      basis: { held, read_in_full: 0, abstract_only: 0, documents_found: held, searches_planned: 0, searches_run: 0, lanes: [] },
+    });
+  }
+  if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/assessments`)) {
+    return startMockAssessments();
+  }
+  // The report: none is written by the mock; the read says why.
+  if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/report`)) {
+    const places = mockPlacedCards();
+    const assessed = places.filter((card) => card.assessment?.state === "assessed" && card.assessment.current);
+    const toAssess = places.length - assessed.length;
+    if (assessed.length >= 2 && mockReport.written) {
+      const report = mockScopingReport(MOCK_OPTION_ID_ADDED_BY_YOU, mockReport.rows);
+      return json({ report: { ...report, out_of_date: mockReport.outOfDate }, reason: null, option: null, to_assess: toAssess });
+    }
+    const reason = assessed.length === 0 ? "none_assessed" : assessed.length === 1 ? "one_assessed" : "not_written";
+    const option = assessed.length === 1 ? { option_id: assessed[0].option_id, name: assessed[0].name } : null;
+    return json({ report: null, reason, option, to_assess: toAssess });
+  }
+  if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/report/rewrite`)) {
+    if (mockTask.active_run != null) return mockConflict("run_active", "A walk is already running.");
+    const places = mockPlacedCards();
+    if (places.length < 2) return mockConflict("nothing_to_rewrite", "A report needs two assessed options.");
+    if (places.some((card) => !(card.assessment?.state === "assessed" && card.assessment.current))) {
+      return mockConflict("options_not_assessed", "Assess the shortlisted options first.");
+    }
+    // The rewrite lands at once in the mock: the report is current again.
+    mockReport = { ...mockReport, written: true, outOfDate: false };
+    return json({ capability_run_id: crypto.randomUUID() }, 202);
   }
   // The shortlist: the two option verbs and Suggest more, over
   // the same in-memory cards. The 409s are the API's: `run_active` while a
@@ -1458,6 +1557,8 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       }
 
       if (mockTask.capability === "options_scoping") {
+        // In this scenario one option's assessment does not finish.
+        mockAssessFails = scenario === "failed-partial";
         await scopingBaselineWalk(emit, nextSequence);
         // The stream stays open for the longlist walks the
         // gate and the plan document's confirm open.
@@ -1852,9 +1953,13 @@ async function walkStage(
 async function scopingBaselineWalk(emit: (frame: SseFrame) => void, nextSequence: () => number) {
   emit(runStatus("running", nextSequence()));
   const steps: Array<[StageKey, Record<string, number>]> = [
-    ["acquire", { acquired: 74 }],
-    ["screen", { relevant: 28, screened_out: 46 }],
-    ["synthesise", { section_count: 4 }],
+    ["baseline_search_plan", { queries: 42 }],
+    ["acquire", { acquired: 709 }],
+    ["screen", { relevant: 297, screened_out: 412 }],
+    ["first_read", { read: 297 }],
+    ["measures_ledger", { measures: 15 }],
+    ["baseline_analysts", { papers: 5 }],
+    ["baseline_write", { section_count: 11 }],
   ];
   for (const [stage, summary] of steps) {
     emit(stageStarted(stage, nextSequence()));
@@ -1887,7 +1992,7 @@ async function scopingBaselineWalk(emit: (frame: SseFrame) => void, nextSequence
   emit(runStatus(decision.optionId === "change_plan" ? "aborted" : "succeeded", nextSequence()));
 }
 
-/** Records the artefact this walk wrote, once synthesise completes — before
+/** Records the artefact this walk wrote, once the baseline is written — before
  *  the walk necessarily reaches a terminal status (the baseline gate pauses
  *  it first). */
 function setRunArtefact(artefactId: string) {
@@ -2178,6 +2283,10 @@ function resetMockLonglistWalks() {
   mockScopingPlanVersion = 1;
   mockLonglistWalks = [];
   mockLonglistPending = [];
+  mockAssessPending = [];
+  mockReport = { written: false, outOfDate: false, rows: 4 };
+  mockAssessRuns.clear();
+  mockAssessHeld.clear();
   mockLonglistWake = createDeferred();
   mockLonglistBuilding = false;
   mockLonglistWalkStage = null;
@@ -2243,6 +2352,10 @@ async function mockLonglistWalkLoop(emit: (frame: SseFrame) => void, nextSequenc
     while (mockLonglistPending.length > 0) {
       const walkId = mockLonglistPending.shift();
       if (walkId !== undefined) await mockLonglistWalk(walkId, emit, nextSequence);
+    }
+    while (mockAssessPending.length > 0) {
+      const walkId = mockAssessPending.shift();
+      if (walkId !== undefined) await mockAssessWalk(walkId, emit, nextSequence);
     }
   }
 }
@@ -2431,6 +2544,9 @@ async function mockLonglistWalk(
     mockLonglistWalkStage = "longlist";
     mockLonglistBuilding = false;
   }, () => names("longlist", finalList.options ?? []));
+  await runStage("longlist_status", [{ activity: `Checking ${counts.options} options against the measures in place` }], { marked: counts.options }, () => {
+    mockLonglistWalkStage = "longlist_status";
+  });
   await runStage("option_profile", [
     { activity: "Typing options · batch 1 of 1", done: 1, total: 1, unit: "batches" },
     { activity: `Describing the places · ${counts.options} of ${counts.options} options`, done: counts.options, total: counts.options, unit: "options" },
@@ -2472,6 +2588,214 @@ async function mockLonglistWalk(
   if (finishedWalk !== undefined) mockTask.latest_run = latestRunOf(finishedWalk);
   mockTask.active_run = null;
   mockTask.has_longlist = true;
+  emit(runStatus("succeeded", nextSequence(), walkId));
+}
+
+// --- The assessment run ---
+
+/** The report the mock serves once two options are assessed. */
+let mockReport = { written: false, outOfDate: false, rows: 4 };
+
+/**
+ * The page address's `?mockAssessed=` scene, set up once on the first request
+ * so a scene opens without walking the whole flow: a scoping task whose two
+ * shortlisted options are assessed (the boiler ban and the untried AI
+ * licence) with the report written. `ten` writes ten rows, `out-of-date`
+ * adds a third covered option whose design changed since, so the report is
+ * out of date with one to assess, `not-assessed` adds a third shortlisted
+ * option with no assessment (the report stays up to date), `rewrite` marks the
+ * report out of date with every option assessed, `not-written` leaves the
+ * report unwritten, `failed` fails the licence, `running` holds the run with
+ * one page ready, `not-current` dates the boiler ban's page to an earlier
+ * design, and `over` puts eleven options on the shortlist.
+ */
+let mockAssessedSceneApplied = false;
+function applyMockAssessedScene() {
+  if (mockAssessedSceneApplied || typeof window === "undefined") return;
+  mockAssessedSceneApplied = true;
+  const scene = new URLSearchParams(window.location.search).get("mockAssessed");
+  if (scene === null) return;
+  mockTask.capability = "options_scoping";
+  mockTask.has_longlist = true;
+  const boiler = mockLonglistOptionCards[MOCK_OPTION_ID_ADDED_BY_YOU];
+  const licence = mockLonglistOptionCards[MOCK_OPTION_ID_PACKAGE];
+  boiler.name = "Ban on fossil-fuel boilers in new and replacement installations";
+  licence.name = "Licensing regime for developers of the most advanced AI models";
+  const runId = "e5000000-0000-4000-8000-000000000001";
+  const running = scene === "running";
+  const assessed = (current = true) => ({ state: "assessed" as const, failure_reason: null, current, capability_run_id: runId });
+  boiler.assessment = assessed(scene !== "not-current");
+  licence.assessment =
+    scene === "failed"
+      ? { state: "failed", failure_reason: "the page was too long to write in one go", current: true, capability_run_id: runId }
+      : running
+        ? { state: "analysing", failure_reason: null, current: true, capability_run_id: runId }
+        : assessed();
+  mockReport = { written: scene !== "not-written" && scene !== "failed" && !running, outOfDate: scene === "out-of-date" || scene === "rewrite", rows: scene === "ten" ? 10 : 4 };
+  const extraOf = (n: number) => {
+    const template = mockLonglistOptionCards[MOCK_OPTION_ID_ADDED_BY_YOU];
+    for (let index = 0; index < n; index += 1) {
+      const optionId = `e6000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+      mockLonglistOptionCards[optionId] = {
+        ...template,
+        option_id: optionId,
+        name: `Heating option ${index + 1}`,
+        assessment: null,
+        shortlist: { state: "added_by_you", reason: null },
+      };
+      mockLonglistExtraOptionIds.push(optionId);
+    }
+  };
+  if (scene === "out-of-date" || scene === "not-assessed") extraOf(1);
+  if (scene === "out-of-date") mockLonglistOptionCards[mockLonglistExtraOptionIds.at(-1)!].assessment = assessed(false);
+  if (scene === "over") extraOf(9);
+  const walk: RunOut = {
+    capability_run_id: runId,
+    task_id: MOCK_TASK_ID,
+    plan_id: MOCK_PLAN_ID,
+    plan_version: mockScopingPlanVersion,
+    status: running ? "running" : scene === "failed" ? "degraded" : "succeeded",
+    started_at: "2026-11-30T12:00:00Z",
+    ended_at: running ? null : "2026-11-30T12:40:00Z",
+    artefact_id: null,
+    parent_capability_run_id: null,
+    purpose: "assessment",
+  };
+  mockLonglistWalks = [walk, ...mockLonglistWalks];
+  mockTask.latest_run = latestRunOf(walk);
+  mockTask.active_run = running ? latestRunOf(walk) : null;
+}
+
+/** Assessment walks opened but not yet streamed, and each one's options. */
+let mockAssessPending: string[] = [];
+const mockAssessRuns = new Map<string, string[]>();
+/** The documents each option's assessment holds once it reads. */
+const mockAssessHeld = new Map<string, number>();
+/** Whether the run fails one option (the `failed-partial` scenario). */
+let mockAssessFails = false;
+const MOCK_ASSESS_LIMIT = 10;
+const MOCK_ASSESS_POOL = 5;
+
+/** The longlist's options that hold a shortlist place. */
+function mockPlacedCards() {
+  return currentMockOptionIds()
+    .map((optionId) => mockLonglistOptionCards[optionId])
+    .filter((card) => card !== undefined && (card.shortlist?.state === "proposed" || card.shortlist?.state === "added_by_you"));
+}
+
+/** `POST /assessments`, as the API answers it: its refusals, else a walk opened at once. */
+function startMockAssessments(): Response {
+  if (mockTask.active_run != null) return mockConflict("run_active", "A walk is already running.");
+  const places = mockPlacedCards();
+  if (places.length > MOCK_ASSESS_LIMIT) return mockConflict("too_many_options", "The shortlist holds more than 10 options.");
+  const toAssess = places.filter((card) => !(card.assessment?.state === "assessed" && card.assessment.current));
+  if (toAssess.length === 0) return mockConflict("nothing_to_assess", "Every shortlisted option is already assessed.");
+  const runId = crypto.randomUUID();
+  for (const card of toAssess) {
+    card.assessment = { state: "queued", failure_reason: null, current: true, capability_run_id: runId };
+    mockAssessHeld.delete(card.option_id);
+  }
+  const walk: RunOut = {
+    capability_run_id: runId,
+    task_id: MOCK_TASK_ID,
+    plan_id: MOCK_PLAN_ID,
+    plan_version: mockScopingPlanVersion,
+    status: "running",
+    started_at: new Date().toISOString(),
+    ended_at: null,
+    artefact_id: null,
+    parent_capability_run_id: null,
+    purpose: "assessment",
+  };
+  mockLonglistWalks = [walk, ...mockLonglistWalks];
+  mockTask.active_run = latestRunOf(walk);
+  mockTask.latest_run = latestRunOf(walk);
+  mockAssessRuns.set(walk.capability_run_id, toAssess.map((card) => card.option_id));
+  mockAssessPending.push(walk.capability_run_id);
+  mockLonglistWake.resolve();
+  return json({ capability_run_id: walk.capability_run_id, option_assessment_ids: toAssess.map((card) => card.option_id) }, 202);
+}
+
+/**
+ * One assessment run's frames: a child walk per option, five at a time, each
+ * through searching, reading, analysing and writing to assessed (one fails
+ * while writing in the `failed-partial` scenario), then the report.
+ */
+async function mockAssessWalk(walkId: string, emit: (frame: SseFrame) => void, nextSequence: () => number) {
+  const optionIds = mockAssessRuns.get(walkId) ?? [];
+  const total = optionIds.length;
+  const setState = (optionId: string, patch: { state: components["schemas"]["OptionAssessmentStateOut"]["state"]; failure_reason?: string | null }) => {
+    const card = mockLonglistOptionCards[optionId];
+    if (card !== undefined) card.assessment = { current: true, failure_reason: null, capability_run_id: walkId, ...patch };
+  };
+  let done = 0;
+  let assessed = 0;
+  let failed = 0;
+  const progress = () =>
+    emit(tick("option_assessments", `${done} of ${total} options done`, { done, total, unit: "options", runId: walkId }));
+  emit(runStatus("running", nextSequence(), walkId));
+  emit(stageStarted("option_assessments", nextSequence(), walkId));
+  progress();
+  const steps = [
+    ["searching", "option_search_plan", 1400],
+    ["reading", "option_screen", 1800],
+    ["analysing", "option_analysts", 1600],
+    ["writing", "page_write", 1800],
+  ] as const;
+  const assessOne = async (optionId: string, index: number) => {
+    const childId = crypto.randomUUID();
+    mockLonglistWalks = [
+      { ...mockLonglistWalks.find((walk) => walk.capability_run_id === walkId)!, capability_run_id: childId, parent_capability_run_id: walkId },
+      ...mockLonglistWalks,
+    ];
+    emit(runStatus("running", nextSequence(), childId));
+    for (const [state, stage, ms] of steps) {
+      setState(optionId, { state });
+      if (state === "reading") mockAssessHeld.set(optionId, 18 + index * 7);
+      emit(stageStarted(stage, nextSequence(), childId));
+      await pace(ms + index * 400);
+      if (mockAssessFails && index === 1 && state === "writing") {
+        setState(optionId, { state: "failed", failure_reason: "the page was too long to write in one go" });
+        emit({ type: "stage.failed", capability_run_id: childId, stage, label: STAGE_PRESENTATION[stage][0], reason: "The page was too long.", skipped: false, occurred_at: frameTime(), sequence: nextSequence() });
+        emit(runStatus("failed", nextSequence(), childId));
+        failed += 1;
+        done += 1;
+        progress();
+        return;
+      }
+      emit(stageCompleted(stage, {}, nextSequence(), childId));
+    }
+    setState(optionId, { state: "assessed" });
+    emit(runStatus("succeeded", nextSequence(), childId));
+    assessed += 1;
+    done += 1;
+    progress();
+  };
+  let next = 0;
+  const worker = async () => {
+    while (next < total) {
+      const index = next;
+      next += 1;
+      await assessOne(optionIds[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: MOCK_ASSESS_POOL }, worker));
+  emit(stageCompleted("option_assessments", { total }, nextSequence(), walkId));
+  emit(stageStarted("assess_options", nextSequence(), walkId));
+  emit(stageCompleted("assess_options", { assessed, failed }, nextSequence(), walkId));
+  if (assessed >= 2) {
+    mockReport = { ...mockReport, written: true, outOfDate: false };
+    emit(stageStarted("scoping_report", nextSequence(), walkId));
+    await pace(2500);
+    emit(stageCompleted("scoping_report", { written: 1 }, nextSequence(), walkId));
+  }
+  const endedAt = new Date().toISOString();
+  mockLonglistWalks = mockLonglistWalks.map((walk) =>
+    walk.capability_run_id === walkId ? { ...walk, status: failed > 0 ? "degraded" : "succeeded", ended_at: endedAt } : walk,
+  );
+  const ended = mockLonglistWalks.find((walk) => walk.capability_run_id === walkId);
+  if (ended !== undefined) mockTask.latest_run = latestRunOf(ended);
+  mockTask.active_run = null;
   emit(runStatus("succeeded", nextSequence(), walkId));
 }
 

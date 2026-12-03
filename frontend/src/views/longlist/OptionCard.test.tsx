@@ -16,12 +16,14 @@ import * as presentation from "./longlistPresentation";
 import * as queries from "../../api/queries";
 import * as mutations from "../../api/mutations";
 import { TOGGLE_GLYPH_SIZE } from "./optionActions";
-import { CARD_FROM_SHORTLIST } from "./OptionCard";
+import { CARD_FROM_REPORT, CARD_FROM_SHORTLIST } from "./OptionCard";
+import { MOCK_BOILER_ASSESSMENT } from "../../mock/assessmentFixtures";
 
 vi.mock("../../api/queries", () => ({
   useTask: vi.fn(),
   useOption: vi.fn(),
   usePlan: vi.fn(() => ({ data: undefined })),
+  useOptionAssessment: vi.fn(() => ({ data: undefined, isPending: false })),
 }));
 
 const excludeMutate = vi.fn();
@@ -118,6 +120,48 @@ beforeEach(() => {
   includeMutate.mockClear();
   shortlistMutate.mockClear();
   unshortlistMutate.mockClear();
+});
+
+describe("OptionCard — its assessment", () => {
+  const optionId = Object.keys(mockLonglistOptionCards)[0];
+
+  it("an assessed option's card is its assessment: the headline and the ratings under the name", () => {
+    vi.mocked(queries.useOptionAssessment).mockReturnValueOnce({ data: MOCK_BOILER_ASSESSMENT, isPending: false } as unknown as ReturnType<
+      typeof queries.useOptionAssessment
+    >);
+    renderCard(optionId, { assessment: { state: "assessed", current: true, failure_reason: null, capability_run_id: null } });
+    expect(screen.getByText(MOCK_BOILER_ASSESSMENT.headline!)).toBeInTheDocument();
+    expect(screen.getByText(MOCK_BOILER_ASSESSMENT.ratings!.potential_impact)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
+  });
+
+  it("an assessed option that is later excluded keeps its exclusion and reason over the assessment", () => {
+    vi.mocked(queries.useOptionAssessment).mockReturnValueOnce({ data: MOCK_BOILER_ASSESSMENT, isPending: false } as unknown as ReturnType<
+      typeof queries.useOptionAssessment
+    >);
+    renderCard(MOCK_OPTION_ID_EXCLUDED, {
+      assessment: { state: "assessed", current: true, failure_reason: null, capability_run_id: null },
+      exclusion: {
+        by: "constrain",
+        constraint: "Only include options a local authority can fund directly.",
+        reason: "A local authority cannot fund this directly.",
+      },
+    });
+    expect(screen.getByText(MOCK_BOILER_ASSESSMENT.headline!)).toBeInTheDocument();
+    const block = screen.getByTestId("card-exclusion");
+    expect(within(block).getByText("A local authority cannot fund this directly.")).toBeInTheDocument();
+  });
+
+  it("while it is assessed, the card as built with the state in words", () => {
+    renderCard(optionId, { assessment: { state: "searching", current: true, failure_reason: null, capability_run_id: null } });
+    expect(screen.getByText("Searching")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+  });
+
+  it("a failed assessment says why on the card", () => {
+    renderCard(optionId, { assessment: { state: "failed", current: true, failure_reason: "the page was too long to write in one go", capability_run_id: null } });
+    expect(screen.getByText("The assessment did not finish: the page was too long to write in one go.")).toBeInTheDocument();
+  });
 });
 
 describe("OptionCard — shortlist (task 055)", () => {
@@ -1004,6 +1048,13 @@ describe("OptionCard", () => {
         `/tasks/${TASK_ID}/result?view=longlist`,
       );
       expect(within(crumbs()).queryByRole("link", { name: "Shortlist" })).not.toBeInTheDocument();
+    });
+
+    it("leads the breadcrumb back to the Report when opened from it", () => {
+      renderCard(MOCK_OPTION_ID_EXCLUDED, {}, CARD_FROM_REPORT);
+      const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+      expect(within(crumbs).getByRole("link", { name: "Report" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=report`);
+      expect(within(crumbs).queryByRole("link", { name: "Shortlist" })).not.toBeInTheDocument();
     });
 
     // The dossier's labelled facts: who excluded it as the heading line (no

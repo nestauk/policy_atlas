@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -31,6 +31,8 @@ from policy_atlas.api.contract.ops import (
     CohortOut,
     CohortRef,
     CohortSave,
+    FeatureAccessOut,
+    FeatureSettings,
     ImportCheck,
     ImportCheckOut,
     ImportProblem,
@@ -54,13 +56,20 @@ from policy_atlas.api.contract.ops import (
 )
 from policy_atlas.api.contract.tenancy import OrganisationRef
 from policy_atlas.api.deps import Identity, get_conn, get_identity, get_settings
-from policy_atlas.api.routers.common import created_in_last_days, effective_limits
+from policy_atlas.api.routers.common import (
+    created_in_last_days,
+    effective_limits,
+    feature_access_for,
+    feature_order,
+)
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import invite_code
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     app_user,
     cohort,
     cohort_member,
+    feature_access,
     invite_link,
     invite_link_cohort,
     ops_action,
@@ -97,8 +106,14 @@ def require_ops(
 
 
 def after_commit(request: Request) -> Generator[None, None, None]:
-    """Emit queued action traces only after the request transaction commits."""
+    """Run queued work only after the request transaction commits.
+
+    Two queues: ``request.state.ops_log`` holds action traces, written first;
+    ``request.state.ops_after_commit`` holds callables (such as starting the
+    announcement sender), run next. A request that fails runs neither.
+    """
     request.state.ops_log = []
+    request.state.ops_after_commit = []
     try:
         yield
     except BaseException:
@@ -106,6 +121,8 @@ def after_commit(request: Request) -> Generator[None, None, None]:
     else:
         for line in request.state.ops_log:
             log.info("ops.action", **line)
+        for work in request.state.ops_after_commit:
+            work()
 
 
 # The reader's own field limit (131,072 characters) would call a long value bad
@@ -131,13 +148,24 @@ def _identity(identity: Identity) -> tuple[Any, str]:
     return identity.cognito, identity.pool_id
 
 
-def _queue_log(
-    request: Request, *, actor: str, action: str, target: str, outcome: str, action_id: uuid.UUID
+def queue_log(
+    request: Request, *, actor: str, action: str, target: str, outcome: str, action_id: uuid.UUID,
+    **counts: int,
 ) -> None:
-    """Queue an email-free trace for :func:`after_commit`."""
+    """Queue an email-free trace for :func:`after_commit`; ``counts`` adds numbers only.
+
+    Args:
+        request: The request whose trace list the line joins.
+        actor: The operator's user id.
+        action: The action name, as in the audit row.
+        target: What the action touched (an id, never an address).
+        outcome: ``ok`` or ``failed``.
+        action_id: The audit row's id.
+        **counts: Extra numbers for the line.
+    """
     request.state.ops_log.append(
         {"actor": actor, "action": action, "target": target, "outcome": outcome,
-         "action_id": str(action_id)}
+         "action_id": str(action_id), **counts}
     )
 
 
@@ -174,6 +202,63 @@ def _org(conn: Connection, org_id: uuid.UUID) -> commands.Organisation:
     return commands.Organisation(org_id=org_id, name=str(name))
 
 
+def features_by_subject(
+    conn: Connection, column: str, ids: Sequence[Any] | None = None
+) -> dict[str, dict[str, bool]]:
+    """Read the stored feature settings of one kind of subject, in one query.
+
+    Args:
+        conn: Open database connection.
+        column: The subject's column in ``feature_access``: ``user_id``,
+            ``cohort_id`` or ``org_id``.
+        ids: The subjects to read; ``None`` reads every subject of that kind.
+
+    Returns:
+        Each subject with at least one setting, by its id as text, mapped to
+        its settings (feature key to on or off).
+    """
+    subject = feature_access.c[column]
+    query = select(subject, feature_access.c.feature, feature_access.c.enabled).where(
+        subject.is_not(None)
+    )
+    if ids is not None:
+        query = query.where(subject.in_(list(ids)))
+    found: dict[str, dict[str, bool]] = {}
+    for who, key, enabled in conn.execute(query):
+        found.setdefault(str(who), {})[key] = enabled
+    return found
+
+
+def feature_settings_out(stored: Mapping[str, bool]) -> FeatureSettings:
+    """Every feature's own setting for one subject; a feature with none is ``None``."""
+    return FeatureSettings.model_validate({key: stored.get(key) for key in FEATURE_KEYS})
+
+
+def _people_features(
+    conn: Connection, user_ids: list[str], *, settings: Settings
+) -> dict[str, tuple[FeatureSettings, list[FeatureAccessOut]]]:
+    """Each person's own settings and their access with its source.
+
+    A fixed number of queries for the whole list, never one for each person.
+    """
+    own = features_by_subject(conn, "user_id", user_ids)
+    access = feature_access_for(conn, user_ids, settings=settings)
+    order = feature_order(conn)
+    return {
+        user_id: (
+            feature_settings_out(own.get(user_id, {})),
+            [
+                FeatureAccessOut(
+                    key=key, enabled=access[user_id][key].enabled,
+                    source=LimitSourceOut(**asdict(access[user_id][key].source)),
+                )
+                for key in order
+            ],
+        )
+        for user_id in user_ids
+    }
+
+
 def _organisation_out(conn: Connection, org_id: uuid.UUID) -> OrganisationOut:
     """Project one organisation with its operational counts and domains."""
     row = conn.execute(select(organisation).where(organisation.c.org_id == org_id)).mappings().one()
@@ -184,11 +269,14 @@ def _organisation_out(conn: Connection, org_id: uuid.UUID) -> OrganisationOut:
         select(organisation_domain.c.domain).where(organisation_domain.c.org_id == org_id)
         .order_by(organisation_domain.c.domain)
     ).scalars())
-    return OrganisationOut(people=people, domains=domains, **row)
+    features = features_by_subject(conn, "org_id", [org_id]).get(str(org_id), {})
+    return OrganisationOut(people=people, domains=domains,
+                           features=feature_settings_out(features), **row)
 
 
 def _person_out(
     conn: Connection, row: RowMapping, *, settings: Settings, task_counts: dict[str, int],
+    features: FeatureSettings, feature_access: list[FeatureAccessOut],
     cohorts: dict[str, list[CohortRef]] | None = None,
     last_tasks: dict[str, datetime] | None = None,
 ) -> PersonOut:
@@ -211,6 +299,8 @@ def _person_out(
             runs_from=LimitSourceOut(**asdict(limits.runs_from)),
         ),
         cohorts=(cohorts or {}).get(user_id, []),
+        features=features,
+        feature_access=feature_access,
     )
 
 
@@ -239,7 +329,11 @@ def _cohort_rows(conn: Connection, cohort_id: uuid.UUID | None = None) -> list[C
     )
     if cohort_id is not None:
         query = query.where(cohort.c.cohort_id == cohort_id)
-    return [CohortOut(**row) for row in conn.execute(query).mappings()]
+    features = features_by_subject(conn, "cohort_id", None if cohort_id is None else [cohort_id])
+    return [
+        CohortOut(features=feature_settings_out(features.get(str(row["cohort_id"]), {})), **row)
+        for row in conn.execute(query).mappings()
+    ]
 
 
 @router.get("/organisations", response_model=list[OrganisationOut])
@@ -258,8 +352,12 @@ def list_organisations(conn: Annotated[Connection, Depends(get_conn)]) -> list[O
         )
     ):
         domains.setdefault(org_id, []).append(domain)
+    features = features_by_subject(conn, "org_id")
     return [
-        OrganisationOut(domains=domains.get(row["org_id"], []), **row)
+        OrganisationOut(
+            domains=domains.get(row["org_id"], []),
+            features=feature_settings_out(features.get(str(row["org_id"]), {})), **row,
+        )
         for row in rows
     ]
 
@@ -277,8 +375,8 @@ def create_organisation(
         raise ApiConflict("ops_refused", str(exc)) from None
     action_id = commands.record_action(conn, actor=actor.user_id, action="org.create",
                                        target=str(created.org_id), outcome="ok")
-    _queue_log(request, actor=actor.user_id, action="org.create", target=str(created.org_id),
-               outcome="ok", action_id=action_id)
+    queue_log(request, actor=actor.user_id, action="org.create", target=str(created.org_id),
+              outcome="ok", action_id=action_id)
     return _organisation_out(conn, created.org_id)
 
 
@@ -295,7 +393,7 @@ def delete_organisation(
         raise HTTPException(404, str(exc)) from None
     except OpsError as exc:
         raise ApiConflict("ops_refused", str(exc)) from None
-    _audit(request, conn, actor=actor.user_id, action="organisation.delete", target=str(org_id))
+    audit(request, conn, actor=actor.user_id, action="organisation.delete", target=str(org_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -312,16 +410,24 @@ def set_organisation_quota(
         raise HTTPException(404, str(exc)) from None
     except OpsError as exc:
         raise ApiConflict("ops_refused", str(exc)) from None
-    _audit(request, conn, actor=actor.user_id, action="org.quota", target=change.audit_target())
+    audit(request, conn, actor=actor.user_id, action="org.quota", target=change.audit_target())
     return _organisation_out(conn, org_id)
 
 
-def _audit(request: Request, conn: Connection, *, actor: str, action: str, target: str) -> None:
-    """Write one ok audit row and queue its trace."""
+def audit(request: Request, conn: Connection, *, actor: str, action: str, target: str) -> None:
+    """Write one ok audit row and queue its trace.
+
+    Args:
+        request: The request whose trace list the line joins.
+        conn: Open database connection, in the request's transaction.
+        actor: The operator's user id.
+        action: The action name.
+        target: What the action touched (an id, never an address).
+    """
     action_id = commands.record_action(conn, actor=actor, action=action, target=target,
                                        outcome="ok")
-    _queue_log(request, actor=actor, action=action, target=target, outcome="ok",
-               action_id=action_id)
+    queue_log(request, actor=actor, action=action, target=target, outcome="ok",
+              action_id=action_id)
 
 
 @router.get("/cohorts", response_model=list[CohortOut])
@@ -348,7 +454,7 @@ def create_cohort(
 ) -> CohortOut:
     """Create a cohort and its audit record."""
     saved = _save(conn, None, body)
-    _audit(request, conn, actor=actor.user_id, action="cohort.create", target=str(saved.cohort_id))
+    audit(request, conn, actor=actor.user_id, action="cohort.create", target=str(saved.cohort_id))
     return _cohort_rows(conn, saved.cohort_id)[0]
 
 
@@ -360,7 +466,7 @@ def update_cohort(
 ) -> CohortOut:
     """Replace a cohort's details; its members are untouched."""
     _save(conn, cohort_id, body)
-    _audit(request, conn, actor=actor.user_id, action="cohort.update", target=str(cohort_id))
+    audit(request, conn, actor=actor.user_id, action="cohort.update", target=str(cohort_id))
     return _cohort_rows(conn, cohort_id)[0]
 
 
@@ -375,8 +481,8 @@ def set_cohort_quota(
         change = commands.set_quota(conn, cohort_id=cohort_id, **body.model_dump())
     except NotFound as exc:
         raise HTTPException(404, str(exc)) from None
-    _audit(request, conn, actor=actor.user_id, action="cohort.quota",
-           target=change.audit_target())
+    audit(request, conn, actor=actor.user_id, action="cohort.quota",
+          target=change.audit_target())
     return _cohort_rows(conn, cohort_id)[0]
 
 
@@ -391,7 +497,7 @@ def delete_cohort(
         commands.delete_cohort(conn, cohort_id=cohort_id)
     except NotFound as exc:
         raise HTTPException(404, str(exc)) from None
-    _audit(request, conn, actor=actor.user_id, action="cohort.delete", target=str(cohort_id))
+    audit(request, conn, actor=actor.user_id, action="cohort.delete", target=str(cohort_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -432,9 +538,12 @@ def list_people(
     task_counts = {str(owner): int(count) for owner, count, _ in task_rows}
     last_tasks = {str(owner): at for owner, _, at in task_rows}
     cohorts = _cohorts_of(conn, subjects)
+    people_features = _people_features(conn, subjects, settings=settings)
     return [
         _person_out(conn, row, settings=settings, task_counts=task_counts, cohorts=cohorts,
-                    last_tasks=last_tasks)
+                    last_tasks=last_tasks,
+                    features=people_features[str(row["user_id"])][0],
+                    feature_access=people_features[str(row["user_id"])][1])
         for row in rows
     ]
 
@@ -469,8 +578,8 @@ def create_person(
         outcome = f"reactivated, {outcome}"
     action_id = commands.record_action(conn, actor=actor.user_id, action="person.create",
                                        target=enrolled.user_id, outcome=outcome)
-    _queue_log(request, actor=actor.user_id, action="person.create", target=enrolled.user_id,
-               outcome=outcome, action_id=action_id)
+    queue_log(request, actor=actor.user_id, action="person.create", target=enrolled.user_id,
+              outcome=outcome, action_id=action_id)
     _join_cohorts(request, conn, actor=actor.user_id, user_id=enrolled.user_id, cohorts=cohorts)
     row = conn.execute(
         select(app_user, organisation.c.org_id.label("organisation_id"),
@@ -478,9 +587,14 @@ def create_person(
         .outerjoin(organisation, organisation.c.org_id == app_user.c.org_id)
         .where(app_user.c.user_id == enrolled.user_id)
     ).mappings().one()
+    own, access = _people_features(conn, [enrolled.user_id], settings=settings)[
+        enrolled.user_id
+    ]
     return PersonCreatedOut(
-        person=_person_out(conn, row, settings=settings, task_counts={},
-                           cohorts=_cohorts_of(conn, [enrolled.user_id])),
+        person=_person_out(
+            conn, row, settings=settings, task_counts={}, features=own, feature_access=access,
+            cohorts=_cohorts_of(conn, [enrolled.user_id]),
+        ),
         invitation_sent=enrolled.invitation_sent,
         reactivated=enrolled.reactivated,
     )
@@ -583,8 +697,8 @@ def _bulk(
                 action_id = commands.record_action(
                     conn, actor=actor, action=action, target=target, outcome="ok"
                 )
-            _queue_log(request, actor=actor, action=action, target=target, outcome="ok",
-                       action_id=action_id)
+            queue_log(request, actor=actor, action=action, target=target, outcome="ok",
+                      action_id=action_id)
             results.append(ActionResult(user_id=user_id, outcome="ok", message=message,
                                         action_id=action_id))
         except Exception as exc:
@@ -597,8 +711,8 @@ def _bulk(
             action_id = commands.record_action(
                 conn, actor=actor, action=action, target=target, outcome="failed"
             )
-            _queue_log(request, actor=actor, action=action, target=target, outcome="failed",
-                       action_id=action_id)
+            queue_log(request, actor=actor, action=action, target=target, outcome="failed",
+                      action_id=action_id)
             # A refusal is written for the operator; anything else (a database
             # or Cognito error) stays out of the browser.
             message = str(exc) if isinstance(exc, OpsError) else f"failed; see action {action_id}"
@@ -731,7 +845,7 @@ def _join_cohorts(
     for target, action_id in commands.join_cohorts(
         conn, actor=actor, user_id=user_id, cohorts=cohorts
     ):
-        _queue_log(request, actor=actor, action="cohort.add", target=target, outcome="ok",
+        queue_log(request, actor=actor, action="cohort.add", target=target, outcome="ok",
                    action_id=action_id)
 
 
@@ -878,7 +992,7 @@ def reject_request(
         raise HTTPException(404, str(exc)) from None
     except OpsError as exc:
         raise ApiConflict("ops_refused", str(exc)) from None
-    _audit(request, conn, actor=actor.user_id, action="request.reject", target=str(entry_id))
+    audit(request, conn, actor=actor.user_id, action="request.reject", target=str(entry_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -895,7 +1009,7 @@ def delete_request(
         raise HTTPException(404, str(exc)) from None
     except OpsError as exc:
         raise ApiConflict("ops_refused", str(exc)) from None
-    _audit(request, conn, actor=actor.user_id, action="request.delete", target=str(entry_id))
+    audit(request, conn, actor=actor.user_id, action="request.delete", target=str(entry_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -926,8 +1040,8 @@ def approve_request(
     action_id = commands.record_action(
         conn, actor=actor.user_id, action="request.approve", target=str(entry_id), outcome=outcome
     )
-    _queue_log(request, actor=actor.user_id, action="request.approve", target=str(entry_id),
-               outcome=outcome, action_id=action_id)
+    queue_log(request, actor=actor.user_id, action="request.approve", target=str(entry_id),
+              outcome=outcome, action_id=action_id)
     _join_cohorts(request, conn, actor=actor.user_id, user_id=approved.enrolment.user_id,
                   cohorts=cohorts)
     row = conn.execute(
@@ -1012,7 +1126,7 @@ def create_invite_link(
         conn, label=body.label, org=org, cohorts=cohorts, allowed_domains=body.allowed_domains,
         max_uses=body.max_uses, expires_at=body.expires_at, created_by=actor.user_id, now=_now(),
     ))
-    _audit(request, conn, actor=actor.user_id, action="invite_link.create",
+    audit(request, conn, actor=actor.user_id, action="invite_link.create",
            target=str(link.invite_link_id))
     return _invite_links(conn, settings, link.invite_link_id)[0]
 
@@ -1029,7 +1143,7 @@ def update_invite_link(
         conn, invite_link_id=invite_link_id, label=body.label, max_uses=body.max_uses,
         expires_at=body.expires_at, now=_now(),
     ))
-    _audit(request, conn, actor=actor.user_id, action="invite_link.update",
+    audit(request, conn, actor=actor.user_id, action="invite_link.update",
            target=str(invite_link_id))
     return _invite_links(conn, settings, invite_link_id)[0]
 
@@ -1045,6 +1159,6 @@ def revoke_invite_link(
     _invite_link_refusal(lambda: commands.revoke_invite_link(
         conn, invite_link_id=invite_link_id, now=_now(),
     ))
-    _audit(request, conn, actor=actor.user_id, action="invite_link.revoke",
+    audit(request, conn, actor=actor.user_id, action="invite_link.revoke",
            target=str(invite_link_id))
     return _invite_links(conn, settings, invite_link_id)[0]

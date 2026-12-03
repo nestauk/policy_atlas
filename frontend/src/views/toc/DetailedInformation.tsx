@@ -19,7 +19,7 @@ import { ContentsBeside } from "../reportPage";
 import type { Selection } from "./DetailPanel";
 import { CitationMarker, type TocCitation } from "./Documents";
 import { isListPart, partText, pendingCitations, type TocPartKey } from "./liveReport";
-import { CriticalIcon } from "./ReadingGuide";
+import { CriticalIcon } from "../../ui/brand/theoryOfChange";
 import { VERDICT_LABEL } from "./tocModel";
 import type { TocGraph, TocLink, TocPathway, Verdict } from "./types";
 

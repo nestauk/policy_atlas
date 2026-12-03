@@ -16,6 +16,7 @@ import { cn } from "./cn";
  *   height: 40 (default) or 32 px.
  *   disabled: Every button inert; the chosen one keeps its look, the others
  *     take the disabled outline's Line 2 words and no hover.
+ *   describedBy: Ids of the lines that describe the group, for `aria-describedby`.
  */
 export function OutlineSwitch<K extends string>({
   label,
@@ -24,6 +25,7 @@ export function OutlineSwitch<K extends string>({
   onChange,
   height = 40,
   disabled = false,
+  describedBy,
 }: {
   label: string;
   choices: ReadonlyArray<{ key: K; label: string }>;
@@ -31,9 +33,10 @@ export function OutlineSwitch<K extends string>({
   onChange: (key: K) => void;
   height?: 40 | 32;
   disabled?: boolean;
+  describedBy?: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex">
+    <div role="group" aria-label={label} aria-describedby={describedBy} className="flex">
       {choices.map((choice, index) => {
         const pressed = choice.key === value;
         return (

@@ -86,16 +86,19 @@ export function ContentsBeside({ entries, children }: { entries: SidebarEntry[];
   );
 }
 
-/** The kind-of-artefact label ("Report", "Baseline", "Longlist", "Option")
- *  with the page's one control at the right (Download, a view switch, the
- *  option's action). */
-export function ReportKindRow({ kind, tag, children }: { kind: string; tag?: ReactNode; children?: ReactNode }) {
+/** The kind-of-artefact label ("Report", "Longlist", "Option") with the
+ *  page's one control at the right (Download, a view switch, the option's
+ *  action). A page whose tab already names it (the baseline) passes no kind
+ *  and keeps only the control. */
+export function ReportKindRow({ kind, tag, children }: { kind: string | null; tag?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <p className={cn(PANE_LABEL_CLASS, "flex items-center gap-2.5")}>
-        <span>{kind}</span>
-        {tag !== undefined && <span className="normal-case tracking-normal">{tag}</span>}
-      </p>
+    <div className={cn("flex items-center gap-4", kind === null ? "justify-end" : "justify-between")}>
+      {kind !== null && (
+        <p className={cn(PANE_LABEL_CLASS, "flex items-center gap-2.5")}>
+          <span>{kind}</span>
+          {tag !== undefined && <span className="normal-case tracking-normal">{tag}</span>}
+        </p>
+      )}
       {children}
     </div>
   );

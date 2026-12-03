@@ -24,6 +24,7 @@ import {
   CohortsField,
   OrganisationSelect,
   SearchField,
+  ShowMoreFoot,
   SortTh,
   TABLE_CLASS,
   TABLE_WRAP_CLASS,
@@ -31,6 +32,7 @@ import {
   TH_CLASS,
   useCohortNames,
   useRecordedToast,
+  useShowMore,
   useSort,
   withCohorts,
 } from "../ui";
@@ -213,6 +215,7 @@ export function RequestsView() {
     },
   );
   const th = { sort, onSort };
+  const { setList, ...more } = useShowMore(rows, JSON.stringify([q, sort, showRejected]), (item) => selected.has(item.entry_id));
   if (requests.isPending) return <Loading />;
   // Only a waiting request can be approved, so only those can be ticked.
   const waiting = rows.filter((item) => item.status === "waiting" && refusals[item.entry_id] === undefined);
@@ -225,7 +228,11 @@ export function RequestsView() {
       else next.delete(entryId);
       return next;
     });
-  const selectAll = () => setSelected(new Set(waiting.map((item) => item.entry_id)));
+  // Select all ticks every waiting match, also those past "Show more", and shows them all.
+  const selectAll = () => {
+    setSelected(new Set(waiting.map((item) => item.entry_id)));
+    more.showAll();
+  };
   const clearChoice = () => {
     setOrgId("");
     setCohortIds([]);
@@ -310,8 +317,8 @@ export function RequestsView() {
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((request) => {
+              <tbody ref={setList}>
+                {more.shown.map((request) => {
                   const refusal = refusals[request.entry_id];
                   const check = refusal !== undefined || request.status === "check";
                   return (
@@ -397,6 +404,7 @@ export function RequestsView() {
             {rows.length === 0 && <EmptyRows label="No requests yet." />}
           </div>
         )}
+        {!requests.isError && <ShowMoreFoot more={more} />}
         {retry !== null && <FailedDialog message="Could not finish the action." onRetry={retry} onClose={() => setRetry(null)} />}
       </div>
       {viewing !== null && (

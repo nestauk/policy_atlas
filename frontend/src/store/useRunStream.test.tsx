@@ -161,7 +161,7 @@ describe("RunStreamProvider / useRunStream", () => {
     expect(invalidatedKeys()).toEqual([["tasks", TASK_ID]]);
   });
 
-  it("a child walk's frames refresh the options query only (task 058, N23)", async () => {
+  it("a child walk's frames refresh the options queries and the longlist only", async () => {
     const { invalidatedKeys } = mountWithSpy();
     act(() => sseState.onFrame?.(status("walk", "running", 1)));
     await act(async () => {
@@ -181,7 +181,7 @@ describe("RunStreamProvider / useRunStream", () => {
     await act(async () => {
       vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
     });
-    expect(invalidatedKeys()).toEqual([["tasks", TASK_ID], ["tasks", TASK_ID, "options"]]);
+    expect(invalidatedKeys()).toEqual([["tasks", TASK_ID], ["tasks", TASK_ID, "options"], ["tasks", TASK_ID, "longlist"]]);
   });
 
   it("a window with both parent and child frames refreshes everything once", async () => {

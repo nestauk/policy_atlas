@@ -14,15 +14,27 @@ from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.exc import ProgrammingError
 
+from policy_atlas.api.routers.common import feature_access_for
+from policy_atlas.api.routers.ops import features_by_subject
+from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     app_user,
     invite_link_cohort,
     ops_action,
     organisation,
     waitlist_entry,
 )
-from policy_atlas.ops import commands
-from tests.api.org_support import make_org, make_project, make_task, make_user, seeded
+from policy_atlas.ops import commands, features
+from tests.api.org_support import (
+    make_cohort,
+    make_org,
+    make_project,
+    make_task,
+    make_user,
+    remove_committed,
+    seeded,
+)
 from tests.ops.support import (
     POOL_ID,
     cognito,
@@ -117,11 +129,32 @@ def _assert_refused(statement: str, pa_ops_engine: Engine) -> None:
         "VALUES ('probe.test', gen_random_uuid(), now())",
         "INSERT INTO waitlist_entry (entry_id, email, name, role_or_reason, created_at) "
         "VALUES (gen_random_uuid(), 'probe@example.test', 'Probe', 'probe', now())",
+        # Only the person sets or clears the product-update opt-out.
+        "UPDATE app_user SET updates_unsubscribed_at = now()",
+        "UPDATE app_user SET unsubscribe_token = gen_random_uuid()",
+        # A recipient row keeps the address it was recorded with.
+        "UPDATE announcement_recipient SET email = email",
     ],
 )
 def test_pa_ops_refuses_ungranted_statements(pa_ops_engine: Engine, statement: str) -> None:
     """The ops login cannot read or write outside its precise grant list."""
     _assert_refused(statement, pa_ops_engine)
+
+
+def test_pa_ops_can_lock_a_person_row_and_read_the_opt_out(
+    pa_ops_engine: Engine, seeded_user: str
+) -> None:
+    """The announcement sender locks the person's row and reads the opt-out and token."""
+    with pa_ops_engine.begin() as conn:
+        row = conn.execute(
+            text(
+                "SELECT updates_unsubscribed_at, unsubscribe_token FROM app_user "
+                "WHERE user_id = :user_id FOR UPDATE"
+            ),
+            {"user_id": seeded_user},
+        ).one()
+    assert row.updates_unsubscribed_at is None
+    assert row.unsubscribe_token is not None
 
 
 def test_pa_ops_cannot_grant_admin_or_ops(pa_ops_engine: Engine, seeded_user: str) -> None:
@@ -339,6 +372,30 @@ def test_pa_ops_runs_every_ops_write_of_this_slice(
         stubber.assert_no_pending_responses()
 
 
+def test_pa_ops_runs_the_feature_reads_and_writes(pa_ops_engine: Engine, engine: Engine) -> None:
+    """Settings on each kind of subject, a default, the order and the rule run as the login."""
+    org = _org(engine)
+    with seeded(engine) as conn:
+        person = make_user(conn, org_id=org.org_id)
+        cohort_id = make_cohort(conn, name="pa-ops")
+    settings = Settings("http://issuer.test", "client", None, None, "http://app.test", "")
+    on: dict[str, bool | None] = dict.fromkeys(FEATURE_KEYS, True)
+    try:
+        with _as_pa_ops(pa_ops_engine) as conn:
+            for values in (on, dict.fromkeys(FEATURE_KEYS), on):
+                features.set_features(conn, user_id=person, values=values)
+                features.set_features(conn, cohort_id=cohort_id, values=values)
+                features.set_features(conn, org_id=org.org_id, values=values)
+            features.set_default(conn, feature="options_scoping", enabled=True, settings=settings)
+            features.set_order(conn, order=list(reversed(FEATURE_KEYS)))
+            assert features_by_subject(conn, "user_id", [person]) == {person: on}
+            assert feature_access_for(conn, None, settings=settings)[person][
+                "theory_of_change"].enabled
+    finally:
+        remove_committed(engine, user_ids=[person], cohort_ids=[cohort_id],
+                         org_ids=[org.org_id])
+
+
 def test_pa_ops_cannot_grant_a_role_through_the_command_functions(
     pa_ops_engine: Engine, engine: Engine
 ) -> None:
@@ -371,6 +428,11 @@ _EXPECTED_TABLE_GRANTS: dict[str, set[str]] = {
     "project_membership": {"SELECT", "DELETE"},
     "cohort": {"SELECT", "INSERT", "DELETE"},
     "cohort_member": {"SELECT", "INSERT", "DELETE"},
+    "announcement": {"SELECT", "INSERT"},
+    "announcement_recipient": {"SELECT", "INSERT"},
+    "announcement_draft": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "feature_access": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "feature_default": {"SELECT", "INSERT", "UPDATE"},
     "invite_link": {"SELECT", "INSERT", "DELETE"},
     "invite_link_cohort": {"SELECT", "INSERT"},
 }
@@ -387,6 +449,7 @@ _EXPECTED_COLUMN_UPDATES: dict[str, set[str]] = {
         "name", "description", "starts_on", "ends_on", "links", "task_quota_per_year",
         "runs_per_user",
     },
+    "announcement_recipient": {"status", "reason", "updated_at"},
     "invite_link": {"label", "max_uses", "expires_at", "revoked_at"},
 }
 
@@ -516,14 +579,14 @@ def test_pa_ops_grants_are_exactly_the_contract_list(engine: Engine) -> None:
             )
         ):
             column_updates.setdefault(table_name, set()).add(column_name)
-    # A column-level UPDATE grant shows in role_table_grants as UPDATE on the
-    # table too; strip it so the table map states the table-wide grants only.
-    table_only = {
-        table: {p for p in privileges if p != "UPDATE" or table not in column_updates}
-        for table, privileges in table_grants.items()
+    # A table-wide UPDATE grant lists every column in column_privileges too;
+    # drop those so the column map states the column-level grants only.
+    column_only = {
+        table: columns for table, columns in column_updates.items()
+        if "UPDATE" not in table_grants.get(table, set())
     }
-    assert table_only == _EXPECTED_TABLE_GRANTS
-    assert column_updates == _EXPECTED_COLUMN_UPDATES
+    assert table_grants == _EXPECTED_TABLE_GRANTS
+    assert column_only == _EXPECTED_COLUMN_UPDATES
 
 
 def test_pa_ops_can_resend_an_invitation(pa_ops_engine: Engine, engine: Engine) -> None:

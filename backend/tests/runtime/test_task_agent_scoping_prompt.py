@@ -1,14 +1,14 @@
-"""Pins for the ``task_agent_scoping_v7`` prompt surface (task 044, deliverable 6; task 046)."""
+"""Pins for the ``task_agent_scoping_v10`` prompt surface (task 044, deliverable 6; task 046)."""
 
 from __future__ import annotations
 
 import json
 
 from policy_atlas.runtime.task_agent_scoping_prompt import (
-    DEPTH_OPTION_IDS,
     TASK_AGENT_SCOPING_PROMPT_VERSION,
     TASK_AGENT_SCOPING_SYSTEM_PROMPT,
     LinkedTaskContext,
+    ScopingPlanDraftWire,
     ScopingTurnWire,
     build_scoping_messages,
     render_linked_context,
@@ -16,21 +16,26 @@ from policy_atlas.runtime.task_agent_scoping_prompt import (
 
 
 def test_version_pinned() -> None:
-    assert TASK_AGENT_SCOPING_PROMPT_VERSION == "task_agent_scoping_v7"
+    assert TASK_AGENT_SCOPING_PROMPT_VERSION == "task_agent_scoping_v10"
 
 
-def test_depth_is_offered_as_two_screen_labels_never_the_keys() -> None:
-    """A8: the two depth options carry screen words; the internal keys stay internal."""
+def test_the_reply_format_names_only_the_scoping_cards() -> None:
+    schema = json.dumps(ScopingTurnWire.model_json_schema())
+    part = ScopingTurnWire.model_json_schema()["$defs"]["ScopingPartProposalWire"]
+    assert part["properties"]["id"]["enum"] == [
+        "question", "settings", "constraints", "who_can_act", "your_options", "appetite"
+    ]
+    # Another capability's card words in a field description are instructions
+    # the model follows: its card then carries an id this planner drops.
+    for foreign in ("'scope'", "thoroughness", "Thoroughness", "of 3"):
+        assert foreign not in schema
+
+
+def test_the_prompt_and_the_draft_offer_no_depth() -> None:
     prompt = TASK_AGENT_SCOPING_SYSTEM_PROMPT
-    assert 'label "Rapid scoping"' in prompt
-    assert 'label "Standard scoping"' in prompt
-    assert "NO primary option" in prompt
-    # Phase 8: depth shapes the baseline; the options say so in screen words.
-    assert "Depth shapes the baseline too" in prompt
-    assert "one shape at both" not in prompt
-    assert DEPTH_OPTION_IDS == {"rapid_pass": "rapid", "standard_pass": "standard"}
-    # The reply vocabulary rule bans the keys on screen.
-    assert "rapid / standard / moderate" in prompt
+    assert "id 'depth'" not in prompt
+    assert "Rapid scoping" not in prompt
+    assert "depth" not in ScopingPlanDraftWire.model_fields
 
 
 def test_appetite_option_ids_match_the_plan_values() -> None:

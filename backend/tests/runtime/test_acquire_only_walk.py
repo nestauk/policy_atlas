@@ -36,8 +36,8 @@ from policy_atlas.runtime.runner import NullIO, RunnerBackends, run_plan
 from policy_atlas.runtime.scoping_plan import (
     ACQUIRE_ONLY_CHAIN,
     ACQUIRE_ONLY_KEY,
+    BASELINE_CHAIN,
     LONGLIST_CHAIN,
-    SCOPING_SPINE,
     TARGETED_CHAIN,
     compose_scoping,
 )
@@ -68,6 +68,7 @@ def test_the_three_chains_are_the_plan_s() -> None:
         ("appraise", True),
         ("extract_interventions", True),
         ("longlist", True),
+        ("longlist_status", False),
         ("option_profile", True),
         ("constrain", True),
         ("theme", False),
@@ -91,9 +92,8 @@ def test_no_longlist_or_targeted_chain_ingests_full_text() -> None:
         ("targeted", {ACQUIRE_ONLY_KEY: True}),
     ):
         assert "ingest_full_text" not in compose_scoping(plan, purpose, context).components
-    # The baseline chain is not changed.
-    assert compose_scoping(plan).components == list(SCOPING_SPINE)
-    assert "ingest_full_text" in SCOPING_SPINE
+    assert compose_scoping(plan).components == list(BASELINE_CHAIN)
+    assert "ingest_full_text" in BASELINE_CHAIN
 
 
 def test_an_acquire_only_record_composes_acquire_alone() -> None:

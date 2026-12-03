@@ -9,9 +9,15 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from policy_atlas.core.schema import FEATURE_KEYS
+
 #: Where full-text ingestion runs: ``in_process`` on the API's own
 #: threads (the default), or ``queued`` through the cloud queue and function.
 IngestMode = Literal["in_process", "queued"]
+
+
+#: The features that are on for everyone when no one has chosen otherwise.
+STARTING_FEATURES = frozenset({"evidence_search"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,9 +42,10 @@ class Settings:
         sse_heartbeat_seconds: Idle interval before an SSE keep-alive comment.
         db_pool_size: SQLAlchemy engine connection pool size.
         db_max_overflow: SQLAlchemy engine pool overflow above ``db_pool_size``.
-        theory_of_change_enabled: Whether new theory-of-change tasks may be
-            created (``POLICY_ATLAS_THEORY_OF_CHANGE=1``).
-            Off by default; existing ones stay readable either way.
+        features_on: The features that are on for everyone unless an operator
+            stored another default on the ops pages: the starting defaults
+            (``POLICY_ATLAS_FEATURES_ON``, keys separated by commas). Evidence
+            search only when unset, so a missing value never opens a feature.
         ingest_mode: Where full-text ingestion runs (``POLICY_ATLAS_INGEST_MODE``).
         ingest_queue_url: The SQS queue the documents go to in ``queued`` mode
             (``POLICY_ATLAS_INGEST_QUEUE_URL``); None in process.
@@ -56,6 +63,18 @@ class Settings:
             it). None sends no such policy.
         ops_csp_enforced: Whether the browser blocks what ``ops_csp`` forbids
             (``OPS_CSP_MODE=enforce``) or only reports it in its console.
+        announcement_from_address: The sender of announcement email, for example
+            ``Policy Atlas <updates@example.org>`` (``ANNOUNCEMENT_FROM_ADDRESS``).
+            The operations service sends no email without it.
+        announcement_reply_to: Where a reply to an announcement goes
+            (``ANNOUNCEMENT_REPLY_TO``).
+        public_site_url: The public site's address, no trailing slash
+            (``PUBLIC_SITE_URL``). Not ``app_origin``: on the operations service
+            that is the operations site.
+        public_api_url: The public API's address, no trailing slash
+            (``PUBLIC_API_URL``); the one-click unsubscribe header points there.
+        announcement_image_bucket: The storage bucket (Amazon S3) that holds
+            announcement pictures (``ANNOUNCEMENT_IMAGE_BUCKET``).
         public_app_origin: The public site's origin, which the operations
             service puts in front of an invite link (``PUBLIC_APP_ORIGIN``).
             Required in ops mode; the public API does not read it.
@@ -75,7 +94,7 @@ class Settings:
     sse_heartbeat_seconds: float = 15.0
     db_pool_size: int = 5
     db_max_overflow: int = 10
-    theory_of_change_enabled: bool = False
+    features_on: frozenset[str] = STARTING_FEATURES
     ingest_mode: IngestMode = "in_process"
     ingest_queue_url: str | None = None
     service_role: Literal["api", "ops"] = "api"
@@ -84,6 +103,11 @@ class Settings:
     ops_ui_dir: Path | None = Path("/app/ops-ui")
     ops_csp: str | None = None
     ops_csp_enforced: bool = False
+    announcement_from_address: str | None = None
+    announcement_reply_to: str | None = None
+    public_site_url: str | None = None
+    public_api_url: str | None = None
+    announcement_image_bucket: str | None = None
     public_app_origin: str | None = None
 
 
@@ -137,7 +161,7 @@ def load_settings() -> Settings:
         sse_heartbeat_seconds=_positive_float("SSE_HEARTBEAT_SECONDS", default=15.0),
         db_pool_size=_positive_int("DB_POOL_SIZE", default=5),
         db_max_overflow=_nonnegative_int("DB_MAX_OVERFLOW", default=10),
-        theory_of_change_enabled=_optional("POLICY_ATLAS_THEORY_OF_CHANGE") == "1",
+        features_on=features_on_from_env(),
         ingest_mode=ingest_mode,
         ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
         service_role=service_role,
@@ -148,8 +172,35 @@ def load_settings() -> Settings:
         ops_ui_dir=Path(_optional("OPS_UI_DIR") or "/app/ops-ui"),
         ops_csp=_optional("OPS_CONTENT_SECURITY_POLICY"),
         ops_csp_enforced=_optional("OPS_CSP_MODE") == "enforce",
+        announcement_from_address=_optional("ANNOUNCEMENT_FROM_ADDRESS"),
+        announcement_reply_to=_optional("ANNOUNCEMENT_REPLY_TO"),
+        public_site_url=_url("PUBLIC_SITE_URL"),
+        public_api_url=_url("PUBLIC_API_URL"),
+        announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
         public_app_origin=public_app_origin_from_env() if service_role == "ops" else None,
     )
+
+
+def features_on_from_env() -> frozenset[str]:
+    """Read ``POLICY_ATLAS_FEATURES_ON``: the feature keys that start on, comma-separated.
+
+    An empty value counts as not set, so the configuration cannot say "nothing
+    on"; only a default stored on the ops pages can.
+
+    Returns:
+        The keys, or Evidence search alone when the variable is unset or empty.
+
+    Raises:
+        RuntimeError: A key is not one of ``FEATURE_KEYS``.
+    """
+    value = _optional("POLICY_ATLAS_FEATURES_ON")
+    keys = {key.strip() for key in (value or "").split(",") if key.strip()}
+    if not keys:
+        return STARTING_FEATURES
+    unknown = sorted(keys - set(FEATURE_KEYS))
+    if unknown:
+        raise RuntimeError(f"POLICY_ATLAS_FEATURES_ON names unknown features: {unknown}")
+    return frozenset(keys)
 
 
 def public_app_origin_from_env() -> str:
@@ -253,6 +304,12 @@ def _optional(name: str) -> str | None:
         return None
     stripped = value.strip()
     return stripped or None
+
+
+def _url(name: str) -> str | None:
+    """Return an optional address with any trailing slash removed."""
+    value = _optional(name)
+    return value.rstrip("/") if value is not None else None
 
 
 def _positive_int(name: str, *, default: int) -> int:

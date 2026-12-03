@@ -34,7 +34,6 @@ from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.option_profile.lever_types import lever_types_as_data
-from policy_atlas.options_scoping.suggest.suggest_prompt import render_baseline_blocks
 
 LEVER_TYPING_PROMPT_VERSION = "lever_typing_v4"
 
@@ -164,7 +163,7 @@ def build_lever_typing_messages(
     *,
     options: list[dict[str, object]],
     plan: dict[str, object],
-    baseline_sections: list[tuple[str, str]],
+    baseline: str,
 ) -> list[ChatCompletionMessageParam]:
     """Assemble one typing batch's prompt.
 
@@ -173,8 +172,7 @@ def build_lever_typing_messages(
             ``label``, ``description`` and ``design_features``.
         plan: The plan fields as data: ``question``, ``intended_change``,
             ``target_unit``, ``outcomes``, as the plan states them.
-        baseline_sections: ``(title, markdown)`` per baseline section, in
-            document order.
+        baseline: The baseline's short form, one fenced block for each part.
 
     Returns:
         Chat messages ready for a schema-constrained completion.
@@ -186,7 +184,7 @@ def build_lever_typing_messages(
             "content": LEVER_TYPING_USER_TEMPLATE.format(
                 levers_json=json.dumps(lever_types_as_data(), ensure_ascii=False),
                 plan_json=json.dumps(plan, ensure_ascii=False),
-                baseline_blocks=render_baseline_blocks(baseline_sections),
+                baseline_blocks=baseline,
                 options_json=json.dumps(options, ensure_ascii=False),
             ),
         },

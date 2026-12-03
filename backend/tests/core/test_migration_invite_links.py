@@ -16,7 +16,7 @@ from policy_atlas.core.invite_code import new_code
 from policy_atlas.core.schema import invite_link, organisation
 from tests.conftest import _alembic_cfg
 
-_PARENT = "a3c9e1f7b2d4"
+_PARENT = "4a1927bf42cf"
 
 
 def _catalogue(conn: Connection) -> dict[str, Any]:

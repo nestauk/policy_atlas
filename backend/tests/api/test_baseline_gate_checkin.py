@@ -141,7 +141,7 @@ def test_confirm_plan_ends_the_walk_and_asks_for_the_longlist(engine: Engine) ->
         decision = next(
             payload
             for payload in reversed(_decisions(engine, task_id))
-            if payload.get("component") == "synthesise"
+            if payload.get("component") == "baseline_write"
         )
         assert decision["response"] == "continue"
         assert decision["action"] == "confirm_plan"
@@ -241,7 +241,7 @@ def test_the_gate_refuses_everything_but_its_own_two_options(engine: Engine) -> 
         assert [
             payload
             for payload in _decisions(engine, task_id)
-            if payload.get("component") == "synthesise"
+            if payload.get("component") == "baseline_write"
         ] == []
 
         # The two real options are untouched.
@@ -300,13 +300,11 @@ def test_the_card_shows_the_two_options_the_assumption_and_the_settings(
             "Change the plan",
         ]
         assert card["render"].splitlines()[0] == GATE_HEADING
-        assert "Key assumption" in card["render"]
+        assert "Key assumption" not in card["render"]
         assert card["bundle"]["settings"]["target_unit"] == "16 to 24 year olds"
         assert card["bundle"]["settings"]["outcomes"] == ["the NEET rate"]
-        assert card["bundle"]["key_assumption"] is None or isinstance(
-            card["bundle"]["key_assumption"], str
-        )
-        assert card["stage"] == "synthesise"
+        assert "key_assumption" not in card["bundle"]
+        assert card["stage"] == "baseline_write"
     finally:
         _cleanup(engine, task_id)
 
@@ -323,7 +321,7 @@ def test_the_plan_is_editable_once_the_walk_has_ended_by_change_plan(
             blocked = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
             assert blocked.status_code == 409, blocked.text
 
@@ -337,12 +335,12 @@ def test_the_plan_is_editable_once_the_walk_has_ended_by_change_plan(
             edited = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
         assert edited.status_code == 200, edited.text
         body = edited.json()
         assert body["capability"] == "options_scoping"
-        assert body["scoping"]["depth"] == "rapid"
+        assert body["scoping"]["where"]["text"] == "Wales"
         assert body["version"] == 2
     finally:
         _cleanup(engine, task_id)
@@ -365,7 +363,7 @@ def test_the_gate_check_in_reports_its_own_kind_on_the_wire() -> None:
             {"id": "confirm_plan", "label": "Confirm"},
             {"id": "change_plan", "label": "Change"},
         ],
-        "bundle": {"key_assumption": None, "settings": {}},
+        "bundle": {"settings": {}},
     }
     from datetime import UTC, datetime
 

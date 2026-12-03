@@ -116,7 +116,6 @@ class _ReadyScopingAgent:
                 "target_unit": {"text": "16 to 24 year olds", "origin": "your_call"},
                 "where": {"text": "England", "origin": "your_call"},
                 "outcomes": [{"text": "the NEET rate", "origin": "assumed"}],
-                "depth": "standard",
             }
         )
         return ScopingTurnWire(reply="Plan updated.", plan_draft=draft, ready=True)
@@ -198,7 +197,7 @@ def _decision_events(engine: Engine, task_id: uuid.UUID) -> list[dict[str, Any]]
             entry["payload"]
             for entry in events.read(conn, task_id)
             if entry["event_type"] == "steering.decision"
-            and entry["payload"].get("component") == "synthesise"
+            and entry["payload"].get("component") == "baseline_write"
         ]
 
 
@@ -291,7 +290,7 @@ def test_a_question_at_the_gate_is_answered_from_the_baseline(
     try:
         task_id, walk_id, _check_in_id, _plan_id = _park_at_gate(engine)
         chunk_id, title = _first_seeded_chunk(engine, task_id)
-        monkeypatch.setattr(answer_core, "build_section_tools", _citing_tools(chunk_id))
+        monkeypatch.setattr(answer_core, "scoping_document_tools", _citing_tools(chunk_id))
         with api_client(tmp_path, _overrides(agent=_sorts(_question()))) as (
             client,
             owner,
@@ -330,7 +329,7 @@ def test_the_answer_turn_reloads_from_the_transcript_as_an_answer(
     try:
         task_id, _walk_id, _check_in_id, _plan_id = _park_at_gate(engine)
         chunk_id, _title = _first_seeded_chunk(engine, task_id)
-        monkeypatch.setattr(answer_core, "build_section_tools", _citing_tools(chunk_id))
+        monkeypatch.setattr(answer_core, "scoping_document_tools", _citing_tools(chunk_id))
         with api_client(tmp_path, _overrides(agent=_sorts(_question()))) as (
             client,
             owner,
@@ -364,7 +363,7 @@ def test_a_gate_answer_carries_the_appraisal_label_not_the_score(
     try:
         task_id, _walk_id, _check_in_id, _plan_id = _park_at_gate(engine)
         chunk_id, _title = _first_seeded_chunk(engine, task_id)
-        monkeypatch.setattr(answer_core, "build_section_tools", _citing_tools(chunk_id))
+        monkeypatch.setattr(answer_core, "scoping_document_tools", _citing_tools(chunk_id))
         with api_client(tmp_path, _overrides(agent=_sorts(_question()))) as (
             client,
             owner,
@@ -958,7 +957,7 @@ def test_patching_the_plan_while_paused_is_still_refused(
             refused = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "run_active"

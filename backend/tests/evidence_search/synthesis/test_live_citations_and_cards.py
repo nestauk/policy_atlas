@@ -41,9 +41,11 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseContext,
     synthesise_scope,
 )
-from tests.evidence_search.synthesis.test_synthesise_baseline import (
+from tests.evidence_search.synthesis.test_synthesise_skeleton import (
     _RecordingEmitter,
-    _seed_baseline_corpus,
+)
+from tests.evidence_search.synthesis.test_synthesise_skeleton import (
+    _seed_corpus as _seed_baseline_corpus,
 )
 from tests.helpers import (
     FakeResponsesClient,

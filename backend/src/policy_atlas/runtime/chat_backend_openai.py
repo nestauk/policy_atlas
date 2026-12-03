@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -124,6 +124,7 @@ class OpenAIChatBackend(ChatBackend):
         max_output_tokens: int | None = None,
         on_delta: Callable[[str], None] | None = None,
         carried: Sequence[CarriedCall | None] | None = None,
+        tools: Sequence[Mapping[str, Any]] | None = None,
     ) -> UsageResult[ChatTurn]:
         """Produce a tool-call turn or a streamed final answer.
 
@@ -136,6 +137,8 @@ class OpenAIChatBackend(ChatBackend):
             carried: One entry per exchange: the model turn it came from, sent
                 back in place of the rebuilt messages on the tool turn, the
                 reply and the parse. Traces record the rebuilt messages.
+            tools: The read tools offered on the tool turn; ``None`` offers
+                chat's standard set.
 
         Returns:
             One provider turn plus any available token usage.
@@ -155,11 +158,19 @@ class OpenAIChatBackend(ChatBackend):
                 on_delta=on_delta,
             )
         return self._attempts(
-            lambda: self._tool_turn_once(provider_messages, max_output_tokens), messages=traced
+            lambda: self._tool_turn_once(
+                provider_messages,
+                max_output_tokens,
+                tools if tools is not None else _CHAT_READ_TOOL_SCHEMAS,
+            ),
+            messages=traced,
         )
 
     def _tool_turn_once(
-        self, messages: list[Any], max_output_tokens: int | None
+        self,
+        messages: list[Any],
+        max_output_tokens: int | None,
+        tools: Sequence[Mapping[str, Any]],
     ) -> UsageResult[ChatTurn]:
         try:
             turn = send_turn(
@@ -167,7 +178,7 @@ class OpenAIChatBackend(ChatBackend):
                 label="chat tool turn",
                 **_chat_kwargs(),
                 messages=messages,
-                tools=_CHAT_READ_TOOL_SCHEMAS,
+                tools=list(tools),
                 parallel_tool_calls=True,
                 tool_choice="required",
                 max_completion_tokens=max_output_tokens,
