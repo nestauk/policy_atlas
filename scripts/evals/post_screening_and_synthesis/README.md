@@ -94,28 +94,7 @@ uv run --project backend python scripts/evals/sync_s3.py synthesis download
 
 This copies the test set, the briefings, the ground truth and the cached reference text from S3 into this folder. The scripts read the local copy of `inputs/POST_test_set.csv`, so run this command again when the file changes on S3.
 
-### 2. Update ground truth
-
-To add a briefing:
-
-1. Download the dataset (step 1), so that your local copy of the test set is up to date.
-2. Add a row for the briefing to `inputs/POST_test_set.csv`. The columns are `Doc ID`, `Type`, `Title`, `URL`, `Published` and `Research question`.
-3. Save the briefing file as `inputs/briefings/<Doc ID>.pdf` (or `.html`).
-
-Then run:
-
-```bash
-uv run --project backend python scripts/evals/post_screening_and_synthesis/00_update_ground_truth.py
-```
-
-Manually review the generated references and key facts, then upload the approved data. This command also copies your edited `inputs/POST_test_set.csv` and the new briefing files to S3:
-
-```bash
-uv run --project backend --env-file backend/.env \
-  python scripts/evals/post_screening_and_synthesis/01_upload_to_langfuse.py --upload
-```
-
-### 3. Run the evaluation
+### 2. Run the evaluation
 
 ```bash
 uv run --project backend --env-file backend/.env \
@@ -146,7 +125,7 @@ Do not put results in the description. The scores are attached to the run.
 
 [TODO: Document standard experiment configuration, including analysis depth, model versions and which briefings to include.]
 
-### 4. Visualise results
+### 3. Visualise results
 
 ```bash
 uv run --project backend python \
@@ -155,6 +134,27 @@ uv run --project backend python \
 ```
 
 This produces coverage visualisations for the specified evaluation run.
+
+### To update ground truth
+
+To add a briefing:
+
+1. Download the dataset (step 1), so that your local copy of the test set is up to date.
+2. Add a row for the briefing to `inputs/POST_test_set.csv`. The columns are `Doc ID`, `Type`, `Title`, `URL`, `Published` and `Research question`.
+3. Save the briefing file as `inputs/briefings/<Doc ID>.pdf` (or `.html`).
+
+Then run:
+
+```bash
+uv run --project backend python scripts/evals/post_screening_and_synthesis/00_update_ground_truth.py
+```
+
+Manually review the generated references and key facts, then upload the approved data. This command also copies your edited `inputs/POST_test_set.csv` and the new briefing files to S3:
+
+```bash
+uv run --project backend --env-file backend/.env \
+  python scripts/evals/post_screening_and_synthesis/01_upload_to_langfuse.py --upload
+```
 
 ## Outputs
 
