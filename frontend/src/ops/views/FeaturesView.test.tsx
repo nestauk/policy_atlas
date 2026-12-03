@@ -44,7 +44,7 @@ describe("the Features tab", () => {
   it("shows the defaults in their order and every subject with a setting", async () => {
     await openFeatures();
     expect(
-      screen.getByText(/^A feature is a part of Policy Atlas that is on or off for each person\./),
+      screen.getByText(/^A feature is a part of Policy Atlas \(eg, a capability\) that is on or off for each person\./),
     ).toBeInTheDocument();
     expect(rowsOf("Defaults")).toEqual([
       "Evidence searchOn25 of 25",

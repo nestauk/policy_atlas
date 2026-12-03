@@ -173,8 +173,9 @@ export function FeaturesView() {
         actions={null}
         filters={
           <p className="max-w-[44em] text-body text-grey">
-            A feature is a part of Policy Atlas that is on or off for each person. A setting on a person wins over a
-            cohort’s, a cohort’s over an organisation’s, and an organisation’s over the default.
+            A feature is a part of Policy Atlas (eg, a capability) that is on or off for each person. Personalised
+            settings for an individual overrides their cohort settings, which overrides their organisation settings,
+            which overrides the defaults.
           </p>
         }
       />
@@ -186,7 +187,7 @@ export function FeaturesView() {
         <>
           <Section
             title="Defaults"
-            line="What a person gets when no setting applies to them. Staging and production keep their own defaults. The order of the rows is the order on the product’s New page."
+            line="What a person gets when no setting applies to them. The order of the rows is the order on the product’s New page."
           >
             <div className={cn(TABLE_WRAP_CLASS, "mt-3")}>
               <table className={TABLE_CLASS} aria-label="Defaults">

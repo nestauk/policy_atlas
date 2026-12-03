@@ -14,7 +14,8 @@ cites this file by version. Looks live here, not in the contract.
   new look, and no new component.
 - The Manage features page is the quota page (`QuotaView`) with other fields: same route
   shape, same layout, same buttons, same outcomes.
-- The word on the pages is **feature**, never "capability" and never "flag".
+- The word on the pages is **feature**, never "flag". "Capability" appears once, as the
+  example in the line under the Features title (owner's wording in the review).
 - A state is a mark and a word: a filled square and "On", an empty square and "Off". A
   row with no setting shows a grey "Inherit" (owner ruling in the review; a dash read as "off").
 - Every count comes from the server.
@@ -50,12 +51,11 @@ this person · Options scoping on, from Nesta.
 ### Features tab (`/features`)
 
 - **Title:** "Features".
-- **Line under the title:** "A feature is a part of Policy Atlas that is on or off for each
-  person. A setting on a person wins over a cohort’s, a cohort’s over an organisation’s,
-  and an organisation’s over the default."
-- **Section "Defaults".** Line: "What a person gets when no setting applies to them.
-  Staging and production keep their own defaults. The order of the rows is the order on
-  the product’s New page." A table, one row for each feature, in that order:
+- **Line under the title:** "A feature is a part of Policy Atlas (eg, a capability) that is
+  on or off for each person. Personalised settings for an individual overrides their cohort
+  settings, which overrides their organisation settings, which overrides the defaults."
+- **Section "Defaults".** Line: "What a person gets when no setting applies to them. The
+  order of the rows is the order on the product’s New page." A table, one row for each feature, in that order:
   Feature · Default (On or Off) · People with access ("19 of 25") · row menu.
   - Row menu: "Turn on by default…" when the default is off, "Turn off by default…"
     when it is on; then "Move up" and "Move down". The first row has no "Move up" and
@@ -169,7 +169,7 @@ this person · Options scoping on, from Nesta.
 |---|---|---|---|---|
 | 1 | build, agent pass | 2026-12-03 | The "Inherits …" line shows only under Inherit (no blank line under On or Off). The line under a form title is capped at the reading width, which also applies to the quota pages. The People column in the Settings table is wider. Proposals left for the owner: the failed dialog's second sentence; the example table's row order (the build lists organisations first, as the rule says); refusal text as a sentence. | lead |
 | 2 | build, owner pass | | | owner |
-| 3 | review, agent pass | 2026-12-03 | Owner rulings in the review: the example table lists organisations, then cohorts, then people, as the built sort does; a refusal shows as a sentence; the failed dialogs get "The table shows what is saved now. Try again, or close."; a refused creation keeps the form open with a notice; a feature with no setting shows "Inherit" in the Settings table, not a dash. Design lane fixes: the Feature column takes the spare width, so the row menu lines up with the other ops tables; the Inherit · On · Off control is described by its help sentence and its "Inherits …" line for a screen reader; a switch changed while a save runs is kept; a move cannot start while another saves; the Current access panel's rows match the quota page's panel; curly apostrophes in the cohort quota line. | lead |
+| 3 | review, agent pass | 2026-12-03 | Owner rulings in the review: the example table lists organisations, then cohorts, then people, as the built sort does; a refusal shows as a sentence; the failed dialogs get "The table shows what is saved now. Try again, or close."; a refused creation keeps the form open with a notice; a feature with no setting shows "Inherit" in the Settings table, not a dash; the owner rewrote the line under the Features title and removed "Staging and production keep their own defaults." Design lane fixes: the Feature column takes the spare width, so the row menu lines up with the other ops tables; the Inherit · On · Off control is described by its help sentence and its "Inherits …" line for a screen reader; a switch changed while a save runs is kept; a move cannot start while another saves; the Current access panel's rows match the quota page's panel; curly apostrophes in the cohort quota line. | lead |
 | 4 | review, owner pass | | | owner |
 
 ## Deferred polish
