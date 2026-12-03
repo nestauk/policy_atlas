@@ -76,6 +76,13 @@ export function useCreateTask() {
       // when this create was the last one allowed, not on the next page load.
       queryClient.invalidateQueries({ queryKey: ["me"] });
     },
+    // The feature was switched off since `/me` was read: read it again so the
+    // New page shows the row as "Coming soon" without a reload.
+    onError: (error) => {
+      if ((error as { code?: string }).code === "capability_not_enabled") {
+        queryClient.invalidateQueries({ queryKey: queryKeys.me() });
+      }
+    },
   });
 }
 

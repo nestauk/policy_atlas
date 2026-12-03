@@ -89,10 +89,13 @@ groups:
   Only `scripts/evals/search/` reads them, never the product.
 - **Tracing.** `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` (all three)
   send traces to Langfuse.
-- **Features.** `POLICY_ATLAS_THEORY_OF_CHANGE=1` lets the API create theory-of-change tasks.
-  The web app reads `VITE_THEORY_OF_CHANGE=1` and `VITE_OPTIONS_SCOPING=1` when it is built or
-  started.
-  `make dev` sets all three. `VITE_MOCK=1` runs the web app against mock data, with no API.
+- **Features.** A feature is a Capability a person may start (Evidence search, Options scoping,
+  Theory of change). An operator turns features on or off on the ops pages, for everyone or for
+  one person, cohort or organisation. `POLICY_ATLAS_FEATURES_ON` gives the starting defaults
+  before any operator change: feature keys separated by commas, read from `features_on` in
+  `infra/pa_config.json` in the cloud. Unset, only Evidence search is on. The web app has no
+  build value for features: it reads them from the API (`GET /api/v1/me`). `make dev` turns all
+  three on. `VITE_MOCK=1` runs the web app against mock data, with no API.
 - **Limits.** `RUNS_PER_USER` (default 3) is the number of runs one user can have at the same
   time. `TASK_QUOTA_PER_YEAR` (default 50) is the number of tasks one user can create in 365
   days; administrators are exempt. `make dev` sets the quota to 100000, so the local user is

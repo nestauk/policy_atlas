@@ -8,6 +8,7 @@ import * as queries from "../api/queries";
 import { NewTaskView } from "./NewTaskView";
 
 vi.mock("../api/queries", () => ({
+  useMe: vi.fn(),
   useProjects: vi.fn(),
   useTasks: vi.fn(),
 }));
@@ -19,6 +20,21 @@ vi.mock("../api/mutations", () => ({
 
 const mutate = vi.fn();
 const createProject = vi.fn();
+
+const ALL_ON = [
+  { key: "evidence_search", enabled: true },
+  { key: "options_scoping", enabled: true },
+  { key: "theory_of_change", enabled: true },
+];
+
+/** What `/me` answers: its `features`, or no answer yet when `undefined`. */
+function mockMe(features: { key: string; enabled: boolean }[] | null | undefined) {
+  vi.mocked(queries.useMe).mockReturnValue(
+    {
+      data: features === undefined ? undefined : features === null ? {} : { features },
+    } as unknown as ReturnType<typeof queries.useMe>,
+  );
+}
 
 function renderNewTask(initialPath = "/new") {
   return render(
@@ -49,6 +65,7 @@ beforeEach(() => {
   vi.mocked(queries.useTasks).mockReturnValue(
     { data: { data: [] } } as unknown as ReturnType<typeof queries.useTasks>,
   );
+  mockMe(ALL_ON);
 });
 
 describe("NewTaskView — capability step", () => {
@@ -60,7 +77,19 @@ describe("NewTaskView — capability step", () => {
     expect(screen.getByText("Mapping stakeholders")).toBeInTheDocument();
   });
 
-  it("renders the two unavailable capabilities as inert, not as buttons", () => {
+  it("offers a feature that is on as a choice", () => {
+    renderNewTask();
+    for (const name of ["Evidence search", "Options scoping", "Theory of change"]) {
+      expect(screen.getByRole("button", { name: new RegExp(name) })).toBeInTheDocument();
+    }
+  });
+
+  it("shows a feature that is off, and Mapping stakeholders, as Coming soon, not as buttons", () => {
+    mockMe([
+      { key: "evidence_search", enabled: true },
+      { key: "options_scoping", enabled: true },
+      { key: "theory_of_change", enabled: false },
+    ]);
     renderNewTask();
     for (const name of ["Theory of change", "Mapping stakeholders"]) {
       const li = screen.getByText(name).closest("li");
@@ -68,6 +97,51 @@ describe("NewTaskView — capability step", () => {
       expect(within(li!).getByText("Coming soon")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: new RegExp(name) })).not.toBeInTheDocument();
     }
+  });
+
+  it.each([
+    ["before /me answers", undefined],
+    ["when /me has no features", null],
+  ] as const)("offers only Evidence search %s", (_when, features) => {
+    mockMe(features);
+    renderNewTask();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      expect.stringContaining("Evidence search"),
+    ]);
+    expect(screen.getAllByText("Coming soon")).toHaveLength(3);
+  });
+
+  it("lists the features in the order /me gives, with Mapping stakeholders after them", () => {
+    mockMe([
+      { key: "theory_of_change", enabled: true },
+      { key: "options_scoping", enabled: false },
+      { key: "evidence_search", enabled: true },
+    ]);
+    renderNewTask();
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Theory of change"),
+      expect.stringContaining("Options scoping"),
+      expect.stringContaining("Evidence search"),
+      expect.stringContaining("Mapping stakeholders"),
+    ]);
+  });
+
+  it("opens /new?capability=options_scoping on the picker until /me answers, then on its form", () => {
+    mockMe(undefined);
+    const { rerender } = renderNewTask("/new?capability=options_scoping");
+    expect(screen.getByRole("heading", { name: "What would you like to do?" })).toBeInTheDocument();
+
+    mockMe(ALL_ON);
+    rerender(
+      <MemoryRouter initialEntries={["/new?capability=options_scoping"]}>
+        <Routes>
+          <Route path="/new" element={<NewTaskView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole("heading", { name: "What are you trying to change?" }),
+    ).toBeInTheDocument();
   });
 
   it("moves to the question step when Evidence search is picked", async () => {
@@ -294,7 +368,7 @@ describe("NewTaskView — project selector", () => {
   });
 
   it("falls back to the picker for a capability that cannot be created", () => {
-    renderNewTask("/new?capability=theory_of_change");
+    renderNewTask("/new?capability=map_stakeholders");
     expect(screen.getByText("Options scoping")).toBeInTheDocument();
     expect(screen.queryByLabelText("Your question")).not.toBeInTheDocument();
   });
