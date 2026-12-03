@@ -141,7 +141,7 @@ def test_is_url_match_accepts_same_page_and_parent_page_only() -> None:
     assert not is_url_match("", None)
 
 
-def test_filter_test_set_keeps_sheet_order_and_rejects_unknown() -> None:
+def test_filter_test_set_keeps_file_order_and_rejects_unknown() -> None:
     rows = [{"Doc ID": "a"}, {"Doc ID": "b"}, {"Doc ID": "c"}]
     assert filter_test_set(rows, None) == rows
     assert [r["Doc ID"] for r in filter_test_set(rows, ["c", "a"])] == ["a", "c"]
@@ -153,7 +153,7 @@ def test_filter_test_set_keeps_sheet_order_and_rejects_unknown() -> None:
         raise AssertionError("unknown Doc ID should fail")
 
 
-def test_pick_docs_new_in_sheet_unless_already_on_disk() -> None:
+def test_pick_docs_new_in_test_set_unless_already_on_disk() -> None:
     # "a" is pushed, "b" is new, "c" is extracted on disk but unpushed.
     rows = [{"Doc ID": "a"}, {"Doc ID": "b"}, {"Doc ID": "c"}]
     real_dir = _ground_truth.GROUND_TRUTH_DIR

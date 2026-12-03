@@ -1,14 +1,15 @@
-"""Step 0: build ground truth for briefings that are in the Google Sheet but not yet in Langfuse.
+"""Step 0: build ground truth for briefings that are in the test set but not yet in Langfuse.
 
-Usage (from the repo root, with OPENAI_API_KEY, GOOGLE_SHEETS_CREDENTIALS and the
-Langfuse keys in backend/.env):
+Usage (from the repo root, with OPENAI_API_KEY and the Langfuse keys in
+backend/.env):
 
     uv run --project backend --env-file backend/.env \\
         python scripts/evals/post_screening_and_synthesis/00_update_ground_truth.py \\
         [--rerun airports_health_impacts speed_limits_20mph] [--workers 8]
 
-Without ``--rerun`` the script reads the test-set sheet, lists the Langfuse dataset
-``synthesis-coverage`` and takes every briefing in the sheet that has no dataset item.
+Without ``--rerun`` the script reads ``inputs/POST_test_set.csv`` (the copy that
+``sync_s3.py synthesis download`` fetched from S3), lists the Langfuse dataset
+``synthesis-coverage`` and takes every briefing in the file that has no dataset item.
 A briefing that already has ``ground_truth/<doc_id>/references.csv`` on disk is skipped
 (it was extracted but not pushed yet: run ``01_upload_to_langfuse.py``). ``--rerun``
 names briefings to extract again; their CSVs, and any human ``keep`` edits in them,
@@ -564,7 +565,7 @@ def dataset_doc_ids(langfuse_client: Any) -> set[str]:
 def pick_docs(
     docs: list[dict[str, str]], in_langfuse: set[str], rerun: list[str] | None
 ) -> list[dict[str, str]]:
-    """The briefings to extract: ``rerun``, or those in the sheet but not in Langfuse.
+    """The briefings to extract: ``rerun``, or those in the test set but not in Langfuse.
 
     A briefing with ground truth on disk but no dataset item is skipped unless named
     in ``rerun``, so a rerun never overwrites unpushed human edits by accident.
@@ -598,7 +599,7 @@ def main() -> None:
     langfuse_client = tracing.get_langfuse()
     docs = load_test_set(args.rerun)
     in_langfuse = dataset_doc_ids(langfuse_client) if langfuse_client else set()
-    print(f"{len(docs)} briefings in the sheet, {len(in_langfuse)} in Langfuse")
+    print(f"{len(docs)} briefings in the test set, {len(in_langfuse)} in Langfuse")
     targets = pick_docs(docs, in_langfuse, args.rerun)
     if not targets:
         print("nothing to do")

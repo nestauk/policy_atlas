@@ -16,7 +16,7 @@ We use as our ground truth a set of 15 [POST briefings](https://post.parliament.
 
 * Number of briefings: 15
 
-* Editable ground truth metadata stored in Google Sheets [here](https://docs.google.com/spreadsheets/d/1ysmdUcOXGLjtse5KgsGlYIpdpQ8vwf1YSOToevAAhns/edit?gid=1489018505#gid=1489018505) This file includes a research question that the briefing could plausibly answer, and that can be used as the input to a Policy Atlas search.
+* Test set: `eval/datasets/synthesis/inputs/POST_test_set.csv` (S3). This file is the source of truth for which briefings are in the eval. It has one row per briefing. Each row includes a research question that the briefing could plausibly answer, and that can be used as the input to a Policy Atlas search.
 
 * Source briefing files: `eval/datasets/synthesis/inputs/briefings/` (S3)
 
@@ -83,8 +83,7 @@ All commands should be run from the repository root.
 
 - Python dependencies installed via `uv`
 - OpenAI and Langfuse credentials in `backend/.env`
-- Google Sheets service-account credentials
-- Access to the evaluation S3 bucket
+- Access to the evaluation S3 bucket (`discovery-policy-atlas`), with the AWS command-line tool logged in
 - Local development database
 
 ### 1. Download the dataset
@@ -93,15 +92,23 @@ All commands should be run from the repository root.
 uv run --project backend python scripts/evals/sync_s3.py synthesis download
 ```
 
+This copies the test set, the briefings, the ground truth and the cached reference text from S3 into this folder. The scripts read the local copy of `inputs/POST_test_set.csv`, so run this command again when the file changes on S3.
+
 ### 2. Update ground truth
 
-After adding any new briefings to the Google Sheet and S3, run:
+To add a briefing:
+
+1. Download the dataset (step 1), so that your local copy of the test set is up to date.
+2. Add a row for the briefing to `inputs/POST_test_set.csv`. The columns are `Doc ID`, `Type`, `Title`, `URL`, `Published` and `Research question`.
+3. Save the briefing file as `inputs/briefings/<Doc ID>.pdf` (or `.html`).
+
+Then run:
 
 ```bash
 uv run --project backend python scripts/evals/post_screening_and_synthesis/00_update_ground_truth.py
 ```
 
-Manually review the generated references and key facts, then upload the approved data:
+Manually review the generated references and key facts, then upload the approved data. This command also copies your edited `inputs/POST_test_set.csv` and the new briefing files to S3:
 
 ```bash
 uv run --project backend --env-file backend/.env \

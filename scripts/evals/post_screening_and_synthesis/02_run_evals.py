@@ -1,7 +1,7 @@
 """Step 2: run the post-screening chain on a briefing's own references and grade the report.
 
-Usage (from the repo root; needs DATABASE_URL, OPENAI_API_KEY, GOOGLE_SHEETS_CREDENTIALS
-and, unless ``--no-langfuse``, the Langfuse keys in backend/.env):
+Usage (from the repo root; needs DATABASE_URL, OPENAI_API_KEY and, unless
+``--no-langfuse``, the Langfuse keys in backend/.env):
 
     uv run --project backend --env-file backend/.env \\
         python scripts/evals/post_screening_and_synthesis/02_run_evals.py \\

@@ -100,7 +100,7 @@ scripts/evals/post_screening_and_synthesis/inputs/briefings/
 scripts/evals/post_screening_and_synthesis/datasets/
 scripts/evals/post_screening_and_synthesis/results/*
 !scripts/evals/post_screening_and_synthesis/results/history.md
-# Google service-account key for the test-set sheet (GOOGLE_SHEETS_CREDENTIALS)
+# Local key files (for example a service-account key) never go in git
 infra/.credentials/*.json
 
 # A dev sign-in issuer started from the repo root instead of backend/ (the real one is backend/.dev-issuer)

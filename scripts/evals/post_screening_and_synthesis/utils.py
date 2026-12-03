@@ -13,7 +13,6 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from google_utils import fetch_sheet
 from openai import OpenAI
 from policy_atlas.core.openai_client import resolve_openai_client
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
@@ -28,9 +27,9 @@ DATASETS_DIR = ROOT / "datasets"
 RESULTS_DIR = ROOT / "results" / "runs"
 PROMPTS_DIR = ROOT / "prompts"
 
-# The test set lives in a Google Sheet (one row per briefing) so the team can add to it.
-TEST_SET_SHEET_ID = "1ysmdUcOXGLjtse5KgsGlYIpdpQ8vwf1YSOToevAAhns"
-TEST_SET_SHEET_NAME = "POST_test_set"
+# The test set, one row per briefing. The S3 bucket holds the master copy;
+# ``sync_s3.py synthesis download`` puts it here.
+TEST_SET_CSV = ROOT / "inputs" / "POST_test_set.csv"
 # Eval-side model for extraction and judging (decision, 2026-10-21).
 MODEL = "gpt-5.6-luna"
 # Per-request settings every eval call sends (task 057 moved them off the client).
@@ -55,7 +54,7 @@ CONTENT_TYPES = {
 def filter_test_set(
     rows: list[dict[str, str]], doc_ids: list[str] | None
 ) -> list[dict[str, str]]:
-    """The test-set rows whose ``Doc ID`` is in ``doc_ids``, in sheet order.
+    """The test-set rows whose ``Doc ID`` is in ``doc_ids``, in file order.
 
     Args:
         rows: Test-set rows, one per briefing.
@@ -76,15 +75,23 @@ def filter_test_set(
 
 
 def load_test_set(doc_ids: list[str] | None = None) -> list[dict[str, str]]:
-    """Rows of the test-set Google Sheet, optionally filtered to the given Doc IDs.
+    """Rows of ``inputs/POST_test_set.csv``, optionally filtered to the given Doc IDs.
 
     Columns: ``Doc ID``, ``Type``, ``Title``, ``URL``, ``Published``,
     ``Research question``.
 
     Raises:
-        ValueError: If a requested Doc ID is not in the sheet.
+        SystemExit: If the file has not been downloaded from S3 yet.
+        ValueError: If a requested Doc ID is not in the file.
     """
-    return filter_test_set(fetch_sheet(TEST_SET_SHEET_ID, TEST_SET_SHEET_NAME), doc_ids)
+    if not TEST_SET_CSV.exists():
+        raise SystemExit(
+            f"no test set at {TEST_SET_CSV}. Download it from S3 first: "
+            "`uv run --project backend python scripts/evals/sync_s3.py synthesis download`"
+        )
+    # utf-8-sig drops the byte-order mark that a spreadsheet export can add.
+    with TEST_SET_CSV.open(newline="", encoding="utf-8-sig") as f:
+        return filter_test_set(list(csv.DictReader(f)), doc_ids)
 
 
 def ref_cache_path(doc_id: str, label: str) -> Path:
