@@ -1,5 +1,16 @@
 # Spec update log
 
+## 2026-12-03 (task 072, feature access)
+Owner-accepted spec changes of [the contract](../tasks/072-capability-access/contract.md)
+(revision 4, § Spec changes; ADR 0052).
+* **Update**: [vocabulary](vocabulary.md) — adds **Feature**: a part of the product that is on or
+  off for each person, set on the ops pages. Today each feature is one Capability.
+* **Update**: [product](product.md), [web-api](system/web-api.md),
+  [ToC capability § Product surface](capabilities/theory-of-change/capability.md) — the build flags
+  and the server setting for Options scoping and Theory of change are gone. `/me` reports the
+  caller's features, task creation refuses a capability whose feature is off, and the ops host
+  gains the routes that set defaults, order and settings.
+
 ## 2026-11-30 (task 059, the scoping assessment)
 Owner-accepted spec changes SC1 to SC13 and SC15 of [the contract](../tasks/059-scoping-assessment/contract.md)
 (revision 3.2). SC14 (depth no longer sets the documents read for an option; no time estimate on Assess) was
