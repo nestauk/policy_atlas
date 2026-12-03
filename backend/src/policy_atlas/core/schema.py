@@ -2752,6 +2752,7 @@ FEEDBACK_KINDS: tuple[str, ...] = (
     "claim_flag",
     "problem_report",
     "rating",
+    "use_outcome",
 )
 #: Kinds where a second submit changes or retracts the first. One active row
 #: per (user, target, kind): `uq_feedback_event_active_toggle`.
@@ -2761,6 +2762,7 @@ FEEDBACK_TOGGLE_KINDS: tuple[str, ...] = (
     "use_intent",
     "claim_flag",
     "rating",
+    "use_outcome",
 )
 FEEDBACK_SURFACES: tuple[str, ...] = (
     "report_references",
@@ -2771,8 +2773,15 @@ FEEDBACK_SURFACES: tuple[str, ...] = (
     "report_key_findings",
     "report_claim_sidebar",
     "app_header",
+    "toc_result",
+    "scoping_report",
+    "tasks_list_follow_up",
+    "output_follow_up",
 )
-FEEDBACK_TARGET_TYPES: tuple[str, ...] = ("document", "run", "report", "claim")
+FEEDBACK_TARGET_TYPES: tuple[str, ...] = ("document", "run", "report", "claim", "task")
+#: What a follow-up ("Did you use this in your work?") can be about: a report,
+#: or the task for a theory of change, which has no report row.
+FOLLOW_UP_TARGET_TYPES: tuple[str, ...] = ("report", "task")
 MISSING_PAPER_FAILURE_STAGES: tuple[str, ...] = (
     "unresolved",
     "cited",
@@ -2875,7 +2884,8 @@ feedback_event = Table(
     Column("kind", Text, nullable=False),
     Column("target_type", Text, nullable=False),
     # An internal id as text: `task_source_snapshot_id` for a document,
-    # `capability_run_id` for a run, `artefact_id` for a report, `unit_id` for a claim.
+    # `capability_run_id` for a run, `artefact_id` for a report, `unit_id` for a
+    # claim, `task_id` for a task (a theory of change).
     Column("target_id", Text, nullable=True),
     Column("payload", JSONB, nullable=False),
     Column("pa_version", Text, nullable=True),
@@ -2903,6 +2913,22 @@ feedback_event = Table(
         postgresql_where=text(
             f"retracted_at IS NULL AND {_in_list('kind', FEEDBACK_TOGGLE_KINDS)}"
         ),
+    ),
+)
+
+# The first time a follow-up was shown to a user, once per user and target. The
+# response rate of the follow-up is answered over shown over eligible: this
+# table is "shown". The browser's storage cannot give it to SQL.
+follow_up_shown = Table(
+    "follow_up_shown",
+    metadata,
+    Column("user_id", Text, ForeignKey("app_user.user_id"), primary_key=True),
+    # The same target as the `feedback_event` row of the answer.
+    Column("target_type", Text, primary_key=True),
+    Column("target_id", Text, primary_key=True),
+    Column("shown_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        _in_list("target_type", FOLLOW_UP_TARGET_TYPES), name="ck_follow_up_shown_target_type"
     ),
 )
 

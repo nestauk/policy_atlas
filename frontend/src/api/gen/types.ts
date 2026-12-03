@@ -10321,24 +10321,28 @@ export interface components {
         };
         /**
          * UseIntentIn
-         * @description Element C: "Would you use this report in your work?", under Key findings.
+         * @description Element C: "Would you use this in your work?", on a completed output.
          *
-         *     A toggle: one answer per user and report, which the user can change.
+         *     The output is an Evidence search report, an Options scoping comparison
+         *     report, or a theory of change. A toggle: one answer per user and report
+         *     (per user and task for a theory), which the user can change.
          *     ``dismissed`` is "Not now": it is recorded so that the question is never
-         *     asked again for that report.
+         *     asked again for that output.
+         *
+         *     The server checks the fields against the capability of the task: the
+         *     surface, whether ``artefact_id`` is given, and each change reason.
          */
         UseIntentIn: {
             /**
              * Artefact Id
-             * Format: uuid
-             * @description The report that the answer is about.
+             * @description The report that the answer is about. Absent for a theory of change, where the answer is about the task.
              */
-            artefact_id: string;
+            artefact_id?: string | null;
             /**
              * Change Reasons
-             * @description What would need to change. Optional.
+             * @description What would need to change. Optional. Each code must belong to the capability of the task.
              */
-            change_reasons?: ("missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other")[];
+            change_reasons?: (("missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("missing_steps" | "implausible_links" | "missing_evidence" | "accuracy_concern" | "other") | ("missing_options" | "wrong_assessment" | "missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other"))[];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -10354,9 +10358,9 @@ export interface components {
             shown_at: string;
             /**
              * Surface
-             * @constant
+             * @enum {string}
              */
-            surface: "report_key_findings";
+            surface: "report_key_findings" | "toc_result" | "scoping_report";
             /**
              * Task Id
              * Format: uuid

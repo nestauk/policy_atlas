@@ -22,6 +22,9 @@ FEEDBACK_ELEMENTS = frozenset(
         "citation_flag",
         "missing_paper",
         "use_intent",
+        # The use-intent question on a theory of change, and on an options report.
+        "use_intent_toc",
+        "use_intent_scoping",
         "claim_flag",
         "problem_report",
         "onboarding",

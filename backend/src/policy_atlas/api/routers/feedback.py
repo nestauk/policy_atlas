@@ -22,12 +22,12 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Annotated, Any, NamedTuple
+from typing import Annotated, Any, NamedTuple, get_args
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from langfuse import Langfuse
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -44,7 +44,10 @@ from policy_atlas.api.contract.feedback import (
     MissingPaperResolutionOut,
     ProblemReportIn,
     RatingIn,
+    ScopingChangeReason,
     ScreeningOverrideIn,
+    TocChangeReason,
+    UseIntentChangeReason,
     UseIntentIn,
 )
 from policy_atlas.api.deps import (
@@ -75,12 +78,22 @@ from policy_atlas.core.schema import (
     block,
     capability_run,
     citation,
+    event_log,
+    evidence_scope,
     feedback_event,
     missing_paper_resolution,
+    runs,
+    scoping_report,
     source_snapshot,
     task_source_snapshot,
 )
 from policy_atlas.ops.mail import Mailer, MailSettings, failure_code
+from policy_atlas.runtime.capability_registry import (
+    EVIDENCE_SEARCH,
+    OPTIONS_SCOPING,
+    THEORY_OF_CHANGE,
+)
+from policy_atlas.runtime.toc_plan import TOC_PURPOSE, TOC_WALK_CHECK, TOC_WALK_KEY
 
 log = structlog.get_logger(__name__)
 
@@ -102,6 +115,48 @@ ELEMENT_OF_KIND: dict[str, str] = {
     # behind the claim flag's element. Give it its own element when a second
     # output takes a rating.
     "rating": "claim_flag",
+}
+
+
+class _UseIntentRules(NamedTuple):
+    """What the use-intent question is on a task of one capability.
+
+    Attributes:
+        element: The feature flag of the question for this capability.
+        surface: The one surface that asks it.
+        reasons: The permitted "What would need to change?" codes.
+        component: The pipeline step that wrote the output. The answer joins
+            to this step's trace.
+    """
+
+    element: str
+    surface: str
+    reasons: frozenset[str]
+    component: str
+
+
+#: The use-intent question of each capability. For this kind the feature flag
+#: depends on the task, so the route reads the task before it checks the flag.
+USE_INTENT_RULES: dict[str, _UseIntentRules] = {
+    EVIDENCE_SEARCH: _UseIntentRules(
+        "use_intent",
+        "report_key_findings",
+        frozenset(get_args(UseIntentChangeReason)),
+        "synthesise",
+    ),
+    THEORY_OF_CHANGE: _UseIntentRules(
+        "use_intent_toc", "toc_result", frozenset(get_args(TocChangeReason)), "toc_report"
+    ),
+    OPTIONS_SCOPING: _UseIntentRules(
+        "use_intent_scoping",
+        "scoping_report",
+        frozenset(get_args(ScopingChangeReason)),
+        "scoping_report",
+    ),
+}
+#: Every feature flag that a feedback kind can be behind.
+KIND_ELEMENTS = frozenset(ELEMENT_OF_KIND.values()) | {
+    rules.element for rules in USE_INTENT_RULES.values()
 }
 #: The keys of a claim's annotation payload that hold the grounding judge's
 #: verdict. A claim flag stores them, so that each flag is a labelled case
@@ -192,6 +247,25 @@ def _require_element(settings: Settings, element: str) -> None:
     """
     if element not in settings.feedback_elements:
         raise _not_found()
+
+
+def _require_use_intent(
+    conn: Connection, settings: Settings, task_id: uuid.UUID, user_id: str
+) -> None:
+    """Raise a 404 when the use-intent question is off for a task's capability.
+
+    Args:
+        conn: Open database connection.
+        settings: The application settings.
+        task_id: The task.
+        user_id: The caller.
+
+    Raises:
+        HTTPException: 404 when the task is absent or not readable by the
+            caller, or when the flag of its capability is off.
+    """
+    capability = accessible_task(conn, task_id=task_id, user_id=user_id).row["capability"]
+    _require_element(settings, USE_INTENT_RULES[capability].element)
 
 
 def _latest_run_id(conn: Connection, task_id: uuid.UUID) -> uuid.UUID | None:
@@ -444,16 +518,113 @@ def _screening_override(conn: Connection, body: ScreeningOverrideIn, user_id: st
     )
 
 
+def _toc_report_walk(conn: Connection, task_id: uuid.UUID) -> uuid.UUID | None:
+    """Return the walk that wrote the report of a theory of change.
+
+    This is the latest successful check walk whose ``toc_report`` step
+    completed. A check of named links ("Check again", "Find more evidence")
+    is also a successful check walk, but it does not rewrite the report and
+    has no ``toc_report`` trace, so it is not returned.
+
+    Args:
+        conn: Open database connection.
+        task_id: The theory-of-change task.
+
+    Returns:
+        The ``capability_run_id`` of that walk, or ``None`` when no check has
+        written a report.
+    """
+    wrote_report = exists().where(
+        runs.c.capability_run_id == capability_run.c.capability_run_id,
+        event_log.c.run_id == runs.c.run_id,
+        event_log.c.task_id == runs.c.task_id,
+        event_log.c.event_type == "component.completed",
+        event_log.c.payload["component"].astext == "toc_report",
+    )
+    return conn.execute(
+        select(capability_run.c.capability_run_id)
+        .select_from(
+            capability_run.join(
+                evidence_scope,
+                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                & (evidence_scope.c.task_id == capability_run.c.task_id),
+            )
+        )
+        .where(
+            capability_run.c.task_id == task_id,
+            capability_run.c.parent_capability_run_id.is_(None),
+            capability_run.c.status.in_(("succeeded", "degraded")),
+            evidence_scope.c.purpose == TOC_PURPOSE,
+            evidence_scope.c.context[TOC_WALK_KEY].astext == TOC_WALK_CHECK,
+            wrote_report,
+        )
+        .order_by(capability_run.c.started_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def _use_target(
+    conn: Connection, capability: str, task_id: uuid.UUID, artefact_id: uuid.UUID | None
+) -> tuple[str, str, uuid.UUID]:
+    """Find the output that a use-intent answer is about, and the walk that wrote it.
+
+    Args:
+        conn: Open database connection.
+        capability: The capability of the task.
+        task_id: The task, which the caller can read.
+        artefact_id: The report, or ``None`` for a theory of change.
+
+    Returns:
+        The target type, the target id and the walk. A report is the target of
+        an Evidence search and of an Options scoping task. A theory of change
+        has no report row, so its target is the task.
+
+    Raises:
+        HTTPException: 422 when ``artefact_id`` is given for a theory, or is
+            absent for a report. 404 when the report is not a report of the
+            task (for Options scoping: not a comparison report, so a baseline
+            is refused), or when the theory has no check that wrote a report.
+    """
+    if capability == THEORY_OF_CHANGE:
+        if artefact_id is not None:
+            raise HTTPException(status_code=422, detail="a theory of change has no artefact_id")
+        run_id = _toc_report_walk(conn, task_id)
+        if run_id is None:
+            raise _not_found()
+        return "task", str(task_id), run_id
+    if artefact_id is None:
+        raise HTTPException(status_code=422, detail="artefact_id is required")
+    run_id = _run_of_report(conn, task_id, artefact_id)
+    if capability == OPTIONS_SCOPING:
+        comparison_report = conn.execute(
+            select(scoping_report.c.scoping_report_id).where(
+                scoping_report.c.task_id == task_id, scoping_report.c.artefact_id == artefact_id
+            )
+        ).first()
+        if comparison_report is None:
+            raise _not_found()
+    if run_id is None:
+        raise _not_found()
+    return "report", str(artefact_id), run_id
+
+
 def _use_intent(conn: Connection, body: UseIntentIn, user_id: str) -> _Prepared:
-    """Prepare a use-intent answer (element C). The trace is the synthesise step's.
+    """Prepare a use-intent answer (element C). The trace is the writing step's.
 
     The payload keeps when the question was first shown (the browser's clock)
     and when it was answered (the server's clock).
+
+    Raises:
+        HTTPException: 422 when the surface or a change reason does not belong
+            to the capability of the task. See also :func:`_use_target`.
     """
-    accessible_task(conn, task_id=body.task_id, user_id=user_id)
-    run_id = _run_of_report(conn, body.task_id, body.artefact_id)
-    if run_id is None:
-        raise _not_found()
+    capability = accessible_task(conn, task_id=body.task_id, user_id=user_id).row["capability"]
+    rules = USE_INTENT_RULES[capability]
+    if body.surface != rules.surface:
+        raise HTTPException(status_code=422, detail="this surface is for another kind of task")
+    if not set(body.change_reasons) <= rules.reasons:
+        raise HTTPException(status_code=422, detail="a change reason is for another kind of task")
+    target_type, target_id, run_id = _use_target(conn, capability, body.task_id, body.artefact_id)
     answer: dict[str, Any] = {"use_intent": body.use_intent}
     if body.change_reasons:
         answer["change_reasons"] = body.change_reasons
@@ -465,11 +636,11 @@ def _use_intent(conn: Connection, body: UseIntentIn, user_id: str) -> _Prepared:
     if body.note:
         payload["note"] = body.note
     return _Prepared(
-        target_type="report",
-        target_id=str(body.artefact_id),
+        target_type=target_type,
+        target_id=target_id,
         payload=payload,
         capability_run_id=run_id,
-        component="synthesise",
+        component=rules.component,
         score_value=USE_INTENT_SCORE[body.use_intent],
         score_comment=body.note,
         score_metadata=answer,
@@ -713,11 +884,14 @@ def submit_feedback(
             report or the document is absent or not readable by the caller.
             422 for an override of a document that was not screened out.
     """
-    _require_element(settings, ELEMENT_OF_KIND[body.kind])
+    if not isinstance(body, UseIntentIn):
+        _require_element(settings, ELEMENT_OF_KIND[body.kind])
     for attempt in range(SUBMIT_ATTEMPTS):
         try:
             with engine.begin() as conn:
                 provision_user(conn, user.user_id)
+                if isinstance(body, UseIntentIn):
+                    _require_use_intent(conn, settings, body.task_id, user.user_id)
                 prepared = _PREPARE[body.kind](conn, body, user.user_id)
                 if isinstance(body, MissingPaperIn):
                     earlier = _same_report(conn, user.user_id, prepared)
@@ -832,9 +1006,13 @@ def list_feedback(
         HTTPException: 404 when the kind's element is off, or the task is
             absent or not readable by the caller.
     """
-    _require_element(settings, ELEMENT_OF_KIND.get(kind, ""))
+    if kind != "use_intent":
+        _require_element(settings, ELEMENT_OF_KIND.get(kind, ""))
     with engine.connect() as conn:
-        accessible_task(conn, task_id=task_id, user_id=user.user_id)
+        if kind == "use_intent":
+            _require_use_intent(conn, settings, task_id, user.user_id)
+        else:
+            accessible_task(conn, task_id=task_id, user_id=user.user_id)
         rows = conn.execute(
             _FEEDBACK_ROWS.join(
                 capability_run,
@@ -874,7 +1052,7 @@ def get_feedback(
         HTTPException: 404 when no feedback kind is on, or when the caller has
             no record with this id.
     """
-    if not settings.feedback_elements & set(ELEMENT_OF_KIND.values()):
+    if not settings.feedback_elements & KIND_ELEMENTS:
         raise _not_found()
     with engine.connect() as conn:
         return _read_feedback(conn, feedback_event_id, user.user_id)
@@ -904,7 +1082,7 @@ def retract(
         HTTPException: 404 when no feedback kind is on, or when the caller has
             no active record with this id.
     """
-    if not settings.feedback_elements & set(ELEMENT_OF_KIND.values()):
+    if not settings.feedback_elements & KIND_ELEMENTS:
         raise _not_found()
     with engine.begin() as conn:
         retracted = retract_feedback(

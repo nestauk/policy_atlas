@@ -1283,7 +1283,7 @@ def test_migration_roundtrip_and_checks(conn: Connection) -> None:
     # and the scoping report, then the feature settings and defaults.
     # In-app feedback adds `feedback_event`, `missing_paper_resolution` and
     # `user_profile`.
-    assert len(metadata.tables) == 71
+    assert len(metadata.tables) == 72
     task_id, _ = seed_task_and_run(conn)
     snap_id, tss_id = seed_source(conn, task_id)
 

@@ -25,6 +25,8 @@ from tests.feedback_support import FakeLangfuse, seed_component_run
 from tests.helpers import delete_task_data, now, seed_task_and_run, seed_walk
 
 PREVIOUS_REVISION = "a3c9e1f7b2d4"
+#: The revision before the one that adds the follow-up values and table.
+BEFORE_FOLLOW_UP = "974c52e17e31"
 
 
 def _user(conn: Connection) -> str:
@@ -296,3 +298,46 @@ def test_the_migration_round_trip(engine: Engine) -> None:
     inspector = inspect(engine)
     assert tables <= set(inspector.get_table_names())
     assert "trace_id" in {col["name"] for col in inspector.get_columns("runs")}
+
+
+def test_the_follow_up_migration_keeps_the_earlier_rows(engine: Engine) -> None:
+    """Down: a row with a new value goes and an earlier row stays. Up: new values are accepted."""
+    theory_answer: dict[str, Any] = {
+        "surface": "toc_result",
+        "kind": "use_intent",
+        "target_type": "task",
+        "target_id": "task-1",
+        "payload": {"use_intent": "no"},
+    }
+    # Committed before alembic runs: an open transaction would block the change.
+    with engine.begin() as conn:
+        user_id = _user(conn)
+        earlier = _flag(conn, user_id).feedback_event_id
+        record_feedback(conn, user_id=user_id, **theory_answer)
+    cfg = _alembic_cfg()
+    try:
+        command.downgrade(cfg, BEFORE_FOLLOW_UP)
+        assert "follow_up_shown" not in inspect(engine).get_table_names()
+        with engine.connect() as conn:
+            kept = conn.execute(
+                select(feedback_event.c.feedback_event_id).where(
+                    feedback_event.c.user_id == user_id
+                )
+            ).scalars().all()
+        assert kept == [earlier]
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            record_feedback(conn, user_id=user_id, **theory_answer)
+    finally:
+        command.upgrade(cfg, "head")
+    assert "follow_up_shown" in inspect(engine).get_table_names()
+    with engine.begin() as conn:
+        record_feedback(conn, user_id=user_id, **theory_answer)
+        record_feedback(
+            conn,
+            user_id=user_id,
+            surface="tasks_list_follow_up",
+            kind="use_outcome",
+            target_type="task",
+            target_id="task-1",
+            payload={"use_outcome": "not_yet"},
+        )

@@ -7,13 +7,17 @@ keys), so a test that asserts a score call passes this fake client in.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy.engine import Connection
+import pytest
+from sqlalchemy import delete, select
+from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events
-from policy_atlas.core.schema import runs
+from policy_atlas.core.schema import capability_run, feedback_event, runs
+from tests.api.resource_support import all_task_ids, delete_committed_tasks
 from tests.helpers import now, seed_run
 
 
@@ -85,3 +89,29 @@ def seed_component_run(
         payload={"component": component},
     )
     return run_id
+
+
+@pytest.fixture(autouse=True)
+def remove_tasks_and_feedback(engine: Engine) -> Iterator[None]:
+    """Hard-delete every task that the test commits, and the feedback on it first.
+
+    Autouse wherever it is imported. A theory-of-change or an options-scoping
+    task that a test leaves behind makes the downgrade of its revision refuse,
+    and every migration round trip on the same database then fails.
+    ``remove_committed_tasks`` does the same but does not know ``feedback_event``,
+    whose rows name the walks of the task.
+    """
+    before = all_task_ids(engine)
+    yield
+    created = list(all_task_ids(engine) - before)
+    with engine.begin() as conn:
+        conn.execute(
+            delete(feedback_event).where(
+                feedback_event.c.capability_run_id.in_(
+                    select(capability_run.c.capability_run_id).where(
+                        capability_run.c.task_id.in_(created)
+                    )
+                )
+            )
+        )
+    delete_committed_tasks(engine, created)

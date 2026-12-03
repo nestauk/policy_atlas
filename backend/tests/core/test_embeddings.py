@@ -146,7 +146,7 @@ def test_table_count(conn: Connection) -> None:
     # and the scoping report, then the feature settings and defaults.
     # In-app feedback adds `feedback_event`, `missing_paper_resolution` and
     # `user_profile`.
-    assert len(metadata.tables) == 71
+    assert len(metadata.tables) == 72
 
 
 def test_uq_chunk_embedding_unit_rejects_duplicate(conn: Connection) -> None:

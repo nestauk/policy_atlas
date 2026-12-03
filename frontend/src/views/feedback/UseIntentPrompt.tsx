@@ -37,8 +37,10 @@ const ANSWER_LABELS: Readonly<Record<Answer, string>> = {
 };
 const ANSWERS = Object.keys(ANSWER_LABELS) as Answer[];
 
-/** "What would need to change?", in display order. */
-const CHANGE_REASON_LABELS: Readonly<Record<ChangeReason, string>> = {
+/** "What would need to change?" on an Evidence search report, in display
+ *  order. The API type also has the codes of the other capabilities, so the
+ *  record is partial. */
+const CHANGE_REASON_LABELS: Readonly<Partial<Record<ChangeReason, string>>> = {
   missing_evidence: "Missing evidence",
   wrong_emphasis: "Wrong emphasis",
   accuracy_concern: "Accuracy concern",

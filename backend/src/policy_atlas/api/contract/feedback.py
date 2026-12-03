@@ -50,6 +50,26 @@ UseIntentChangeReason = Literal[
     "tone_or_format",
     "other",
 ]
+#: "What would need to change?" on a theory of change, and on an options
+#: report. A code that is shared with :data:`UseIntentChangeReason` has the
+#: same spelling, so that answers compare across capabilities.
+TocChangeReason = Literal[
+    "missing_steps",
+    "implausible_links",
+    "missing_evidence",
+    "accuracy_concern",
+    "other",
+]
+ScopingChangeReason = Literal[
+    "missing_options",
+    "wrong_assessment",
+    "missing_evidence",
+    "wrong_emphasis",
+    "accuracy_concern",
+    "length",
+    "tone_or_format",
+    "other",
+]
 CitationFlagReason = Literal["off_topic", "wrong_population", "not_evidence", "duplicate", "other"]
 
 
@@ -152,22 +172,33 @@ class ScreeningOverrideIn(BaseModel):
 
 
 class UseIntentIn(BaseModel):
-    """Element C: "Would you use this report in your work?", under Key findings.
+    """Element C: "Would you use this in your work?", on a completed output.
 
-    A toggle: one answer per user and report, which the user can change.
+    The output is an Evidence search report, an Options scoping comparison
+    report, or a theory of change. A toggle: one answer per user and report
+    (per user and task for a theory), which the user can change.
     ``dismissed`` is "Not now": it is recorded so that the question is never
-    asked again for that report.
+    asked again for that output.
+
+    The server checks the fields against the capability of the task: the
+    surface, whether ``artefact_id`` is given, and each change reason.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["use_intent"]
-    surface: Literal["report_key_findings"]
+    surface: Literal["report_key_findings", "toc_result", "scoping_report"]
     task_id: uuid.UUID
-    artefact_id: uuid.UUID = Field(description="The report that the answer is about.")
+    artefact_id: uuid.UUID | None = Field(
+        default=None,
+        description="The report that the answer is about. Absent for a theory of "
+        "change, where the answer is about the task.",
+    )
     use_intent: UseIntent
-    change_reasons: list[UseIntentChangeReason] = Field(
-        default_factory=list, description="What would need to change. Optional."
+    change_reasons: list[UseIntentChangeReason | TocChangeReason | ScopingChangeReason] = Field(
+        default_factory=list,
+        description="What would need to change. Optional. Each code must belong "
+        "to the capability of the task.",
     )
     note: str | None = Field(default=None, max_length=FEEDBACK_NOTE_MAX)
     shown_at: datetime = Field(description="When the browser first showed the question.")
