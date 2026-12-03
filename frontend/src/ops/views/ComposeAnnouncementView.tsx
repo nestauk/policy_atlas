@@ -31,7 +31,7 @@ import {
   type DraftFields,
   type RecipientPreview,
 } from "../api";
-import { plural, sentence } from "../format";
+import { plural, serverSentence } from "../format";
 import {
   DANGER_CLASS,
   Dialog,
@@ -279,11 +279,6 @@ function messageOf(draft: Draft) {
 function fieldOf(details: unknown): FieldName {
   const field = (details as { field?: unknown } | null)?.field;
   return FIELDS.find((name) => name === field) ?? "form";
-}
-
-/** The server's own sentence for an answer with one of `statuses`, or null for any other failure. */
-function serverSentence(error: unknown, statuses: number[]): string | null {
-  return error instanceof OpsApiError && statuses.includes(error.status) && error.message !== "" ? sentence(error.message) : null;
 }
 
 /** A one-line text field bound to one draft field, with its error line. */

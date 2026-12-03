@@ -1,5 +1,6 @@
 import { formatDate } from "../lib/dates";
 import { formatCount } from "../lib/format";
+import { OpsApiError } from "./api";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -52,6 +53,22 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 export function sentence(message: string): string {
   const text = message.charAt(0).toUpperCase() + message.slice(1);
   return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/**
+ * The server's own sentence for a refused call, or null for any other failure.
+ *
+ * Args:
+ *   error: The query or mutation error.
+ *   statuses: The statuses whose message is shown; any 4xx when left out.
+ *
+ * Returns:
+ *   The message as a sentence, or null when there is none to show.
+ */
+export function serverSentence(error: unknown, statuses?: readonly number[]): string | null {
+  if (!(error instanceof OpsApiError) || error.message === "") return null;
+  const shown = statuses === undefined ? error.status >= 400 && error.status < 500 : statuses.includes(error.status);
+  return shown ? sentence(error.message) : null;
 }
 
 /**

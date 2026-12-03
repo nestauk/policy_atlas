@@ -6,7 +6,8 @@ import { OutlineSwitch } from "../../ui/brand/OutlineSwitch";
 import { PageBackLink } from "../../ui/brand/PageHeader";
 import {
   featureName,
-  OpsApiError,
+  inheritedFeature,
+  noFeatures,
   sourceLabel,
   useCohortFeatures,
   useCohorts,
@@ -17,11 +18,12 @@ import {
   usePeopleFeatures,
   type Cohort,
   type FeatureKey,
+  type Features,
   type FeatureSettings,
   type Organisation,
   type Person,
 } from "../api";
-import { facts, sentence } from "../format";
+import { facts, sentence, serverSentence } from "../format";
 import { FailedLine, FormHeader, Loading, Panel, useRecordedToast } from "../ui";
 
 /** The one grey sentence under each feature's name. */
@@ -46,21 +48,13 @@ const onOff = (value: boolean | null | undefined) => (value ? "on" : "off");
 /** Where an inherited value comes from, with the value: "Inherits Nesta · on". */
 const inherits = (from: string, value: boolean | null | undefined) => facts(`Inherits ${from}`, onOff(value));
 
-const CLEARED: FeatureSettings = { evidence_search: null, options_scoping: null, theory_of_change: null };
-
-/** The features in the server's order, keeping only the keys this page can name. */
-function ordered(keys: readonly string[]): FeatureKey[] {
-  return keys.filter((key): key is FeatureKey => key in FEATURE_HELP);
-}
-
-/** What a refused save says: the server's sentence, when it gave one. */
-function refusal(error: unknown): string | null {
-  return error instanceof OpsApiError && error.status >= 400 && error.status < 500 && error.message !== ""
-    ? sentence(error.message)
-    : null;
-}
-
 type Done = { onSaved: () => void; onRefused: (message: string) => void; onFailed: () => void };
+
+/** A save that did not go through: refused with the server's sentence when it gave one, else failed. */
+function refusedOrFailed(error: unknown, done: Done) {
+  const message = serverSentence(error);
+  return message === null ? done.onFailed() : done.onRefused(message);
+}
 
 /**
  * The Manage features page's frame, for a person, a cohort or an
@@ -72,7 +66,7 @@ function FeaturesPage({
   back,
   title,
   line,
-  keys,
+  features,
   initial,
   inherited,
   save,
@@ -81,10 +75,10 @@ function FeaturesPage({
   back: ReactNode;
   title: string;
   line: string;
-  keys: readonly FeatureKey[];
+  features: Features;
   initial: FeatureSettings;
-  /** What Inherit gives for each feature, in words. */
-  inherited: (key: FeatureKey) => string;
+  /** What Inherit gives for each feature, in words, given the feature's default. */
+  inherited: (key: FeatureKey, enabledByDefault: boolean) => string;
   save: (values: FeatureSettings, done: Done) => void;
   aside?: ReactNode;
 }) {
@@ -93,6 +87,10 @@ function FeaturesPage({
   const [refused, setRefused] = useState<string | null>(null);
   const [failed, setFailed] = useState<(() => void) | null>(null);
   const [pending, setPending] = useState(false);
+  // The features in the server's order, keeping only the keys this page can name.
+  const rows = features.features.filter(
+    (feature): feature is typeof feature & { key: FeatureKey } => feature.key in FEATURE_HELP,
+  );
 
   const send = (next: FeatureSettings, summary: string) => {
     setRefused(null);
@@ -126,7 +124,7 @@ function FeaturesPage({
           }}
           className="flex flex-col gap-6 border border-line-2 bg-paper p-6 shadow-paper max-md:p-4"
         >
-          {keys.map((key) => {
+          {rows.map(({ key, enabled }) => {
             const name = featureName(key);
             const choice = choiceOf(draft[key]);
             return (
@@ -139,7 +137,7 @@ function FeaturesPage({
                   value={choice}
                   onChange={(next) => setDraft((current) => ({ ...current, [key]: valueOf(next) }))}
                 />
-                {choice === "inherit" && <span className="text-body text-grey">{inherited(key)}</span>}
+                {choice === "inherit" && <span className="text-body text-grey">{inherited(key, enabled)}</span>}
               </div>
             );
           })}
@@ -150,7 +148,7 @@ function FeaturesPage({
           )}
           {failed !== null && <FailedLine message="Could not save the features." onRetry={failed} />}
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
-            <Button variant="ghost" disabled={pending} onClick={() => send(CLEARED, "Features cleared")}>
+            <Button variant="ghost" disabled={pending} onClick={() => send(noFeatures(), "Features cleared")}>
               Clear and inherit
             </Button>
             <Button type="submit" disabled={pending}>
@@ -179,27 +177,16 @@ function AccessPanel({ person }: { person: Person }) {
   );
 }
 
-/**
- * What a person inherits for one feature: the server's answer when the
- * person has no setting of their own; else the first that applies of their
- * cohorts (on when any says on), their organisation and the default.
- */
+/** What a person inherits for one feature, in words: their cohorts, their organisation or the default. */
 function personInherits(
   person: Person,
   key: FeatureKey,
   cohorts: readonly Cohort[],
   org: Organisation | undefined,
-  defaults: Map<string, boolean>,
+  enabledByDefault: boolean,
 ): string {
-  const access = person.feature_access.find((entry) => entry.key === key);
-  if (person.features[key] == null && access !== undefined) return inherits(sourceLabel(access.source), access.enabled);
-  const set = cohorts
-    .filter((cohort) => person.cohorts.some((own) => own.cohort_id === cohort.cohort_id) && cohort.features[key] != null)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const cohort = set.find((entry) => entry.features[key] === true) ?? set[0];
-  if (cohort !== undefined) return inherits(cohort.name, cohort.features[key]);
-  if (org !== undefined && org.features[key] != null) return inherits(org.name, org.features[key]);
-  return inherits("the default", defaults.get(key));
+  const { enabled, source } = inheritedFeature(person, key, cohorts, org, enabledByDefault);
+  return inherits(sourceLabel(source), enabled);
 }
 
 /** A person's features (`/people/:userId/features`). */
@@ -222,7 +209,6 @@ export function PersonFeaturesView() {
   const person = people.data.find((entry) => entry.user_id === userId);
   if (person === undefined) return <Navigate to="/people" replace />;
   const org = organisations.data.find((entry) => entry.org_id === person.organisation?.org_id);
-  const defaults = new Map(features.data.features.map((feature) => [feature.key, feature.enabled]));
   return (
     <FeaturesPage
       key={person.user_id}
@@ -232,19 +218,16 @@ export function PersonFeaturesView() {
         person.organisation?.name ?? "not enrolled",
         person.cohorts.length > 0 ? `in ${person.cohorts.map((own) => own.name).join(", ")}` : "in no cohort",
       )}
-      keys={ordered(features.data.features.map((feature) => feature.key))}
+      features={features.data}
       initial={person.features}
-      inherited={(key) => personInherits(person, key, cohorts.data, org, defaults)}
+      inherited={(key, enabledByDefault) => personInherits(person, key, cohorts.data, org, enabledByDefault)}
       save={(values, done) =>
         save.mutate(
           { user_ids: [person.user_id], ...values },
           {
             onSuccess: ({ results }) =>
               results[0]?.outcome === "ok" ? done.onSaved() : done.onRefused(sentence(results[0]?.message ?? "")),
-            onError: (error) => {
-              const message = refusal(error);
-              return message === null ? done.onFailed() : done.onRefused(message);
-            },
+            onError: (error) => refusedOrFailed(error, done),
           },
         )
       }
@@ -258,10 +241,7 @@ function saveSubject(mutate: (values: FeatureSettings, options: { onSuccess: () 
   return (values: FeatureSettings, done: Done) =>
     mutate(values, {
       onSuccess: done.onSaved,
-      onError: (error) => {
-        const message = refusal(error);
-        return message === null ? done.onFailed() : done.onRefused(message);
-      },
+      onError: (error) => refusedOrFailed(error, done),
     });
 }
 
@@ -285,16 +265,15 @@ export function OrganisationFeaturesView() {
   }
   const org = organisations.data.find((entry) => entry.org_id === orgId);
   if (org === undefined) return <Navigate to="/organisations" replace />;
-  const defaults = new Map(features.data.features.map((feature) => [feature.key, feature.enabled]));
   return (
     <FeaturesPage
       key={org.org_id}
       back={<PageBackLink to="/organisations">Organisations</PageBackLink>}
       title={`Features for ${org.name}`}
       line={`Applies to everyone in ${org.name} who doesn’t have their own setting or a cohort’s.`}
-      keys={ordered(features.data.features.map((feature) => feature.key))}
+      features={features.data}
       initial={org.features}
-      inherited={(key) => inherits("the default", defaults.get(key))}
+      inherited={(_key, enabledByDefault) => inherits("the default", enabledByDefault)}
       save={saveSubject(save.mutate)}
     />
   );
@@ -326,7 +305,7 @@ export function CohortFeaturesView() {
       back={<PageBackLink to="/cohorts">Cohorts</PageBackLink>}
       title={`Features for ${cohort.name}`}
       line={`Applies to everyone in ${cohort.name} who doesn’t have their own setting, before their organisation’s. If someone is in several cohorts with a setting, on wins.`}
-      keys={ordered(features.data.features.map((feature) => feature.key))}
+      features={features.data}
       initial={cohort.features}
       // Members can differ by organisation, so no single value is named.
       inherited={() => "Inherits the organisation or default"}

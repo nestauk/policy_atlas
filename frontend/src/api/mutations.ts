@@ -74,7 +74,7 @@ export function useCreateTask() {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       // `/me` carries the task quota: the banner must appear
       // when this create was the last one allowed, not on the next page load.
-      queryClient.invalidateQueries({ queryKey: ["me"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.me() });
     },
     // The feature was switched off since `/me` was read: read it again so the
     // New page shows the row as "Coming soon" without a reload.

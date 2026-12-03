@@ -15,6 +15,10 @@ from policy_atlas.core.schema import FEATURE_KEYS
 IngestMode = Literal["in_process", "queued"]
 
 
+#: The features that are on for everyone when no one has chosen otherwise.
+STARTING_FEATURES = frozenset({"evidence_search"})
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Validated process configuration for the API application.
@@ -86,7 +90,7 @@ class Settings:
     sse_heartbeat_seconds: float = 15.0
     db_pool_size: int = 5
     db_max_overflow: int = 10
-    features_on: frozenset[str] = frozenset({"evidence_search"})
+    features_on: frozenset[str] = STARTING_FEATURES
     ingest_mode: IngestMode = "in_process"
     ingest_queue_url: str | None = None
     service_role: Literal["api", "ops"] = "api"
@@ -185,7 +189,7 @@ def features_on_from_env() -> frozenset[str]:
     value = _optional("POLICY_ATLAS_FEATURES_ON")
     keys = {key.strip() for key in (value or "").split(",") if key.strip()}
     if not keys:
-        return frozenset({"evidence_search"})
+        return STARTING_FEATURES
     unknown = sorted(keys - set(FEATURE_KEYS))
     if unknown:
         raise RuntimeError(f"POLICY_ATLAS_FEATURES_ON names unknown features: {unknown}")

@@ -1,4 +1,4 @@
-import type { AccessRequest, Cohort, FeatureKey, Organisation, Person, Requests } from "../api";
+import { noFeatures, type AccessRequest, type Cohort, type FeatureKey, type Organisation, type Person, type Requests } from "../api";
 
 /*
  * The ops mock's fixtures: people with every flag and invitation time the
@@ -18,15 +18,6 @@ export const TOMAS = "sub-tomas";
 
 const MINUTE = 60 * 1000;
 
-/** No setting on any feature: the subject inherits each one. */
-export const noFeatures = (): Person["features"] => ({ evidence_search: null, options_scoping: null, theory_of_change: null });
-
-/** Each feature as the production defaults give it: Evidence search only. The mock's people route works out the real answer on reading. */
-export const defaultAccess = (): Person["feature_access"] => [
-  { key: "evidence_search", enabled: true, source: { kind: "default" } },
-  { key: "options_scoping", enabled: false, source: { kind: "default" } },
-  { key: "theory_of_change", enabled: false, source: { kind: "default" } },
-];
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 
 /** One feature as the mock keeps it: its default, and the fixed count of people with access when it is on and off. */
@@ -147,7 +138,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: null, runs_per_user: null, task_quota_from: { kind: "administrator" }, runs_from: { kind: "administrator" } },
       cohorts: [{ cohort_id: PANEL, name: "Priority panel" }],
       features: noFeatures(),
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
     {
       user_id: "sub-tom",
@@ -165,7 +156,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: 100, runs_per_user: 3, task_quota_from: { kind: "organisation", name: "Nesta" }, runs_from: { kind: "default" } },
       cohorts: [],
       features: { ...noFeatures(), options_scoping: false },
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
     {
       user_id: "sub-mara",
@@ -183,7 +174,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: null, runs_per_user: 6, task_quota_from: { kind: "person" }, runs_from: { kind: "person" } },
       cohorts: [],
       features: { ...noFeatures(), theory_of_change: true },
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
     {
       user_id: "sub-jon",
@@ -201,7 +192,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: 50, runs_per_user: 5, task_quota_from: { kind: "default" }, runs_from: { kind: "cohort", name: "Policy Lab" } },
       cohorts: [],
       features: noFeatures(),
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
     {
       user_id: "sub-sam",
@@ -219,7 +210,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: 50, runs_per_user: 3, task_quota_from: { kind: "default" }, runs_from: { kind: "default" } },
       cohorts: [],
       features: noFeatures(),
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
     {
       user_id: "sub-lena",
@@ -237,7 +228,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: 100, runs_per_user: 3, task_quota_from: { kind: "organisation", name: "Nesta" }, runs_from: { kind: "default" } },
       cohorts: [],
       features: noFeatures(),
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
     {
       user_id: "sub-ada",
@@ -256,7 +247,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: 100, runs_per_user: 3, task_quota_from: { kind: "organisation", name: "Nesta" }, runs_from: { kind: "default" } },
       cohorts: [],
       features: noFeatures(),
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
     {
       user_id: TOMAS,
@@ -274,7 +265,7 @@ export function peopleFixtures(): Person[] {
       limits: { task_quota_per_year: 50, runs_per_user: 3, task_quota_from: { kind: "default" }, runs_from: { kind: "default" } },
       cohorts: [],
       features: noFeatures(),
-      feature_access: defaultAccess(),
+      feature_access: [],
     },
   ];
 }

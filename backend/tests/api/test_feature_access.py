@@ -28,11 +28,11 @@ from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
     cohort,
-    cohort_member,
     feature_default,
 )
 from policy_atlas.core.schema import feature_access as feature_setting
 from tests.api.org_support import (
+    make_cohort,
     make_org,
     make_user,
     ops_enrol,
@@ -55,13 +55,7 @@ def _access(conn: Connection, user_id: str, feature: str = TOC) -> FeatureAccess
 
 def _cohort(conn: Connection, user_id: str, name: str) -> uuid.UUID:
     """One cohort with a suite-unique name that starts with ``name``, joined by the person."""
-    cohort_id = uuid.uuid4()
-    now = datetime.now(UTC)
-    conn.execute(insert(cohort).values(cohort_id=cohort_id, name=f"{name} {cohort_id}",
-                                       created_at=now))
-    conn.execute(insert(cohort_member).values(cohort_id=cohort_id, user_id=user_id,
-                                              added_at=now))
-    return cohort_id
+    return make_cohort(conn, name=name, members=[user_id])
 
 
 def _name(conn: Connection, cohort_id: uuid.UUID) -> str:

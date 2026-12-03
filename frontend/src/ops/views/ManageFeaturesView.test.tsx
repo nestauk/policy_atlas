@@ -94,7 +94,7 @@ describe("Manage features", () => {
     await waitFor(() => expect(accessLines()).toContain("Theory of change: off · from the default"));
   });
 
-  it("shows a person's refusal, a failed save with Try again, and a failed load", async () => {
+  it("shows a person's refusal, and a failed save with Try again", async () => {
     const user = userEvent.setup();
     renderOps("/people/sub-mara/features");
     await screen.findByRole("group", { name: "Theory of change" });

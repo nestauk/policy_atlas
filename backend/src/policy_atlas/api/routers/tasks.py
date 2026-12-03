@@ -429,7 +429,9 @@ def create_task(
             ``link_source_capability``, ``link_project_mismatch`` or
             ``link_source_unfinished``.
     """
-    if not feature_access(conn, user.user_id, settings=settings)[payload.capability].enabled:
+    # A capability with no feature entry is off: a missing value never grants access.
+    access = feature_access(conn, user.user_id, settings=settings).get(payload.capability)
+    if access is None or not access.enabled:
         raise ApiUnprocessable(
             "capability_not_enabled", f"{payload.capability} is not enabled for you"
         )

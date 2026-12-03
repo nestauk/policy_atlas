@@ -2,8 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { featureName, FEATURE_NAME, type Features } from "../api";
-import { noFeatures } from "../mock/fixtures";
+import { featureName, noFeatures, type Features } from "../api";
 import { apiError, opsMock, opsMockFetch } from "../mock";
 import { renderOps, withOpsMock } from "../testing";
 
@@ -95,7 +94,8 @@ describe("the Features tab", () => {
     await openFeatures();
     const table = screen.getByRole("table", { name: "Defaults" });
     for (const { key } of answer.features) {
-      expect(FEATURE_NAME).toHaveProperty(key);
+      // An unnamed key would show as itself.
+      expect(featureName(key)).not.toBe(key);
       expect(within(table).getByText(featureName(key))).toBeInTheDocument();
     }
   });

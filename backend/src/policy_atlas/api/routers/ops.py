@@ -243,7 +243,7 @@ def _organisation_out(conn: Connection, org_id: uuid.UUID) -> OrganisationOut:
 
 def _person_out(
     conn: Connection, row: RowMapping, *, settings: Settings, task_counts: dict[str, int],
-    features: tuple[FeatureSettings, list[FeatureAccessOut]],
+    features: FeatureSettings, feature_access: list[FeatureAccessOut],
     cohorts: dict[str, list[CohortRef]] | None = None,
     last_tasks: dict[str, datetime] | None = None,
 ) -> PersonOut:
@@ -266,8 +266,8 @@ def _person_out(
             runs_from=LimitSourceOut(**asdict(limits.runs_from)),
         ),
         cohorts=(cohorts or {}).get(user_id, []),
-        features=features[0],
-        feature_access=features[1],
+        features=features,
+        feature_access=feature_access,
     )
 
 
@@ -505,10 +505,12 @@ def list_people(
     task_counts = {str(owner): int(count) for owner, count, _ in task_rows}
     last_tasks = {str(owner): at for owner, _, at in task_rows}
     cohorts = _cohorts_of(conn, subjects)
-    features = _people_features(conn, subjects, settings=settings)
+    people_features = _people_features(conn, subjects, settings=settings)
     return [
         _person_out(conn, row, settings=settings, task_counts=task_counts, cohorts=cohorts,
-                    last_tasks=last_tasks, features=features[str(row["user_id"])])
+                    last_tasks=last_tasks,
+                    features=people_features[str(row["user_id"])][0],
+                    feature_access=people_features[str(row["user_id"])][1])
         for row in rows
     ]
 
@@ -548,12 +550,12 @@ def create_person(
         .outerjoin(organisation, organisation.c.org_id == app_user.c.org_id)
         .where(app_user.c.user_id == enrolled.user_id)
     ).mappings().one()
+    own, access = _people_features(conn, [enrolled.user_id], settings=settings)[
+        enrolled.user_id
+    ]
     return PersonCreatedOut(
         person=_person_out(
-            conn, row, settings=settings, task_counts={},
-            features=_people_features(conn, [enrolled.user_id], settings=settings)[
-                enrolled.user_id
-            ],
+            conn, row, settings=settings, task_counts={}, features=own, feature_access=access,
         ),
         invitation_sent=enrolled.invitation_sent,
         reactivated=enrolled.reactivated,

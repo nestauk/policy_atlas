@@ -20,13 +20,13 @@ from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
-    cohort,
     ops_action,
     organisation,
     waitlist_entry,
 )
 from policy_atlas.ops import commands, features
 from tests.api.org_support import (
+    make_cohort,
     make_org,
     make_project,
     make_task,
@@ -374,11 +374,9 @@ def test_pa_ops_runs_every_ops_write_of_this_slice(
 def test_pa_ops_runs_the_feature_reads_and_writes(pa_ops_engine: Engine, engine: Engine) -> None:
     """Settings on each kind of subject, a default, the order and the rule run as the login."""
     org = _org(engine)
-    cohort_id = uuid.uuid4()
     with seeded(engine) as conn:
         person = make_user(conn, org_id=org.org_id)
-        conn.execute(cohort.insert().values(
-            cohort_id=cohort_id, name=f"pa-ops {cohort_id}", created_at=datetime.now(UTC)))
+        cohort_id = make_cohort(conn, name="pa-ops")
     settings = Settings("http://issuer.test", "client", None, None, "http://app.test", "")
     on: dict[str, bool | None] = dict.fromkeys(FEATURE_KEYS, True)
     try:

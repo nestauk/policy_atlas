@@ -106,7 +106,6 @@ export function FeaturesView() {
     moved === null ? defaults : moved.flatMap((key) => defaults.filter((feature) => feature.key === key));
   const subjects = features.data?.subjects ?? [];
   const q = query.trim().toLowerCase();
-  const own = (key: string) => (subject: FeatureSubject) => subject.features[key as FeatureKey];
   const { sorted: rows, sort, onSort } = useSort(
     subjects.filter(
       (subject) => q === "" || [subject.name, subject.email ?? ""].some((value) => value.toLowerCase().includes(q)),
@@ -120,7 +119,7 @@ export function FeaturesView() {
         defaults.map((feature): [string, (subject: FeatureSubject) => SortValue] => [
           feature.key,
           (subject) => {
-            const value = own(feature.key)(subject);
+            const value = subject.features[feature.key as FeatureKey];
             return value == null ? null : value ? 0 : 1;
           },
         ]),
@@ -285,7 +284,7 @@ export function FeaturesView() {
                           </td>
                           {defaults.map((feature) => (
                             <td key={feature.key} className={TD_CLASS}>
-                              <State value={own(feature.key)(subject)} />
+                              <State value={subject.features[feature.key as FeatureKey]} />
                             </td>
                           ))}
                           <td className={cn(TD_CLASS, ACTIONS_TD_CLASS, "py-2 pr-2")}>

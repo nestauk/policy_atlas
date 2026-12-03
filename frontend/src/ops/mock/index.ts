@@ -14,14 +14,13 @@ import type {
   RecipientPreview,
   Requests,
 } from "../api";
+import { inheritedFeature, noFeatures } from "../api";
 import {
   cohortFixtures,
-  defaultAccess,
   exampleAudience,
   featureFixtures,
   LATE_UNSUBSCRIBER,
   NESTA,
-  noFeatures,
   OPS_ME,
   organisationFixtures,
   peopleFixtures,
@@ -545,19 +544,11 @@ function announcementRoute(method: string, path: string, body: Record<string, un
  * organisation's, then the default.
  */
 function accessOf(subject: Person): Person["feature_access"] {
-  const cohorts = opsMock.cohorts
-    .filter((cohort) => subject.cohorts.some((own) => own.cohort_id === cohort.cohort_id))
-    .sort((a, b) => a.name.localeCompare(b.name));
   const org = opsMock.organisations.find((entry) => entry.org_id === subject.organisation?.org_id);
   return opsMock.features.map(({ key, enabled }) => {
     const own = subject.features[key];
     if (own != null) return { key, enabled: own, source: { kind: "person" } };
-    const set = cohorts.filter((cohort) => cohort.features[key] != null);
-    const cohort = set.find((entry) => entry.features[key] === true) ?? set[0];
-    if (cohort !== undefined) return { key, enabled: cohort.features[key] === true, source: { kind: "cohort", name: cohort.name } };
-    const fromOrg = org?.features[key];
-    if (org !== undefined && fromOrg != null) return { key, enabled: fromOrg, source: { kind: "organisation", name: org.name } };
-    return { key, enabled, source: { kind: "default" } };
+    return { key, ...inheritedFeature(subject, key, opsMock.cohorts, org, enabled) };
   });
 }
 
@@ -759,7 +750,7 @@ function route(method: string, path: string, body: Record<string, unknown>, quer
     }
     if (existing !== undefined) {
       existing.organisation = org;
-      return json({ person: existing, invitation_sent: false }, 201);
+      return json({ person: { ...existing, feature_access: accessOf(existing) }, invitation_sent: false }, 201);
     }
     const created: Person = {
       user_id: `sub-${newId()}`,
@@ -776,10 +767,10 @@ function route(method: string, path: string, body: Record<string, unknown>, quer
       limits: { task_quota_per_year: 50, runs_per_user: 3, task_quota_from: { kind: "default" }, runs_from: { kind: "default" } },
       cohorts: [],
       features: noFeatures(),
-      feature_access: defaultAccess(),
+      feature_access: [],
     };
     opsMock.people.push(created);
-    return json({ person: created, invitation_sent: true }, 201);
+    return json({ person: { ...created, feature_access: accessOf(created) }, invitation_sent: true }, 201);
   }
 
   if (method === "POST" && path === "/api/v1/ops/people/enrol") {

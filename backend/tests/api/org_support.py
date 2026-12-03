@@ -271,6 +271,29 @@ def make_org(conn: Connection, *, name: str = "Org") -> uuid.UUID:
     return org_id
 
 
+def make_cohort(
+    conn: Connection, *, name: str = "Cohort", members: Collection[str] = (), **overrides: object
+) -> uuid.UUID:
+    """Insert one cohort with a suite-unique name and return its id.
+
+    Args:
+        conn: Open database connection.
+        name: The start of the cohort's name; a unique id is added after it.
+        members: Subjects of the people who join the cohort.
+        **overrides: Cohort columns to set, such as a task quota.
+
+    Returns:
+        The new cohort's id.
+    """
+    cohort_id = uuid.uuid4()
+    conn.execute(cohort.insert().values(
+        cohort_id=cohort_id, name=f"{name} {uuid.uuid4()}", created_at=now(), **overrides))
+    for user_id in members:
+        conn.execute(cohort_member.insert().values(
+            cohort_id=cohort_id, user_id=user_id, added_at=now()))
+    return cohort_id
+
+
 def make_user(
     conn: Connection,
     *,
