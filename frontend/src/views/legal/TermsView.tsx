@@ -3,7 +3,7 @@ import { LegalList, LegalPage, LegalSection } from "./LegalPage";
 /** Terms of use at `/terms`. Copy is owner-supplied. */
 export function TermsView() {
   return (
-    <LegalPage title="Terms of use" updated="25/11/2026">
+    <LegalPage title="Terms of use" updated="03/12/2026">
       <LegalSection title="1. Introduction">
         <p>
           These Terms of Use (&quot;Terms&quot;) govern your access to and use of Policy Atlas (the

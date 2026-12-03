@@ -6,7 +6,7 @@ const POSTHOG_PRIVACY = "https://posthog.com/privacy";
 /** Privacy notice at `/privacy`. Copy is owner-supplied. */
 export function PrivacyView() {
   return (
-    <LegalPage title="Privacy notice" updated="25/11/2026">
+    <LegalPage title="Privacy notice" updated="03/12/2026">
       <LegalSection title="1. Introduction">
         <p>
           This website belongs to Nesta - you can find our full details below. This privacy notice

@@ -4,7 +4,7 @@
 
 # Privacy notice
 
-Last updated: 25/11/2026
+Last updated: 03/12/2026
 
 ## 1. Introduction
 

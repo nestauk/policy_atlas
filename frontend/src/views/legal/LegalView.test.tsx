@@ -28,7 +28,7 @@ describe("Privacy notice", () => {
       "href",
       "https://posthog.com/privacy",
     );
-    expect(screen.getByText("Last updated: 25/11/2026")).toBeInTheDocument();
+    expect(screen.getByText("Last updated: 03/12/2026")).toBeInTheDocument();
     expect(screen.getByText(/we add you to our waitlist/)).toBeInTheDocument();
     expect(screen.getByText(/Every product update has an unsubscribe link/)).toBeInTheDocument();
     expect(screen.getByText(/record the IP address/)).toBeInTheDocument();
@@ -43,7 +43,7 @@ describe("Terms of use", () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole("heading", { name: "Terms of use" })).toBeInTheDocument();
-    expect(screen.getByText("Last updated: 25/11/2026")).toBeInTheDocument();
+    expect(screen.getByText("Last updated: 03/12/2026")).toBeInTheDocument();
     expect(screen.getByText(/1144091/)).toBeInTheDocument();
     expect(screen.getByText(/SC042833/)).toBeInTheDocument();
     expect(screen.getByText(/The courts of England and Wales have exclusive jurisdiction/)).toBeInTheDocument();
