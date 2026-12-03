@@ -350,8 +350,12 @@ the API, then the ops service. The Nesta organisation exists with the
 `nesta.org.uk` domain (`make org-domain-add`). The owner has cleared old `nesta.org.uk`
 requests on the Requests page.
 
-**E2. Switch.** `self_signup.enabled` becomes true for staging in `infra/pa_config.json`, by
-its own small pull request, and a deploy. The production block does not change.
+**E2. Switch.** `self_signup.enabled` is true for staging in `infra/pa_config.json`. The owner
+chose (2026-12-03) to put the switch in this task's pull request, not in its own small one, so
+self-signup starts with the first staging deploy of this task. The steps of E1 that list the
+domain and clear old requests therefore come **before** that deploy: any waiting request from
+a listed domain gets an account and an invitation as soon as the new ops service starts. The
+production block does not change.
 
 **E3. Live checks** (scope: the changed surfaces plus one full sign-in; about 30 minutes):
 

@@ -219,7 +219,8 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
         # The public site, from domain_name: invite-link addresses and announcement email.
         "PUBLIC_SITE_URL": "https://v3.policyatlas.uk",
         "POLICY_ATLAS_SERVICE_ROLE": "ops",
-        "POLICY_ATLAS_SELF_SIGNUP": "0",
+        # Staging has self-signup on in the committed config; production has it off.
+        "POLICY_ATLAS_SELF_SIGNUP": "1",
         "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR": "100",
         "OPS_UI_DIR": "/app/ops-ui",
         # No API origin and no CAPTCHA hosts: the ops pages call only their
