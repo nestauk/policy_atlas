@@ -146,7 +146,7 @@ export function WaitlistForm({
       noValidate
     >
       {inviteCode !== null && (
-        <p className={cn(SPLASH_PROSE, "text-navy")}>You are using an invite link.</p>
+        <p className={cn(SPLASH_PROSE, "text-grey")}>You are using an invite link.</p>
       )}
       <Field
         id="waitlist-email"
@@ -253,6 +253,17 @@ export function WaitlistForm({
           onChange={(e) => setWebsite(e.target.value)}
         />
       </div>
+
+      {/* A new tab, so the typed answers and an invite code held in memory are not lost. */}
+      {!done && (
+        <p className={cn(SPLASH_PROSE, "text-grey")}>
+          Read the{" "}
+          <a href="/privacy" target="_blank" rel="noopener" className={PROSE_LINK_CLASS}>
+            Privacy notice
+          </a>{" "}
+          to see how we use your details.
+        </p>
+      )}
 
       {/* The firewall's puzzle, drawn by AWS. Empty until the first focus, when the
           negative margin cancels its flex gap so the form keeps its rhythm. */}

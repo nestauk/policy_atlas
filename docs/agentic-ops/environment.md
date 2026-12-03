@@ -106,7 +106,8 @@ groups:
   needs `POLICY_ATLAS_INGEST_QUEUE_URL`. Only the cloud uses `queued`.
 - **Announcement email (ops server only).** The ops server sends email only when all four of
   `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL` are
-  set. `ANNOUNCEMENT_IMAGE_BUCKET` names the picture bucket; without it, a local server keeps
+  set. The ops server needs `PUBLIC_SITE_URL` to start in any case, because invite links are
+  built from it. `ANNOUNCEMENT_IMAGE_BUCKET` names the picture bucket; without it, a local server keeps
   pictures in the upload folder. In the cloud the deploy sets these from the `email` block of
   `infra/pa_config.json`, which has three switches: `enabled` (the SES (Simple Email Service)
   sender that Cognito uses, and the DMARC record), `pictures` (picture hosting) and

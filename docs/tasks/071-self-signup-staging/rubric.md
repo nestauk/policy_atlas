@@ -101,7 +101,7 @@ Each slice row names the kind of test that proves it.
         `pa_ops` connection (login test).
 36. [ ] D6, I10: no backend log line and no audit row holds the code, for the ops routes,
         the public route and the sweep (tests on captured logs and stored rows).
-37. [ ] D6: the link's address uses `PUBLIC_APP_ORIGIN`; the infra unit test pins that the
+37. [ ] D6: the link's address uses `PUBLIC_SITE_URL`; the infra unit test pins that the
         ops service gets it from `domain_name`.
 38. [ ] D7: the Invite links page lists, creates, copies, edits and revokes against the mock
         API (component tests).

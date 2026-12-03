@@ -655,7 +655,7 @@ function domainsRefusal(domains: string[]): string | null {
   if (domains.length === 0) return "Enter at least one domain.";
   if (domains.length > 10) return "A link can have at most 10 domains.";
   const bad = domains.findIndex((domain) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(domain));
-  if (bad >= 0) return `Line ${bad + 1}: enter a domain such as dhsc.gov.uk, with no @.`;
+  if (bad >= 0) return `Line ${bad + 1}: enter a domain such as nesta.org.uk, with no @.`;
   const lower = domains.map((domain) => domain.toLowerCase());
   return new Set(lower).size < lower.length ? "This domain is on the list twice." : null;
 }

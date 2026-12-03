@@ -6,7 +6,7 @@ import { formatCount } from "../../lib/format";
 import { Button } from "../../ui/brand/Button";
 import { Chip } from "../../ui/brand/Chip";
 import { cn } from "../../ui/brand/cn";
-import { PageHeader, PagePrimary } from "../../ui/brand/PageHeader";
+import { PageBackLink, PageHeader, PagePrimary } from "../../ui/brand/PageHeader";
 import { OpsApiError, unwrap, useInviteLinks, useOpsAction, useOrganisations, type InviteLink } from "../api";
 import { sentence } from "../format";
 import {
@@ -97,6 +97,7 @@ export function InviteLinksView() {
   return (
     <>
       <PageHeader
+        context={<PageBackLink to="/people">People</PageBackLink>}
         title="Invite links"
         actions={
           <PagePrimary id={CREATE_LINK_ID} onClick={() => setCreating(true)}>
@@ -406,7 +407,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
                 <Field
                   id="link-domains"
                   label="Email domains"
-                  help="Only addresses at these domains can use the link. One domain on each line, for example dhsc.gov.uk. At most 10."
+                  help="Only addresses at these domains can use the link. One domain on each line, for example nesta.org.uk. At most 10 domains."
                 >
                   {(describedBy) => (
                     <textarea
@@ -543,7 +544,7 @@ function RevokeDialog({ link, onClose }: { link: InviteLink; onClose: () => void
       title={`Revoke ${link.label}?`}
       returnFocus={() => document.getElementById(linkMenuId(link.invite_link_id))}
       description={
-        "People who use the link after this get no account through it." +
+        "People who use the link after this get no account through it. You cannot make a revoked link active again." +
         (link.uses === 1
           ? " The 1 account already made stays."
           : link.uses > 1

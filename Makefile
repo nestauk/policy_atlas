@@ -128,7 +128,7 @@ dev-ops:
 	@uv run --project backend python scripts/dev_org_seed.py --ops-only
 	@(trap 'kill 0' INT TERM EXIT; \
 	  (cd backend && POLICY_ATLAS_SERVICE_ROLE=ops \
-	    PUBLIC_APP_ORIGIN=http://localhost:5173 \
+	    PUBLIC_SITE_URL=http://localhost:5173 \
 	    POLICY_ATLAS_FEATURES_ON=evidence_search,options_scoping,theory_of_change TASK_QUOTA_PER_YEAR=100000 \
 	    uv run --env-file .env uvicorn policy_atlas.api.app:create_app --factory --reload --port 8001) & \
 	  token=$$(cd backend && uv run python -m policy_atlas.api.dev_issuer mint \

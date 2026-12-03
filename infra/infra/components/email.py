@@ -60,7 +60,6 @@ class Email(Construct):
         response_headers_policy: The site's security headers policy, reused for pictures.
         ops_task_role: The ops server's task role.
         ops_container: The ops server's container.
-        public_site_url: The public site's address, for example ``https://example.org``.
         public_api_url: The public API's address, for example ``https://api.example.org``.
 
     Raises:
@@ -81,7 +80,6 @@ class Email(Construct):
         response_headers_policy: cloudfront.IResponseHeadersPolicy,
         ops_task_role: iam.IRole,
         ops_container: ecs.ContainerDefinition,
-        public_site_url: str,
         public_api_url: str,
     ) -> None:
         super().__init__(scope, id)
@@ -140,7 +138,6 @@ class Email(Construct):
         settings = {
             "ANNOUNCEMENT_FROM_ADDRESS": f"{email_config['from_name']} <{from_address}>",
             "ANNOUNCEMENT_REPLY_TO": email_config["reply_to"],
-            "PUBLIC_SITE_URL": public_site_url,
             "PUBLIC_API_URL": public_api_url,
         }
         if self.image_bucket:

@@ -542,7 +542,7 @@ link gets an account without an operator. Things to know:
 - Links work only where the sweep runs, so only where `self_signup.enabled` is
   true. With the switch off, a request that carries a code waits on the
   Requests page like any other.
-- The ops service builds the link's web address from `PUBLIC_APP_ORIGIN`, which
+- The ops service builds the link's web address from `PUBLIC_SITE_URL`, which
   the infrastructure code sets to `https://{domain_name}` on the ops container.
   The ops service does not start without it.
 - A request from a listed domain still gets its account when its link is
@@ -1293,7 +1293,7 @@ in the `email` block of `infra/pa_config.json` turn the parts on:
 |---|---|
 | `enabled` | It exists already (Cognito's email through SES). It now also adds the DMARC record `_dmarc.<sender domain>` with `v=DMARC1; p=none`. DMARC is the DNS entry that tells other mail servers what to do with email that falsely claims to come from our domain; `p=none` only asks for reports and blocks nothing. |
 | `pictures` | A private bucket for announcement pictures. The site's CloudFront distribution serves it at `/email-images/*`. Anyone with a picture's link can open it. |
-| `announcements` | The ops server may send from `updates@<sender domain>` and read the SES suppression list (the addresses that bounced or marked our email as spam). The ops container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL`. With `pictures` also true it may add pictures and gets `ANNOUNCEMENT_IMAGE_BUCKET`. |
+| `announcements` | The ops server may send from `updates@<sender domain>` and read the SES suppression list (the addresses that bounced or marked our email as spam). The ops container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO` and `PUBLIC_API_URL` (it always has `PUBLIC_SITE_URL`, which invite links also use). With `pictures` also true it may add pictures and gets `ANNOUNCEMENT_IMAGE_BUCKET`. |
 | `reply_to` | Where a reply to an announcement goes. Every recipient sees this address. |
 
 Both switches are true in both environments, so an environment can send from its first

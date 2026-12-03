@@ -36,7 +36,8 @@ chips except the ones named here.
 
 ## People (`/people`)
 
-- Title "People". Primary "Add person" → `/people/new`. Search placeholder "Find by name,
+- Title "People". Outline button "Invite links" → `/invite-links`, to the left of the
+  primary "Add person" → `/people/new`. Search placeholder "Find by name,
   email or organisation" (filters the loaded list client-side; the route takes `q` too).
 - Columns: Name · Email · Organisation · Flags · Tasks this year · Invited · (row menu).
   - Organisation: the name, or "not enrolled" in grey.
@@ -330,12 +331,17 @@ for the owner's polish pass.
   can try again." · "The address was refused." · "Already in another organisation (<org>).
   Not tried again." The counts line gains " · <n> refused" only when a person was refused.
   Singular forms: "This file has 1 problem." · "Create 1 account and send invitations".
-- **Invite links** (`/invite-links`, tab between Cohorts and Waitlist). Help texts from the
+- **Invite links** (`/invite-links`, opened from the "Invite links" button on People, with a
+  back link "People"; no tab of its own). Domains help: "Only addresses at these domains can
+  use the link. One domain on each line, for example nesta.org.uk. At most 10 domains."
+  Other help texts from the
   mock: "Only operators see this name." · "From 1 to 1,000." · "The link works to the end of
   that day. At most 90 days from today." After create: "Invite link created" · "You can copy
   the link again later from the list." Toasts *(proposal)*: "Saved <label>" · "Revoked
-  <label>" · "Link copied". The revoke sentence has a singular form ("The 1 account already
-  made stays.") and is left out when the link has no uses. The code is never in a toast.
+  <label>" · "Link copied". The Revoke dialog always says "People who use the link after this get
+  no account through it. You cannot make a revoked link active again." The sentence about
+  accounts has a singular form ("The 1 account already made stays.") and is left out when the
+  link has no uses. The code is never in a toast.
 - **Waitlist.** A new Organisation column (the organisation the person typed). Under it, for
   a waiting request that came through a link: "Invite link: <label> — <reason>".
 - **Organisations.** The Delete refusal counts invite links in the server's existing format

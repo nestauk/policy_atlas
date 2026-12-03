@@ -42,7 +42,6 @@ describe("the ops shell", () => {
       "Cohorts",
       "Features",
       "Emails",
-      "Invite links",
       expect.stringMatching(/^Waitlist/),
     ]);
   });

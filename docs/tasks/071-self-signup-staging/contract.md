@@ -292,8 +292,9 @@ without a code.
 - `POST /api/v1/ops/invite-links/{id}/revoke` — set `revoked_at`. Accounts already made
   stay. Audit `invite_link.revoke`.
 - **State** is one of `active`, `expired`, `full`, `revoked`, worked out when read.
-- The web address is built from a new ops-service setting, `PUBLIC_APP_ORIGIN`, which the
-  infrastructure code sets from the environment's `domain_name`. It is not a secret.
+- The web address is built from the ops-service setting `PUBLIC_SITE_URL` (the same setting
+  announcement email uses for the public site), which the infrastructure code sets from the
+  environment's `domain_name`. It is not a secret. The ops service does not start without it.
 - `expires_at` is a full date and time with its zone (RFC 3339). The page offers a date and
   sends the end of that day in the operator's own time zone.
 - Limits: `max_uses` 1 to 1,000; `expires_at` in the future and at most 90 days ahead;

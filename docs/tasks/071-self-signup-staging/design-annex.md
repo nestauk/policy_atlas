@@ -29,6 +29,9 @@ The states and words for the surfaces of [contract.md](contract.md). Terms: cont
 - **With an invite code in the address** (`/#invite=…`): the page scrolls to the form and
   removes the code from the address bar. One line above the first field: "You are using an
   invite link."
+- **Above Submit, for everyone:** "Read the Privacy notice to see how we use your details."
+  "Privacy notice" links to `/privacy` and opens in a new tab, so the typed answers and the
+  invite code are not lost.
 - **Success:** "Thanks. Check your email in a few minutes. If nothing arrives, we are
   reviewing your request and will get in touch. Already have an account? Use Sign in."
 - **Never:** a word that says whether the address, the domain or the code was accepted.

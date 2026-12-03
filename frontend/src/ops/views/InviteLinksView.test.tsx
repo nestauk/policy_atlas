@@ -30,7 +30,6 @@ describe("Invite links", () => {
     const user = userEvent.setup();
     renderOps("/invite-links");
     await screen.findByRole("heading", { name: "Invite links" });
-    expect(screen.getByRole("link", { name: "Invite links" })).toHaveAttribute("href", "/invite-links");
     const active = row("DHSC pilot");
     expect(active).toHaveTextContent("DHSC pilot 2027");
     expect(active).toHaveTextContent("dhsc.exampleukhsa.example");
@@ -111,7 +110,7 @@ describe("Invite links", () => {
     fireEvent.change(within(dialog).getByLabelText("Expires on"), { target: { value: dayFromToday(30) } });
     await user.click(within(dialog).getByRole("button", { name: "Create link" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Line 2: enter a domain such as dhsc.gov.uk, with no @.",
+      "Line 2: enter a domain such as nesta.org.uk, with no @.",
     );
     const domains = within(dialog).getByLabelText("Email domains");
     expect(domains).toHaveAttribute("aria-invalid", "true");
@@ -190,7 +189,7 @@ describe("Invite links", () => {
     await openMenu(user, "DHSC pilot", "Revoke…");
     const dialog = await screen.findByRole("dialog", { name: "Revoke DHSC pilot?" });
     expect(dialog).toHaveAccessibleDescription(
-      "People who use the link after this get no account through it. The 63 accounts already made stay.",
+      "People who use the link after this get no account through it. You cannot make a revoked link active again. The 63 accounts already made stay.",
     );
     await user.click(within(dialog).getByRole("button", { name: "Revoke link" }));
     expect(await screen.findByText("Revoked DHSC pilot")).toBeInTheDocument();

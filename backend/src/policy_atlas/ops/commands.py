@@ -2205,7 +2205,7 @@ def _invite_domains(domains: Sequence[str]) -> list[str]:
             value = _normalise_domain(domain.strip())
         except OpsError:
             raise OpsError(
-                f"Line {line}: enter a domain such as dhsc.gov.uk, with no @."
+                f"Line {line}: enter a domain such as nesta.org.uk, with no @."
             ) from None
         if value in kept:
             raise OpsError("This domain is on the list twice.")

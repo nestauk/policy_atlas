@@ -1054,7 +1054,7 @@ def _invite_links(
     conn: Connection, settings: Settings, invite_link_id: uuid.UUID | None = None
 ) -> list[InviteLinkOut]:
     """Every invite link, newest first, or the one asked for, with its uses and state."""
-    if settings.public_app_origin is None:
+    if settings.public_site_url is None:
         raise HTTPException(503, "the public site's address is not configured")
     query = (
         select(invite_link, organisation.c.name.label("organisation_name"))
@@ -1087,7 +1087,7 @@ def _invite_links(
             expires_at=link.expires_at, revoked_at=link.revoked_at, created_at=link.created_at,
             state=commands.invite_link_state(link, used, now),
             # The code travels in the fragment, which a browser never sends to a server.
-            url=f"{settings.public_app_origin}/#invite={invite_code.display(link.code)}",
+            url=f"{settings.public_site_url}/#invite={invite_code.display(link.code)}",
         ))
     return items
 

@@ -289,8 +289,9 @@ self-signup on for staging. Production keeps the flag false.
   organisation removes the organisation's links that are revoked and have no uses, so a
   link that made no account does not keep an organisation for good. A link that is not
   revoked, or has a use, still blocks the delete.
-- **The ops service gets `PUBLIC_APP_ORIGIN`**, set from the environment's `domain_name`,
-  to build the link's address. It is not a secret.
+- **The ops service always gets `PUBLIC_SITE_URL`**, set from the environment's `domain_name`,
+  to build the link's address. It is the same setting announcement email uses for the public
+  site, and the ops service does not start without it. It is not a secret.
 - **Accepted limit.** Cognito is called before the database commit, as in the decisions
   above. If the write fails after Cognito made the account, the sweep tries the
   request again after the 15-minute wait for a failed request and completes it with no

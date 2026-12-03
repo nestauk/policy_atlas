@@ -70,14 +70,12 @@ class Settings:
             (``ANNOUNCEMENT_REPLY_TO``).
         public_site_url: The public site's address, no trailing slash
             (``PUBLIC_SITE_URL``). Not ``app_origin``: on the operations service
-            that is the operations site.
+            that is the operations site. The operations service puts it in
+            front of an invite link and does not start without it.
         public_api_url: The public API's address, no trailing slash
             (``PUBLIC_API_URL``); the one-click unsubscribe header points there.
         announcement_image_bucket: The storage bucket (Amazon S3) that holds
             announcement pictures (``ANNOUNCEMENT_IMAGE_BUCKET``).
-        public_app_origin: The public site's origin, which the operations
-            service puts in front of an invite link (``PUBLIC_APP_ORIGIN``).
-            Required in ops mode; the public API does not read it.
     """
 
     oidc_issuer: str
@@ -108,7 +106,6 @@ class Settings:
     public_site_url: str | None = None
     public_api_url: str | None = None
     announcement_image_bucket: str | None = None
-    public_app_origin: str | None = None
 
 
 def load_settings() -> Settings:
@@ -174,10 +171,9 @@ def load_settings() -> Settings:
         ops_csp_enforced=_optional("OPS_CSP_MODE") == "enforce",
         announcement_from_address=_optional("ANNOUNCEMENT_FROM_ADDRESS"),
         announcement_reply_to=_optional("ANNOUNCEMENT_REPLY_TO"),
-        public_site_url=_url("PUBLIC_SITE_URL"),
+        public_site_url=public_site_url_from_env(required=service_role == "ops"),
         public_api_url=_url("PUBLIC_API_URL"),
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
-        public_app_origin=public_app_origin_from_env() if service_role == "ops" else None,
     )
 
 
@@ -203,20 +199,28 @@ def features_on_from_env() -> frozenset[str]:
     return frozenset(keys)
 
 
-def public_app_origin_from_env() -> str:
-    """Read ``PUBLIC_APP_ORIGIN``: the public site's origin, for invite links.
+def public_site_url_from_env(*, required: bool) -> str | None:
+    """Read ``PUBLIC_SITE_URL``: the public site's address, with no trailing slash.
 
-    An origin is the scheme and host only, such as ``https://example.org``. A
+    The address is the scheme and host only, such as ``https://example.org``. A
     local ``http://localhost`` or ``http://127.0.0.1`` (with a port) is allowed.
 
+    Args:
+        required: Whether a missing value stops the start (the operations
+            service, which builds invite links from it).
+
     Returns:
-        The origin.
+        The address, or ``None`` when it is not set and not required.
 
     Raises:
-        RuntimeError: If it is missing, not https (outside local), or has a
-            path, query, fragment or user part.
+        RuntimeError: If it is required and missing, not https (outside
+            local), or has a path, query, fragment or user part.
     """
-    value = _required("PUBLIC_APP_ORIGIN")
+    value = _url("PUBLIC_SITE_URL")
+    if value is None:
+        if required:
+            raise RuntimeError("PUBLIC_SITE_URL environment variable is required")
+        return None
     parts = urlsplit(value)
     local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
     if (
@@ -229,7 +233,7 @@ def public_app_origin_from_env() -> str:
         or value.endswith(("?", "#"))
     ):
         raise RuntimeError(
-            "PUBLIC_APP_ORIGIN must be an https origin with no path, query or fragment"
+            "PUBLIC_SITE_URL must be an https address with no path, query or fragment"
         )
     return value
 

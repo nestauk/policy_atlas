@@ -130,7 +130,7 @@ def _settings(tmp_path: Path) -> Settings:
         os.environ["DATABASE_URL"],
         service_role="ops",
         ops_ui_dir=None,
-        public_app_origin=_PUBLIC_ORIGIN,
+        public_site_url=_PUBLIC_ORIGIN,
     )
 
 
@@ -1513,7 +1513,7 @@ def test_invite_link_create_list_update_and_revoke_are_audited_and_never_log_the
          "A link can have at most 10 domains."),
         ({"allowed_domains": ["nhs.net", "NHS.net"]}, "This domain is on the list twice."),
         ({"allowed_domains": ["nhs.net", "someone@nhs.net"]},
-         "Line 2: enter a domain such as dhsc.gov.uk, with no @."),
+         "Line 2: enter a domain such as nesta.org.uk, with no @."),
         ({"max_uses": 0}, "Maximum uses must be from 1 to 1,000."),
         ({"max_uses": 1001}, "Maximum uses must be from 1 to 1,000."),
         ({"expires_at": _in_days(-1)}, "Choose a date in the next 90 days."),

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { formatDate } from "../../lib/dates";
 import { Figures } from "../../lib/figures";
-import { Button } from "../../ui/brand/Button";
+import { Button, buttonVariants } from "../../ui/brand/Button";
 import { Checkbox } from "../../ui/brand/Checkbox";
 import { Chip } from "../../ui/brand/Chip";
 import { cn } from "../../ui/brand/cn";
@@ -326,7 +326,14 @@ export function PeopleView() {
     <>
       <PageHeader
         title="People"
-        actions={<PagePrimary to="/people/new">Add person</PagePrimary>}
+        actions={
+          <>
+            <Link to="/invite-links" className={buttonVariants({ variant: "outline", size: "entry" })}>
+              Invite links
+            </Link>
+            <PagePrimary to="/people/new">Add person</PagePrimary>
+          </>
+        }
         filters={
           <div className="flex flex-wrap items-center gap-3">
             <SearchField placeholder="Find a person, organisation or cohort" value={query} onChange={search} />

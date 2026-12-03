@@ -1458,7 +1458,7 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   in its message and so reach a log line. Every check runs before the insert and a code clash has
   a chance of about 1 in 31 to the power 12, so nothing reaches it today. Condition: a new
   constraint on `invite_link`; then catch the integrity error and answer without detail.
-- `api/settings.py` (`public_app_origin_from_env`): `PUBLIC_APP_ORIGIN` is checked for its scheme
+- `api/settings.py` (`public_site_url_from_env`): `PUBLIC_SITE_URL` is checked for its scheme
   only, not its host or port. The infrastructure code is its only source. Condition: a person
   sets it by hand.
 - `frontend/src/ops/views/InviteLinksView.tsx`: a domain refusal is recognised by the word
