@@ -16,6 +16,10 @@ same semantics a real re-enrolment has):
 - dev-colleague — enrolled colleague
 - dev-admin     — enrolled + granted the admin flag
 
+dev-user also gets the ops role, so `make dev-ops` can open the ops pages.
+`--ops-only` gives that role alone and enrols no one (it needs one earlier
+full run), so it is safe to repeat on every `make dev-ops`.
+
 Guards: refuses any non-localhost database and any database named `*_test`
 (the test DB is a shared resource the suite owns). Run via `make dev-seed`.
 """
@@ -26,8 +30,8 @@ import os
 import re
 import sys
 
-from sqlalchemy import create_engine, inspect
-from sqlalchemy.engine import make_url
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Connection, make_url
 
 from policy_atlas.ops import commands
 from policy_atlas.ops.errors import OpsError
@@ -58,6 +62,22 @@ class _FakeCognito:
         return {"Users": [{"Attributes": [{"Name": "sub", "Value": sub}]}]}
 
 
+def _grant_ops(conn: Connection) -> bool:
+    """Give dev-user the ops role; do nothing when they hold it already.
+
+    Returns:
+        False when dev-user is not enrolled yet (the full seed has not run).
+    """
+    row = conn.execute(
+        text("SELECT is_ops, org_id FROM app_user WHERE user_id = 'dev-user'")
+    ).one_or_none()
+    if row is None or row.org_id is None:
+        return False
+    if not row.is_ops:
+        print(f"ops: {commands.set_ops(conn, grant=True, sub='dev-user').summary()}")
+    return True
+
+
 def main() -> int:
     url = make_url(os.environ.get("DATABASE_URL", _DEV_URL))
     if url.host not in ("localhost", "127.0.0.1"):
@@ -80,6 +100,13 @@ def main() -> int:
         )
         return 2
 
+    if "--ops-only" in sys.argv[1:]:
+        with engine.begin() as conn:
+            if _grant_ops(conn):
+                return 0
+        print("dev-user is not enrolled yet — run `make dev-seed` once", file=sys.stderr)
+        return 2
+
     cognito = _FakeCognito()
     with engine.begin() as conn:
         try:
@@ -96,8 +123,13 @@ def main() -> int:
                 org=org,
             )
             print(f"enrolled {sub}: {enrolment.summary()}")
-        change = commands.set_admin(conn, grant=True, email="dev-admin@local.test")
-        print(f"admin: {change.summary()}")
+        # A second run finds the flag already set; the command refuses a repeat grant.
+        if not conn.execute(
+            text("SELECT is_admin FROM app_user WHERE user_id = 'dev-admin'")
+        ).scalar_one():
+            change = commands.set_admin(conn, grant=True, email="dev-admin@local.test")
+            print(f"admin: {change.summary()}")
+        _grant_ops(conn)
 
     print(
         f"""

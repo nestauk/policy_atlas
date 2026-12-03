@@ -153,6 +153,10 @@ Where the variables are read:
 - `make fe-api-smoke`: a short browser test of the built web app against the real local API and
   the `policy_atlas_smoke` database.
 - `cd frontend && pnpm e2e`: the mock-data browser journey (`VITE_MOCK=1`, no backend).
+- `make dev-ops`, then open `http://localhost:5175`: the ops pages against the real local ops
+  server (port 8001), signed in as `dev-user` with the ops role. Run `make dev-seed` once first.
+  It can run beside `make dev`. The local ops server uses the database owner's login, not
+  `pa_ops`, and cannot send email.
 - The ops pages against mock data, with no backend:
   `cd frontend && VITE_MOCK=1 pnpm exec vite --config vite.ops.config.ts --port 5288 --strictPort`,
   then open `http://localhost:5288/announcements`.
