@@ -5,6 +5,7 @@ import type { components } from "../../api/gen/types";
 import { useRewriteReport, useStartAssessments } from "../../api/mutations";
 import { useLonglist, useTask, useTaskReport } from "../../api/queries";
 import { actionFailedNotice } from "../../lib/errors";
+import { feedbackEnabled } from "../../lib/feedback";
 import { scrub } from "../../lib/scrub";
 import {
   assessLabel,
@@ -37,7 +38,10 @@ import {
 import { downloadFilename, sectionNavLabel, triggerTextDownload } from "../artefactPresentation";
 import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, SourceDossier } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
+import { SCOPING_INTENT } from "../feedback/questions";
+import { UseIntentPrompt } from "../feedback/UseIntentPrompt";
 import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
+import { usePublicView } from "../publicView";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
 import { comparisonName, comparisonRows, reportMarkdown, sectionKey } from "./assessmentPresentation";
@@ -119,6 +123,7 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
 export function ReportView({ taskId }: { taskId: string }) {
   const read = useTaskReport(taskId);
   const task = useTask(taskId);
+  const isPublicView = usePublicView();
   const longlist = useLonglist(taskId);
   const assess = useStartAssessments(taskId);
   const rewrite = useRewriteReport(taskId);
@@ -207,6 +212,10 @@ export function ReportView({ taskId }: { taskId: string }) {
   const firstFolding = sections.findIndex((section) => section.role !== "key_findings");
   const assessed = comparisonRows(report).filter((row) => row.option_id != null && !row.current_policy);
   const entries = sections.map((section, index) => ({ id: sectionAnchor(section.title, index), title: sectionNavLabel(section, Infinity) }));
+  // The use-intent question opens at the conclusions, as on an Evidence search
+  // report. This report has no such section now, so it is the last section.
+  const conclusionsAt = sections.findIndex((section) => section.role === "conclusions");
+  const useIntentTriggerAt = conclusionsAt === -1 ? sections.length - 1 : conclusionsAt;
 
   return (
     <ReportPage entries={entries}>
@@ -277,6 +286,17 @@ export function ReportView({ taskId }: { taskId: string }) {
 
         {(page?.references ?? []).length > 0 && <ReferencesSection references={page?.references ?? []} onOpenReference={setSource} />}
       </FullReportExpandProvider>
+
+      {/* In-app feedback, element C. The answer is about this report's
+          artefact, so a rewritten report is asked about again. */}
+      {feedbackEnabled("use_intent_scoping") && !isPublicView && page != null && sections.length > 0 && (
+        <UseIntentPrompt
+          taskId={taskId}
+          artefactId={page.artefact_id}
+          question={SCOPING_INTENT}
+          triggerId={sectionAnchor(sections[useIntentTriggerAt].title, useIntentTriggerAt)}
+        />
+      )}
 
       <ClaimPanel
         taskId={taskId}

@@ -52,3 +52,20 @@ export const TOC_INTENT: IntentQuestion = {
     other: "Other",
   },
 };
+
+/** On an Options scoping comparison report. */
+export const SCOPING_INTENT: IntentQuestion = {
+  surface: "scoping_report",
+  title: "Would you use this options report in your work?",
+  corner: "Would you use this report?",
+  reasons: {
+    missing_options: "Missing options",
+    wrong_assessment: "Assessment seems wrong",
+    missing_evidence: "Missing evidence",
+    wrong_emphasis: "Wrong emphasis",
+    accuracy_concern: "Accuracy concern",
+    length: "Length",
+    tone_or_format: "Tone or format",
+    other: "Other",
+  },
+};
