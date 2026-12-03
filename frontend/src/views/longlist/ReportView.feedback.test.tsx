@@ -1,7 +1,8 @@
 /**
  * The use-intent question on an Options scoping comparison report (in-app
  * feedback, element C): when the page mounts it, what opens it, and what it
- * sends. The dialog itself is tested in `feedback/UseIntentPrompt.test.tsx`.
+ * sends. While a follow-up is due, the page asks that question. The dialog
+ * itself is tested in `feedback/UseIntentPrompt.test.tsx`.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
@@ -16,15 +17,19 @@ import { SCOPING_INTENT } from "../feedback/questions";
 import { ReportView } from "./ReportView";
 
 const state = vi.hoisted(() => ({
-  on: true,
+  elements: [] as string[],
+  due: [] as unknown[],
   publicView: false,
   submit: vi.fn(),
+  shown: vi.fn(),
 }));
-vi.mock("../../lib/feedback", () => ({ feedbackEnabled: (element: string) => state.on && element === "use_intent_scoping" }));
+vi.mock("../../lib/feedback", () => ({ feedbackEnabled: (element: string) => state.elements.includes(element) }));
 vi.mock("../publicView", () => ({ usePublicView: () => state.publicView }));
 vi.mock("../../api/feedback", () => ({
   useFeedback: () => ({ data: [] }),
   useSubmitFeedback: () => ({ mutate: state.submit, isPending: false, isError: false }),
+  useFollowUps: () => ({ data: state.due, isPending: false }),
+  useMarkFollowUpsShown: () => ({ mutate: state.shown }),
 }));
 vi.mock("../../auth", () => ({ useAuth: () => ({ user: { sub: "ada" } }) }));
 vi.mock("../../api/queries", () => ({
@@ -65,9 +70,11 @@ function renderReport(report: unknown = REPORT) {
 const dialog = () => screen.queryByRole("dialog", { name: SCOPING_INTENT.title });
 
 beforeEach(() => {
-  state.on = true;
+  state.elements = ["use_intent_scoping"];
+  state.due = [];
   state.publicView = false;
   state.submit.mockReset();
+  state.shown.mockReset();
   observers = [];
   window.localStorage.clear();
   vi.stubGlobal(
@@ -120,7 +127,7 @@ describe("the use-intent question on an options report", () => {
   });
 
   it.each([
-    ["the flag is off", () => void (state.on = false), REPORT],
+    ["the flag is off", () => void (state.elements = []), REPORT],
     ["the reader is on the public page", () => void (state.publicView = true), REPORT],
     ["the report has no written page", () => undefined, { ...REPORT, page: null }],
   ])("is not on the page when %s", (_name, arrange, report) => {
@@ -129,5 +136,29 @@ describe("the use-intent question on an options report", () => {
 
     expect(observers.filter((observer) => observer.target?.id.startsWith("section-"))).toEqual([]);
     expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it("asks the follow-up at the same trigger when one is due for the report", async () => {
+    const artefactId = REPORT.page!.artefact_id;
+    state.elements = ["use_intent_scoping", "use_follow_up"];
+    state.due = [{ task_id: TASK_ID, target_type: "report", target_id: artefactId }];
+    const user = userEvent.setup();
+    renderReport();
+
+    const watching = observers.filter((observer) => observer.target?.id.startsWith("section-"));
+    expect(watching.map((observer) => observer.target?.id)).toEqual([expect.stringMatching(LAST_SECTION)]);
+    act(() => watching[0].fire([{ isIntersecting: true }]));
+
+    expect(dialog()).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Did you use this options report in your work?" })).toBeInTheDocument();
+    expect(state.shown).toHaveBeenCalledWith([{ target_type: "report", target_id: artefactId }]);
+    await user.click(screen.getByRole("button", { name: "Yes, as it was" }));
+    expect(state.submit).toHaveBeenCalledWith({
+      kind: "use_outcome",
+      surface: "output_follow_up",
+      task_id: TASK_ID,
+      artefact_id: artefactId,
+      use_outcome: "as_is",
+    });
   });
 });

@@ -5,7 +5,6 @@ import type { components } from "../../api/gen/types";
 import { useRewriteReport, useStartAssessments } from "../../api/mutations";
 import { useLonglist, useTask, useTaskReport } from "../../api/queries";
 import { actionFailedNotice } from "../../lib/errors";
-import { feedbackEnabled } from "../../lib/feedback";
 import { scrub } from "../../lib/scrub";
 import {
   assessLabel,
@@ -38,8 +37,8 @@ import {
 import { downloadFilename, sectionNavLabel, triggerTextDownload } from "../artefactPresentation";
 import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, SourceDossier } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
-import { SCOPING_INTENT } from "../feedback/questions";
-import { UseIntentPrompt } from "../feedback/UseIntentPrompt";
+import { OutputQuestion } from "../feedback/OutputQuestion";
+import { SCOPING_QUESTIONS } from "../feedback/questions";
 import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
 import { usePublicView } from "../publicView";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
@@ -288,12 +287,14 @@ export function ReportView({ taskId }: { taskId: string }) {
       </FullReportExpandProvider>
 
       {/* In-app feedback, element C. The answer is about this report's
-          artefact, so a rewritten report is asked about again. */}
-      {feedbackEnabled("use_intent_scoping") && !isPublicView && page != null && sections.length > 0 && (
-        <UseIntentPrompt
+          artefact, so a rewritten report is asked about again. While a
+          follow-up is due, the same trigger asks it. The component checks
+          the flags. */}
+      {!isPublicView && page != null && sections.length > 0 && (
+        <OutputQuestion
           taskId={taskId}
           artefactId={page.artefact_id}
-          question={SCOPING_INTENT}
+          questions={SCOPING_QUESTIONS}
           triggerId={sectionAnchor(sections[useIntentTriggerAt].title, useIntentTriggerAt)}
         />
       )}

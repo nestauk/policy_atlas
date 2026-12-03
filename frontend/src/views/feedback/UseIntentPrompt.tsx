@@ -1,21 +1,30 @@
 /**
- * "Would you use this report in your work?" (in-app feedback, element C).
+ * "Would you use this report in your work?" (in-app feedback, element C), and
+ * its follow-up three weeks later, "Did you use this report in your work?".
  *
- * The page that mounts it gives the words, the reasons, the target and the
- * trigger, so one dialog serves a report and a theory of change.
+ * The page that mounts it gives the question (the words, the answers and the
+ * reasons), the target and the trigger, so one dialog serves both questions
+ * on a report and on a theory of change.
  *
  * A centred dialog in front of the output. It opens by itself when the user
  * scrolls down as far as the trigger element and there is no stored answer. The
- * answer is saved on the first click, and a second step opens in place: an
- * optional follow-up for "Yes, with edits" and "No", a short confirmation for
- * "Yes, as it is". The heading of the second step is "You said: [answer]"
- * with a "Back" link, which shows the three answers again so that the user
- * can change the answer. "Not now" (or Escape) is saved as `dismissed`.
+ * answer is saved on the first click, and a second step opens in place: the
+ * optional chips and note of the answer, or a short confirmation for an
+ * answer that has none. The heading of the second step is "You said:
+ * [answer]" with a "Back" link, which shows the answers again so that the
+ * user can change the answer. "Not now" (or Escape) is saved as `dismissed`.
  * After that, and after an answer, a small button stays in the bottom-right
  * corner and opens the dialog again.
  */
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react";
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { useFeedback, useSubmitFeedback } from "../../api/feedback";
@@ -26,25 +35,94 @@ import { LINK_CLASS } from "../../ui/brand/inlineActions";
 import { ChoiceChip } from "../../ui/feedback/ChoiceChip";
 import { portalContainer } from "../../ui/radix/portal";
 import { SHEET_SCRIM_CLASS } from "../../ui/radix/Sheet";
-import type { ChangeReason, IntentQuestion, UseIntentBody } from "./questions";
-
-type UseIntent = UseIntentBody["use_intent"];
-type Answer = Exclude<UseIntent, "dismissed">;
-
-/** The three answers, in display order. */
-const ANSWER_LABELS: Readonly<Record<Answer, string>> = {
-  as_is: "Yes, as it is",
-  with_edits: "Yes, with edits",
-  no: "No",
-};
-const ANSWERS = Object.keys(ANSWER_LABELS) as Answer[];
+import { answerBody, type Question, type SecondStep } from "./questions";
 
 const TITLE_CLASS = "font-display text-lead font-bold text-navy";
 
-/** The answers that open the follow-up. */
-const WITH_FOLLOW_UP: ReadonlySet<Answer> = new Set(["with_edits", "no"]);
+/** The answer of "Not now". It is not one of a question's answers. */
+const DISMISSED = "dismissed";
 
-type Sent = Pick<UseIntentBody, "use_intent" | "change_reasons">;
+/** A stored answer: its code, and the chips of its second step. */
+interface Sent {
+  answer: string;
+  chips: string[];
+}
+
+/**
+ * The optional second step of an answer: chips, a note, "Send" and "Skip".
+ * The dialog and the card on the tasks list both show it.
+ *
+ * Args:
+ *   step: The heading and the chips.
+ *   pending: Whether a save is in progress.
+ *   error: The message of a failed save, if any.
+ *   onSend: Called with the chosen chips and the note (null when empty).
+ *   onSkip: Called when the user leaves the step with nothing more to send.
+ */
+export function SecondStepForm({
+  step,
+  pending,
+  error,
+  onSend,
+  onSkip,
+}: {
+  step: SecondStep;
+  pending: boolean;
+  error: ReactNode;
+  onSend: (chips: string[], note: string | null) => void;
+  onSkip: () => void;
+}) {
+  const uid = useId();
+  const [chips, setChips] = useState<string[]>([]);
+  const [note, setNote] = useState("");
+  return (
+    <>
+      <p id={`${uid}-change`} className="mt-4 text-body font-bold text-navy">
+        {step.prompt} <span className="font-normal text-grey">(optional)</span>
+      </p>
+      <div role="group" aria-labelledby={`${uid}-change`} className="mt-3 flex flex-wrap gap-2">
+        {Object.entries(step.chips).map(([value, label]) => (
+          <ChoiceChip
+            key={value}
+            selected={chips.includes(value)}
+            onClick={() =>
+              setChips((chosen) =>
+                chosen.includes(value) ? chosen.filter((one) => one !== value) : [...chosen, value],
+              )
+            }
+          >
+            {label}
+          </ChoiceChip>
+        ))}
+      </div>
+      <label htmlFor={`${uid}-note`} className="mt-3 block text-meta font-semibold text-navy">
+        Anything else? <span className="font-normal text-grey">(optional)</span>
+      </label>
+      <textarea
+        id={`${uid}-note`}
+        rows={2}
+        value={note}
+        maxLength={2000}
+        onChange={(event) => setNote(event.target.value)}
+        className="mt-1.5 w-full border border-line-2 bg-paper px-3 py-2.5 text-body text-navy outline-none focus:border-blue"
+      />
+      {error}
+      <div className="mt-3 flex gap-2">
+        <Button
+          variant="outline"
+          className="min-h-11"
+          disabled={pending}
+          onClick={() => onSend(chips, note.trim() || null)}
+        >
+          Send
+        </Button>
+        <Button variant="ghost" className="min-h-11" onClick={onSkip}>
+          Skip
+        </Button>
+      </div>
+    </>
+  );
+}
 
 /** What the page can do to the dialog. */
 export interface UseIntentHandle {
@@ -53,18 +131,21 @@ export interface UseIntentHandle {
 }
 
 /**
- * The use-intent question of one output: the dialog and its corner button.
+ * One question about the use of one output: the dialog and its corner button.
  *
  * Args:
  *   taskId: The task.
  *   artefactId: The report. Absent for a theory of change: the answer is then
  *     about the task.
- *   question: The words, the surface and the reasons.
+ *   question: The words, the surface, the answers and their second steps.
  *   triggerId: The `id` of the element that opens the dialog when it comes
  *     into view (the conclusions of a report).
  *   canOpen: Asked each time the dialog is about to open by itself. False
  *     keeps it closed until the next trigger. Give the same function on each
  *     render: a new one makes a new observer.
+ *   onShown: Called when the dialog of a follow-up opens by itself, so that
+ *     the caller can store the first show. Give the same function on each
+ *     render. The use-intent question keeps its first show in the browser.
  *   ref: Lets the page open the dialog on its own trigger (an export).
  */
 export function UseIntentPrompt({
@@ -73,34 +154,39 @@ export function UseIntentPrompt({
   question,
   triggerId,
   canOpen,
+  onShown,
   ref,
 }: {
   taskId: string;
   artefactId?: string;
-  question: IntentQuestion;
+  question: Question;
   triggerId: string;
   canOpen?: () => boolean;
+  onShown?: () => void;
   ref?: Ref<UseIntentHandle>;
 }) {
-  const uid = useId();
   const userId = useAuth().user?.sub ?? "";
   // The id of the target of the stored record: the report, else the task.
   const targetId = artefactId ?? taskId;
-  const changeReasons = Object.keys(question.reasons) as ChangeReason[];
-  const records = useFeedback(taskId, "use_intent");
+  const isIntent = question.kind === "use_intent";
+  const records = useFeedback(taskId, question.kind);
   const submit = useSubmitFeedback(taskId);
   const [open, setOpen] = useState(false);
   // What this visit sent last. It stands in for the stored record until the
   // record is read again, so that a fast "close" cannot overwrite an answer.
   const [sent, setSent] = useState<Sent | null>(null);
   // The answer that the user chose, while its second step is open.
-  const [chosen, setChosen] = useState<Answer | null>(null);
-  const [reasons, setReasons] = useState<ChangeReason[]>([]);
-  const [note, setNote] = useState("");
+  const [chosen, setChosen] = useState<string | null>(null);
 
-  const stored = records.data?.find((record) => record.target_id === targetId)?.payload as
-    | Sent
-    | undefined;
+  const payload = records.data?.find((record) => record.target_id === targetId)?.payload;
+  const storedAnswer = payload?.[question.kind] as string | undefined;
+  const stored: Sent | undefined =
+    payload === undefined || storedAnswer === undefined
+      ? undefined
+      : {
+          answer: storedAnswer,
+          chips: (payload[question.steps[storedAnswer]?.field ?? ""] ?? []) as string[],
+        };
   const current = sent ?? stored;
   // Nothing is asked until the stored answer is read: asking a user who
   // answered is the one mistake to avoid.
@@ -118,31 +204,32 @@ export function UseIntentPrompt({
       if (!entries.some((entry) => entry.isIntersecting)) return;
       if (canOpen !== undefined && !canOpen()) return;
       observer.disconnect();
-      markShown(userId, targetId, new Date());
+      if (isIntent) markShown(userId, targetId, new Date());
+      else onShown?.();
       setOpen(true);
     });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [unasked, triggerId, userId, targetId, canOpen]);
+  }, [unasked, triggerId, userId, targetId, canOpen, isIntent, onShown]);
 
   useImperativeHandle(ref, () => ({
     ask: () => {
       if (!unasked || (canOpen !== undefined && !canOpen())) return;
-      markShown(userId, targetId, new Date());
+      if (isIntent) markShown(userId, targetId, new Date());
+      else onShown?.();
       setOpen(true);
     },
   }));
 
-  const send = (body: Pick<UseIntentBody, "use_intent" | "change_reasons" | "note">) => {
-    submit.mutate({
-      kind: "use_intent",
+  const send = (answer: string, second?: { chips: string[]; note: string | null }) => {
+    const output = {
       surface: question.surface,
-      task_id: taskId,
-      artefact_id: artefactId,
-      shown_at: markShown(userId, targetId, new Date()),
-      ...body,
-    });
-    setSent({ use_intent: body.use_intent, change_reasons: body.change_reasons });
+      taskId,
+      artefactId,
+      shownAt: isIntent ? markShown(userId, targetId, new Date()) : undefined,
+    };
+    submit.mutate(answerBody(question, output, answer, second));
+    setSent({ answer, chips: second?.chips ?? [] });
   };
   const close = () => {
     setOpen(false);
@@ -150,23 +237,22 @@ export function UseIntentPrompt({
   };
   // "Not now", Escape or a click outside. Only the first one is new to record.
   const dismiss = () => {
-    if (current === undefined) send({ use_intent: "dismissed" });
+    if (current === undefined) send(DISMISSED);
     close();
   };
-  const choose = (answer: Answer) => {
-    send({ use_intent: answer });
-    setReasons([]);
-    setNote("");
+  const choose = (answer: string) => {
+    send(answer);
     setChosen(answer);
   };
 
-  const answered = current !== undefined && current.use_intent !== "dismissed";
+  const answered = current !== undefined && current.answer !== DISMISSED;
   const recorded = answered
     ? [
-        ANSWER_LABELS[current.use_intent as Answer],
-        ...(current.change_reasons ?? []).map((value) => question.reasons[value]),
+        question.answers[current.answer],
+        ...current.chips.map((value) => question.steps[current.answer]?.chips[value]),
       ].join(" · ")
     : null;
+  const step = chosen === null ? undefined : question.steps[chosen];
   const error = submit.isError && (
     <p role="alert" className="mt-2 text-meta text-red">
       We could not save your answer. Try again.
@@ -201,7 +287,7 @@ export function UseIntentPrompt({
             ) : (
               <div className="flex flex-wrap items-center gap-x-3">
                 <Dialog.Title className={TITLE_CLASS}>
-                  You said: {ANSWER_LABELS[chosen]}
+                  You said: {question.answers[chosen]}
                 </Dialog.Title>
                 <span aria-hidden="true" className="text-grey">
                   |
@@ -217,7 +303,7 @@ export function UseIntentPrompt({
                 </button>
               </div>
             )}
-            {chosen !== null && !WITH_FOLLOW_UP.has(chosen) ? (
+            {chosen !== null && step === undefined ? (
               <>
                 <p role="status" className="mt-4 text-body text-navy">
                   Thank you. Your answer is saved.
@@ -228,69 +314,17 @@ export function UseIntentPrompt({
                   </Button>
                 </div>
               </>
-            ) : chosen !== null ? (
-              <>
-                <p id={`${uid}-change`} className="mt-4 text-body font-bold text-navy">
-                  What would need to change?{" "}
-                  <span className="font-normal text-grey">(optional)</span>
-                </p>
-                <div
-                  role="group"
-                  aria-labelledby={`${uid}-change`}
-                  className="mt-3 flex flex-wrap gap-2"
-                >
-                  {changeReasons.map((value) => (
-                    <ChoiceChip
-                      key={value}
-                      selected={reasons.includes(value)}
-                      onClick={() =>
-                        setReasons((chosen) =>
-                          chosen.includes(value)
-                            ? chosen.filter((one) => one !== value)
-                            : [...chosen, value],
-                        )
-                      }
-                    >
-                      {question.reasons[value]}
-                    </ChoiceChip>
-                  ))}
-                </div>
-                <label
-                  htmlFor={`${uid}-note`}
-                  className="mt-3 block text-meta font-semibold text-navy"
-                >
-                  Anything else? <span className="font-normal text-grey">(optional)</span>
-                </label>
-                <textarea
-                  id={`${uid}-note`}
-                  rows={2}
-                  value={note}
-                  maxLength={2000}
-                  onChange={(event) => setNote(event.target.value)}
-                  className="mt-1.5 w-full border border-line-2 bg-paper px-3 py-2.5 text-body text-navy outline-none focus:border-blue"
-                />
-                {error}
-                <div className="mt-3 flex gap-2">
-                  <Button
-                    variant="outline"
-                    className="min-h-11"
-                    disabled={submit.isPending}
-                    onClick={() => {
-                      send({
-                        use_intent: chosen,
-                        change_reasons: reasons,
-                        note: note.trim() || null,
-                      });
-                      close();
-                    }}
-                  >
-                    Send
-                  </Button>
-                  <Button variant="ghost" className="min-h-11" onClick={close}>
-                    Skip
-                  </Button>
-                </div>
-              </>
+            ) : chosen !== null && step !== undefined ? (
+              <SecondStepForm
+                step={step}
+                pending={submit.isPending}
+                error={error}
+                onSend={(chips, note) => {
+                  send(chosen, { chips, note });
+                  close();
+                }}
+                onSkip={close}
+              />
             ) : (
               <>
                 {recorded !== null && (
@@ -299,7 +333,7 @@ export function UseIntentPrompt({
                   </p>
                 )}
                 <div className="mt-4 flex flex-col gap-2">
-                  {ANSWERS.map((answer) => (
+                  {Object.entries(question.answers).map(([answer, label]) => (
                     <Button
                       key={answer}
                       variant="outline"
@@ -307,7 +341,7 @@ export function UseIntentPrompt({
                       disabled={submit.isPending}
                       onClick={() => choose(answer)}
                     >
-                      {ANSWER_LABELS[answer]}
+                      {label}
                     </Button>
                   ))}
                 </div>

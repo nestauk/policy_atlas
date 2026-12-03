@@ -203,6 +203,56 @@ export function useRetractFeedback(taskId: string, kind: FeedbackKind) {
   });
 }
 
+/** One follow-up question that is due for the caller. */
+export type FollowUp = components["schemas"]["FollowUpOut"];
+
+/**
+ * `GET /api/v1/feedback/follow-ups`: the follow-up questions ("Did you use
+ * this in your work?") that are due for the caller.
+ *
+ * Args:
+ *   taskId: Read one task only, for its output page. The follow-up of the
+ *     task is then returned while it is due, answered or not. Absent for the
+ *     tasks list: every due follow-up that has no answer, newest output first.
+ *
+ * Returns:
+ *   The query. Its data is the list of due follow-ups.
+ */
+export function useFollowUps(taskId?: string) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: ["follow-ups", taskId ?? "all"] as const,
+    queryFn: async () => {
+      const { data, error } = await client.GET("/api/v1/feedback/follow-ups", {
+        params: { query: taskId === undefined ? {} : { task_id: taskId } },
+      });
+      if (error) raise(error);
+      return data.data;
+    },
+    // The list of the tasks list is read once for each visit and not again:
+    // a new read leaves out an answered row, and the row must stay while its
+    // second step is open. No cache, so the next visit reads the list again.
+    ...(taskId === undefined ? { staleTime: Infinity, gcTime: 0 } : {}),
+  });
+}
+
+/**
+ * `POST /api/v1/feedback/follow-ups/shown`: store that follow-up questions
+ * were shown. The API keeps the first show of each one. A failure is not
+ * shown to the user: the answer stores its own show.
+ */
+export function useMarkFollowUpsShown() {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: async (targets: Pick<FollowUp, "target_type" | "target_id">[]) => {
+      const { error } = await client.POST("/api/v1/feedback/follow-ups/shown", {
+        body: { targets },
+      });
+      if (error) raise(error);
+    },
+  });
+}
+
 /** A page event that the frontend sends to the analytics relay. */
 export type AnalyticsEvent =
   paths["/api/v1/analytics/events"]["post"]["requestBody"]["content"]["application/json"]["event"];

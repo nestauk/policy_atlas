@@ -5,7 +5,6 @@ import { useSearchParams } from "react-router";
 
 import { useFunnel, useTask, useToc, useTocEvidence, useTocProposals } from "../../api/queries";
 import { formatDate } from "../../lib/dates";
-import { feedbackEnabled } from "../../lib/feedback";
 import { formatCount } from "../../lib/format";
 import { scrub } from "../../lib/scrub";
 import type { LiveSection, LiveSketch } from "../../store";
@@ -18,8 +17,9 @@ import { REPORT_BODY_CLASS } from "../artefactPresentation";
 import { ReportExpandScope, seedReportExpanded } from "../ArtefactOutline";
 import { LiveDraft, SeePlanLink, SourceDossier, usePrefersReducedMotion } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
-import { TOC_INTENT } from "../feedback/questions";
-import { UseIntentPrompt, type UseIntentHandle } from "../feedback/UseIntentPrompt";
+import { OutputQuestion } from "../feedback/OutputQuestion";
+import { TOC_QUESTIONS } from "../feedback/questions";
+import type { UseIntentHandle } from "../feedback/UseIntentPrompt";
 import { usePlanPanel } from "../planPanel";
 import { usePublicView } from "../publicView";
 import { REPORT_ACTIONS_CLASS, REPORT_DATELINE_CLASS, REPORT_TITLE_CLASS, ReportFacts, ReportKindRow, ReportPage, type ReportFact } from "../reportPage";
@@ -569,9 +569,10 @@ function TocPage({ taskId }: { taskId: string }) {
       )}
       {/* In-app feedback, element C: asked once the theory is checked and its
           report is written, at the end of Detailed information or after an
-          export. Never over an edit form. */}
-      {feedbackEnabled("use_intent_toc") && !isPublicView && graph.check_status === "checked" && report !== null && (
-        <UseIntentPrompt ref={useIntent} taskId={taskId} question={TOC_INTENT} triggerId={DETAIL_END_ID} canOpen={noEditFormOpen} />
+          export. Never over an edit form. While a follow-up is due, the
+          same triggers ask it. The component checks the flags. */}
+      {!isPublicView && graph.check_status === "checked" && report !== null && (
+        <OutputQuestion ref={useIntent} taskId={taskId} questions={TOC_QUESTIONS} triggerId={DETAIL_END_ID} canOpen={noEditFormOpen} />
       )}
       {reference !== null && <SourceDossier taskId={taskId} sourceRef={reference} onClose={() => setReference(null)} />}
       {toast !== null && <UndoToast text={toast} onUndo={undoLast} onClose={dismissToast} />}

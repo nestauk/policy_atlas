@@ -91,8 +91,8 @@ import {
 } from "./feedback/ClaimFlag";
 import { MissingPaperCard } from "./feedback/MissingPaper";
 import { TrackAction, TrackEvent } from "./feedback/TrackEvent";
-import { REPORT_INTENT } from "./feedback/questions";
-import { UseIntentPrompt } from "./feedback/UseIntentPrompt";
+import { OutputQuestion } from "./feedback/OutputQuestion";
+import { REPORT_QUESTIONS } from "./feedback/questions";
 import { feedbackEnabled } from "../lib/feedback";
 import {
   DisclosureHeading,
@@ -4166,16 +4166,17 @@ function ArtefactReport() {
 
           ...frontSections.map(renderSection),
 
-          // In-app feedback, element C: the use-intent question opens in
-          // front of the report when the reader reaches the conclusions (the
-          // last section, when a report has no conclusions). Not on the
-          // baseline of an options task: the question is about a report.
-          feedbackEnabled("use_intent") && !isPublicView && !baseline && sections.length > 0 ? (
-            <UseIntentPrompt
+          // In-app feedback, element C: the use-intent question, or its
+          // follow-up when one is due, opens in front of the report when the
+          // reader reaches the conclusions (the last section, when a report
+          // has no conclusions). Not on the baseline of an options task: the
+          // question is about a report. The component checks the flags.
+          !isPublicView && !baseline && sections.length > 0 ? (
+            <OutputQuestion
               key="use-intent"
               taskId={taskId}
               artefactId={data.artefact_id}
-              question={REPORT_INTENT}
+              questions={REPORT_QUESTIONS}
               triggerId={sectionAnchor(
                 sections[useIntentTriggerAt].title,
                 useIntentTriggerAt,

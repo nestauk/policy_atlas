@@ -15,6 +15,8 @@ export type FeedbackElement =
   // The use-intent question on a theory of change, and on an options report.
   | "use_intent_toc"
   | "use_intent_scoping"
+  // "Did you use this in your work?", three weeks after an output.
+  | "use_follow_up"
   | "claim_flag"
   | "problem_report"
   | "onboarding"
