@@ -3,6 +3,7 @@
 Run: uv run --project backend python scripts/evals/post_screening_and_synthesis/tests/test_synthesis.py
 """
 
+import argparse
 import importlib
 import json
 import logging
@@ -25,7 +26,8 @@ identify_ref, load_cached_ref = (
     _ground_truth.identify_ref,
     _ground_truth.load_cached_ref,
 )
-score = importlib.import_module("02_run_evals").score
+_run_evals = importlib.import_module("02_run_evals")
+score, run_label = _run_evals.score, _run_evals.run_label
 
 # The Overton script reads its API key on import. These checks make no request.
 os.environ.setdefault("OVERTON_API_KEY", "unused")
@@ -151,6 +153,16 @@ def test_filter_test_set_keeps_file_order_and_rejects_unknown() -> None:
         assert "no_such_briefing" in str(exc)
     else:
         raise AssertionError("unknown Doc ID should fail")
+
+
+def test_run_label_accepts_hyphenated_lower_case_only() -> None:
+    assert run_label("judge-v2") == "judge-v2"
+    for bad in ("Judge-v2", "judge v2", "a/b", "-x", ""):
+        try:
+            run_label(bad)
+        except argparse.ArgumentTypeError:
+            continue
+        raise AssertionError(f"{bad!r} should be rejected")
 
 
 def test_pick_docs_new_in_test_set_unless_already_on_disk() -> None:

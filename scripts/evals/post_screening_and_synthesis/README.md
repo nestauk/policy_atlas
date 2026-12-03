@@ -122,10 +122,27 @@ uv run --project backend --env-file backend/.env \
   python scripts/evals/post_screening_and_synthesis/02_run_evals.py \
   --docs airports_health_impacts \
   --depth deep \
-  --run-label example
+  --run-label baseline \
+  --description "Baseline for the deep analysis depth. No change to the pipeline or the judge."
 ```
 
 Replace `airports_health_impacts` with the desired briefing ID.
+
+**Naming a run.** `--run-label` is required. The script builds the run name `<date>-<depth>-<label>`, for example `2026-11-05-deep-judge-v2`. The results folder, the S3 prefix and the Langfuse run all use this one name. The Langfuse experiment name is always `synthesis-coverage`.
+
+- Use lower-case letters, digits and hyphens.
+- Say what differs from the baseline (`judge-v2`, `select-top20`), not what you expect to find. Use `baseline` for a run with no change.
+- Leave out the git commit, the judge model and the judge prompt hash. The script records them as metadata on the run.
+- Two runs with the same label, depth and date share one name. In Langfuse the second run adds its items to the first, so choose a new label when the code has changed.
+
+**Describing a run.** `--description` is optional but recommended. The text goes to the Langfuse run and into each `eval_results.json`. Write one to three sentences before the run:
+
+- Why: the question that the run answers.
+- Change: what differs, and from which earlier run (give its run name).
+- Scope: which briefings, when it is not the full set.
+- Caveat: anything that makes the numbers hard to compare, for example a changed ground truth.
+
+Do not put results in the description. The scores are attached to the run.
 
 [TODO: Document standard experiment configuration, including analysis depth, model versions and which briefings to include.]
 
@@ -150,7 +167,7 @@ Results are saved under:
 | `report.md` | Generated Policy Atlas report |
 | `facts.csv` | Ground-truth facts, judge verdicts and explanations |
 | `corpus.csv` | Ingested references and processing status |
-| `eval_results.json` | Coverage scores, run metadata and costs |
+| `eval_results.json` | Coverage scores, run description, run metadata and costs |
 
 Evaluation runs and model calls are also tracked in Langfuse.
 

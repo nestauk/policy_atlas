@@ -5,14 +5,16 @@ Usage (from the repo root; needs DATABASE_URL, OPENAI_API_KEY and, unless
 
     uv run --project backend --env-file backend/.env \\
         python scripts/evals/post_screening_and_synthesis/02_run_evals.py \\
-        --docs airports_health_impacts --depth landscape --no-langfuse
+        --docs airports_health_impacts --depth landscape --run-label baseline \\
+        --description "Why this run, and what differs from which earlier run" \\
+        --no-langfuse
 
 Per briefing: a task with an approved plan is seeded, every resolved reference is
 ingested as an upload with a stage-1 ``relevant`` screen row (so the walk's own
 stage-1 screening has nothing to do), the plan walk runs with no search backends, and
 the Result artefact is rendered as markdown. Outputs land in
-``results/runs/<date>-<depth>-<label>/``. Task rows are kept so the report can be
-opened in the app.
+``results/runs/<date>-<depth>-<label>/``, and the Langfuse run has the same name as
+that folder. Task rows are kept so the report can be opened in the app.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -407,6 +410,19 @@ def score(
     }
 
 
+def run_label(value: str) -> str:
+    """Check a ``--run-label``: it becomes a folder name, an S3 prefix and a run name.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not lower-case words joined by hyphens.
+    """
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", value):
+        raise argparse.ArgumentTypeError(
+            f"{value!r}: use lower-case letters, digits and hyphens, e.g. judge-v2"
+        )
+    return value
+
+
 def run_dir(depth: str, label: str) -> Path:
     return RESULTS_DIR / f"{datetime.now(UTC):%Y-%m-%d}-{depth}-{label}"
 
@@ -419,6 +435,7 @@ def run_doc(
     doc: dict[str, str],
     depth: AnalysisDepth,
     out_root: Path,
+    description: str = "",
 ) -> dict[str, Any]:
     """Seed, run, report, judge and score one briefing; write its run folder.
 
@@ -485,6 +502,7 @@ def run_doc(
     )
     record = {
         "doc_id": doc_id,
+        "description": description,
         "depth": depth,
         "git_commit": git_commit(),
         "task_id": str(seeded.task_id),
@@ -561,7 +579,17 @@ def main() -> None:
     parser.add_argument(
         "--depth", choices=("landscape", "standard", "deep"), default="deep"
     )
-    parser.add_argument("--run-label", default="run")
+    parser.add_argument(
+        "--run-label",
+        type=run_label,
+        required=True,
+        help="What differs from the baseline, e.g. baseline or judge-v2",
+    )
+    parser.add_argument(
+        "--description",
+        default="",
+        help="Why this run, what changed and against which earlier run",
+    )
     parser.add_argument("--no-langfuse", action="store_true")
     args = parser.parse_args()
 
@@ -575,7 +603,16 @@ def main() -> None:
 
     if langfuse_client is None:
         for doc in docs:
-            run_doc(engine, client, None, backends, doc, args.depth, out_root)
+            run_doc(
+                engine,
+                client,
+                None,
+                backends,
+                doc,
+                args.depth,
+                out_root,
+                args.description,
+            )
         return
 
     # Same shape as scripts/evals/search/checks/production_recall.py: our own item
@@ -608,11 +645,13 @@ def main() -> None:
                 by_id[item.input["doc_id"]],
                 args.depth,
                 out_root,
+                args.description,
             )
 
     langfuse_client.run_experiment(
         name=EXPERIMENT,
-        run_name=f"{args.run_label}/{args.depth}",
+        run_name=out_root.name,
+        description=args.description or None,
         data=items,
         task=task,
         evaluators=[item_scores],
