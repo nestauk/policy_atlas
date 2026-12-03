@@ -169,6 +169,17 @@ def scrub_nul(value: str) -> str:
     return value.replace("\x00", "")
 
 
+def scrub_nul_deep(value: Any) -> Any:
+    """Strip NUL bytes from every string inside nested lists and dicts."""
+    if isinstance(value, str):
+        return scrub_nul(value)
+    if isinstance(value, list):
+        return [scrub_nul_deep(item) for item in value]
+    if isinstance(value, dict):
+        return {key: scrub_nul_deep(item) for key, item in value.items()}
+    return value
+
+
 def confidence_is_valid(confidence: float) -> bool:
     """Whether a model-returned confidence is in the persistable [0, 1] range."""
     return 0.0 <= confidence <= 1.0

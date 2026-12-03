@@ -16,7 +16,6 @@ from policy_atlas.options_scoping.option_profile.option_profile_prompt import (
     LINE_QUESTIONS,
     MARKED_LINE_SYSTEM_PROMPT,
     PLAIN_LINE_SYSTEM_PROMPT,
-    POTENTIAL_IMPACT_BASELINE_MAX_CHARS,
     POTENTIAL_IMPACT_SYSTEM_PROMPT,
     WHO_DECIDES_CONSIDERATIONS_BLOCK,
     PotentialImpactWire,
@@ -65,7 +64,7 @@ def test_where_given_to_another_line_raises(line_key: str) -> None:
             line_key=line_key,
             plan=_PLAN,
             where="Powys",
-            baseline_sections=[],
+            baseline="",
             options=_OPTIONS,
         )
 
@@ -75,7 +74,7 @@ def test_where_reaches_the_who_decides_line() -> None:
         line_key="who_decides",
         plan=_PLAN,
         where="Powys",
-        baseline_sections=[],
+        baseline="",
         options=_OPTIONS,
     )
     assert "Powys" in str(messages[1]["content"])
@@ -101,7 +100,7 @@ def test_considerations_given_to_another_line_raises(line_key: str) -> None:
             line_key=line_key,
             plan=_PLAN,
             where=None,
-            baseline_sections=[],
+            baseline="",
             options=_OPTIONS,
             considerations=[_WHO_CAN_ACT],
         )
@@ -112,7 +111,7 @@ def test_the_considerations_reach_the_who_decides_user_message_as_a_json_list() 
         line_key="who_decides",
         plan=_PLAN,
         where="Powys",
-        baseline_sections=[],
+        baseline="",
         options=_OPTIONS,
         considerations=[_WHO_CAN_ACT, "Not the Treasury"],
     )
@@ -126,7 +125,7 @@ def test_no_considerations_leaves_the_who_decides_prompt_as_it_was() -> None:
         line_key="who_decides",
         plan=_PLAN,
         where="Powys",
-        baseline_sections=[],
+        baseline="",
         options=_OPTIONS,
     )
     none_given: list[str] | None
@@ -136,7 +135,7 @@ def test_no_considerations_leaves_the_who_decides_prompt_as_it_was() -> None:
                 line_key="who_decides",
                 plan=_PLAN,
                 where="Powys",
-                baseline_sections=[],
+                baseline="",
                 options=_OPTIONS,
                 considerations=none_given,
             )
@@ -161,7 +160,7 @@ def test_potential_impact_messages_carry_the_baseline_and_the_outcomes_as_writte
     plan = {**_PLAN, "where": "Powys"}
     messages = build_potential_impact_messages(
         plan=plan,
-        baseline_sections=[("Drivers", "Employers hire few under-25s.")],
+        baseline="Employers hire few under-25s.",
         options=_OPTIONS,
     )
     user = str(messages[1]["content"])
@@ -171,11 +170,7 @@ def test_potential_impact_messages_carry_the_baseline_and_the_outcomes_as_writte
     assert "cut at" not in user
 
 
-def test_potential_impact_messages_name_a_cut_of_a_long_baseline() -> None:
-    long_text = "x" * (POTENTIAL_IMPACT_BASELINE_MAX_CHARS + 500)
-    messages = build_potential_impact_messages(
-        plan=_PLAN, baseline_sections=[("Drivers", long_text)], options=_OPTIONS
-    )
-    user = str(messages[1]["content"])
-    assert f"cut at {POTENTIAL_IMPACT_BASELINE_MAX_CHARS} characters" in user
-    assert "x" * (POTENTIAL_IMPACT_BASELINE_MAX_CHARS + 1) not in user
+def test_potential_impact_messages_carry_a_long_baseline_uncut() -> None:
+    long_text = "x" * 50_000
+    messages = build_potential_impact_messages(plan=_PLAN, baseline=long_text, options=_OPTIONS)
+    assert long_text in str(messages[1]["content"])

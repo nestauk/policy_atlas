@@ -584,7 +584,7 @@ class OpenAIAgentBackend:
         self,
         *,
         plan: SuggestPlanContext,
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         linked_reports: list[LinkedReportContext],
         bound: int = SUGGEST_BOUND,
         session_id: uuid.UUID | None = None,
@@ -592,7 +592,7 @@ class OpenAIAgentBackend:
         """Suggest options through structured OpenAI output (judgment-class)."""
         messages = build_suggest_messages(
             plan=plan,
-            baseline_sections=baseline_sections,
+            baseline=baseline,
             linked_reports=linked_reports,
             bound=bound,
         )
@@ -898,7 +898,7 @@ class StubAgentBackend:
         self,
         *,
         plan: SuggestPlanContext,
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         linked_reports: list[LinkedReportContext],
         bound: int = SUGGEST_BOUND,
         session_id: uuid.UUID | None = None,
@@ -908,7 +908,7 @@ class StubAgentBackend:
         self.suggest_inputs.append(
             {
                 "plan": plan,
-                "baseline_sections": list(baseline_sections),
+                "baseline": baseline,
                 "linked_reports": list(linked_reports),
                 "bound": bound,
             }

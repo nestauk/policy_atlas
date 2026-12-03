@@ -1,0 +1,105 @@
+{
+  "option": "Healthy food procurement and provision standards across public services",
+  "question": "What interventions could reduce childhood obesity? (United Kingdom)",
+  "source": {
+    "title": "Blueprint for halving obesity: 'Mandate health-based standards in public sector catering contracts', with its linked rapid review",
+    "publisher": "Nesta",
+    "year": 2024,
+    "url": "https://blueprint.nesta.org.uk/intervention/mandate-health-based-standards-in-public-sector-catering-contracts/",
+    "licence_note": "The Blueprint site states no licence; the key points below are our own words and no text is copied."
+  },
+  "key_points": [
+    {
+      "id": "p1",
+      "point": "The expected effect of health-based standards in public sector catering on calorie intake and obesity is very small."
+    },
+    {
+      "id": "p2",
+      "point": "The evidence is weak: a search found no suitable review, and no study measures the effect of procurement standards on what people eat or on their weight."
+    },
+    {
+      "id": "p3",
+      "point": "The best available study is from one city in the United States (Boston's healthy beverage order): it covered drinks only and measured the calories on offer, not what people consumed."
+    },
+    {
+      "id": "p4",
+      "point": "Government Buying Standards for food already apply to central government, NHS hospitals, the armed forces and prisons in England, so part of the option is in place."
+    },
+    {
+      "id": "p5",
+      "point": "Standards without enforcement are often not met: most English schools were found not to meet the School Food Standards, with weak monitoring and cost pressure as reasons."
+    },
+    {
+      "id": "p6",
+      "point": "Scotland's Healthcare Retail Standard for food sold in NHS buildings reached very high compliance."
+    },
+    {
+      "id": "p7",
+      "point": "The cost to government is low and is mainly monitoring and helping caterers to comply."
+    },
+    {
+      "id": "p8",
+      "point": "Higher costs could squeeze out small or local caterers, or be passed on in prices or quality."
+    },
+    {
+      "id": "p9",
+      "point": "Delivery needs monitoring and enforcement, procurement tools and guidance, and training and support for caterers."
+    },
+    {
+      "id": "p10",
+      "point": "There is no estimate of the effect on children."
+    }
+  ],
+  "references": [
+    {
+      "title": "Evaluating the impact of the Healthy Beverage Executive Order for city agencies in Boston, Massachusetts, 2011-2013",
+      "doi": "10.5888/pcd12.140549",
+      "url": null
+    },
+    {
+      "title": "Healthy Food Procurement Policies and Their Impact",
+      "doi": "10.3390/ijerph110302608",
+      "url": null
+    },
+    {
+      "title": "Effectiveness of school food environment policies on children's dietary behaviors: A systematic review and meta-analysis",
+      "doi": "10.1371/journal.pone.0194555",
+      "url": null
+    },
+    {
+      "title": "Hospital food service strategies to improve food intakes among inpatients: a systematic review",
+      "doi": "10.3390/nu13103649",
+      "url": null
+    },
+    {
+      "title": "Comprehensive mapping of national school food policies across the European Union plus Norway and Switzerland",
+      "doi": "10.1111/nbu.12109",
+      "url": null
+    },
+    {
+      "title": "Government Buying Standard for food and catering services",
+      "doi": null,
+      "url": "https://www.gov.uk/government/publications/sustainable-procurement-the-gbs-for-food-and-catering-services/government-buying-standard-for-food-and-catering-services"
+    },
+    {
+      "title": "Criteria for the Healthcare Retail Standard",
+      "doi": null,
+      "url": "https://www.gov.scot/publications/criteria-healthcare-retail-standard/"
+    },
+    {
+      "title": "State of the Nation: children's food in England 2019",
+      "doi": null,
+      "url": "https://www.foodforlife.org.uk/~/media/files/sotn/sotn_2019.pdf"
+    },
+    {
+      "title": "Public food procurement for sustainable food systems and healthy diets",
+      "doi": null,
+      "url": null
+    },
+    {
+      "title": "How eating out contributes to our diets",
+      "doi": null,
+      "url": "https://www.nesta.org.uk/report/how-eating-out-contributes-to-our-diets/"
+    }
+  ]
+}

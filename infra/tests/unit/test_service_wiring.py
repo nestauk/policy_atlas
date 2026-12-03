@@ -3,7 +3,10 @@ import json
 import tomllib
 from pathlib import Path
 
-from tests.unit.test_synth import BEDROCK_APP_TEMPLATE, OPENAI_APP_TEMPLATE, TEMPLATES, _resources
+from tests.unit.test_synth import (
+    ANNOUNCEMENTS_APP_TEMPLATE, BEDROCK_APP_TEMPLATE, EMAIL_SWITCHES_OFF_APP_TEMPLATE,
+    OPENAI_APP_TEMPLATE, TEMPLATES, _resources,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -49,6 +52,15 @@ OPS_ENVIRONMENT_NAMES = {
     "OPS_CONTENT_SECURITY_POLICY", "OPS_CSP_MODE",
     "RUNS_PER_USER", "TASK_QUOTA_PER_YEAR", "DB_POOL_SIZE", "DB_MAX_OVERFLOW",
     "FORWARDED_ALLOW_IPS", "LOG_LEVEL", "LOG_FORMAT", "PA_BACKEND_MODE",
+}
+
+# Set on the ops container only when email.announcements is true.
+ANNOUNCEMENT_ENVIRONMENT = {
+    "ANNOUNCEMENT_FROM_ADDRESS": "Policy Atlas <updates@v3.policyatlas.uk>",
+    "ANNOUNCEMENT_REPLY_TO": "policyatlas@nesta.org.uk",
+    "PUBLIC_SITE_URL": "https://v3.policyatlas.uk",
+    "PUBLIC_API_URL": "https://api.v3.policyatlas.uk",
+    "ANNOUNCEMENT_IMAGE_BUCKET": None,
 }
 
 
@@ -118,6 +130,15 @@ def test_theory_of_change_is_on_in_staging_only():
         "staging": True,
         "prod": False,
     }
+
+
+def _image_bucket_id(template: dict) -> str:
+    """The logical id of the announcement picture bucket."""
+    return next(
+        logical_id
+        for logical_id, _ in _resources(template, "AWS::S3::Bucket")
+        if logical_id.startswith("EmailImageBucket")
+    )
 
 
 def _uploads_bucket_id(template: dict | None = None) -> str:
@@ -197,8 +218,11 @@ def test_api_container_references_database_and_app_secrets_without_values():
 def test_ops_container_has_the_complete_least_privilege_environment_and_secret_map():
     container = _container(_task_definition("policy-atlas-v3-ops"))
     environment = {item["Name"]: item["Value"] for item in container["Environment"]}
-    assert set(environment) == OPS_ENVIRONMENT_NAMES
+    # The committed config has announcements on.
+    assert set(environment) == OPS_ENVIRONMENT_NAMES | set(ANNOUNCEMENT_ENVIRONMENT)
     assert environment == {
+        **ANNOUNCEMENT_ENVIRONMENT,
+        "ANNOUNCEMENT_IMAGE_BUCKET": {"Ref": _image_bucket_id(TEMPLATES["app"])},
         "OIDC_ISSUER": environment["OIDC_ISSUER"],
         "OIDC_JWKS_URL": environment["OIDC_JWKS_URL"],
         "OIDC_CLIENT_ID": environment["OIDC_CLIENT_ID"],
@@ -233,6 +257,21 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
     assert set(secrets) == {"DATABASE_URL"}
     assert "OpsDbSecret" in json.dumps(secrets["DATABASE_URL"])
     assert "db_connection_string" in json.dumps(secrets["DATABASE_URL"])
+
+
+def test_announcement_settings_reach_only_the_ops_container_and_only_when_switched_on():
+    ops = _container(_task_definition("policy-atlas-v3-ops", ANNOUNCEMENTS_APP_TEMPLATE))
+    environment = {item["Name"]: item["Value"] for item in ops["Environment"]}
+    assert set(environment) == OPS_ENVIRONMENT_NAMES | set(ANNOUNCEMENT_ENVIRONMENT)
+    bucket_id = _image_bucket_id(ANNOUNCEMENTS_APP_TEMPLATE)
+    assert {name: environment[name] for name in ANNOUNCEMENT_ENVIRONMENT} == {
+        **ANNOUNCEMENT_ENVIRONMENT, "ANNOUNCEMENT_IMAGE_BUCKET": {"Ref": bucket_id},
+    }
+    api = _container(_task_definition("policy-atlas-v3-api", ANNOUNCEMENTS_APP_TEMPLATE))
+    assert not {item["Name"] for item in api["Environment"]} & set(ANNOUNCEMENT_ENVIRONMENT)
+    # Switched off: the ops container has exactly its base settings.
+    off = _container(_task_definition("policy-atlas-v3-ops", EMAIL_SWITCHES_OFF_APP_TEMPLATE))
+    assert {item["Name"] for item in off["Environment"]} == OPS_ENVIRONMENT_NAMES
 
 
 def test_ops_and_api_task_roles_hold_only_their_expected_cognito_permissions():

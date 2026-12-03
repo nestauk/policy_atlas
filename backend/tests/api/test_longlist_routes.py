@@ -150,14 +150,14 @@ class _Breaks(StubLonglistBackend):
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         requirements: list[dict[str, str]],
         preferences: list[dict[str, str]],
         options: list[dict[str, object]],
     ) -> tuple[ConstrainResponse, Any]:
         response, usage = super().constrain(
             plan=plan,
-            baseline_sections=baseline_sections,
+            baseline=baseline,
             requirements=requirements,
             preferences=preferences,
             options=options,
@@ -2122,7 +2122,7 @@ def test_plan_inputs_changed_is_true_when_the_pinned_version_cannot_be_read(
         conn,
         walk,
         3,
-        base.model_copy(update={"depth": "rapid" if base.depth == "standard" else "standard"}),
+        base.model_copy(update={"where": base.where.model_copy(update={"text": "Wales"})}),
     )
     listed = repository.longlist_out(conn, walk.task_id)
     assert listed is not None

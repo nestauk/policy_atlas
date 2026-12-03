@@ -16,6 +16,7 @@ request that changes the code, and run `make okf-validate`.
 * [Widening an auth boundary needs sweeps for both anonymous and signed-in outsiders](auth-boundary-widening-needs-both-caller-sweeps.md) - when a route becomes public or conditionally public.
 * [A read on the anonymous public leg carries no person's name](public-leg-reads-carry-no-names.md) - when you add a read model served without sign-in.
 * [PyJWT verifies `aud` by default whenever the claim is present](pyjwt-aud-verified-by-default.md) - when you change token verification.
+* [A request size limit in an ASGI middleware: order, disconnect, what tests prove](asgi-body-limit-middleware.md) - when you change the body limit or add a middleware that writes its own reply.
 * [An attacker-chosen cache key cannot bound outbound fetches](bound-the-fetch-not-the-key.md) - when you cache lookups keyed on token content (JWKS).
 * [Cross-process turn correctness lives in the database row](db-row-is-the-single-flight-authority.md) - when you add a guard against two concurrent turns or walks.
 * [A mutation that commits and then waits returns what it made](mutation-never-fails-after-its-commit.md) - when a route commits and then waits for async work.
@@ -28,10 +29,14 @@ request that changes the code, and run `make okf-validate`.
 * [A tenancy predicate lives in its compiled SQL](tenancy-predicates-in-sql.md) - when you write organisation or ownership filters.
 * [FastAPI yield dependencies tear down in reverse order](yield-dependency-order-sets-teardown-order.md) - when a dependency must act after the commit.
 * [Trust forwarded headers from the VPC range only](forwarded-allow-ips-trust-the-vpc.md) - when you change uvicorn proxy settings.
+* [Python's EmailMessage folds long headers and refuses every line break](python-email-message-folding-and-line-breaks.md) - when you build or check an email header.
+* [A version check guards every write that replaces or removes a shared row](version-check-guards-every-destructive-write.md) - when several people can edit one row.
+* [Hide a query-string secret from uvicorn's access log](uvicorn-access-log-filter-hides-query-secrets.md) - when a route takes a secret in its address.
 
 ## Runner, plans and Task Agent (`backend/src/policy_atlas/runtime`)
 
 * [Every Evidence search run ends in synthesise](synthesise-is-run-terminus.md) - when you change plan composition.
+* [Child walks outlive their parent: fence on the purpose, fail only owned rows](child-walks-outlive-their-parent.md) - when you start, time or end walks that fan out.
 * [The continuation reducer's plan choice is correct by fencing](plan-lineage-by-fencing-not-custody.md) - when you relax the Task Agent run fence.
 * [A new plan field is carried from the previous version](plan-field-additions-carry-from-previous.md) - when you add a plan field.
 * [Every directive key is plan-mappable or commit-layer](plan-mappable-vs-commit-layer-keys.md) - when you add a steering directive key.
@@ -63,6 +68,7 @@ request that changes the code, and run `make okf-validate`.
 * [Every lossy downgrade refuses on its own data](lossy-downgrades-refuse-on-their-own-data.md) - when you write a lossy downgrade.
 * [An identifier sweep must also rename stored JSON keys](stored-json-keys-are-vocabulary-too.md) - when you rename vocabulary.
 * [A facet rename rewrites stored group-id prefixes](facet-key-rename-rewrites-stored-id-prefixes.md) - when you rename a grouping facet.
+* [Postgres facts behind the ops login's grants](pa-ops-grants-postgres-facts.md) - when you add a table or column that `pa_ops` uses.
 
 ## Model calls, prompts and tracing (`core`, `model_routes.toml`)
 
@@ -86,6 +92,8 @@ request that changes the code, and run `make okf-validate`.
 * [An earlier honesty rule can defeat a new capability line](prompt-honesty-rules-route-around-new-capability.md) - when you add a prompt capability.
 * [Langfuse usage buckets are exclusive](langfuse-usage-buckets-are-exclusive.md) - when you report usage to Langfuse.
 * [structlog is the only logger](logging-structlog.md) - when you add logging.
+* [A new route step is registered in several places](new-route-step-registration-places.md) - when you add a step to `model_routes.toml`.
+* [A stream that goes silent part-way fails as a raw httpx error](stream-silence-is-a-raw-transport-error.md) - when you retry a streamed call.
 
 ## Evidence search: search and ingest (`evidence_search/sourcing`)
 
@@ -98,9 +106,12 @@ request that changes the code, and run `make okf-validate`.
 * [Dispatch gated on a backend capability fails closed](capability-gated-dispatch-fails-closed.md) - when you dispatch on a backend feature.
 * [Server-side request forgery IP pinning lives in the network backend](httpcore-origin-pooling-pinned-ip.md) - when you change live fetching.
 * [A 403 from a document host is usually bot blocking](http-403-is-usually-bot-blocking.md) - when full-text fetches fail.
+* [The HTTP library decodes whatever Content-Encoding a reply names](http-client-decodes-any-content-encoding.md) - when you cap the size of a fetch from an outside host.
 * [Per-item isolation belts re-raise configuration errors](isolation-belts-reraise-config-errors.md) - when you add a per-item except.
 * [Byte budgets reserve then shrink](reserve-then-shrink-byte-budgets.md) - when you change ingest budgets.
 * [Full-text chunk hashes depend on a pymupdf4llm patch](fulltext-chunk-hash-determinism.md) - when you upgrade pymupdf4llm.
+* [Chunks join back to the parsed text; headings live only in the locator](chunks-join-to-parsed-text-headings-in-locator.md) - when you show a document as text or lines.
+* [The acquire step embeds the whole task, and any embedding row counts as done](embedding-pass-whole-task-and-any-row-counts.md) - when you turn embedding off or write vectors.
 
 ## Evidence search: screening, grouping and extraction (`assess`, `corpus`, `group`, `extract`)
 
@@ -127,6 +138,8 @@ request that changes the code, and run `make okf-validate`.
 
 * [A link's verdict is a weighted score; a pathway shows its lowest link](lower-grade-colours-the-canvas.md) - when a canvas looks empty.
 * [Study geography from abstracts is mostly unknown](study-geography-from-abstracts-mostly-unknown.md) - when you show where an option was tried.
+* [A document handle is an id prefix; a line range belongs to the task's document row](document-handles-and-line-ranges.md) - when you cite or name documents to a model.
+* [A chain step needs its source to happen in the document](placement-needs-the-step-source-to-happen.md) - when a final step reads "Not enough evidence".
 
 ## Frontend (`frontend/src`)
 
@@ -145,6 +158,7 @@ request that changes the code, and run `make okf-validate`.
 * [xyflow in this codebase](xyflow-in-this-codebase.md) - when you work on the canvas.
 * [Vite 8 wires the React Compiler through a babel plugin](vite8-react-compiler-wiring.md) - when you change the Vite config.
 * [The frontend's pnpm supply-chain settings](frontend-supply-chain-pnpm.md) - when you add a frontend dependency.
+* ["Still running?" comes from observed progress](liveness-from-observed-progress.md) - when a page decides a background job has stopped.
 
 ## Infrastructure and deployment (`infra/`, `scripts/deploy.sh`)
 
@@ -155,6 +169,8 @@ request that changes the code, and run `make okf-validate`.
 * [A WAF log keeps every header; inner rules show only in the log](waf-log-keeps-headers-and-hides-inner-rules.md) - when you change the web application firewall.
 * [Cognito email templates render only with the SES sender](cognito-invitation-templates-need-ses-sender.md) - when you change Cognito emails.
 * [Cognito MFA, managed login and custom domains](cognito-mfa-managed-login-custom-domain-facts.md) - when you change sign-in.
+* [Amazon SES version 2: raw sends, both send actions, one read a second](ses-v2-raw-send-permissions-and-throttling.md) - when you change announcement sending or its role.
+* [A CloudFront path and its bucket get their own switch](cloudfront-path-needs-its-own-switch.md) - when a public address sits beside a feature that can be rolled back.
 * [docker save layout depends on the image store](docker-save-layout-image-store.md) - when a script reads a saved image.
 * [uv src-layout images sync in two layers](uv-src-layout-image-pattern.md) - when you change the Dockerfile.
 * [Operator shell scripts target bash 3.2](operator-scripts-target-bash-3-2.md) - when you write an operator script.

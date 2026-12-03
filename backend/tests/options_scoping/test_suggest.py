@@ -17,15 +17,13 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.schema import (
-    artefact,
-    block,
     intervention_profile_record,
     option,
     option_membership,
-    synthesis_result,
     task,
     task_source_snapshot,
 )
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.suggest.suggest import (
@@ -43,7 +41,6 @@ from policy_atlas.runtime.scoping_plan import (
     YourContextEntry,
     YourOption,
 )
-from tests.helpers import now
 from tests.options_scoping.test_longlist import _Walk as LonglistWalk
 from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_inherit import OWNER, _seed_linked_source
@@ -96,46 +93,6 @@ class _Walk(LonglistWalk):
             .values(owner_user_id=OWNER, name="Youth employment options")
         )
 
-    def baseline(self, sections: list[tuple[str, str]]) -> None:
-        run_id = self.run()
-        artefact_id = uuid.uuid4()
-        self.conn.execute(
-            artefact.insert().values(
-                artefact_id=artefact_id,
-                task_id=self.task_id,
-                capability_run_id=self.walk_id,
-                title="Baseline",
-                created_at=now(),
-            )
-        )
-        specs = []
-        for title, content in sections:
-            block_id = uuid.uuid4()
-            self.conn.execute(
-                block.insert().values(
-                    block_id=block_id,
-                    artefact_id=artefact_id,
-                    content=content,
-                    content_hash=str(uuid.uuid4()),
-                    created_at=now(),
-                )
-            )
-            specs.append({"block_id": str(block_id), "title": title, "role": "standard"})
-        self.conn.execute(
-            synthesis_result.insert().values(
-                synthesis_result_id=uuid.uuid4(),
-                task_id=self.task_id,
-                evidence_scope_id=self.scope_id,
-                run_id=run_id,
-                artefact_id=artefact_id,
-                synthesis_provenance={},
-                blocks=specs,
-                counts={},
-                flags={},
-                created_at=now(),
-            )
-        )
-
     def link_report(self) -> None:
         _seed_linked_source(
             self.conn,
@@ -179,7 +136,12 @@ def _wire(name: str, *, source: str = "model", section: str | None = None) -> Su
 
 def test_the_step_reads_the_plan_the_baseline_and_the_linked_report(conn: Connection) -> None:
     walk = _Walk(conn, _plan())
-    walk.baseline([("What is in place", "Careers advice is funded."), ("The trend", "Rising.")])
+    walk.baseline(
+        key_findings="Careers advice is funded.",
+        sections=[("The trend", "Rising, as the full section says at length.", "Rising.")],
+        measures=[{"name": "Careers advice"}, {"name": "Old scheme", "removed": True}],
+        drivers=[{"name": "Few entry-level jobs", "size": None, "measures": [0]}],
+    )
     walk.link_report()
     backend = StubAgentBackend()
 
@@ -198,10 +160,7 @@ def test_the_step_reads_the_plan_the_baseline_and_the_linked_report(conn: Connec
         {"text": "a youth guarantee", "design": _DESIGNED.model_dump(mode="json")},
         {"text": "free bus passes for apprentices", "design": None},
     ]
-    assert seen["baseline_sections"] == [
-        ("What is in place", "Careers advice is funded."),
-        ("The trend", "Rising."),
-    ]
+    assert seen["baseline"] == baseline_short_form(conn, walk.task_id)
     [report] = seen["linked_reports"]
     assert report.title == "NEET evidence search"
     assert f"## {REPORT_SECTION}" in report.report_markdown

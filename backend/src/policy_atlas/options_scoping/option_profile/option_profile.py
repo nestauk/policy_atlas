@@ -97,6 +97,7 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
+from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.coverage import (
     FOLD_FIELDS,
@@ -161,7 +162,7 @@ from policy_atlas.options_scoping.scoping_backend import (
     LONGLIST_JUDGMENT_MODEL,
     LonglistBackend,
 )
-from policy_atlas.options_scoping.suggest.suggest import baseline_sections, walk_plan
+from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import clean_text, fold_text
 from policy_atlas.runtime.scoping_plan import PROFILE_LINE_KEYS
 
@@ -293,7 +294,7 @@ def _type_options(
     usage: UsageAccumulator,
     *,
     plan: dict[str, object],
-    baseline: list[tuple[str, str]],
+    baseline: str,
 ) -> tuple[dict[uuid.UUID, _Typing], list[uuid.UUID], dict[str, Any]]:
     """Type every option, one call per batch, the batches in a thread pool.
 
@@ -343,7 +344,7 @@ def _type_options(
                     for o in batch
                 ],
                 plan=plan,
-                baseline_sections=baseline,
+                baseline=baseline,
             )
             add_done_callback_in_context(future, publish_typing)
             futures.append(future)
@@ -726,7 +727,7 @@ def _profile_calls(
     *,
     plan: dict[str, object],
     where: str,
-    baseline: list[tuple[str, str]],
+    baseline: str,
     payload: list[dict[str, object]],
     short_ids: Mapping[str, uuid.UUID],
     considerations: list[str] | None = None,
@@ -746,7 +747,7 @@ def _profile_calls(
             line_key=line_key,
             plan=plan,
             where=where if line_key == "who_decides" else None,
-            baseline_sections=baseline,
+            baseline=baseline,
             options=payload,
             considerations=considerations if line_key == "who_decides" else None,
         )
@@ -766,7 +767,7 @@ def _profile_calls(
             POTENTIAL_IMPACT_LINE,
             lambda: backend.profile_potential_impact(
                 plan=impact_plan if impact_plan is not None else plan,
-                baseline_sections=baseline,
+                baseline=baseline,
                 options=impact_payload if impact_payload is not None else payload,
             ),
             _line_check(POTENTIAL_IMPACT_LINE),
@@ -776,7 +777,7 @@ def _profile_calls(
         (
             _AMBITION_CALL,
             lambda: backend.profile_ambition(
-                plan=plan, baseline_sections=baseline, options=payload
+                plan=plan, baseline=baseline, options=payload
             ),
             lambda response: _checked_ambition(response, short_ids),
         )
@@ -995,7 +996,7 @@ def option_profile_scope(
     if result_row is None:
         raise OptionProfileFailure("option_profile: no longlist exists for this walk")
     plan_data = longlist_plan_data(plan)
-    baseline = baseline_sections(conn, task_id)
+    baseline = baseline_short_form(conn, task_id)
     options = _profiled_options(conn, task_id=task_id)
     records = _evidence_records(conn, task_id=task_id, option_ids=[o.option_id for o in options])
     payload, short_ids = _profile_payload(options, records)

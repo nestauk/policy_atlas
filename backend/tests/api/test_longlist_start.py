@@ -417,7 +417,7 @@ def test_a_confirm_on_a_newer_version_opens_a_rebuild(engine: Engine, tmp_path: 
             edited = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
-                json={"scoping": {"depth": "rapid"}},
+                json={"scoping": {"where": {"text": "Wales", "origin": "your_call"}}},
             )
             assert edited.status_code == 200, edited.text
             rebuilt = _confirm(client, owner, task_id, artefact_id, version=3)
@@ -504,7 +504,7 @@ def test_the_screen_input_keeps_its_place_when_the_walk_opens(
                     evidence_scope.c.evidence_scope_id == admitted.evidence_scope_id
                 )
             ).one()
-        assert record.context == {"capability": "options_scoping"}
+        assert record.context == {"capability": "options_scoping", "no_embedding": True}
         assert "living in Greater Manchester" in record.intent
     finally:
         _cleanup(engine, task_id)
@@ -654,7 +654,7 @@ def test_the_confirm_branch_ends_the_walk_and_closes_the_conversation(engine: En
             e["payload"]
             for e in reversed(log)
             if e["event_type"] == "steering.decision"
-            and e["payload"].get("component") == "synthesise"
+            and e["payload"].get("component") == "baseline_write"
         )
         assert decision["response"] == "continue"
         assert decision["action"] == "confirm_plan"
@@ -869,7 +869,7 @@ def test_unattended_records_the_standing_default_and_opens_the_second_walk(
             e["payload"]
             for e in log
             if e["event_type"] == "steering.decision"
-            and e["payload"].get("component") == "synthesise"
+            and e["payload"].get("component") == "baseline_write"
         ]
         assert len(standing) == 1
         assert standing[0]["decided_by"] == "standing_default"

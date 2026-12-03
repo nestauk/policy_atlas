@@ -2,9 +2,10 @@ import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "rea
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 
 import type { components } from "../../api/gen/types";
-import { useOption, usePlan, useTask } from "../../api/queries";
+import { useOption, useOptionAssessment, usePlan, useTask } from "../../api/queries";
 import { errorCode } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
+import { OptionStatusLines } from "./OptionStatusLines";
 import { isRunActive } from "../scopingActivity";
 import { useDocumentTitle } from "../../lib/title";
 import { usePublicView } from "../publicView";
@@ -13,6 +14,7 @@ import { Card } from "../../ui/brand/Card";
 import { cn } from "../../ui/brand/cn";
 import { ReauthRedirect } from "../../ui/feedback";
 import { SectionDisclosure, type SidebarEntry } from "../ArtefactOutline";
+import { RESULT_VIEWS } from "../lifecycle";
 import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
@@ -48,6 +50,7 @@ import {
   type SentencePart,
   originLabel,
   relationLabel,
+  countryWithArticle,
 } from "./longlistPresentation";
 import { useOwnerWord } from "./ownerWord";
 import { AddReason, invitesReason, OptionActionButton, ShortlistToggle, useOptionActions } from "./optionActions";
@@ -58,6 +61,13 @@ import { InfoHint } from "../../ui/brand/InfoHint";
 import { BulletList } from "../../ui/brand/BulletList";
 import { OptionDossier } from "./OptionDossier";
 import { DisclosureChevron } from "../../ui/brand/Disclosure";
+import { assessmentFailedLine, assessmentStateWord, isAssessing } from "../../ui/brand/assessment";
+import { StatusMark } from "../../ui/brand/Card";
+import { SourceDossier } from "../ArtefactView";
+import { DownloadMenu } from "../DownloadMenu";
+import { downloadFilename, triggerTextDownload } from "../artefactPresentation";
+import { AssessmentPage } from "./AssessmentPage";
+import { assessmentMarkdown } from "./assessmentPresentation";
 
 type OptionDocumentOut = components["schemas"]["OptionDocumentOut"];
 
@@ -423,12 +433,16 @@ const PROFILE_SENTENCE_CELL = "block pb-2.5 align-top sm:table-cell sm:py-2.5";
  */
 /** The link state the Shortlist page's option links carry. */
 export const CARD_FROM_SHORTLIST = { from: "shortlist" } as const;
+/** The link state the report's option links carry. */
+export const CARD_FROM_REPORT = { from: "report" } as const;
 
 export function OptionCard() {
   const { taskId = "", optionId = "" } = useParams();
-  // Opened from the Shortlist page, the breadcrumb leads back there; from
-  // the longlist, or on a direct load, to the Longlist.
-  const from = (useLocation().state as { from?: string } | null)?.from === "shortlist" ? "shortlist" : "longlist";
+  // Opened from the Shortlist page or the report, the breadcrumb leads back
+  // there; from the longlist, or on a direct load, to the Longlist.
+  const cameFrom = (useLocation().state as { from?: string } | null)?.from;
+  const from = cameFrom === "shortlist" || cameFrom === "report" ? cameFrom : "longlist";
+  const fromLabel = RESULT_VIEWS.find((view) => view.key === from)?.label;
   const titleRef = useRef<HTMLHeadingElement>(null);
   // An option opens at its top with focus on its title, not at its foot,
   // once per option.
@@ -437,6 +451,9 @@ export function OptionCard() {
   // The plan is an owner-only read; the public link never asks for it.
   const plan = usePlan(usePublicView() ? "" : taskId);
   const option = useOption(taskId, optionId);
+  // An assessed option's card is its assessment.
+  const assessed = option.data?.assessment?.state === "assessed";
+  const assessment = useOptionAssessment(taskId, optionId, { enabled: assessed });
   const who = useOwnerWord(taskId);
   // A refused exclude / include says so under the header.
   const actions = useOptionActions(taskId, isRunActive(task.data));
@@ -454,7 +471,7 @@ export function OptionCard() {
 
   useDocumentTitle(task.data?.name, option.data?.name ?? "Option");
 
-  if (option.isPending) {
+  if (option.isPending || (assessed && assessment.isPending)) {
     return (
       <main aria-busy="true" aria-label="Loading the option" className={PAGE_CLASS}>
         <div className="h-4 w-40 anim-breathe bg-paper-2" />
@@ -545,15 +562,26 @@ export function OptionCard() {
   ].join(" · ");
   const hasNotices = item.no_in_scope_evidence || item.search_pending || notices.length > 0;
 
-  return (
-    <ReportPage entries={sidebarEntries(item.profile != null)}>
-      <header className="mb-8">
+  const place = plan.data?.scoping?.where?.text;
+  // As it reads after "in": "In the United Kingdom now".
+  const where = place ? countryWithArticle(place) : null;
+  // The route's inline type widens a span to `number[]`; the schema's is the pair.
+  const page = assessed ? ((assessment.data ?? null) as components["schemas"]["OptionAssessmentOut"] | null) : null;
+  const dossier =
+    dossierSource === null ? null : searchParams.get("option") !== null ? (
+      <OptionDossier taskId={taskId} sourceId={dossierSource} optionId={searchParams.get("option") ?? optionId} onClose={closeDossier} />
+    ) : (
+      // A citation's source, as the baseline opens it.
+      <SourceDossier taskId={taskId} sourceRef={dossierSource} onClose={closeDossier} />
+    );
+  const headerTop = (
+    <>
         {/* The breadcrumb names the page's kind, so no "Option" label sits
             over the title; the option's controls share its row. */}
         <div className="print-hide mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <nav aria-label="Breadcrumb" className="min-w-0 text-meta text-grey">
             <Link to={`/tasks/${taskId}/result?view=${from}`} className={LINK_CLASS}>
-              {from === "shortlist" ? "Shortlist" : "Longlist"}
+              {fromLabel}
             </Link>
             <span aria-hidden="true" className="mx-2">/</span>
             <span>{scrub(item.name)}</span>
@@ -567,37 +595,90 @@ export function OptionCard() {
               worded
             />
             <OptionActionButton actions={actions} optionId={optionId} excluded={excluded} />
+            {page !== null && (
+              <DownloadMenu
+                items={[
+                  { label: "PDF", onSelect: () => window.print() },
+                  {
+                    label: "Markdown",
+                    onSelect: () =>
+                      triggerTextDownload(downloadFilename(item.name, "md"), assessmentMarkdown(page, item.name, where), "text/markdown"),
+                  },
+                ]}
+              />
+            )}
           </div>
         </div>
         <h1 ref={titleRef} tabIndex={-1} className={cn(REPORT_TITLE_CLASS, "outline-none", excluded && "text-grey")}>
           {scrub(item.name)}
         </h1>
+    </>
+  );
+  // Why it is excluded, on the card and on its assessment alike.
+  const exclusion = excluded && item.exclusion != null && (
+    <ExclusionBlock
+      facts={exclusionFacts(item.exclusion, who)}
+      addReason={
+        invitesReason(item.exclusion) ? (
+          <AddReason actions={actions} optionId={optionId} current={item.exclusion.reason ?? ""} />
+        ) : null
+      }
+    />
+  );
+  const notice = actions.notice !== null && (
+    <p role="alert" className="mt-3 text-body text-red">
+      {actions.notice.text}
+    </p>
+  );
+
+  if (page !== null) {
+    return (
+      <>
+        <AssessmentPage
+          taskId={taskId}
+          optionId={optionId}
+          assessment={page}
+          where={where}
+          header={
+            <>
+              {headerTop}
+              {exclusion}
+              {notice}
+            </>
+          }
+        />
+        {dossier}
+      </>
+    );
+  }
+
+  const assessmentLine = isAssessing(item.assessment) ? (
+    <p className="mt-2 inline-flex items-center gap-2 text-meta text-grey">
+      <StatusMark tone="running" breathing />
+      {assessmentStateWord(item.assessment!.state)}
+    </p>
+  ) : item.assessment?.state === "failed" ? (
+    <p className="mt-2 max-w-prose-measure text-body text-ink">{scrub(assessmentFailedLine(item.assessment.failure_reason))}</p>
+  ) : null;
+
+  return (
+    <ReportPage entries={sidebarEntries(item.profile != null)}>
+      <header className="mb-8">
+        {headerTop}
         {/* What it is: the description at Body, then one
             Meta Grey line of where it came from and how it relates. */}
         <p className={cn("mt-3 max-w-prose-measure", REPORT_BODY_CLASS)}>{scrub(item.description)}</p>
+        <OptionStatusLines option={item} muted={excluded} className="mt-2" />
         <p className="mt-2 text-meta text-grey">{scrub(headerLine)}</p>
+        {assessmentLine}
         {/* Why it is excluded, at the top of the card under the title and
             its line, above How it works, as the dossier's
             labelled facts: who excluded it as the Red heading line, then
             Constraint and Why, labels in Meta Grey at a fixed width;
             "Add a reason" after the Why value while it invites one. */}
-        {excluded && item.exclusion != null && (
-          <ExclusionBlock
-            facts={exclusionFacts(item.exclusion, who)}
-            addReason={
-              invitesReason(item.exclusion) ? (
-                <AddReason actions={actions} optionId={optionId} current={item.exclusion.reason ?? ""} />
-              ) : null
-            }
-          />
-        )}
+        {exclusion}
 
-        {actions.notice !== null && (
-          <p role="alert" className="mt-3 text-body text-red">
-            {actions.notice.text}
-          </p>
-        )}
-
+        {notice}
       </header>
 
       <CardSection id="how-it-works">
@@ -795,14 +876,7 @@ export function OptionCard() {
         </CardSection>
       )}
 
-      {dossierSource !== null && (
-        <OptionDossier
-          taskId={taskId}
-          sourceId={dossierSource}
-          optionId={searchParams.get("option") ?? optionId}
-          onClose={closeDossier}
-        />
-      )}
+      {dossier}
     </ReportPage>
   );
 }

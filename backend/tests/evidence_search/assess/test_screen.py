@@ -78,8 +78,11 @@ def test_screen_table_count(conn: Connection) -> None:
     # Link between two tasks); 38 -> 43: task 045 adds `option`,
     # `option_membership`, `option_relation`, `longlist_result` and
     # `intervention_profile_record`; no evidence-search table changed.
-    # In-app feedback adds three tables and task 065 adds four ops and cohort tables.
-    assert len(metadata.tables) == 59
+    # The ops and cohort tables, the three announcement tables, the five
+    # options-scoping read and baseline tables, then the option assessment
+    # and the scoping report. In-app feedback adds `feedback_event`,
+    # `missing_paper_resolution` and `user_profile`.
+    assert len(metadata.tables) == 69
 
 
 def test_tss_has_composite_unique(conn: Connection) -> None:

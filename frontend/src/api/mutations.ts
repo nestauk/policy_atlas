@@ -1,5 +1,6 @@
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { askForFinishAlerts } from "../lib/askForAlerts";
+import { base64Of } from "../lib/base64";
 
 import { useAuth } from "../auth";
 import { buildAuthHeaders } from "./authMiddleware";
@@ -401,6 +402,49 @@ export function useConfirmBaseline(taskId: string) {
   });
 }
 
+// --- Baseline measures --------------------------------------
+
+/** One correction of the baseline's measures: add one, change one, or remove one. */
+export type MeasureWrite =
+  | { kind: "add"; body: components["schemas"]["MeasureIn"] }
+  | { kind: "change"; measureId: string; body: components["schemas"]["MeasurePatch"] }
+  | { kind: "remove"; measureId: string };
+
+/** `POST`, `PATCH` or `DELETE` on `.../baseline/measures`: the reader's
+ *  correction while the baseline check-in is open. The baseline read is asked
+ *  again after a write and after a refusal (a 409 `check_in_not_open` means
+ *  the list is read-only now, so its controls go). */
+export function useMeasureWrite(taskId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (write: MeasureWrite) => {
+      if (write.kind === "add") {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/baseline/measures", {
+          params: { path: { task_id: taskId } },
+          body: write.body,
+        });
+        if (data === undefined) raise(error, response.status);
+        return;
+      }
+      const path = { task_id: taskId, measure_id: write.measureId };
+      if (write.kind === "change") {
+        const { data, error, response } = await client.PATCH("/api/v1/tasks/{task_id}/baseline/measures/{measure_id}", {
+          params: { path },
+          body: write.body,
+        });
+        if (data === undefined) raise(error, response.status);
+        return;
+      }
+      const { error, response } = await client.DELETE("/api/v1/tasks/{task_id}/baseline/measures/{measure_id}", {
+        params: { path },
+      });
+      if (!response.ok) raise(error, response.status);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "baseline"] }),
+  });
+}
+
 // --- Longlist --------------------------------------
 
 /** Invalidate the longlist, every option card and the task itself (an add
@@ -409,6 +453,40 @@ function invalidateLonglist(queryClient: ReturnType<typeof useQueryClient>, task
   queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "longlist"] });
   queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "options"] });
   queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+}
+
+/** `POST .../assessments` — assess the shortlisted options not yet assessed
+ *  at their current design: one run, the options a few at a time, then the
+ *  report. A 409 names why it could not start. */
+/** Rewrite the report from the stored assessments, with no new search. */
+export function useRewriteReport(taskId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/report/rewrite", {
+        params: { path: { task_id: taskId } },
+      });
+      if (data === undefined) raise(error, response.status);
+      return data;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
+  });
+}
+
+export function useStartAssessments(taskId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/assessments", {
+        params: { path: { task_id: taskId } },
+      });
+      if (data === undefined) raise(error, response.status);
+      return data;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
+  });
 }
 
 /** `POST .../options` — add an option by hand (the button's path, same
@@ -578,15 +656,9 @@ export function useTocUpload(taskId: string) {
         throw new Error("Upload a PNG, JPEG or PDF file.");
       }
       if (file.size > 10 * 1024 * 1024) throw new Error("The file must be under 10 MB.");
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
       const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/toc/uploads", {
         params: { path: { task_id: taskId } },
-        body: { file_name: file.name, content_type: type, data_base64: dataUrl.slice(dataUrl.indexOf(",") + 1), message: uploadMessage(file.name, note) },
+        body: { file_name: file.name, content_type: type, data_base64: await base64Of(file), message: uploadMessage(file.name, note) },
       });
       if (data === undefined) raise(error, response.status);
       // After the draft, the upload itself answers in the chat (its suggestions); before, the planner reads it.

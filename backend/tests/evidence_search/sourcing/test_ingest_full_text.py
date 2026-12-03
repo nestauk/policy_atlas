@@ -1253,8 +1253,11 @@ def test_migration_roundtrip_and_checks(conn: Connection) -> None:
     # Link between two tasks); 38 -> 43: task 045 adds `option`,
     # `option_membership`, `option_relation`, `longlist_result` and
     # `intervention_profile_record`; no evidence-search table changed.
-    # In-app feedback adds three tables and task 065 adds four ops and cohort tables.
-    assert len(metadata.tables) == 59
+    # The ops and cohort tables, the three announcement tables, the five
+    # options-scoping read and baseline tables, then the option assessment
+    # and the scoping report. In-app feedback adds `feedback_event`,
+    # `missing_paper_resolution` and `user_profile`.
+    assert len(metadata.tables) == 69
     task_id, _ = seed_task_and_run(conn)
     snap_id, tss_id = seed_source(conn, task_id)
 

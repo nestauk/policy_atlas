@@ -11,12 +11,12 @@ import { prefersReducedMotion } from "../../ui/motion/motion";
 import {
   PLAN_PARTS,
   RISK_APPETITE_LABELS,
-  SCOPING_DEPTH_LABEL,
   researchApproachId,
   researchApproachLabel,
 } from "./planVocabulary";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
 import { FilterChip } from "../../ui/brand/Chip";
+import { ChoiceRow } from "../../ui/brand/ChoiceRow";
 
 type PartProposal = components["schemas"]["PartProposalOut"];
 type PartChip = components["schemas"]["PartChipOut"];
@@ -139,7 +139,7 @@ const THOROUGHNESS_OPTION_BY_PRESET: Record<string, string> = {
  * What a settled part's line says: the outcome the
  * plan settled on, not the user's words. A recorded choice names itself;
  * otherwise the question's text, the scope's chips, the thoroughness preset
- * and its band, the scoping depth and risk appetite labels; the user's reply
+ * and its band, the risk appetite label; the user's reply
  * only where the plan has nothing to name.
  *
  * Args:
@@ -206,8 +206,6 @@ export function settledSummary(
       if (label === null) return fallback;
       return one(plan.time_band ? `${label} · ${plan.time_band}` : label);
     }
-    case "depth":
-      return scoping?.depth != null ? one(SCOPING_DEPTH_LABEL[scoping.depth]) : fallback;
     case "appetite":
       return scoping?.risk_appetite != null ? one(RISK_APPETITE_LABELS[scoping.risk_appetite]) : fallback;
     default:
@@ -529,60 +527,6 @@ export function PlanStepper({ steps, activeId }: { steps: PlanStep[]; activeId: 
         Plan · decision {index + 1} of {steps.length} · {steps[index].name}
       </span>
     </p>
-  );
-}
-
-/**
- * One choice in a radio list (one shape for a choice): the
- * label, then its plain sentences in grey. Nothing is pre-selected; the dot
- * fills only once the user has chosen.
- */
-export function ChoiceRow({
-  label,
-  sentences,
-  selected,
-  disabled,
-  onChoose,
-  ...data
-}: {
-  label: string;
-  /** The option's sentence, then its reason, when it has them. */
-  sentences: Array<string | null | undefined>;
-  selected: boolean;
-  disabled: boolean;
-  onChoose: () => void;
-  [dataAttribute: `data-${string}`]: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      disabled={disabled}
-      className="-mx-2 flex w-[calc(100%+1rem)] cursor-pointer items-start gap-3 px-2 py-2 text-left transition-colors duration-150 hover:bg-paper-2 disabled:cursor-default disabled:hover:bg-transparent"
-      onClick={onChoose}
-      {...data}
-    >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2",
-          selected ? "border-navy" : "border-navy/40",
-        )}
-      >
-        {selected ? <span className="size-2 rounded-full bg-navy" /> : null}
-      </span>
-      <span className="min-w-0">
-        <span className="block text-body font-semibold text-navy">{scrub(label)}</span>
-        {sentences
-          .filter((sentence): sentence is string => sentence != null && sentence !== "")
-          .map((sentence) => (
-            <span key={sentence} className="block text-body text-grey">
-              {scrub(sentence)}
-            </span>
-          ))}
-      </span>
-    </button>
   );
 }
 

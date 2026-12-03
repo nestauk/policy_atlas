@@ -324,6 +324,7 @@ def parse_structured[T: BaseModel](
     reasoning_effort: str,
     prompt_cache: PromptCache,
     timeout_s: float,
+    stream: bool = False,
     **parse_kwargs: Any,
 ) -> UsageResult[T]:
     """Ask for one answer that fits a Pydantic class, and parse it.
@@ -346,6 +347,13 @@ def parse_structured[T: BaseModel](
             ``"breakpoint"`` sends the messages through
             :func:`with_system_breakpoint`.
         timeout_s: The step's request timeout (``route().timeout_for(step)``).
+            On a streamed call it bounds the wait between two pieces of the
+            stream, not the whole answer.
+        stream: Send the request as a stream and gather the answer's text
+            (``route().streams(step)``). In plain terms: a long answer then
+            keeps the connection busy while it is written, and a request that
+            goes silent is given up after ``timeout_s`` instead of holding the
+            call for the whole answer's time. The request is otherwise the same.
         **parse_kwargs: Additional chat-style request keyword arguments
             (``max_completion_tokens``, ...).
 
@@ -358,24 +366,33 @@ def parse_structured[T: BaseModel](
         ModelRefusal: If the model refused, or the provider stopped the answer
             for another reason.
         openai.APIError: If the provider failed the answer.
+        openai.APIConnectionError: On a streamed call, if the stream stopped
+            before its final event.
+        httpx.TimeoutException: On a streamed call, if no piece arrived within
+            ``timeout_s`` after the answer began (the SDK passes it through
+            unwrapped, so :func:`~policy_atlas.core.tracing.traced_attempts`
+            does not send the call again; the call site's own retry decides).
         RuntimeError: If the response holds no output at all, or no answer
             text to parse.
         pydantic.ValidationError: If the answer text does not fit the class.
     """
-    response = _create(
-        client,
-        **_responses_request(
-            messages=with_system_breakpoint(messages) if prompt_cache == "breakpoint" else messages,
-            response_format=type_to_response_format_param(response_format),
-            **openai_kwargs(
-                model,
-                reasoning_effort=reasoning_effort,
-                prompt_cache=prompt_cache,
-                timeout_s=timeout_s,
-            ),
-            **parse_kwargs,
-        )
+    request = _responses_request(
+        messages=with_system_breakpoint(messages) if prompt_cache == "breakpoint" else messages,
+        response_format=type_to_response_format_param(response_format),
+        **openai_kwargs(
+            model,
+            reasoning_effort=reasoning_effort,
+            prompt_cache=prompt_cache,
+            timeout_s=timeout_s,
+        ),
+        **parse_kwargs,
     )
+    if stream:
+        text, usage = _streamed_text(client, request, usage_event=usage_event, label=label)
+        if not text:
+            raise RuntimeError(f"OpenAI {label} response was not parsed.")
+        return response_format.model_validate_json(text), usage
+    response = _create(client, **request)
     usage = token_usage_from_provider(getattr(response, "usage", None))
     log_usage(usage_event, usage)
     _check_finished(response, label=label, usage=usage)
@@ -385,6 +402,26 @@ def parse_structured[T: BaseModel](
     if not text:
         raise RuntimeError(f"OpenAI {label} response was not parsed.")
     return response_format.model_validate_json(text), usage
+
+
+def _streamed_text(
+    client: Any, request: dict[str, Any], *, usage_event: str, label: str
+) -> tuple[str, TokenUsage | None]:
+    """Send ``request`` as a stream and return the answer's whole text and usage.
+
+    The stream's end is read as :class:`TextStream` reads it (a cut-off answer
+    raises :class:`AnswerCutOff`, a refusal :class:`ModelRefusal`, a stream
+    with no final event :class:`openai.APIConnectionError`), and usage is logged
+    whenever the provider sent it.
+    """
+    stream = TextStream(_create(client, stream=True, **request), label=label)
+    try:
+        text = "".join(stream)
+    except (AnswerCutOff, ModelRefusal):
+        log_usage(usage_event, stream.usage)
+        raise
+    log_usage(usage_event, stream.usage)
+    return text, stream.usage
 
 
 def traced_parse[T: BaseModel](
@@ -406,6 +443,7 @@ def traced_parse[T: BaseModel](
     metadata: Mapping[str, Any] | None = None,
     clean: Callable[[T], T] | None = None,
     prompt_cache: PromptCache,
+    stream: bool = False,
 ) -> UsageResult[T]:
     """Run :func:`parse_structured` under Langfuse generations, one per attempt.
 
@@ -438,6 +476,11 @@ def traced_parse[T: BaseModel](
         prompt_cache: The step's prompt-cache mode (:data:`PromptCache`),
             forwarded to :func:`parse_structured` and recorded in the span
             metadata.
+        stream: Send each attempt streamed (see :func:`parse_structured`);
+            recorded in the span metadata. A stream that stops before its end
+            is tried again here; one that goes silent after the answer began
+            is not (the call site's own retry decides), so a half-written
+            answer is not paid for up to three times over.
 
     Returns:
         The parsed (and cleaned) output plus token usage.
@@ -459,6 +502,7 @@ def traced_parse[T: BaseModel](
             reasoning_effort=reasoning_effort,
             prompt_cache=prompt_cache,
             timeout_s=timeout_s,
+            stream=stream,
             max_completion_tokens=max_output_tokens,
         )
         return (clean(parsed) if clean is not None else parsed), usage
@@ -472,6 +516,7 @@ def traced_parse[T: BaseModel](
                 "prompt_version": prompt_version,
                 "reasoning_effort": reasoning_effort,
                 "prompt_cache": prompt_cache,
+                **({"streamed": True} if stream else {}),
                 **(metadata or {}),
                 **usage_metadata(usage),
             },

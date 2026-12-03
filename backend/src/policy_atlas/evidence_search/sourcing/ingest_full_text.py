@@ -61,6 +61,7 @@ from policy_atlas.core.embeddings import (
     EmbeddingBackend,
     StubEmbeddingBackend,
     embed_pending_chunks,
+    scope_embeds,
 )
 from policy_atlas.core.liveness import publish_progress
 from policy_atlas.core.markup import strip_markup
@@ -1618,6 +1619,8 @@ def ingest_full_text_sources(
         fetcher: The ``DocumentFetcher`` seam; used only by the default queue
             client below.
         embedder: Optional embedding backend. Defaults to the deterministic stub.
+            Unused when the scope's context turns embedding off
+            (:data:`~policy_atlas.core.embeddings.NO_EMBEDDING_KEY`).
         queue: Where the messages go. ``None`` (tests, direct calls) builds the
             inline local client: every document is handled on the caller's thread
             and on ``conn``, each in a savepoint.
@@ -1656,9 +1659,10 @@ def ingest_full_text_sources(
         embedder = StubEmbeddingBackend()
     pool = AdaptivePool()  # one per stage: it learns the provider's allowance once
     stage_embedder: _StageEmbedder | None = None
+    embeds = scope_embeds(context.context)
     if connect is None:
         connect = inline_connect(conn)
-    else:
+    elif embeds:
         stage_embedder = _StageEmbedder(
             connect=connect, embedder=embedder, pool=pool, task_id=task_id, run_id=run_id
         )
@@ -1687,7 +1691,7 @@ def ingest_full_text_sources(
             sleep=sleep,
             started_at=started_at,
             stage_started=stage_started,
-            embedder=embedder,
+            embedder=embedder if embeds else None,
             pool=pool,
             stage_embedder=stage_embedder,
         )
@@ -1711,7 +1715,7 @@ def _run_stage(
     sleep: Callable[[float], None],
     started_at: float,
     stage_started: datetime,
-    embedder: EmbeddingBackend,
+    embedder: EmbeddingBackend | None,
     pool: AdaptivePool,
     stage_embedder: _StageEmbedder | None,
 ) -> dict[str, Any]:
@@ -1886,8 +1890,11 @@ def _run_stage(
             raise RuntimeError(f"ingest left a row in status {status!r}")
     assert eligible_set == {row.task_source_snapshot_id for row in rows}
 
+    embed_counts: dict[str, int]
     if stage_embedder is not None:
         embed_counts = stage_embedder.finish(ingested_snapshot_ids)
+    elif embedder is None:  # the scope turned embedding off: no vector at all
+        embed_counts = {"off": 1}
     else:
         embed_counts = embed_pending_chunks(
             conn,

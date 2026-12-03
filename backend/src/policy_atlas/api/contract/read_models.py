@@ -501,6 +501,8 @@ class ClaimOut(BaseModel):
             was checked (task 058, round 13: the claim's, not each citation's).
         grounding_rationale: The judge's recorded reason for the verdict.
         theme: Named themes or groups referenced by a theme claim.
+        flags: Why a baseline sentence was flagged (for example ``numbers``:
+            a figure not found in the cited lines); empty when it was not.
     """
 
     claim_id: uuid.UUID
@@ -513,6 +515,7 @@ class ClaimOut(BaseModel):
     weakly_grounded: bool | None = None
     gap: GapOut | None = None
     theme: ThemeRefOut | None = None
+    flags: list[str] = Field(default_factory=list)
 
 
 class BlockOut(BaseModel):
@@ -587,22 +590,20 @@ class ReferenceOut(BaseModel):
 
     Args:
         n: Reference number.
+        source_id: The task's document, or `None` for a source with no task edge.
         title: Reference title.
         year: Publication year, or `None` if unknown.
         venue: Publication venue, or `None` if unknown.
         url: Optional reference URL.
         authorships: Authors and their institutions, for display.
-        source_id: The cited document's task source identity, so that in-app
-            feedback on a reference names the document. ``None`` for a
-            snapshot with no link to the task.
     """
 
     n: int
+    source_id: uuid.UUID | None = None
     title: str
     year: int | None = None
     venue: str | None = None
     url: str | None = None
-    source_id: uuid.UUID | None = None
     authorships: list[AuthorshipOut] = Field(default_factory=list)
 
 
@@ -657,6 +658,7 @@ class ArtefactOut(BaseModel):
             client never derives it (task 044, C18).
         depth_label: How deep the pass behind this artefact went, in the
             words the roll-up recorded (`"scoping pass"` for a baseline).
+        created_at: When the artefact was written.
     """
 
     artefact_id: uuid.UUID
@@ -671,6 +673,7 @@ class ArtefactOut(BaseModel):
     summary_status: Literal["pending", "verified", "failed"] | None = None
     template: str | None = None
     depth_label: str | None = None
+    created_at: datetime
 
 
 class CoverageOut(BaseModel):
@@ -788,6 +791,10 @@ OptionState = Literal["included", "excluded"]
 #: place the user added, or a pick the user removed. Mirrors
 #: `schema.OPTION_SHORTLIST_STATES`.
 ShortlistState = Literal["proposed", "added_by_you", "set_aside"]
+
+#: How an option relates to the measures already in place, for the home
+#: government. Mirrors `schema.OPTION_STATUSES`.
+OptionStatus = Literal["in_place", "in_place_in_part", "announced", "ended", "none_found"]
 
 #: Who excluded an option: the constrain step, or the user.
 ExclusionBy = Literal["constrain", "user"]
@@ -999,6 +1006,511 @@ class ShortlistStateOut(BaseModel):
     reason: str | None = None
 
 
+#: An option assessment's state: on its way, then ``assessed`` or ``failed``.
+AssessmentState = Literal[
+    "queued", "searching", "reading", "analysing", "writing", "assessed", "failed"
+]
+
+
+class OptionAssessmentStateOut(BaseModel):
+    """The state of an option's latest assessment, as lists and cards show it.
+
+    Args:
+        state: Where the assessment stands.
+        failure_reason: Why it failed, in plain words; `null` unless `failed`.
+        current: Whether it is of the option's current design version.
+        capability_run_id: The assessment run (the parent walk) that made
+            it; `null` when that run is not known.
+    """
+
+    state: AssessmentState
+    failure_reason: str | None = None
+    current: bool
+    capability_run_id: uuid.UUID | None = None
+
+
+class AssessmentSearchOut(BaseModel):
+    """One planned search of an assessment.
+
+    Args:
+        source: The source searched (``openalex`` or ``overton``).
+        query: The query as run.
+        why: Why it was planned.
+    """
+
+    source: str
+    query: str
+    why: str | None = None
+
+
+class AssessmentLaneOut(BaseModel):
+    """One lane of an assessment's search plan ("What we searched for").
+
+    Args:
+        lane: ``effects``, ``schemes``, ``here``, ``delivery``, ``against`` or ``relatives``.
+        searches: The lane's searches.
+    """
+
+    lane: str
+    searches: list[AssessmentSearchOut]
+
+
+class AssessmentBasisOut(BaseModel):
+    """What a page rests on.
+
+    Args:
+        searches_planned: Searches the plan named.
+        searches_run: Searches run.
+        documents_found: Documents the searches found.
+        held: Documents kept after the screen.
+        read_in_full: Kept documents read in full.
+        abstract_only: Kept documents read as abstract only.
+        lanes: The search plan, lane by lane.
+    """
+
+    searches_planned: int = 0
+    searches_run: int = 0
+    documents_found: int = 0
+    held: int = 0
+    read_in_full: int = 0
+    abstract_only: int = 0
+    lanes: list[AssessmentLaneOut] = Field(default_factory=list)
+
+
+class ChainBoxOut(BaseModel):
+    """One box of an option's chain, in a Theory of change layer.
+
+    Args:
+        key: The box's key in the chain.
+        layer: ``input``, ``output``, ``outcome_short``, ``outcome_long`` or ``impact``.
+        text: What happens there.
+    """
+
+    key: str
+    layer: str
+    text: str
+
+
+class PlacementOut(BaseModel):
+    """One document judged against one step of the chain.
+
+    Args:
+        document_id: The task's document (task source snapshot).
+        document: Its handle, as the page's citations name it.
+        title: Its title.
+        support: ``strong``, ``weak``, ``mixed``, ``refutes`` or ``not_about``.
+        quote: The words that show it; `null` for ``not_about``.
+        line_from: The first line of the quote in the document, when found.
+        line_to: The last line of the quote.
+        relevance: How directly it tests the step, 0 to 3.
+        relevance_reason: What set the relevance.
+        weight: Its weight on the evidence plot, as Theory of change weighs a
+            judged document: quality × relevance ÷ 9 (0 to 1).
+    """
+
+    document_id: uuid.UUID
+    document: str
+    title: str | None = None
+    support: str
+    quote: str | None = None
+    line_from: int | None = None
+    line_to: int | None = None
+    relevance: int
+    relevance_reason: str | None = None
+    weight: float
+
+
+class StepVerdictOut(BaseModel):
+    """A step's balance: Theory of change's verdict over its placements, with its figures.
+
+    Args:
+        verdict: The verdict key.
+        label: The verdict in words.
+        near_threshold: One more document could change it.
+        total_weight: The documents' total weight.
+        mean_support: The weight-averaged support, -2 to +2.
+        refute_share: The share of the weight that refutes.
+        n_documents: Documents that support or refute the step in any way.
+    """
+
+    verdict: str
+    label: str
+    near_threshold: bool
+    total_weight: float
+    mean_support: float
+    refute_share: float
+    n_documents: int
+
+
+class SchemeCountOut(BaseModel):
+    """A step's placements counted by scheme: one scheme counts once.
+
+    Args:
+        supporting: Schemes whose documents support the step.
+        mixed: Schemes whose documents are mixed.
+        refuting: Schemes whose documents refute it.
+        no_scheme: Placed documents on no scheme.
+    """
+
+    supporting: int = 0
+    mixed: int = 0
+    refuting: int = 0
+    no_scheme: int = 0
+
+
+class ChainStepOut(BaseModel):
+    """One step of an option's chain: a claim, its documents and its balance.
+
+    Args:
+        key: The step's id, as the page's paragraphs name it.
+        source: The box it leaves.
+        target: The box it leads to.
+        sentence: The claim.
+        known: What is known about it, in plain words.
+        conditions: At most two conditions it depends on.
+        critical: Whether it is the leap (the critical link).
+        verdict: Its balance.
+        by_scheme: Its placements counted by scheme.
+        placements: The documents judged against it.
+    """
+
+    key: str
+    source: str
+    target: str
+    sentence: str
+    known: str = ""
+    conditions: list[str] = Field(default_factory=list)
+    critical: bool
+    verdict: StepVerdictOut
+    by_scheme: SchemeCountOut
+    placements: list[PlacementOut]
+
+
+class OptionChainOut(BaseModel):
+    """An option's chain, stacked from the option to the impact.
+
+    Args:
+        boxes: The boxes, from the option to the impact.
+        steps: The steps, in order.
+        leap: The key of the step that is the leap.
+        leap_why: Why it is the leap.
+        form_problems: Form problems the chain kept after its one repair.
+    """
+
+    boxes: list[ChainBoxOut]
+    steps: list[ChainStepOut]
+    leap: str | None = None
+    leap_why: str | None = None
+    form_problems: list[str] = Field(default_factory=list)
+
+
+class PreferenceCheckOut(BaseModel):
+    """One plan preference checked against the option.
+
+    Args:
+        id: The preference's id in the plan.
+        preference: The preference in the user's words.
+        result: ``met``, ``not_met`` or ``cannot_check``.
+        reason: One sentence of reason.
+    """
+
+    id: str
+    preference: str
+    result: Literal["met", "not_met", "cannot_check"]
+    reason: str
+
+
+class OptionRatingsOut(BaseModel):
+    """The page's line of ratings, in plain words."""
+
+    potential_impact: str
+    how_sure: str
+    tried: str
+    in_place_now: str
+    cost: str
+    main_condition: str
+
+
+class RowCiteOut(BaseModel):
+    """One citation of a table row.
+
+    Args:
+        document: The document's handle.
+        task_source_snapshot_id: The task's document.
+        line_from: The first cited line.
+        line_to: The last cited line.
+    """
+
+    document: str
+    task_source_snapshot_id: uuid.UUID
+    line_from: int
+    line_to: int
+
+
+class SchemeRowOut(BaseModel):
+    """One row of the schemes table ("Where it has been tried")."""
+
+    scheme: str
+    place: str
+    period: str
+    what_was_done: str
+    state_now: str
+    evaluated_by: str
+    comparable_because: str | None = None
+    cites: list[RowCiteOut]
+
+
+class ConditionRowOut(BaseModel):
+    """One row of the conditions table ("Would it work in ...")."""
+
+    condition: str
+    state_here: Literal["in_place", "could_be_arranged", "absent", "not_known"]
+    basis: str
+    cites: list[RowCiteOut]
+
+
+class TakesRowOut(BaseModel):
+    """One line of the "What it would take" table."""
+
+    line: str
+    words: str
+    cites: list[RowCiteOut]
+
+
+class EvidenceParagraphOut(BaseModel):
+    """Which step of the chain one paragraph of "What the evidence shows" is about.
+
+    Args:
+        index: The paragraph's place in the section's block (blank-line separated), from 0.
+        step: The step's key; `null` for a paragraph about no one step.
+    """
+
+    index: int
+    step: str | None = None
+
+
+class PageSectionOut(BaseModel):
+    """One section of an option's page.
+
+    Args:
+        key: The section's key.
+        heading: Its heading.
+        summary: Its verified summary, or `null`.
+        block_id: Its block in the page's artefact.
+        paragraphs: For "What the evidence shows", the step of each paragraph.
+    """
+
+    key: str
+    heading: str
+    summary: str | None = None
+    block_id: uuid.UUID
+    paragraphs: list[EvidenceParagraphOut] = Field(default_factory=list)
+
+
+class OptionAssessmentOut(BaseModel):
+    """An option's latest assessment: of its current design version, else of any.
+
+    The page fields are `null` (or empty) until the page is written.
+
+    Args:
+        option_assessment_id: The assessment.
+        option_id: The option.
+        state: Where the assessment stands.
+        failure_reason: Why it failed, in plain words; `null` unless `failed`.
+        generation: Which run of this option and design version it is (1 first).
+        design_version: The design version assessed.
+        current: Whether that is the option's current design version.
+        headline: The page's one-line headline.
+        ratings: The page's ratings, in plain words.
+        basis: What the page rests on, with the search plan by lane.
+        chain: The option's chain, its claims, their placements and balances.
+        preference_checks: Each plan preference, met or not, with its reason.
+        artefact_id: The page's artefact.
+        page: The page in the shape ``GET /tasks/{task_id}/artefact`` returns.
+        sections: The page's sections, with the step of each evidence paragraph.
+        schemes: The schemes table.
+        conditions: The conditions table.
+        takes: The "What it would take" table.
+    """
+
+    option_assessment_id: uuid.UUID
+    option_id: uuid.UUID
+    state: AssessmentState
+    failure_reason: str | None = None
+    generation: int
+    design_version: int
+    current: bool
+    headline: str | None = None
+    ratings: OptionRatingsOut | None = None
+    basis: AssessmentBasisOut | None = None
+    chain: OptionChainOut | None = None
+    preference_checks: list[PreferenceCheckOut] = Field(default_factory=list)
+    artefact_id: uuid.UUID | None = None
+    page: ArtefactOut | None = None
+    sections: list[PageSectionOut] = Field(default_factory=list)
+    schemes: list[SchemeRowOut] = Field(default_factory=list)
+    conditions: list[ConditionRowOut] = Field(default_factory=list)
+    takes: list[TakesRowOut] = Field(default_factory=list)
+
+
+class AssessmentsStartedOut(BaseModel):
+    """An assessment run just opened.
+
+    Args:
+        capability_run_id: The run's walk.
+        option_assessment_ids: The assessments it makes, one for each option,
+            in shortlist order.
+    """
+
+    capability_run_id: uuid.UUID
+    option_assessment_ids: list[uuid.UUID]
+
+
+#: What the evidence would support considering next for one option.
+ReportNextStep = Literal[
+    "full_appraisal",
+    "pilot_with_evaluation",
+    "only_in_some_settings",
+    "wait_for_named_evidence",
+    "set_aside",
+]
+
+
+class ReportCoverOut(BaseModel):
+    """One option the report compares.
+
+    Args:
+        option_id: The option.
+        name: Its name now.
+        design_version: The design version the report compared.
+    """
+
+    option_id: uuid.UUID
+    name: str
+    design_version: int
+
+
+class ReportComparisonRowOut(BaseModel):
+    """One row of the report's comparison table, in plain words.
+
+    The first row is current policy continuing (``current_policy`` true, no
+    option); every other row is one compared option, in the report's order.
+
+    Args:
+        option_id: The option; `null` for the current-policy row.
+        current_policy: Whether this is the current-policy row.
+        name: The option's name now; `null` for the current-policy row.
+        potential_impact: The cell.
+        strength_of_evidence: The cell.
+        cost: The cell.
+        deliverability_and_timescale: The cell.
+        main_risk: The cell.
+        next_step: What the evidence would support considering next; `null`
+            for the current-policy row.
+    """
+
+    option_id: uuid.UUID | None = None
+    current_policy: bool
+    name: str | None = None
+    potential_impact: str
+    strength_of_evidence: str
+    cost: str
+    deliverability_and_timescale: str
+    main_risk: str
+    next_step: ReportNextStep | None = None
+
+
+class ScopingReportOut(BaseModel):
+    """The task's latest report over the assessed options.
+
+    Args:
+        report_id: The report row.
+        generation: Which report of the task it is (1 first).
+        created_at: When it was written.
+        scope_line: How many options it compares and where, and how many
+            shortlisted options could not be assessed.
+        covers: The options it compares, in its order.
+        out_of_date: Whether the shortlisted options assessed now differ from
+            those it covers: an option assessed since, an assessed option
+            taken off, or a covered option's design moved on. Shortlisted
+            options not assessed (see `to_assess`) do not count.
+        comparison: The comparison table, current policy first.
+        page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.
+        sections: Its sections.
+    """
+
+    report_id: uuid.UUID
+    generation: int
+    created_at: datetime
+    scope_line: str | None = None
+    covers: list[ReportCoverOut]
+    out_of_date: bool
+    comparison: list[ReportComparisonRowOut]
+    page: ArtefactOut | None = None
+    sections: list[PageSectionOut] = Field(default_factory=list)
+
+
+class ReportOptionOut(BaseModel):
+    """An option named by the report read.
+
+    Args:
+        option_id: The option.
+        name: Its name.
+    """
+
+    option_id: uuid.UUID
+    name: str
+
+
+class TaskReportOut(BaseModel):
+    """The report read: the latest report, or why there is none.
+
+    Args:
+        report: The latest report; `null` when the task has none.
+        reason: With no report: `none_assessed` (no shortlisted option is
+            assessed), `one_assessed` (one is; see `option`) or `not_written`
+            (two or more are, but no report was written). `null` with a report.
+        option: With `one_assessed`, that option.
+        to_assess: How many shortlisted options have no assessed assessment
+            at their current design version.
+    """
+
+    report: ScopingReportOut | None = None
+    reason: Literal["none_assessed", "one_assessed", "not_written"] | None = None
+    option: ReportOptionOut | None = None
+    to_assess: int
+
+
+class ReportRewriteOut(BaseModel):
+    """A report rewrite just opened.
+
+    Args:
+        capability_run_id: The walk that writes the report.
+    """
+
+    capability_run_id: uuid.UUID
+
+
+class StatusBasisOut(BaseModel):
+    """What an option's status rests on.
+
+    Args:
+        where: Where the matching measure applies; `null` for `none_found`.
+        date: When it started, is due to start or ended (`YYYY`, `YYYY-MM`
+            or `YYYY-MM-DD`); `null` when the measures give none.
+        phrase: A few words naming what exists (`in_place_in_part`) or what
+            was announced (`announced`); `null` otherwise.
+        home_government: The government the status is for.
+        measures: The names of the matching measures.
+    """
+
+    where: str | None = None
+    date: str | None = None
+    phrase: str | None = None
+    home_government: str | None = None
+    measures: list[str] = Field(default_factory=list)
+
+
 class MaturityOut(BaseModel):
     """How well tried an option is, read from its coverage (task 055, item 7).
 
@@ -1071,6 +1583,14 @@ class OptionSummaryOut(BaseModel):
             holds none.
         maturity: Its maturity rung (task 055); `null` for a longlist
             written before the rung existed.
+        status: How it relates to the measures already in place; `null`
+            until it is marked. Any status can be shortlisted.
+        status_basis: What the status rests on; `null` until it is marked.
+        status_also_in: The other places it is already in force.
+        would_be_new: One sentence on what choosing it could still add;
+            `null` until it is marked.
+        assessment: Its latest assessment's state (of its current design
+            version, else of any); `null` when it has none.
     """
 
     option_id: uuid.UUID
@@ -1101,6 +1621,11 @@ class OptionSummaryOut(BaseModel):
     outcomes_total: int = 0
     shortlist: ShortlistStateOut | None = None
     maturity: MaturityOut | None = None
+    status: OptionStatus | None = None
+    status_basis: StatusBasisOut | None = None
+    status_also_in: list[str] = Field(default_factory=list)
+    would_be_new: str | None = None
+    assessment: OptionAssessmentStateOut | None = None
 
 
 class LeverTypeOut(BaseModel):

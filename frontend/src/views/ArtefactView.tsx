@@ -3,9 +3,10 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
 import type { components } from "../api/gen/types";
-import { useApiClient, useArtefact, useConversations, useEvidence, useFindings, useLandscape, useLonglist, usePlan, useRuns, useTask, useSourceDossier } from "../api/queries";
+import { useApiClient, useArtefact, useBaseline, useConversations, useEvidence, useFindings, useLandscape, useLonglist, usePlan, useRuns, useTask, useSourceDossier, useTaskReport } from "../api/queries";
 import { useQuery } from "@tanstack/react-query";
 import {
+  baselineMarkdown,
   cardEvidenceMeta,
   cardEvidenceSourceId,
   CASE_STUDIES_INTRO,
@@ -27,6 +28,10 @@ import { referenceAuthorsShort, referenceParts, SOURCE_TITLE_LINK_CLASS } from "
 import { ReferenceUrl } from "../ui/brand/ReferenceUrl";
 import type { SidebarEntry } from "./ArtefactOutline";
 import { ArtefactDownload } from "./ArtefactDownload";
+import { BaselineMeasures } from "./baseline/BaselineMeasures";
+import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
+import { basisLine } from "../ui/brand/measures";
+import { SearchPlan } from "./SearchPlan";
 import { formatDate } from "../lib/dates";
 import { errorCode } from "../lib/errors";
 import { useNow } from "../lib/freshness";
@@ -34,6 +39,7 @@ import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { COPY } from "../lib/vocabulary";
 import { RESULT_VIEWS, resultView } from "./lifecycle";
+import { ReportView } from "./longlist/ReportView";
 import { hasLonglist, isBaselineArtefact, isToc, statusRun } from "./scopingActivity";
 import { useChatsEnabled } from "./taskResult";
 import { LonglistBuilding, LonglistView } from "./longlist/LonglistView";
@@ -53,8 +59,12 @@ import { useOpenAtTop } from "../lib/openAtTop";
 import {
   citationJudgement,
   evidenceTypeLabel,
+  FLAGGED_MARK,
+  flaggedMessage,
+  isFlaggedTier,
   strengthHint,
   TIER_LABEL,
+  toneSquareClass,
   UNCHECKED,
   type CitationJudgement,
 } from "../ui/brand/evidence";
@@ -97,6 +107,7 @@ import {
   seedReportExpanded,
   type SectionHeadingLevel,
   sectionAnchor,
+  SubheadingLevelContext,
   useExpandAll,
   useOpenWhenNavigated,
   useRememberedOpen,
@@ -144,6 +155,8 @@ interface ClaimLike {
    *  the claim's, not copied onto each citation). */
   grounding_tier?: string | null;
   grounding_rationale?: string | null;
+  /** Why a baseline sentence was flagged (`numbers`: a figure not in the cited lines). */
+  flags?: string[];
   /** True for a claim the live page built from a checked section's
    *  citations: the sheet opens on what the run knows
    *  (the span, the tier, each citation's id, quote and title) and leaves out
@@ -916,7 +929,7 @@ export function ProvenanceSheet({
 /** The provenance panel a claim span opens (demo ClaimPanel): the claim, its
  *  type explainer, and every citation's highlighted source passage — over
  *  the shared ProvenanceSheet shell. */
-function ClaimPanel({
+export function ClaimPanel({
   taskId,
   claim,
   onClose,
@@ -1255,6 +1268,21 @@ function ClaimSpan({
           </button>
         </Tooltip>
       )}
+      {/* A sentence whose check failed keeps its place with a mark, so the
+          flag shows without a hover; the mark opens the claim's sheet. */}
+      {isFlaggedTier(tier) && showCitationMarker && (
+        <Tooltip content={<span className="text-meta">{flaggedMessage(claim.flags)}</span>}>
+          <button
+            type="button"
+            onClick={() => onOpen(claim)}
+            aria-label={`${FLAGGED_MARK.word}: ${flaggedMessage(claim.flags)}`}
+            className="citation-number ml-1.5 inline-flex cursor-pointer items-center gap-1 align-[1px] text-caption font-semibold text-grey transition-colors duration-150 hover:text-navy"
+          >
+            <span aria-hidden="true" className={toneSquareClass(FLAGGED_MARK.colour)} />
+            {FLAGGED_MARK.word}
+          </button>
+        </Tooltip>
+      )}
       {claim.claim_type !== "citation" && typeLabel !== undefined && (
         <Tooltip content={tip}>
           <button
@@ -1444,69 +1472,60 @@ export function AnnotatedProse({
     (claim) => claim.span === null || claim.span === undefined,
   );
 
-  // Key-findings bullets (028 fork B): prose whose non-empty lines all start
-  // "- " renders as a list. Segments regroup by line; a claim span crossing a
-  // bullet boundary degrades honestly to the trailing anchored list below —
-  // its popover survives, it is never mis-rendered across two bullets.
+  const unspannedLines = unspanned.map((claim) => (
+    <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
+      <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
+    </p>
+  ));
+
+  // Key-findings bullets: prose whose non-empty lines all start
+  // "- " renders as a list.
   const lines = block.prose.split("\n").filter((line) => line.trim() !== "");
   const isBulleted = lines.length > 0 && lines.every((line) => line.trimStart().startsWith("- "));
   if (isBulleted) {
-    const bullets: Array<Array<(typeof segments)[number]>> = [];
-    const crossing: ClaimLike[] = [];
-    let current: Array<(typeof segments)[number]> = [];
-    for (const segment of segments) {
-      const pieces = segment.text.split("\n");
-      pieces.forEach((piece, pieceIndex) => {
-        if (pieceIndex > 0) {
-          if (current.length > 0) bullets.push(current);
-          current = [];
-        }
-        if (piece === "") return;
-        if (segment.kind === "claim" && pieces.filter((p) => p.trim() !== "").length > 1) {
-          // The span crosses a bullet boundary — degrade the whole claim.
-          if (!crossing.includes(segment.claim)) crossing.push(segment.claim);
-          current.push({ kind: "plain", text: piece });
-          return;
-        }
-        current.push(
-          segment.kind === "claim" ? { kind: "claim", text: piece, claim: segment.claim } : { kind: "plain", text: piece },
-        );
-      });
-    }
-    if (current.length > 0) bullets.push(current);
     return (
       <div className={`max-w-prose-measure ${REPORT_BODY_CLASS}`}>
-        {/* The bullet is an Electric Blue square centred on the text's x-height
-            (`BULLET_MARK_CLASS`); the items stand apart.
-            `data-bullet` prints it as a border, since print
-            drops backgrounds. */}
-        <ul className="list-none space-y-3">
-          {bullets.map((bullet, bulletIndex) => {
-            const isGap = bullet.some(
-              (segment) => segment.kind === "claim" && segment.claim.claim_type === "gap",
-            );
-            return (
-              <li key={bulletIndex} className={BULLET_ITEM_CLASS}>
-                <span
-                  aria-hidden="true"
-                  data-bullet={isGap ? "gap" : ""}
-                  className={`${BULLET_MARK_CLASS} ${isGap ? "bg-yellow" : "bg-blue"}`}
-                />
-                <span>{renderLeadColonBullet(bullet, onOpenClaim, live)}</span>
-              </li>
-            );
-          })}
-        </ul>
-        {crossing.map((claim) => (
-          <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
-            <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
-          </p>
-        ))}
-        {unspanned.map((claim) => (
-          <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
-            <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
-          </p>
-        ))}
+        <BulletItems segments={segments} onOpenClaim={onOpenClaim} live={live} />
+        {unspannedLines}
+      </div>
+    );
+  }
+
+  // A written section can mix paragraphs and a bullet list, a blank line
+  // apart; a short line with no closing stop just before a list is the
+  // list's sub-heading ("What this trend assumes").
+  if (lines.some((line) => line.trimStart().startsWith("- "))) {
+    const paragraphs = splitParagraphs(segments);
+    const isList = (paragraph: BulletSegment[]) =>
+      paragraph
+        .map((segment) => segment.text)
+        .join("")
+        .split("\n")
+        .every((line) => line.trim() === "" || line.trimStart().startsWith("- "));
+    return (
+      <div className={`max-w-prose-measure space-y-4 ${REPORT_BODY_CLASS}`}>
+        {paragraphs.map((paragraph, index) => {
+          if (isList(paragraph)) {
+            return <BulletItems key={index} segments={paragraph} onOpenClaim={onOpenClaim} live={live} />;
+          }
+          const text = paragraph.map((segment) => segment.text).join("").trim();
+          const next = paragraphs[index + 1];
+          const subheading = next !== undefined && isList(next) && !text.includes("\n") && text.length <= 80 && !/[.!?:;]$/.test(text);
+          return subheading ? (
+            <ProseSubheading key={index}>{scrub(text)}</ProseSubheading>
+          ) : (
+            <p key={index} className="whitespace-pre-line">
+              {paragraph.map((segment, at) =>
+                segment.kind === "plain" ? (
+                  <span key={at}>{scrub(segment.text)}</span>
+                ) : (
+                  <ClaimSpan key={at} claim={segment.claim} text={segment.text} onOpen={onOpenClaim} live={live} />
+                ),
+              )}
+            </p>
+          );
+        })}
+        {unspannedLines}
       </div>
     );
   }
@@ -1523,12 +1542,94 @@ export function AnnotatedProse({
           );
         })}
       </p>
-      {unspanned.map((claim) => (
+      {unspannedLines}
+    </div>
+  );
+}
+
+/** A block's segments cut at its blank lines, each claim keeping its words. */
+function splitParagraphs(segments: readonly BulletSegment[]): BulletSegment[][] {
+  const paragraphs: BulletSegment[][] = [[]];
+  for (const segment of segments) {
+    segment.text.split(/\n[ \t]*\n\s*/).forEach((piece, index) => {
+      if (index > 0) paragraphs.push([]);
+      if (piece !== "") paragraphs[paragraphs.length - 1].push({ ...segment, text: piece });
+    });
+  }
+  return paragraphs.filter((paragraph) => paragraph.some((segment) => segment.text.trim() !== ""));
+}
+
+/** A sub-heading inside a section's prose, one level under the section's own
+ *  heading. */
+function ProseSubheading({ children }: { children: ReactNode }) {
+  const Heading = useContext(SubheadingLevelContext) === 3 ? "h3" : "h4";
+  return <Heading className="pt-2 text-lead font-bold text-navy max-md:text-body">{children}</Heading>;
+}
+
+/**
+ * Bullet lines as the report's list. Segments regroup by line; a claim span
+ * crossing a bullet boundary degrades honestly to a trailing anchored line —
+ * its popover survives, it is never mis-rendered across two bullets.
+ */
+function BulletItems({
+  segments,
+  onOpenClaim,
+  live,
+}: {
+  segments: readonly BulletSegment[];
+  onOpenClaim: (claim: ClaimLike) => void;
+  live: boolean;
+}) {
+  const bullets: BulletSegment[][] = [];
+  const crossing: ClaimLike[] = [];
+  let current: BulletSegment[] = [];
+  for (const segment of segments) {
+    const pieces = segment.text.split("\n");
+    pieces.forEach((piece, pieceIndex) => {
+      if (pieceIndex > 0) {
+        if (current.length > 0) bullets.push(current);
+        current = [];
+      }
+      if (piece === "") return;
+      if (segment.kind === "claim" && pieces.filter((p) => p.trim() !== "").length > 1) {
+        // The span crosses a bullet boundary — degrade the whole claim.
+        if (!crossing.includes(segment.claim)) crossing.push(segment.claim);
+        current.push({ kind: "plain", text: piece });
+        return;
+      }
+      current.push(
+        segment.kind === "claim" ? { kind: "claim", text: piece, claim: segment.claim } : { kind: "plain", text: piece },
+      );
+    });
+  }
+  if (current.length > 0) bullets.push(current);
+  return (
+    <>
+      {/* The bullet is an Electric Blue square centred on the text's x-height
+          (`BULLET_MARK_CLASS`); the items stand apart.
+          `data-bullet` prints it as a border, since print
+          drops backgrounds. */}
+      <ul className="list-none space-y-3">
+        {bullets.map((bullet, bulletIndex) => {
+          const isGap = bullet.some((segment) => segment.kind === "claim" && segment.claim.claim_type === "gap");
+          return (
+            <li key={bulletIndex} className={BULLET_ITEM_CLASS}>
+              <span
+                aria-hidden="true"
+                data-bullet={isGap ? "gap" : ""}
+                className={`${BULLET_MARK_CLASS} ${isGap ? "bg-yellow" : "bg-blue"}`}
+              />
+              <span>{renderLeadColonBullet(bullet, onOpenClaim, live)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {crossing.map((claim) => (
         <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
           <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
         </p>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -3019,7 +3120,7 @@ function useLiveReport(
       )}
     </div>,
     <header key="header" id="answer" className="mb-8">
-      <ReportKindRow kind={report ? "Report" : "Baseline"} />
+      <ReportKindRow kind={report ? "Report" : null} />
       {question != null && question !== "" && <h1 className={REPORT_TITLE_CLASS}>{scrub(question)}</h1>}
       {/* The committed report's action line, holding only what the live
           page has, so the swap fills it in place. */}
@@ -3427,8 +3528,9 @@ function MostRelevantSources({
 /**
  * The Result tab. An Evidence search's report, or a scoping task's baseline,
  * renders as it always has; once a scoping task has a longlist the Result
- * gains the view switch — **Baseline · Longlist · Report** — and opens on
- * the longlist. The chosen view rides
+ * gains the view switch — **Baseline · Longlist · Shortlist · Report** — and
+ * opens on the report once one is written, else on the longlist. The chosen
+ * view rides
  * `?view=` so a link or a refresh keeps it. The public view switches too
  * once the task has a longlist (a shared scoping task shows
  * its longlist and shortlist), never onto a longlist being built; its views
@@ -3463,19 +3565,27 @@ export function ArtefactView() {
 function ScopingResult({ taskId, building }: { taskId: string; building: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const longlist = useLonglist(taskId);
-  const view = resultView(searchParams.get("view"));
+  // Report opens once an option is assessed; before that it is locked.
+  const reportOpen = (longlist.data?.options ?? []).some((option) => option.assessment?.state === "assessed");
+  const report = useTaskReport(reportOpen ? taskId : "");
+  const requested = searchParams.get("view");
+  // With no view asked for, a written report is the default.
+  const defaultView = resultView(null, report.data?.report != null);
+  const view = resultView(requested, defaultView === "report");
+  // Until the report read answers, the default is not known yet.
+  const deciding = requested === null && reportOpen && report.isPending;
   const select = (next: string) => {
     setSearchParams((current) => {
       const params = new URLSearchParams(current);
-      // The longlist is the default; the baseline and the shortlist need spelling out.
-      if (next === "baseline" || next === "shortlist") params.set("view", next);
+      // The default view needs no parameter; the others need spelling out.
+      if (next !== defaultView) params.set("view", next);
       else params.delete("view");
       return params;
     });
   };
   return (
     <>
-      <Tabs value={view} onValueChange={select} className="mx-auto w-full max-w-5xl px-6 pt-6 max-md:px-4">
+      <Tabs value={deciding ? "" : view} onValueChange={select} className="mx-auto w-full max-w-5xl px-6 pt-6 max-md:px-4">
         {/* The tab language of the whole app: the
             growing rule, one line on a phone (scrolling sideways if it must),
             and a view still to come locked as a lifecycle stage is, with no
@@ -3485,7 +3595,7 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
             <TabsTrigger
               key={option.key}
               value={option.key}
-              disabled={option.note !== undefined}
+              disabled={option.key === "report" && !reportOpen}
               className={cn(
                 "mb-0 shrink-0 border-b-[3px] pb-2 data-[state=active]:border-transparent",
                 GROWING_RULE_CLASS,
@@ -3498,13 +3608,17 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
           ))}
         </TabsList>
       </Tabs>
-      {view === "baseline" ? (
+      {deciding ? (
+        <main aria-busy="true" aria-label="Loading the result" className={`${LIFECYCLE_PAGE_CLASS} py-8`} />
+      ) : view === "baseline" ? (
         <ArtefactReport />
       ) : building && (view === "longlist" || longlist.data == null) ? (
         <LonglistBuilding taskId={taskId} />
       ) : longlist.data != null ? (
         view === "shortlist" ? (
           <ShortlistView taskId={taskId} longlist={longlist.data} />
+        ) : view === "report" ? (
+          <ReportView taskId={taskId} />
         ) : (
           <LonglistView taskId={taskId} longlist={longlist.data} />
         )
@@ -3566,6 +3680,8 @@ function ArtefactReport() {
   // walk's state lives on the plan document.
   const baseline = isBaselineArtefact(artefact.data);
   useDocumentTitle(task.data?.name, baseline ? "Baseline" : "Report");
+  // The baseline's stored measures and basis.
+  const baselineRead = useBaseline(baseline ? taskId : "");
   const latestRun = statusRun(task.data);
   // The title is the refined research question from the plan,
   // live and committed; the task's question when the plan has none. The
@@ -3867,11 +3983,15 @@ function ArtefactReport() {
     const to = Math.max(...citedYears);
     facts.push(["Published", from === to ? String(from) : `${from}–${to}`, null]);
   }
-  // The report states when it was made. The run's end is the honest answer —
-  // the artefact read model carries no timestamp of its own. There is
+  // The report states when it was made: the run's end. There is
   // deliberately no author line: the backend has no author for an artefact,
   // and inventing one would have the report assert something nobody wrote.
   const lastUpdated = task.data?.latest_run?.ended_at;
+  // A baseline is headed by its stored title (the plan's short name) and dated by when it was written.
+  const baselineLead = baseline ? baselineDateLine(formatDate(data.created_at, "long")) : null;
+  const pageTitle = baseline ? data.title : (question ?? data.title);
+  const baselineData = baselineRead.data ?? null;
+  const baselineBasis = baselineData === null ? null : basisLine(baselineData.basis);
 
   const topSources = mergeMostRelevantNotes(
     mostRelevantSources(sections),
@@ -3880,9 +4000,9 @@ function ArtefactReport() {
 
   const roadmapText = fullReportIntro(bodySections.length, data.full_report_intro);
 
-  // A baseline is one linear profile, not a summary over a full report: the
-  // two part headings would frame an empty half (it mints no key findings and
-  // no case studies), so the outline lists its sections flat.
+  // A baseline is one linear profile, not a summary over a full report: Key
+  // findings first, then its sections, with no part headings, so the
+  // outline lists its sections flat.
   // Titles in full: the sidebar wraps them; a
   // server `nav_label` still wins.
   const outlineHead: SidebarEntry[] = baseline
@@ -3921,6 +4041,7 @@ function ArtefactReport() {
   );
   const renderSection = ({ section, index }: { section: SectionLike; index: number }) => {
     const id = sectionAnchor(section.title, index);
+    const list = baseline ? sectionList(section.title) : null;
     return section.role === "case_studies" ? (
       <CaseStudiesSection
         key={`section:${id}`}
@@ -3941,6 +4062,9 @@ function ArtefactReport() {
         level={level}
       >
         {sectionBlocks(section)}
+        {/* The baseline's measures and changes are drawn from its stored
+            list, after the section's prose. */}
+        {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
       </SectionDisclosure>
     );
   };
@@ -3957,7 +4081,7 @@ function ArtefactReport() {
             )}
           </div>,
           <header key="header" id="answer" className="mb-8">
-            <ReportKindRow kind={baseline ? "Baseline" : "Report"}>
+            <ReportKindRow kind={baseline ? null : "Report"}>
               {/* The kind-of-artefact slot. The roll-up's depth label
                   ("scoping pass") stays on the wire for the later per-row
                   surfaces; the Result's heading says what the reader is
@@ -3970,6 +4094,21 @@ function ArtefactReport() {
                       artefact={data}
                       question={baseline ? null : question}
                       onExport={onExport}
+                      markdown={
+                        baseline
+                          ? () =>
+                              baselineMarkdown(
+                                data,
+                                pageTitle,
+                                baselineLead,
+                                (title) => {
+                                  const list = sectionList(title);
+                                  return list === null || baselineData === null ? [] : measuresMarkdown(baselineData, list);
+                                },
+                                baselineBasis,
+                              )
+                          : undefined
+                      }
                     />
                   )}
                 </TrackAction>
@@ -3977,17 +4116,18 @@ function ArtefactReport() {
             </ReportKindRow>
             {/* A report's title is its question, live and committed, so the
                 heading never changes at the swap; the generated title names
-                the download. A baseline keeps its own title
-                ("Do nothing: …"), which says what the profile is. */}
+                the download. A baseline is headed by the question it
+                was written for, with its date on the line under it. */}
             <h1
               ref={baseline && !swap.swapped ? baselineTitle : undefined}
               tabIndex={baseline ? -1 : undefined}
               className={cn(REPORT_TITLE_CLASS, baseline && "outline-none")}
             >
-              {scrub(baseline ? data.title : (question ?? data.title))}
+              {scrub(pageTitle)}
             </h1>
+            {baselineLead !== null && <p className={cn(REPORT_DATELINE_CLASS, arriving)}>{baselineLead}</p>}
             {/* The date on its own line under the title. */}
-            {lastUpdated != null && (
+            {!baseline && lastUpdated != null && (
               <p className={cn(REPORT_DATELINE_CLASS, arriving)}>
                 Last updated <time dateTime={lastUpdated}>{formatDate(lastUpdated, "long")}</time>
               </p>
@@ -4086,6 +4226,19 @@ function ArtefactReport() {
               ))}
 
             {bodySections.map(renderSection)}
+
+            {/* What the baseline rests on, at its foot. */}
+            {baselineBasis !== null && (
+              <div className={`mb-9 ${arriving}`}>
+                <p className="max-w-prose-measure text-body text-grey">{baselineBasis}</p>
+                <SearchPlan
+                  groups={(baselineData?.search_plan ?? []).map((group) => ({
+                    heading: group.covers,
+                    queries: group.searches.map((search) => search.query),
+                  }))}
+                />
+              </div>
+            )}
 
             {(data.references ?? []).length > 0 && (
               <ReferencesSection
