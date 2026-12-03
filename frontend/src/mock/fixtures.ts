@@ -325,8 +325,15 @@ export const mockProject: components["schemas"]["ProjectOut"] = {
  * mock's default identity — dark launch: an unenrolled caller (`organisation:
  * null`) so the switcher and every org-scoped affordance stay hidden and
  * a mock journey sees no organisation until a test opts into
- * `mockMeEnrolled` via `setMockMe` (`mock/api.ts`).
+ * `mockMeEnrolled` via `setMockMe` (`mock/api.ts`). Both have every feature
+ * on, so the mock journeys can start each kind of task.
  */
+const mockFeaturesAllOn: components["schemas"]["FeatureOut"][] = [
+  { key: "evidence_search", enabled: true },
+  { key: "options_scoping", enabled: true },
+  { key: "theory_of_change", enabled: true },
+];
+
 export const mockMeUnenrolled: components["schemas"]["MeOut"] = {
   user_id: "mock-policy-lead",
   display_name: "Ada Lovelace",
@@ -334,6 +341,7 @@ export const mockMeUnenrolled: components["schemas"]["MeOut"] = {
   organisation: null,
   is_admin: false,
   task_quota: { used: 3, limit: 50 },
+  features: mockFeaturesAllOn,
 };
 
 export const mockMeEnrolled: components["schemas"]["MeOut"] = {
@@ -343,6 +351,7 @@ export const mockMeEnrolled: components["schemas"]["MeOut"] = {
   organisation: { org_id: MOCK_ORGANISATION_ID, name: "Department for Local Growth" },
   is_admin: false,
   task_quota: { used: 3, limit: 50 },
+  features: mockFeaturesAllOn,
 };
 
 export const mockFunnel: components["schemas"]["FunnelOut"] = {

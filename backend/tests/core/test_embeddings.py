@@ -143,9 +143,10 @@ def test_table_count(conn: Connection) -> None:
     # `toc_proposal` (C45); 51 -> 52: increment 5 adds `task_upload` (C8).
     # The ops and cohort tables, the three announcement tables, the five
     # options-scoping read and baseline tables, then the option assessment
-    # and the scoping report. In-app feedback adds `feedback_event`,
-    # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 69
+    # and the scoping report, then the feature settings and defaults.
+    # In-app feedback adds `feedback_event`, `missing_paper_resolution` and
+    # `user_profile`.
+    assert len(metadata.tables) == 71
 
 
 def test_uq_chunk_embedding_unit_rejects_duplicate(conn: Connection) -> None:

@@ -9,12 +9,12 @@ helpers in ``access`` (task 033). What is left is projection and display.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from sqlalchemy import ColumnElement, Text, case, exists, func, select
+from sqlalchemy import ColumnElement, Text, case, exists, func, literal, null, select, union_all
 from sqlalchemy import cast as cast_sql
 from sqlalchemy.engine import Connection, RowMapping
 
@@ -25,6 +25,7 @@ from policy_atlas.api.routers.access import readable_task_leg
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import presentation, stage_for_payload
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     app_user,
     artefact,
     capability_run,
@@ -32,6 +33,7 @@ from policy_atlas.core.schema import (
     cohort_member,
     event_log,
     evidence_scope,
+    feature_default,
     longlist_result,
     organisation,
     project_membership,
@@ -39,6 +41,7 @@ from policy_atlas.core.schema import (
     task,
     task_link,
 )
+from policy_atlas.core.schema import feature_access as feature_setting
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, THEORY_OF_CHANGE
 from policy_atlas.runtime.toc_plan import (
@@ -163,14 +166,14 @@ def created_in_last_days(days: int) -> ColumnElement[bool]:
 def effective_limits(conn: Connection, user_id: str, *, settings: Settings) -> Limits:
     """Resolve one person's limits: their own override, a cohort's, their organisation's, settings.
 
-    Task 065 (B12, plan P7). A stored ``0`` means no limit and comes back as
-    ``None``. An administrator's limits are both ``None`` (the exemptions of
-    task 064a, ADR 0045, moved here from the task-create route and from
-    ``user_at_run_cap``). The task-create check, the run-cap sites and
-    ``/me`` call this and nothing else reads the six override columns. A
-    cohort's number (owner, 2026-11-18) sits between the person's and the
-    organisation's; in several cohorts that set one, the most recently
-    joined wins, per limit.
+    A stored ``0`` means no limit and comes back as ``None``. An
+    administrator's limits are both ``None`` (ADR 0045). The task-create
+    check, the run-cap sites and ``/me`` call this, and nothing else reads
+    the override columns. A cohort's number sits between the person's and
+    the organisation's. When several of the person's cohorts set a limit,
+    the most generous wins, for each limit on its own (ADR 0052): "no limit"
+    first, then the highest number. The source is that cohort, the first by
+    name when two give the same value.
 
     Args:
         conn: Open database connection.
@@ -181,17 +184,15 @@ def effective_limits(conn: Connection, user_id: str, *, settings: Settings) -> L
         Effective task and run limits, with ``None`` meaning unlimited.
     """
     def from_cohort(column: ColumnElement[Any]) -> Any:
-        """The latest-joined cohort that sets this limit: its value and name, as a row."""
+        """The most generous cohort that sets this limit: its value and name, as a row."""
         return (
             select(column, cohort.c.name)
             .select_from(
                 cohort_member.join(cohort, cohort.c.cohort_id == cohort_member.c.cohort_id)
             )
             .where(cohort_member.c.user_id == user_id, column.is_not(None))
-            # Equal join times (rare: the command stamps each with the clock)
-            # fall back to the cohort id, which never changes, not the name,
-            # which an operator may rename.
-            .order_by(cohort_member.c.added_at.desc(), cohort.c.cohort_id)
+            # 0 (no limit) first, then the highest number, then the name.
+            .order_by((column == 0).desc(), column.desc(), cohort.c.name)
             .limit(1)
         )
 
@@ -242,6 +243,157 @@ def _limits(task_quota: tuple[int, LimitSource], runs: tuple[int, LimitSource]) 
         runs=None if runs[0] == 0 else runs[0],
         task_quota_from=task_quota[1],
         runs_from=runs[1],
+    )
+
+
+@dataclass(frozen=True)
+class FeatureAccess:
+    """Whether one feature is on for one person, and where that answer came from."""
+
+    enabled: bool
+    source: LimitSource
+
+
+def feature_access_for(
+    conn: Connection, user_ids: Sequence[str] | None, *, settings: Settings
+) -> dict[str, dict[str, FeatureAccess]]:
+    """Work out which features each person has, with the source of each answer.
+
+    For one person and one feature the first of these that exists wins: the
+    person's own setting, a cohort's, the organisation's, the default (ADR
+    0052). Among several cohorts with a setting, on wins; the source is the
+    first of those cohorts by name. The default is the one an operator
+    stored, else the starting default in ``settings.features_on``. Task
+    creation, ``/me`` and the ops pages all ask here, so they always agree.
+
+    Two queries whatever the number of people: one reads every setting that
+    applies to them, one reads the stored defaults.
+
+    Args:
+        conn: Open database connection.
+        user_ids: The people to resolve. A person named here is resolved even
+            when deactivated, and a person with no account row gets the
+            defaults. ``None`` means every person who is not deactivated.
+        settings: Application settings giving the starting defaults.
+
+    Returns:
+        For each person, each feature key mapped to its access, in the order
+        of ``FEATURE_KEYS``.
+    """
+    own = select(
+        feature_setting.c.user_id, feature_setting.c.feature, feature_setting.c.enabled,
+        literal("person").label("kind"), null().label("name"),
+    ).where(feature_setting.c.user_id.is_not(None))
+    by_cohort = select(
+        cohort_member.c.user_id, feature_setting.c.feature, feature_setting.c.enabled,
+        literal("cohort").label("kind"), cohort.c.name,
+    ).select_from(
+        feature_setting.join(cohort, cohort.c.cohort_id == feature_setting.c.cohort_id).join(
+            cohort_member, cohort_member.c.cohort_id == cohort.c.cohort_id
+        )
+    )
+    by_org = select(
+        app_user.c.user_id, feature_setting.c.feature, feature_setting.c.enabled,
+        literal("organisation").label("kind"), organisation.c.name,
+    ).select_from(
+        feature_setting.join(organisation, organisation.c.org_id == feature_setting.c.org_id).join(
+            app_user, app_user.c.org_id == organisation.c.org_id
+        )
+    )
+    applies = union_all(own, by_cohort, by_org).subquery()
+    query = select(
+        app_user.c.user_id, applies.c.feature, applies.c.enabled, applies.c.kind,
+        applies.c.name,
+    ).select_from(
+        app_user.outerjoin(applies, applies.c.user_id == app_user.c.user_id)
+    ).order_by(applies.c.name)  # The database's collation, as effective_limits uses.
+    if user_ids is None:
+        query = query.where(app_user.c.deactivated_at.is_(None))
+    else:
+        query = query.where(app_user.c.user_id.in_(list(user_ids)))
+    found: dict[str, list[RowMapping]] = {user_id: [] for user_id in user_ids or ()}
+    for setting in conn.execute(query).mappings():
+        rows = found.setdefault(setting["user_id"], [])
+        if setting["feature"] is not None:
+            rows.append(setting)
+
+    defaults = feature_defaults(conn, settings=settings)
+    return {
+        user_id: {key: _resolve_feature(rows, key, defaults[key]) for key in FEATURE_KEYS}
+        for user_id, rows in found.items()
+    }
+
+
+def feature_defaults(conn: Connection, *, settings: Settings) -> dict[str, FeatureAccess]:
+    """Return each feature's default: the one an operator stored, else the starting default.
+
+    Args:
+        conn: Open database connection.
+        settings: Application settings giving the starting defaults.
+
+    Returns:
+        Each feature key mapped to its default, in the order of ``FEATURE_KEYS``.
+    """
+    stored = dict(conn.execute(
+        select(feature_default.c.feature, feature_default.c.enabled)
+        .where(feature_default.c.enabled.is_not(None))
+    ).tuples().all())
+    return {
+        key: FeatureAccess(stored.get(key, key in settings.features_on), LimitSource("default"))
+        for key in FEATURE_KEYS
+    }
+
+
+def _resolve_feature(
+    rows: list[RowMapping], key: str, default: FeatureAccess
+) -> FeatureAccess:
+    """Pick one feature's access from one person's settings; the first rung that exists wins."""
+    mine = [row for row in rows if row["feature"] == key]
+    for kind in ("person", "cohort", "organisation"):
+        level = [row for row in mine if row["kind"] == kind]
+        if level:
+            # Among cohorts, on wins; the first by name (rows arrive sorted) gives the source.
+            enabled = any(row["enabled"] for row in level)
+            chosen = next(row for row in level if row["enabled"] == enabled)
+            return FeatureAccess(enabled, LimitSource(kind, chosen["name"]))
+    return default
+
+
+def feature_access(
+    conn: Connection, user_id: str, *, settings: Settings
+) -> dict[str, FeatureAccess]:
+    """Work out which features one person has; :func:`feature_access_for` for one person.
+
+    Args:
+        conn: Open database connection.
+        user_id: The person's sign-in subject.
+        settings: Application settings giving the starting defaults.
+
+    Returns:
+        Each feature key mapped to its access, in the order of ``FEATURE_KEYS``.
+    """
+    return feature_access_for(conn, [user_id], settings=settings)[user_id]
+
+
+def feature_order(conn: Connection) -> list[str]:
+    """Return the feature keys in their order on the New page, the same for everyone.
+
+    Features with a stored position come first, by that position; the others
+    follow in the order of ``FEATURE_KEYS``.
+
+    Args:
+        conn: Open database connection.
+
+    Returns:
+        Every feature key, once.
+    """
+    positions = dict(conn.execute(
+        select(feature_default.c.feature, feature_default.c.position)
+        .where(feature_default.c.position.is_not(None))
+    ).tuples().all())
+    return sorted(
+        FEATURE_KEYS,
+        key=lambda key: (key not in positions, positions.get(key, 0), FEATURE_KEYS.index(key)),
     )
 
 

@@ -18,7 +18,7 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 #: How widely a `task` or `project` row is shared. `org` means every
 #: enrolled member of the row's organisation may read it; `private` means its
@@ -53,6 +53,18 @@ class TaskQuotaOut(BaseModel):
     limit: int
 
 
+class FeatureOut(BaseModel):
+    """Whether one feature is on for the caller.
+
+    Args:
+        key: The feature key; today each is a capability key.
+        enabled: Whether the caller may create a task with it.
+    """
+
+    key: str
+    enabled: bool
+
+
 class MeOut(BaseModel):
     """The authenticated caller's own identity row.
 
@@ -75,6 +87,9 @@ class MeOut(BaseModel):
             creation, whose quota it exempts (ADR 0045).
         task_quota: The caller's task quota, or `None` when the caller is
             exempt (an administrator).
+        features: Each feature with whether it is on for the caller, in the
+            order the New page shows them (ADR 0052). Empty when the server
+            does not report them.
     """
 
     user_id: str
@@ -83,3 +98,4 @@ class MeOut(BaseModel):
     organisation: OrganisationRef | None = None
     is_admin: bool
     task_quota: TaskQuotaOut | None = None
+    features: list[FeatureOut] = Field(default_factory=list)

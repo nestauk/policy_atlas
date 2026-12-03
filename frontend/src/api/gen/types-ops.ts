@@ -242,6 +242,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops/cohorts/{cohort_id}/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Cohort Features
+         * @description Set or clear a cohort's feature settings.
+         */
+        post: operations["set_cohort_features_api_v1_ops_cohorts__cohort_id__features_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ops/cohorts/{cohort_id}/quota": {
         parameters: {
             query?: never;
@@ -256,6 +276,66 @@ export interface paths {
          * @description Set or clear a cohort's quota overrides.
          */
         post: operations["set_cohort_quota_api_v1_ops_cohorts__cohort_id__quota_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Features
+         * @description List the features with their defaults and counts, and every subject with a setting.
+         */
+        get: operations["list_features_api_v1_ops_features_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/features/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Feature Order
+         * @description Save the order of the features on the product's New page, the same for everyone.
+         */
+        post: operations["set_feature_order_api_v1_ops_features_order_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/features/{feature}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Feature Default
+         * @description Turn a feature on or off by default for everyone without a setting.
+         */
+        post: operations["set_feature_default_api_v1_ops_features__feature__default_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -301,6 +381,26 @@ export interface paths {
          * @description Delete an organisation nothing points at; otherwise say what is still in it.
          */
         delete: operations["delete_organisation_api_v1_ops_organisations__org_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/organisations/{org_id}/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Organisation Features
+         * @description Set or clear an organisation's feature settings.
+         */
+        post: operations["set_organisation_features_api_v1_ops_organisations__org_id__features_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -444,6 +544,26 @@ export interface paths {
          * @description Move each selected person to the destination organisation.
          */
         post: operations["enrol_people_api_v1_ops_people_enrol_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/people/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set People Features
+         * @description Set the same feature settings for every selected person, one audit row each.
+         */
+        post: operations["set_people_features_api_v1_ops_people_features_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1220,6 +1340,20 @@ export interface components {
             user_ids: string[];
         };
         /**
+         * BulkFeatures
+         * @description Body of ``POST /api/v1/ops/people/features``: the same settings for every subject.
+         */
+        BulkFeatures: {
+            /** Evidence Search */
+            evidence_search: boolean | null;
+            /** Options Scoping */
+            options_scoping: boolean | null;
+            /** Theory Of Change */
+            theory_of_change: boolean | null;
+            /** User Ids */
+            user_ids: string[];
+        };
+        /**
          * BulkOut
          * @description Answer to every bulk action: one result per subject, in request order.
          */
@@ -1262,6 +1396,7 @@ export interface components {
          *         people: How many people are in it.
          *         task_quota_per_year: Its task-quota override, or ``None`` (inherit).
          *         runs_per_user: Its run-cap override, or ``None`` (inherit).
+         *         features: Its own feature settings.
          */
         CohortOut: {
             /**
@@ -1278,6 +1413,7 @@ export interface components {
             description?: string | null;
             /** Ends On */
             ends_on?: string | null;
+            features: components["schemas"]["FeatureSettings"];
             /** Links */
             links: string[];
             /** Name */
@@ -1343,6 +1479,121 @@ export interface components {
             /** User Ids */
             user_ids?: string[];
         };
+        /**
+         * FeatureAccessOut
+         * @description Whether one feature is on for one person, and where that answer came from.
+         *
+         *     Args:
+         *         key: The feature key.
+         *         enabled: Whether the person has the feature.
+         *         source: The setting that decided it: the person's own, a named cohort's,
+         *             a named organisation's, or the default.
+         */
+        FeatureAccessOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Key */
+            key: string;
+            source: components["schemas"]["LimitSourceOut"];
+        };
+        /**
+         * FeatureDefaultOut
+         * @description One feature's row in the Defaults section of the Features page.
+         *
+         *     Args:
+         *         key: The feature key.
+         *         enabled: The default: the stored one, else the starting default.
+         *         people_with_access: People who have the feature after every setting,
+         *             deactivated people not counted.
+         *         people: Every person who is not deactivated.
+         */
+        FeatureDefaultOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Key */
+            key: string;
+            /** People */
+            people: number;
+            /** People With Access */
+            people_with_access: number;
+        };
+        /**
+         * FeatureDefaultSet
+         * @description Body of ``POST /api/v1/ops/features/{feature}/default``: on or off, never inherit.
+         */
+        FeatureDefaultSet: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * FeatureOrderSet
+         * @description Body of ``POST /api/v1/ops/features/order``: every feature key once, in the new order.
+         */
+        FeatureOrderSet: {
+            /** Features */
+            features: string[];
+        };
+        /**
+         * FeatureSettings
+         * @description One subject's own setting for every feature (ADR 0052).
+         *
+         *     ``True`` is on, ``False`` is off, ``None`` is no setting: the subject
+         *     inherits. In a request every feature is sent, so a body that leaves one out
+         *     is refused rather than clearing it by accident. In an answer it is what the
+         *     person, cohort or organisation has stored.
+         */
+        FeatureSettings: {
+            /** Evidence Search */
+            evidence_search: boolean | null;
+            /** Options Scoping */
+            options_scoping: boolean | null;
+            /** Theory Of Change */
+            theory_of_change: boolean | null;
+        };
+        /**
+         * FeatureSubjectOut
+         * @description A person, cohort or organisation with at least one setting of its own.
+         *
+         *     Args:
+         *         kind: ``person``, ``cohort`` or ``organisation``.
+         *         id: The person's user id, or the cohort's or organisation's id.
+         *         name: The display name.
+         *         email: The person's stored address; ``None`` for the other kinds.
+         *         people: The cohort's or organisation's member count; ``None`` for a person.
+         *         features: Its own settings.
+         */
+        FeatureSubjectOut: {
+            /** Email */
+            email?: string | null;
+            features: components["schemas"]["FeatureSettings"];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "cohort" | "organisation";
+            /** Name */
+            name: string;
+            /** People */
+            people?: number | null;
+        };
+        /**
+         * FeaturesOut
+         * @description Answer to ``GET /api/v1/ops/features`` and to the default and order writes.
+         *
+         *     Args:
+         *         features: Every feature in its order on the New page, with its default
+         *             and counts.
+         *         subjects: Every subject with a setting: organisations, then cohorts,
+         *             then people, each by name.
+         */
+        FeaturesOut: {
+            /** Features */
+            features: components["schemas"]["FeatureDefaultOut"][];
+            /** Subjects */
+            subjects: components["schemas"]["FeatureSubjectOut"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1406,6 +1657,7 @@ export interface components {
          *         runs_per_user: Its run-cap override, or ``None`` (inherit).
          *         domains: Email domains that join it by self-signup (contract C1).
          *             Read-only on the ops pages; the CLI edits the table.
+         *         features: Its own feature settings.
          */
         OrganisationOut: {
             /**
@@ -1415,6 +1667,7 @@ export interface components {
             created_at: string;
             /** Domains */
             domains: string[];
+            features: components["schemas"]["FeatureSettings"];
             /** Name */
             name: string;
             /**
@@ -1510,6 +1763,9 @@ export interface components {
          *         last_task_at: When they created their latest task, or ``None``.
          *         limits: The limits that apply after resolution.
          *         cohorts: The cohorts they are in, by name.
+         *         features: Their own feature settings.
+         *         feature_access: Each feature after every setting, with its source, in
+         *             the order of the New page.
          */
         PersonOut: {
             /** Cohorts */
@@ -1525,6 +1781,9 @@ export interface components {
             display_name: string;
             /** Email */
             email?: string | null;
+            /** Feature Access */
+            feature_access: components["schemas"]["FeatureAccessOut"][];
+            features: components["schemas"]["FeatureSettings"];
             /** First Signed In At */
             first_signed_in_at?: string | null;
             /** Invited At */
@@ -2139,6 +2398,41 @@ export interface operations {
             };
         };
     };
+    set_cohort_features_api_v1_ops_cohorts__cohort_id__features_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_cohort_quota_api_v1_ops_cohorts__cohort_id__quota_post: {
         parameters: {
             query?: never;
@@ -2161,6 +2455,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CohortOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_features_api_v1_ops_features_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturesOut"];
+                };
+            };
+        };
+    };
+    set_feature_order_api_v1_ops_features_order_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureOrderSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_feature_default_api_v1_ops_features__feature__default_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feature: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureDefaultSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturesOut"];
                 };
             };
             /** @description Validation Error */
@@ -2244,6 +2626,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_organisation_features_api_v1_ops_organisations__org_id__features_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -2497,6 +2914,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BulkEnrol"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_people_features_api_v1_ops_people_features_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkFeatures"];
             };
         };
         responses: {

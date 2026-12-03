@@ -22,14 +22,6 @@ interface ImportMetaEnv {
    */
   readonly VITE_DEV_TOKEN?: string;
   /**
-   * `"1"` shows the Options scoping capability (New task picker, nav, route).
-   * Set for local dev, tests and staging; unset in production until the
-   * capability is complete.
-   */
-  readonly VITE_OPTIONS_SCOPING?: string;
-  /** `"1"` shows the Theory of change capability (New task picker). Same rule as above. */
-  readonly VITE_THEORY_OF_CHANGE?: string;
-  /**
    * The in-app feedback elements that are on: a comma-separated list such as
    * `"citation_flag,problem_report"` (see `src/lib/feedback.ts`). Unset or
    * empty means that every element is off. The API reads the same list from

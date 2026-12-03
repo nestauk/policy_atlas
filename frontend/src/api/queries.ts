@@ -159,10 +159,10 @@ export function useApiClient() {
  * `staleTime: Infinity` is deliberate: the identity fields change only via
  * an ops action (enrol/de-enrol, admin grant/revoke) — never something this
  * app writes — so paying for a refetch on every navigation would buy
- * nothing. The only path an ops change reaches an open session is a fresh
- * load anyway, which starts a fresh `QueryClient` and re-fetches for free.
- * The one in-session change is `task_quota.used`, which is
- * why `useCreateTask` invalidates this query on success.
+ * nothing. An ops change reaches an open session at a fresh load, which
+ * starts a fresh `QueryClient` and re-fetches for free, or when the API
+ * refuses a task because its feature is off. The one in-session change is
+ * `task_quota.used`. `useCreateTask` invalidates this query in both cases.
  */
 export function useMe() {
   const client = useApiClient();

@@ -55,18 +55,33 @@ def test_db_pool_settings_honor_environment_overrides(monkeypatch: pytest.Monkey
     assert settings.db_max_overflow == 10
 
 
-@pytest.mark.parametrize(("value", "enabled"), [(None, False), ("0", False), ("1", True)])
-def test_the_theory_of_change_setting_is_on_only_for_1(
-    monkeypatch: pytest.MonkeyPatch, value: str | None, enabled: bool
+@pytest.mark.parametrize("value", [None, "", " , "])
+def test_with_no_features_configured_only_evidence_search_is_on(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
 ) -> None:
-    """`POLICY_ATLAS_THEORY_OF_CHANGE` (task 054, C15): off unless exactly `1`."""
+    """An unset or empty `POLICY_ATLAS_FEATURES_ON` never opens a newer feature."""
     _set_required_env(monkeypatch)
     if value is None:
-        monkeypatch.delenv("POLICY_ATLAS_THEORY_OF_CHANGE", raising=False)
+        monkeypatch.delenv("POLICY_ATLAS_FEATURES_ON", raising=False)
     else:
-        monkeypatch.setenv("POLICY_ATLAS_THEORY_OF_CHANGE", value)
+        monkeypatch.setenv("POLICY_ATLAS_FEATURES_ON", value)
 
-    assert load_settings().theory_of_change_enabled is enabled
+    assert load_settings().features_on == frozenset({"evidence_search"})
+
+
+def test_the_features_on_list_is_read_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_FEATURES_ON", "evidence_search, theory_of_change")
+
+    assert load_settings().features_on == frozenset({"evidence_search", "theory_of_change"})
+
+
+def test_an_unknown_feature_key_stops_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_FEATURES_ON", "evidence_search,mapping_stakeholders")
+
+    with pytest.raises(RuntimeError, match="mapping_stakeholders"):
+        load_settings()
 
 
 @pytest.mark.parametrize(

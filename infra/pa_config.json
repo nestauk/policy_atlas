@@ -29,10 +29,10 @@
                 "db_pool_size": 15,
                 "db_max_overflow": 10,
                 "upload_bucket_name": "policy-atlas-v3-staging-uploads",
-                "theory_of_change": true,
                 "feedback": "",
                 "posthog_api_key": "",
                 "posthog_host": "",
+                "features_on": ["evidence_search", "options_scoping", "theory_of_change"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
             },
             "ops": {
@@ -80,10 +80,10 @@
                 "db_pool_size": 15,
                 "db_max_overflow": 10,
                 "upload_bucket_name": "policy-atlas-v3-prod-uploads",
-                "theory_of_change": false,
                 "feedback": "",
                 "posthog_api_key": "",
                 "posthog_host": "",
+                "features_on": ["evidence_search"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
             },
             "ops": {

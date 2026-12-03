@@ -570,7 +570,7 @@ export function FormHeader({ back, title, line }: { back: ReactNode; title: stri
     <header>
       <div className="mb-2 flex h-6 items-center">{back}</div>
       <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
-      {line !== undefined && <p className="mt-2 text-body text-grey">{line}</p>}
+      {line !== undefined && <p className="mt-2 max-w-[44em] text-body text-grey">{line}</p>}
     </header>
   );
 }

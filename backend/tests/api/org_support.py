@@ -22,21 +22,26 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import delete, or_, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     app_user,
+    cohort,
+    cohort_member,
     conversation,
+    feature_access,
+    feature_default,
     organisation,
     project,
     project_membership,
@@ -92,6 +97,9 @@ def tenancy_client(
         init(key_dir),
         "http://app.example.test",
         os.environ["DATABASE_URL"],
+        # Every feature on, as in `make dev`; the server's own default is
+        # Evidence search only.
+        features_on=frozenset(FEATURE_KEYS),
     )
     # Unique subs per client for the same reason `resource_support` mints
     # them: the test database is shared across the suite and listings would
@@ -263,6 +271,29 @@ def make_org(conn: Connection, *, name: str = "Org") -> uuid.UUID:
     return org_id
 
 
+def make_cohort(
+    conn: Connection, *, name: str = "Cohort", members: Collection[str] = (), **overrides: object
+) -> uuid.UUID:
+    """Insert one cohort with a suite-unique name and return its id.
+
+    Args:
+        conn: Open database connection.
+        name: The start of the cohort's name; a unique id is added after it.
+        members: Subjects of the people who join the cohort.
+        **overrides: Cohort columns to set, such as a task quota.
+
+    Returns:
+        The new cohort's id.
+    """
+    cohort_id = uuid.uuid4()
+    conn.execute(cohort.insert().values(
+        cohort_id=cohort_id, name=f"{name} {uuid.uuid4()}", created_at=now(), **overrides))
+    for user_id in members:
+        conn.execute(cohort_member.insert().values(
+            cohort_id=cohort_id, user_id=user_id, added_at=now()))
+    return cohort_id
+
+
 def make_user(
     conn: Connection,
     *,
@@ -291,6 +322,76 @@ def make_user(
         )
     )
     return user_id
+
+
+def set_feature(
+    conn: Connection,
+    feature: str,
+    enabled: bool,
+    *,
+    user_id: str | None = None,
+    cohort_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
+) -> None:
+    """Store an on or off for one feature on one person, cohort or organisation.
+
+    Replaces any setting that subject already has for the feature.
+
+    Args:
+        conn: Open database connection.
+        feature: The feature key.
+        enabled: On or off.
+        user_id: The person, when the subject is a person.
+        cohort_id: The cohort, when the subject is a cohort.
+        org_id: The organisation, when the subject is an organisation.
+    """
+    subject = {"user_id": user_id, "cohort_id": cohort_id, "org_id": org_id}
+    (column, value), = ((key, value) for key, value in subject.items() if value is not None)
+    conn.execute(
+        feature_access.delete().where(
+            feature_access.c.feature == feature, feature_access.c[column] == value
+        )
+    )
+    conn.execute(
+        feature_access.insert().values(feature=feature, enabled=enabled, updated_at=now(),
+                                       **subject)
+    )
+
+
+def remove_committed(
+    engine: Engine,
+    *,
+    user_ids: Collection[str] = (),
+    cohort_ids: Collection[uuid.UUID] = (),
+    org_ids: Collection[uuid.UUID] = (),
+) -> None:
+    """Delete rows a test committed, children first, and every stored feature default.
+
+    A committed feature setting or default changes the access of later tests on
+    the same worker, and committed people change the counts on the Features
+    page, so a test that commits them calls this in ``finally``.
+
+    Args:
+        engine: The session-scoped engine.
+        user_ids: People to delete, with their settings and memberships.
+        cohort_ids: Cohorts to delete, with their settings and memberships.
+        org_ids: Organisations to delete, with their settings. Their people
+            must be in ``user_ids``.
+    """
+    with engine.begin() as conn:
+        conn.execute(delete(feature_default))
+        conn.execute(delete(feature_access).where(or_(
+            feature_access.c.user_id.in_(list(user_ids)),
+            feature_access.c.cohort_id.in_(list(cohort_ids)),
+            feature_access.c.org_id.in_(list(org_ids)),
+        )))
+        conn.execute(delete(cohort_member).where(or_(
+            cohort_member.c.user_id.in_(list(user_ids)),
+            cohort_member.c.cohort_id.in_(list(cohort_ids)),
+        )))
+        conn.execute(delete(app_user).where(app_user.c.user_id.in_(list(user_ids))))
+        conn.execute(delete(cohort).where(cohort.c.cohort_id.in_(list(cohort_ids))))
+        conn.execute(delete(organisation).where(organisation.c.org_id.in_(list(org_ids))))
 
 
 def unregistered_user() -> str:

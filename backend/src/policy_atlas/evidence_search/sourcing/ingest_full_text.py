@@ -194,6 +194,10 @@ NOT_READ_YET_REASONS = frozenset({"not_ready", "send_failed", "worker_error"})
 # plain path would carry NUL bytes into the INSERT and kill the whole run).
 _NON_TEXT_TYPE_PREFIXES = ("image/", "audio/", "video/", "font/", "model/")
 
+# Characters Postgres cannot store in parsed text: NUL, and the surrogate code
+# points (U+D800 to U+DFFF), which a Python ``str`` can hold but UTF-8 cannot encode.
+_UNSTORABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
+
 # A short page telling the client to enable JavaScript or cookies is the host
 # blocking a bot, not the document — record it as blocked_by_host, never as full
 # text (issue #74: a 284-char "JavaScript is disabled" wall cleared the 200-char
@@ -963,8 +967,13 @@ def parse_and_segment(body: bytes, content_type: str, thin_min: int) -> dict[str
     for c in result["chunks"]:
         # Stray NULs from PDF/HTML extraction would abort the whole write
         # transaction at INSERT (Postgres text rejects NUL) — replace like any
-        # other undecodable byte.
-        c["content"] = c["content"].replace("\x00", "�")
+        # other undecodable byte. A lone surrogate (a PDF text layer can give
+        # one) cannot be encoded as UTF-8, so it fails the content hash first.
+        c["content"] = _UNSTORABLE_CHARS.sub("�", c["content"])
+        if "heading_path" in c["locator"]:
+            c["locator"]["heading_path"] = [
+                _UNSTORABLE_CHARS.sub("�", h) for h in c["locator"]["heading_path"]
+            ]
     total_chars = sum(len(c["content"]) for c in result["chunks"])
     if total_chars == 0:
         reason = "no_text_layer" if base_type == "application/pdf" else "empty"

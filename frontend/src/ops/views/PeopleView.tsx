@@ -268,6 +268,7 @@ export function PeopleView() {
     return [
       { label: "Enrol or move to an organisation…", onSelect: open("move") },
       { label: "Set quota…", onSelect: () => navigate(`/people/${person.user_id}/quota`) },
+      { label: "Manage features…", onSelect: () => navigate(`/people/${person.user_id}/features`) },
       { label: "Add to cohort…", onSelect: open("cohortAdd") },
       { label: "Remove from cohort…", onSelect: open("cohortRemove"), disabled: person.cohorts.length === 0 },
       // Only while the invitation is unused.

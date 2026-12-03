@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -37,10 +36,6 @@ def _overrides(folder: Path) -> dict[Callable[..., object], Callable[..., object
 
 
 def _toc_task(client: TestClient, owner: dict[str, str]) -> str:
-    client.app.state.settings = replace(  # type: ignore[attr-defined]
-        client.app.state.settings,  # type: ignore[attr-defined]
-        theory_of_change_enabled=True,
-    )
     return create_task(
         client, owner, name="Mine", question="My own theory", capability="theory_of_change"
     )

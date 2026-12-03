@@ -26,7 +26,8 @@ type ConflictCode =
   | "user_capacity"
   | "task_quota"
   | "confirm_expired"
-  | "check_in_not_open";
+  | "check_in_not_open"
+  | "capability_not_enabled";
 
 /** Human-readable, trigger-local conflict copy — the one place this
  *  copy lives; call sites wire it in rather than inlining their own. */
@@ -67,6 +68,8 @@ export const conflictSentences: Record<ConflictCode, string> = {
   confirm_expired: "This confirmation has expired. Review the latest check-in and confirm again.",
   // The baseline's measures, after its check-in is answered (the server's own words).
   check_in_not_open: "The list of measures can be changed only while the baseline check-in is open.",
+  // A create refused because the feature is off for the person (a 422, not a conflict).
+  capability_not_enabled: "This kind of task is not available to you now.",
 };
 
 /**

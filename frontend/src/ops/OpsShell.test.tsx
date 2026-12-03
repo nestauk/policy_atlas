@@ -31,6 +31,21 @@ describe("the ops shell", () => {
     expect(await screen.findByText("Priya Shah", { selector: "p" })).toBeInTheDocument();
   });
 
+  it("lists the sections in order, Features between Cohorts and Emails", async () => {
+    renderOps("/people");
+    const nav = screen.getByRole("navigation");
+    await within(nav).findByRole("link", { name: "People" });
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      expect.any(String), // the wordmark
+      "People",
+      "Organisations",
+      "Cohorts",
+      "Features",
+      "Emails",
+      expect.stringMatching(/^Waitlist/),
+    ]);
+  });
+
   it("on a 403 shows exactly the two sentences, with no retry", async () => {
     opsMock.override = () => apiError(403, "forbidden", "your account does not have the ops role");
     renderOps("/people");
