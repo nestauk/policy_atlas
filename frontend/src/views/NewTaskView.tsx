@@ -406,7 +406,11 @@ export function NewTaskView() {
   // counts, so a link to another kind shows the picker, then its form.
   const rows = capabilityRows(useMe().data?.features);
   const requested = searchParams.get("capability");
-  const picked = isSelectableCapability(requested, rows) ? requested : null;
+  // A form once shown stays while the URL names it, even if `/me` now says
+  // the feature is off: a refused create keeps the question and its notice.
+  const [opened, setOpened] = useState<SelectableCapabilityKey | null>(null);
+  const picked = isSelectableCapability(requested, rows) ? requested : requested === opened ? opened : null;
+  if (picked !== opened) setOpened(picked);
 
   return (
     <main className="mx-auto flex max-w-[1180px] justify-center px-6 pt-11 pb-9 max-md:px-4 max-md:py-6">

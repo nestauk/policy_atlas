@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
+
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { featureName, noFeatures, type Features } from "../api";
-import { apiError, opsMock, opsMockFetch } from "../mock";
-import { renderOps, withOpsMock } from "../testing";
+import { featureName, noFeatures } from "../api";
+import { apiError, opsMock } from "../mock";
+import { holdWrites, renderOps, withOpsMock } from "../testing";
 
 withOpsMock();
 
@@ -25,6 +27,9 @@ async function rowMenu(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
   return screen.findByRole("menu", { name: `Actions for ${name}` });
 }
+
+/** The failed dialogs' second sentence on this tab. */
+const SAVED_NOW = "The table shows what is saved now. Try again, or close.";
 
 /** Fail the next write to `path` once with a 500, then answer as usual. */
 function failOnce(path: string) {
@@ -89,11 +94,15 @@ describe("the Features tab", () => {
     expect(await screen.findByRole("table", { name: "Defaults" })).toBeInTheDocument();
   });
 
-  it("names every feature the server reports", async () => {
-    const answer = (await (await opsMockFetch("http://localhost/api/v1/ops/features")).json()) as Features;
+  it("names every feature the API contract lists", async () => {
+    const contract = JSON.parse(readFileSync("openapi-ops.json", "utf8")) as {
+      components: { schemas: { FeatureSettings: { properties: Record<string, unknown> } } };
+    };
+    const keys = Object.keys(contract.components.schemas.FeatureSettings.properties);
+    expect(keys.length).toBeGreaterThan(0);
     await openFeatures();
     const table = screen.getByRole("table", { name: "Defaults" });
-    for (const { key } of answer.features) {
+    for (const key of keys) {
       // An unnamed key would show as itself.
       expect(featureName(key)).not.toBe(key);
       expect(within(table).getByText(featureName(key))).toBeInTheDocument();
@@ -112,6 +121,7 @@ describe("the Features tab", () => {
     failOnce("/api/v1/ops/features/theory_of_change/default");
     await user.click(within(dialog).getByRole("button", { name: "Turn on" }));
     const failed = await screen.findByRole("dialog", { name: "Could not change the default." });
+    expect(failed).toHaveTextContent(SAVED_NOW);
     expect(rowsOf("Defaults")[1]).toBe("Theory of changeOff19 of 25");
     await user.click(within(failed).getByRole("button", { name: "Try again" }));
 
@@ -142,23 +152,40 @@ describe("the Features tab", () => {
     ]);
     await user.keyboard("{Escape}");
 
+    const names = () => rowsOf("Defaults").map((row) => row?.replace(/O(n|ff)\d.*$/, ""));
     await user.click(within(await rowMenu(user, "Theory of change")).getByRole("menuitem", { name: "Move down" }));
     expect(await screen.findByText("Order saved")).toBeInTheDocument();
-    expect(rowsOf("Defaults").map((row) => row?.replace(/O(n|ff)\d.*$/, ""))).toEqual([
-      "Evidence search",
-      "Options scoping",
-      "Theory of change",
-    ]);
+    expect(names()).toEqual(["Evidence search", "Options scoping", "Theory of change"]);
     expect(opsMock.writes.at(-1)).toEqual({
       method: "POST",
       path: "/api/v1/ops/features/order",
       body: { features: ["evidence_search", "options_scoping", "theory_of_change"] },
     });
 
+    await user.click(within(await rowMenu(user, "Theory of change")).getByRole("menuitem", { name: "Move up" }));
+    await waitFor(() => expect(opsMock.writes).toHaveLength(2));
+    await waitFor(() => expect(names()).toEqual(["Evidence search", "Theory of change", "Options scoping"]));
+    expect(opsMock.writes.at(-1)?.body).toEqual({ features: ["evidence_search", "theory_of_change", "options_scoping"] });
+
     // A move that fails puts the row back and says so.
     failOnce("/api/v1/ops/features/order");
     await user.click(within(await rowMenu(user, "Theory of change")).getByRole("menuitem", { name: "Move up" }));
-    expect(await screen.findByRole("dialog", { name: "Could not save the order." })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Could not save the order." })).toHaveTextContent(SAVED_NOW);
+    await waitFor(() => expect(rowsOf("Defaults")[1]).toMatch(/^Theory of change/));
+  });
+
+  it("starts no second move while an order save runs", async () => {
+    const order = holdWrites("/api/v1/ops/features/order");
+    const user = await openFeatures();
+    await user.click(within(await rowMenu(user, "Theory of change")).getByRole("menuitem", { name: "Move down" }));
+    // The row has moved while the save runs; the next move waits for it.
     await waitFor(() => expect(rowsOf("Defaults")[2]).toMatch(/^Theory of change/));
+    const menu = await rowMenu(user, "Evidence search");
+    await user.click(within(menu).getByRole("menuitem", { name: "Move down" }));
+    expect(order.sent()).toBe(1);
+
+    order.release();
+    expect(await screen.findByText("Order saved")).toBeInTheDocument();
+    expect(order.sent()).toBe(1);
   });
 });

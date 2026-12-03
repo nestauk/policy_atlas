@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useParams } from "react-router";
 
 import { Button } from "../../ui/brand/Button";
@@ -87,19 +87,22 @@ function FeaturesPage({
   const [refused, setRefused] = useState<string | null>(null);
   const [failed, setFailed] = useState<(() => void) | null>(null);
   const [pending, setPending] = useState(false);
+  const id = useId();
   // The features in the server's order, keeping only the keys this page can name.
   const rows = features.features.filter(
     (feature): feature is typeof feature & { key: FeatureKey } => feature.key in FEATURE_HELP,
   );
 
   const send = (next: FeatureSettings, summary: string) => {
+    const sent = draft;
     setRefused(null);
     setFailed(null);
     setPending(true);
     save(next, {
       onSaved: () => {
         setPending(false);
-        setDraft(next);
+        // A switch changed while the save ran stays as it is.
+        setDraft((current) => (current === sent ? next : current));
         toast(summary);
       },
       onRefused: (message) => {
@@ -127,17 +130,26 @@ function FeaturesPage({
           {rows.map(({ key, enabled }) => {
             const name = featureName(key);
             const choice = choiceOf(draft[key]);
+            const helpId = `${id}${key}-help`;
+            const inheritsId = `${id}${key}-inherits`;
             return (
               <div key={key} className="flex flex-col gap-1.5">
                 <span className="text-body font-semibold text-navy">{name}</span>
-                <span className="text-body text-grey">{FEATURE_HELP[key]}</span>
+                <span id={helpId} className="text-body text-grey">
+                  {FEATURE_HELP[key]}
+                </span>
                 <OutlineSwitch
                   label={name}
+                  describedBy={choice === "inherit" ? `${helpId} ${inheritsId}` : helpId}
                   choices={CHOICES}
                   value={choice}
                   onChange={(next) => setDraft((current) => ({ ...current, [key]: valueOf(next) }))}
                 />
-                {choice === "inherit" && <span className="text-body text-grey">{inherited(key, enabled)}</span>}
+                {choice === "inherit" && (
+                  <span id={inheritsId} className="text-body text-grey">
+                    {inherited(key, enabled)}
+                  </span>
+                )}
               </div>
             );
           })}
@@ -168,8 +180,7 @@ function AccessPanel({ person }: { person: Person }) {
       <ul className="flex flex-col">
         {person.feature_access.map((access) => (
           <li key={access.key} className="border-t border-line py-2.5 text-meta text-ink first:border-t-0 first:pt-0">
-            <span className="font-semibold text-navy">{featureName(access.key)}:</span>{" "}
-            {facts(onOff(access.enabled), `from ${sourceLabel(access.source)}`)}
+            {`${featureName(access.key)}: ${facts(onOff(access.enabled), `from ${sourceLabel(access.source)}`)}`}
           </li>
         ))}
       </ul>

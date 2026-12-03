@@ -417,7 +417,7 @@ def create_task(
     A capability whose feature is off for the caller is refused before
     anything is written, by the same rule that ``/me`` reports (ADR 0052).
     The capability key is the feature key. So is a create past the caller's
-    yearly quota (task 064a, Q8; ADR 0045): administrators are exempt, which
+    yearly quota (ADR 0045): administrators are exempt, which
     makes this route the fifth named reader of the administrator flag.
 
     Raises:

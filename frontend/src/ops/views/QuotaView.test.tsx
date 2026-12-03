@@ -73,7 +73,7 @@ describe("Set a quota", () => {
     expect(await screen.findByRole("heading", { name: "Quota for Spring pilot" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Applies to everyone in Spring pilot who doesn't have a personalised quota, before their organisation's. If someone is in several cohorts with a quota, the most generous one applies.",
+        "Applies to everyone in Spring pilot who doesn’t have a personalised quota, before their organisation’s. If someone is in several cohorts with a quota, the most generous one applies.",
       ),
     ).toBeInTheDocument();
   });

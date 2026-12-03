@@ -144,6 +144,48 @@ describe("NewTaskView — capability step", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens a link to a feature that is off on the picker, not its form", () => {
+    mockMe([
+      { key: "evidence_search", enabled: true },
+      { key: "options_scoping", enabled: true },
+      { key: "theory_of_change", enabled: false },
+    ]);
+    renderNewTask("/new?capability=theory_of_change");
+    expect(screen.getByRole("heading", { name: "What would you like to do?" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Your question")).not.toBeInTheDocument();
+  });
+
+  it("keeps the form, the typed question and a notice when the feature was switched off before Start", async () => {
+    const user = userEvent.setup();
+    const path = "/new?capability=theory_of_change";
+    const { rerender } = renderNewTask(path);
+    await user.type(screen.getByLabelText("Your question"), "Why do young people leave school early");
+    // The refusal: the create holds the error, and `/me`, read again, says off.
+    mutate.mockImplementationOnce(() => {
+      mockMe([
+        { key: "evidence_search", enabled: true },
+        { key: "options_scoping", enabled: true },
+        { key: "theory_of_change", enabled: false },
+      ]);
+      vi.mocked(mutations.useCreateTask).mockReturnValue(
+        { mutate, isPending: false, isError: true, error: { code: "capability_not_enabled" } } as unknown as ReturnType<
+          typeof mutations.useCreateTask
+        >,
+      );
+    });
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    rerender(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/new" element={<NewTaskView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("heading", { name: "What change do you want to explain?" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Your question")).toHaveValue("Why do young people leave school early");
+    expect(screen.getByRole("alert")).toHaveTextContent("This kind of task is not available to you now.");
+  });
+
   it("moves to the question step when Evidence search is picked", async () => {
     const user = userEvent.setup();
     renderNewTask();

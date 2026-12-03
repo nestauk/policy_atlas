@@ -10,7 +10,7 @@ and that switching a feature off leaves existing tasks readable, through
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import delete, insert, update
@@ -19,6 +19,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.routers.common import (
     FeatureAccess,
     LimitSource,
+    effective_limits,
     feature_access,
     feature_access_for,
     feature_order,
@@ -28,6 +29,7 @@ from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
     cohort,
+    cohort_member,
     feature_default,
 )
 from policy_atlas.core.schema import feature_access as feature_setting
@@ -53,9 +55,9 @@ def _access(conn: Connection, user_id: str, feature: str = TOC) -> FeatureAccess
     return feature_access(conn, user_id, settings=SETTINGS)[feature]
 
 
-def _cohort(conn: Connection, user_id: str, name: str) -> uuid.UUID:
+def _cohort(conn: Connection, user_id: str, name: str, **overrides: object) -> uuid.UUID:
     """One cohort with a suite-unique name that starts with ``name``, joined by the person."""
-    return make_cohort(conn, name=name, members=[user_id])
+    return make_cohort(conn, name=name, members=[user_id], **overrides)
 
 
 def _name(conn: Connection, cohort_id: uuid.UUID) -> str:
@@ -125,10 +127,12 @@ def test_the_person_wins_over_every_cohort(conn: Connection) -> None:
 
 def test_on_from_one_of_two_cohorts_wins_and_names_that_cohort(conn: Connection) -> None:
     user_id = make_user(conn)
-    # Name order and the on/off split disagree, so a name-only pick gives the wrong one.
-    set_feature(conn, TOC, False, cohort_id=_cohort(conn, user_id, "aa off"))
+    # Name order and join order both favour the "off" cohort, so only "on wins" picks "on".
     on = _cohort(conn, user_id, "zz on")
+    conn.execute(update(cohort_member).where(cohort_member.c.cohort_id == on)
+                 .values(added_at=datetime.now(UTC) - timedelta(days=10)))
     set_feature(conn, TOC, True, cohort_id=on)
+    set_feature(conn, TOC, False, cohort_id=_cohort(conn, user_id, "aa off"))
     assert _access(conn, user_id) == FeatureAccess(True, LimitSource("cohort", _name(conn, on)))
 
 
@@ -138,6 +142,16 @@ def test_two_cohorts_that_say_on_name_the_first_by_name(conn: Connection) -> Non
     for cohort_id in (_cohort(conn, user_id, "zz"), first):
         set_feature(conn, TOC, True, cohort_id=cohort_id)
     assert _access(conn, user_id).source == LimitSource("cohort", _name(conn, first))
+
+
+def test_the_feature_and_the_quota_name_the_same_first_cohort(conn: Connection) -> None:
+    """Names that differ in case sort the same way for features as for quotas."""
+    user_id = make_user(conn)
+    for name in ("alpha", "Beta"):
+        set_feature(conn, TOC, True,
+                    cohort_id=_cohort(conn, user_id, name, task_quota_per_year=5))
+    quota_from = effective_limits(conn, user_id, settings=SETTINGS).task_quota_from
+    assert _access(conn, user_id).source == quota_from
 
 
 def test_an_administrator_gets_no_feature_the_rule_does_not_give(conn: Connection) -> None:

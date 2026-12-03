@@ -128,6 +128,18 @@ def test_in_several_cohorts_the_higher_limit_wins_whichever_was_joined_last(
     assert _limit(_limits(conn, user_id), column) == (9, LimitSource("cohort", higher))
 
 
+def test_each_limit_can_come_from_a_different_cohort(conn: Connection) -> None:
+    user_id = make_user(conn)
+    more_tasks = _cohort(conn, user_id, {"task_quota_per_year": 200, "runs_per_user": 3},
+                         joined_days_ago=10)
+    more_runs = _cohort(conn, user_id, {"task_quota_per_year": 100, "runs_per_user": 5})
+    limits = _limits(conn, user_id)
+    assert limits == Limits(task_quota=200, runs=5)
+    assert (limits.task_quota_from, limits.runs_from) == (
+        LimitSource("cohort", more_tasks), LimitSource("cohort", more_runs)
+    )
+
+
 @LIMIT_COLUMNS
 def test_in_several_cohorts_no_limit_wins_over_any_number(
     conn: Connection, column: str
@@ -144,8 +156,9 @@ def test_cohorts_with_the_same_limit_name_the_first_cohort_by_name(
 ) -> None:
     user_id = make_user(conn)
     suffix = uuid.uuid4()
-    _cohort(conn, user_id, {column: 5}, joined_days_ago=10, name=f"zz {suffix}")
-    _cohort(conn, user_id, {column: 5}, joined_days_ago=0, name=f"aa {suffix}")
+    # Name order and join order disagree: the first by name was joined first.
+    _cohort(conn, user_id, {column: 5}, joined_days_ago=10, name=f"aa {suffix}")
+    _cohort(conn, user_id, {column: 5}, joined_days_ago=0, name=f"zz {suffix}")
     assert _limit(_limits(conn, user_id), column) == (5, LimitSource("cohort", f"aa {suffix}"))
 
 

@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
@@ -153,6 +153,12 @@ def set_features(
     )
 
 
+def _lock_defaults(conn: Connection) -> None:
+    """Wait for any other write to the defaults or order to commit first."""
+    # So the value read as "before" for the audit row is the one this write replaces.
+    conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('feature_default'))"))
+
+
 def set_default(
     conn: Connection, *, feature: str, enabled: bool, settings: Settings
 ) -> DefaultChange:
@@ -175,6 +181,7 @@ def set_default(
     """
     if feature not in FEATURE_KEYS:
         raise NotFound(f"no feature {feature}")
+    _lock_defaults(conn)
     before = feature_defaults(conn, settings=settings)[feature].enabled
     now = datetime.now(UTC)
     conn.execute(
@@ -203,6 +210,7 @@ def set_order(conn: Connection, *, order: Sequence[str]) -> OrderChange:
     """
     if sorted(order) != sorted(FEATURE_KEYS):
         raise OpsError(f"give each feature once: {', '.join(FEATURE_KEYS)}")
+    _lock_defaults(conn)
     before = feature_order(conn)
     now = datetime.now(UTC)
     statement = pg_insert(feature_default).values(

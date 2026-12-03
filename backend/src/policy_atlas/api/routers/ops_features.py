@@ -146,7 +146,9 @@ def set_people_features(
         return change.summary()
 
     return _bulk(
-        request=request, actor=actor.user_id, conn=conn, user_ids=body.user_ids,
+        request=request, actor=actor.user_id, conn=conn,
+        # One audit row per person, even when an id is sent twice.
+        user_ids=list(dict.fromkeys(body.user_ids)),
         action="person.features", run=run,
         target_of=lambda user_id: targets.get(user_id, user_id),
     )

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { NESTA, SPRING } from "../mock/fixtures";
 import { apiError, json, opsMock } from "../mock";
-import { renderOps, withOpsMock } from "../testing";
+import { holdWrites, renderOps, withOpsMock } from "../testing";
 
 withOpsMock();
 
@@ -92,6 +92,36 @@ describe("Manage features", () => {
     });
     expect(chosen("Theory of change")).toBe("Inherit");
     await waitFor(() => expect(accessLines()).toContain("Theory of change: off · from the default"));
+  });
+
+  it("tells a screen reader a feature's help and what Inherit gives", async () => {
+    renderOps("/people/sub-mara/features");
+    expect(
+      await screen.findByRole("group", {
+        name: "Evidence search",
+        description: /^Find and weigh the research and policy documents on a question\. Inherits the default\s·\son$/,
+      }),
+    ).toBeInTheDocument();
+    // Under On there is no Inherits line to read.
+    expect(
+      screen.getByRole("group", { name: "Theory of change", description: "Build and check a theory of change for a policy." }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a switch changed while the save runs", async () => {
+    const save = holdWrites("/api/v1/ops/people/features");
+    const user = userEvent.setup();
+    renderOps("/people/sub-mara/features");
+    await screen.findByRole("group", { name: "Theory of change" });
+    await choose(user, "Theory of change", "Off");
+    await user.click(screen.getByRole("button", { name: "Save features" }));
+    await waitFor(() => expect(save.sent()).toBe(1));
+    await choose(user, "Evidence search", "Off");
+
+    save.release();
+    expect(await screen.findByText("Features saved")).toBeInTheDocument();
+    expect(chosen("Evidence search")).toBe("Off");
+    expect(chosen("Theory of change")).toBe("Off");
   });
 
   it("shows a person's refusal, and a failed save with Try again", async () => {

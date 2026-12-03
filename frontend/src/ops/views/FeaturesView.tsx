@@ -97,13 +97,14 @@ export function FeaturesView() {
   const saveOrder = useFeatureOrder();
   const [query, setQuery] = useState("");
   const [changing, setChanging] = useState<Feature | null>(null);
-  // The order shown while a move saves; null shows the server's.
-  const [moved, setMoved] = useState<string[] | null>(null);
   const [failed, setFailed] = useState<{ message: string; retry: () => void } | null>(null);
+  const moving = saveOrder.isPending;
 
   const defaults = features.data?.features ?? [];
+  // While a move saves, the order it sends; else the server's.
+  const moved = moving ? saveOrder.variables : undefined;
   const ordered =
-    moved === null ? defaults : moved.flatMap((key) => defaults.filter((feature) => feature.key === key));
+    moved === undefined ? defaults : moved.flatMap((key) => defaults.filter((feature) => feature.key === key));
   const subjects = features.data?.subjects ?? [];
   const q = query.trim().toLowerCase();
   const { sorted: rows, sort, onSort } = useSort(
@@ -137,17 +138,10 @@ export function FeaturesView() {
     [keys[at], keys[at + by]] = [keys[at + by], keys[at]];
     const save = () => {
       setFailed(null);
-      setMoved(keys);
       saveOrder.mutate(keys, {
-        onSuccess: () => {
-          setMoved(null);
-          toast("Order saved");
-        },
-        onError: () => {
-          // The row goes back.
-          setMoved(null);
-          setFailed({ message: "Could not save the order.", retry: save });
-        },
+        onSuccess: () => toast("Order saved"),
+        // The row goes back: the shown order is the server's again.
+        onError: () => setFailed({ message: "Could not save the order.", retry: save }),
       });
     };
     save();
@@ -198,7 +192,7 @@ export function FeaturesView() {
               <table className={TABLE_CLASS} aria-label="Defaults">
                 <thead>
                   <tr>
-                    <th className={cn(TH_CLASS, "w-60 pl-4")}>Feature</th>
+                    <th className={cn(TH_CLASS, "pl-4")}>Feature</th>
                     <th className={cn(TH_CLASS, "w-32")}>Default</th>
                     <th className={cn(TH_CLASS, "w-48 text-right")}>People with access</th>
                     <th className={cn(TH_CLASS, ACTIONS_TH_CLASS)}>
@@ -226,9 +220,9 @@ export function FeaturesView() {
                                 label: feature.enabled ? "Turn off by default…" : "Turn on by default…",
                                 onSelect: () => setChanging(feature),
                               },
-                              ...(index > 0 ? [{ label: "Move up", onSelect: () => move(feature.key, -1) }] : []),
+                              ...(index > 0 ? [{ label: "Move up", disabled: moving, onSelect: () => move(feature.key, -1) }] : []),
                               ...(index < ordered.length - 1
-                                ? [{ label: "Move down", onSelect: () => move(feature.key, 1) }]
+                                ? [{ label: "Move down", disabled: moving, onSelect: () => move(feature.key, 1) }]
                                 : []),
                             ]}
                           />
@@ -260,7 +254,7 @@ export function FeaturesView() {
                   <table className={TABLE_CLASS} aria-label="Settings">
                     <thead>
                       <tr>
-                        <SortTh {...th} sortKey="name" label="Name" className="w-64 pl-4" />
+                        <SortTh {...th} sortKey="name" label="Name" className="pl-4" />
                         <SortTh {...th} sortKey="kind" label="Kind" className="w-36" />
                         <SortTh {...th} sortKey="people" label="People" align="end" className="w-28 pr-8" />
                         {defaults.map((feature) => (
@@ -314,7 +308,14 @@ export function FeaturesView() {
           onConfirm={() => confirmDefault(changing)}
         />
       )}
-      {failed !== null && <FailedDialog message={failed.message} onRetry={failed.retry} onClose={() => setFailed(null)} />}
+      {failed !== null && (
+        <FailedDialog
+          message={failed.message}
+          description="The table shows what is saved now. Try again, or close."
+          onRetry={failed.retry}
+          onClose={() => setFailed(null)}
+        />
+      )}
     </>
   );
 }

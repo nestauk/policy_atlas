@@ -8,6 +8,8 @@ so the parameters each route sends are validated against the service model.
 from __future__ import annotations
 
 import os
+import threading
+import time
 import uuid
 from collections.abc import Iterator, MutableMapping, Sequence
 from contextlib import contextmanager
@@ -39,6 +41,7 @@ from policy_atlas.core.schema import (
     task,
     waitlist_entry,
 )
+from policy_atlas.ops import features
 from tests.api.org_support import (
     Principal,
     make_org,
@@ -1260,6 +1263,42 @@ def test_default_route_stores_the_default_and_writes_one_audit_row(ops: Harness)
         remove_committed(ops.engine)
 
 
+def test_a_second_default_write_waits_and_reports_the_first_writers_value_as_before(
+    engine: Engine,
+) -> None:
+    """Two operators at once: the second's "before" is what the first one saved."""
+    settings = Settings("i", "c", None, None, "o", "db")
+    second: list[features.DefaultChange] = []
+
+    def write_off() -> None:
+        with engine.begin() as conn:
+            second.append(features.set_default(
+                conn, feature="theory_of_change", enabled=False, settings=settings))
+
+    waiting = text(
+        "SELECT count(*) FROM pg_locks JOIN pg_database d ON d.oid = pg_locks.database "
+        "WHERE locktype = 'advisory' AND NOT granted AND d.datname = current_database()"
+    )
+    thread = threading.Thread(target=write_off)
+    try:
+        with engine.begin() as first:
+            features.set_default(first, feature="theory_of_change", enabled=True,
+                                 settings=settings)
+            thread.start()
+            with engine.connect() as probe:
+                deadline = time.monotonic() + 10
+                while probe.execute(waiting).scalar() == 0:
+                    assert time.monotonic() < deadline, "the second write never waited"
+                    probe.rollback()
+            assert second == []
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+        assert [(change.before, change.after) for change in second] == [(True, False)]
+    finally:
+        thread.join(timeout=10)
+        remove_committed(engine)
+
+
 def test_settings_routes_save_on_off_and_inherit_with_one_audit_row_each(ops: Harness) -> None:
     """Organisation, cohort and people routes store on and off, and null clears."""
     org_id = _seed_org(ops)
@@ -1287,7 +1326,8 @@ def test_settings_routes_save_on_off_and_inherit_with_one_audit_row_each(ops: Ha
         assert _stored_settings(ops) == []
 
         response, lines = _post(ops, "/api/v1/ops/people/features", {
-            "user_ids": [first, second, "no-such-person"],
+            # A repeated id is one person: one change, one audit row.
+            "user_ids": [first, second, first, "no-such-person"],
             **_settings_body(evidence_search=False),
         })
         assert response.status_code == 200, response.text

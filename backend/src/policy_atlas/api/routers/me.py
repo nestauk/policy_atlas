@@ -65,7 +65,7 @@ def get_me(
 
     Returns:
         The caller's identity, with their organisation resolved by name, and
-        their task quota unless they are exempt (task 064a, Q8), and their
+        their task quota unless they are exempt, and their
         features in the New page's order.
     """
     conn.execute(

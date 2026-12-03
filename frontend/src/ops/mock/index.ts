@@ -595,19 +595,6 @@ function featuresOut(): Features {
   };
 }
 
-/** A settings body as the server reads it: every feature on, off or null, or null when one is missing. */
-function settingsOf(body: Record<string, unknown>): FeatureSettings | null {
-  const settings = {} as FeatureSettings;
-  for (const { key } of opsMock.features) {
-    const value = body[key];
-    if (value !== true && value !== false && value !== null) return null;
-    settings[key] = value;
-  }
-  return settings;
-}
-
-const MISSING_FEATURE = () => apiError(422, "validation_error", "every feature needs a value: true, false or null");
-
 function featureRoute(method: string, path: string, body: Record<string, unknown>): Response | undefined {
   if (method === "GET" && path === "/api/v1/ops/features") return json(featuresOut());
   if (method !== "POST") return undefined;
@@ -615,25 +602,18 @@ function featureRoute(method: string, path: string, body: Record<string, unknown
   if (byDefault !== null) {
     const feature = opsMock.features.find((entry) => entry.key === byDefault[1]);
     if (feature === undefined) return apiError(404, "not_found", "resource not found");
-    if (typeof body.enabled !== "boolean") return apiError(422, "validation_error", "enabled must be true or false");
-    feature.enabled = body.enabled;
+    feature.enabled = body.enabled as boolean;
     return json(featuresOut());
   }
   if (path === "/api/v1/ops/features/order") {
-    const order = (body.features as string[] | undefined) ?? [];
-    const keys = opsMock.features.map((entry) => entry.key);
-    if (order.length !== keys.length || keys.some((key) => !order.includes(key))) {
-      return apiError(422, "validation_error", "the order must name every feature once");
-    }
-    opsMock.features = order.map((key) => opsMock.features.find((entry) => entry.key === key) as MockFeature);
+    opsMock.features = (body.features as string[]).map((key) => opsMock.features.find((entry) => entry.key === key) as MockFeature);
     return json(featuresOut());
   }
   const subject = /^\/api\/v1\/ops\/(people|cohorts|organisations)(?:\/([^/]+))?\/features$/.exec(path);
   if (subject === null) return undefined;
-  const settings = settingsOf(body);
-  if (settings === null) return MISSING_FEATURE();
+  const { user_ids = [], ...settings } = body as FeatureSettings & { user_ids?: string[] };
   if (subject[1] === "people") {
-    return bulk((body.user_ids as string[] | undefined) ?? [], (target) => {
+    return bulk(user_ids, (target) => {
       target.features = settings;
       return "ok";
     });

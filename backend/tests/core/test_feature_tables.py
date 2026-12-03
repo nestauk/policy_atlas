@@ -8,6 +8,7 @@ Every test runs on the rolled-back ``conn`` fixture, so nothing is committed.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -54,13 +55,18 @@ def test_a_setting_with_two_subjects_is_refused(conn: Connection) -> None:
         _set(conn, user_id=user_id, org_id=make_org(conn))
 
 
+@pytest.mark.parametrize(("column", "make", "index"), [
+    ("user_id", make_user, "uq_feature_access_user"),
+    ("cohort_id", _cohort, "uq_feature_access_cohort"),
+    ("org_id", make_org, "uq_feature_access_org"),
+])
 def test_a_second_setting_for_the_same_feature_and_subject_is_refused(
-    conn: Connection,
+    conn: Connection, column: str, make: Callable[[Connection], Any], index: str
 ) -> None:
-    cohort_id = _cohort(conn)
-    _set(conn, cohort_id=cohort_id)
-    with pytest.raises(IntegrityError, match="uq_feature_access_cohort"):
-        _set(conn, cohort_id=cohort_id)
+    subject = make(conn)
+    _set(conn, **{column: subject})
+    with pytest.raises(IntegrityError, match=index):
+        _set(conn, **{column: subject})
 
 
 def test_an_unknown_feature_key_is_refused_for_a_default(conn: Connection) -> None:

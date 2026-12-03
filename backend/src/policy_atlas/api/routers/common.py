@@ -304,7 +304,9 @@ def feature_access_for(
     query = select(
         app_user.c.user_id, applies.c.feature, applies.c.enabled, applies.c.kind,
         applies.c.name,
-    ).select_from(app_user.outerjoin(applies, applies.c.user_id == app_user.c.user_id))
+    ).select_from(
+        app_user.outerjoin(applies, applies.c.user_id == app_user.c.user_id)
+    ).order_by(applies.c.name)  # The database's collation, as effective_limits uses.
     if user_ids is None:
         query = query.where(app_user.c.deactivated_at.is_(None))
     else:
@@ -350,12 +352,9 @@ def _resolve_feature(
     for kind in ("person", "cohort", "organisation"):
         level = [row for row in mine if row["kind"] == kind]
         if level:
-            # Among cohorts, on wins; the first by name gives the source.
+            # Among cohorts, on wins; the first by name (rows arrive sorted) gives the source.
             enabled = any(row["enabled"] for row in level)
-            chosen = min(
-                (row for row in level if row["enabled"] == enabled),
-                key=lambda row: row["name"] or "",
-            )
+            chosen = next(row for row in level if row["enabled"] == enabled)
             return FeatureAccess(enabled, LimitSource(kind, chosen["name"]))
     return default
 
