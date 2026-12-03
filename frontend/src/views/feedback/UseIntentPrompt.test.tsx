@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { firstShownAt, markShown } from "../../lib/useIntent";
+import { REPORT_INTENT, TOC_INTENT } from "./questions";
 import { UseIntentPrompt } from "./UseIntentPrompt";
 
 type Stored = { target_id: string; payload: { use_intent: string; change_reasons?: string[] } };
@@ -32,7 +33,12 @@ function renderPrompt() {
   return render(
     <>
       <section id="conclusions" />
-      <UseIntentPrompt taskId="task-1" artefactId="report-1" triggerId="conclusions" />
+      <UseIntentPrompt
+        taskId="task-1"
+        artefactId="report-1"
+        question={REPORT_INTENT}
+        triggerId="conclusions"
+      />
     </>,
   );
 }
@@ -247,5 +253,31 @@ describe("UseIntentPrompt", () => {
 
     expect(state.submit).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("asks the question of the page, and about the task when there is no report", async () => {
+    state.records = [{ target_id: "report-1", payload: { use_intent: "no" } }];
+    const user = userEvent.setup();
+    render(
+      <>
+        <section id="end" />
+        <UseIntentPrompt taskId="task-1" question={TOC_INTENT} triggerId="end" />
+      </>,
+    );
+    // The stored answer is about a report, not about this task: still unasked.
+    reachConclusions();
+
+    expect(screen.getByRole("dialog", { name: TOC_INTENT.title })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "No" }));
+
+    const sent = state.submit.mock.calls[0][0];
+    expect(sent).toMatchObject({ surface: "toc_result", task_id: "task-1", use_intent: "no" });
+    expect(sent.artefact_id).toBeUndefined();
+    expect(sent.shown_at).toBe(firstShownAt("ada", "task-1"));
+    expect(screen.getByRole("button", { name: "Missing steps or outcomes" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Length" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Skip" }));
+    expect(screen.getByRole("button", { name: TOC_INTENT.corner })).toBeInTheDocument();
   });
 });

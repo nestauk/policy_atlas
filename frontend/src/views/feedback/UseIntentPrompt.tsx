@@ -1,8 +1,11 @@
 /**
  * "Would you use this report in your work?" (in-app feedback, element C).
  *
- * A centred dialog in front of the report. It opens by itself when the user
- * scrolls down as far as the conclusions and there is no stored answer. The
+ * The page that mounts it gives the words, the reasons, the target and the
+ * trigger, so one dialog serves a report and a theory of change.
+ *
+ * A centred dialog in front of the output. It opens by itself when the user
+ * scrolls down as far as the trigger element and there is no stored answer. The
  * answer is saved on the first click, and a second step opens in place: an
  * optional follow-up for "Yes, with edits" and "No", a short confirmation for
  * "Yes, as it is". The heading of the second step is "You said: [answer]"
@@ -12,10 +15,10 @@
  * corner and opens the dialog again.
  */
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 
-import { useFeedback, useSubmitFeedback, type FeedbackBody } from "../../api/feedback";
+import { useFeedback, useSubmitFeedback } from "../../api/feedback";
 import { useAuth } from "../../auth";
 import { markShown } from "../../lib/useIntent";
 import { Button } from "../../ui/brand/Button";
@@ -23,11 +26,10 @@ import { LINK_CLASS } from "../../ui/brand/inlineActions";
 import { ChoiceChip } from "../../ui/feedback/ChoiceChip";
 import { portalContainer } from "../../ui/radix/portal";
 import { SHEET_SCRIM_CLASS } from "../../ui/radix/Sheet";
+import type { ChangeReason, IntentQuestion, UseIntentBody } from "./questions";
 
-type UseIntentBody = Extract<FeedbackBody, { kind: "use_intent" }>;
 type UseIntent = UseIntentBody["use_intent"];
 type Answer = Exclude<UseIntent, "dismissed">;
-type ChangeReason = NonNullable<UseIntentBody["change_reasons"]>[number];
 
 /** The three answers, in display order. */
 const ANSWER_LABELS: Readonly<Record<Answer, string>> = {
@@ -37,19 +39,6 @@ const ANSWER_LABELS: Readonly<Record<Answer, string>> = {
 };
 const ANSWERS = Object.keys(ANSWER_LABELS) as Answer[];
 
-/** "What would need to change?" on an Evidence search report, in display
- *  order. The API type also has the codes of the other capabilities, so the
- *  record is partial. */
-const CHANGE_REASON_LABELS: Readonly<Partial<Record<ChangeReason, string>>> = {
-  missing_evidence: "Missing evidence",
-  wrong_emphasis: "Wrong emphasis",
-  accuracy_concern: "Accuracy concern",
-  length: "Length",
-  tone_or_format: "Tone or format",
-  other: "Other",
-};
-const CHANGE_REASONS = Object.keys(CHANGE_REASON_LABELS) as ChangeReason[];
-
 const TITLE_CLASS = "font-display text-lead font-bold text-navy";
 
 /** The answers that open the follow-up. */
@@ -57,26 +46,47 @@ const WITH_FOLLOW_UP: ReadonlySet<Answer> = new Set(["with_edits", "no"]);
 
 type Sent = Pick<UseIntentBody, "use_intent" | "change_reasons">;
 
+/** What the page can do to the dialog. */
+export interface UseIntentHandle {
+  /** Open the dialog now, when there is no stored answer and `canOpen` allows it. */
+  ask: () => void;
+}
+
 /**
- * The use-intent question of one report: the dialog and its corner button.
+ * The use-intent question of one output: the dialog and its corner button.
  *
  * Args:
  *   taskId: The task.
- *   artefactId: The report.
- *   triggerId: The `id` of the report section that opens the dialog when it
- *     comes into view (the conclusions).
+ *   artefactId: The report. Absent for a theory of change: the answer is then
+ *     about the task.
+ *   question: The words, the surface and the reasons.
+ *   triggerId: The `id` of the element that opens the dialog when it comes
+ *     into view (the conclusions of a report).
+ *   canOpen: Asked each time the dialog is about to open by itself. False
+ *     keeps it closed until the next trigger. Give the same function on each
+ *     render: a new one makes a new observer.
+ *   ref: Lets the page open the dialog on its own trigger (an export).
  */
 export function UseIntentPrompt({
   taskId,
   artefactId,
+  question,
   triggerId,
+  canOpen,
+  ref,
 }: {
   taskId: string;
-  artefactId: string;
+  artefactId?: string;
+  question: IntentQuestion;
   triggerId: string;
+  canOpen?: () => boolean;
+  ref?: Ref<UseIntentHandle>;
 }) {
   const uid = useId();
   const userId = useAuth().user?.sub ?? "";
+  // The id of the target of the stored record: the report, else the task.
+  const targetId = artefactId ?? taskId;
+  const changeReasons = Object.keys(question.reasons) as ChangeReason[];
   const records = useFeedback(taskId, "use_intent");
   const submit = useSubmitFeedback(taskId);
   const [open, setOpen] = useState(false);
@@ -88,7 +98,7 @@ export function UseIntentPrompt({
   const [reasons, setReasons] = useState<ChangeReason[]>([]);
   const [note, setNote] = useState("");
 
-  const stored = records.data?.find((record) => record.target_id === artefactId)?.payload as
+  const stored = records.data?.find((record) => record.target_id === targetId)?.payload as
     | Sent
     | undefined;
   const current = sent ?? stored;
@@ -96,8 +106,9 @@ export function UseIntentPrompt({
   // answered is the one mistake to avoid.
   const unasked = records.data !== undefined && current === undefined;
 
-  // The dialog opens by itself when the trigger section comes into view. A
-  // browser with no `IntersectionObserver` never opens it.
+  // The dialog opens by itself when the trigger element comes into view. A
+  // browser with no `IntersectionObserver` never opens it. While `canOpen`
+  // refuses, the observer stays on and the next time into view tries again.
   useEffect(() => {
     const target = document.getElementById(triggerId);
     if (!unasked || target === null || typeof IntersectionObserver === "undefined") {
@@ -105,21 +116,30 @@ export function UseIntentPrompt({
     }
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
+      if (canOpen !== undefined && !canOpen()) return;
       observer.disconnect();
-      markShown(userId, artefactId, new Date());
+      markShown(userId, targetId, new Date());
       setOpen(true);
     });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [unasked, triggerId, userId, artefactId]);
+  }, [unasked, triggerId, userId, targetId, canOpen]);
+
+  useImperativeHandle(ref, () => ({
+    ask: () => {
+      if (!unasked || (canOpen !== undefined && !canOpen())) return;
+      markShown(userId, targetId, new Date());
+      setOpen(true);
+    },
+  }));
 
   const send = (body: Pick<UseIntentBody, "use_intent" | "change_reasons" | "note">) => {
     submit.mutate({
       kind: "use_intent",
-      surface: "report_key_findings",
+      surface: question.surface,
       task_id: taskId,
       artefact_id: artefactId,
-      shown_at: markShown(userId, artefactId, new Date()),
+      shown_at: markShown(userId, targetId, new Date()),
       ...body,
     });
     setSent({ use_intent: body.use_intent, change_reasons: body.change_reasons });
@@ -144,7 +164,7 @@ export function UseIntentPrompt({
   const recorded = answered
     ? [
         ANSWER_LABELS[current.use_intent as Answer],
-        ...(current.change_reasons ?? []).map((value) => CHANGE_REASON_LABELS[value]),
+        ...(current.change_reasons ?? []).map((value) => question.reasons[value]),
       ].join(" · ")
     : null;
   const error = submit.isError && (
@@ -165,7 +185,7 @@ export function UseIntentPrompt({
             className="fixed bottom-4 right-4 z-30 min-h-11 shadow-overlay print:hidden"
             onClick={() => setOpen(true)}
           >
-            Would you use this report?
+            {question.corner}
           </Button>,
           portalContainer() ?? document.body,
         )}
@@ -177,9 +197,7 @@ export function UseIntentPrompt({
             className="fixed left-1/2 top-1/2 z-50 max-h-[90svh] w-[min(30rem,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-line-2 bg-paper p-6 shadow-overlay"
           >
             {chosen === null ? (
-              <Dialog.Title className={TITLE_CLASS}>
-                Would you use this report in your work?
-              </Dialog.Title>
+              <Dialog.Title className={TITLE_CLASS}>{question.title}</Dialog.Title>
             ) : (
               <div className="flex flex-wrap items-center gap-x-3">
                 <Dialog.Title className={TITLE_CLASS}>
@@ -221,7 +239,7 @@ export function UseIntentPrompt({
                   aria-labelledby={`${uid}-change`}
                   className="mt-3 flex flex-wrap gap-2"
                 >
-                  {CHANGE_REASONS.map((value) => (
+                  {changeReasons.map((value) => (
                     <ChoiceChip
                       key={value}
                       selected={reasons.includes(value)}
@@ -233,7 +251,7 @@ export function UseIntentPrompt({
                         )
                       }
                     >
-                      {CHANGE_REASON_LABELS[value]}
+                      {question.reasons[value]}
                     </ChoiceChip>
                   ))}
                 </div>

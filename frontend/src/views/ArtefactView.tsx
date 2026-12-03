@@ -91,6 +91,7 @@ import {
 } from "./feedback/ClaimFlag";
 import { MissingPaperCard } from "./feedback/MissingPaper";
 import { TrackAction, TrackEvent } from "./feedback/TrackEvent";
+import { REPORT_INTENT } from "./feedback/questions";
 import { UseIntentPrompt } from "./feedback/UseIntentPrompt";
 import { feedbackEnabled } from "../lib/feedback";
 import {
@@ -4167,12 +4168,14 @@ function ArtefactReport() {
 
           // In-app feedback, element C: the use-intent question opens in
           // front of the report when the reader reaches the conclusions (the
-          // last section, when a report has no conclusions).
-          feedbackEnabled("use_intent") && !isPublicView && sections.length > 0 ? (
+          // last section, when a report has no conclusions). Not on the
+          // baseline of an options task: the question is about a report.
+          feedbackEnabled("use_intent") && !isPublicView && !baseline && sections.length > 0 ? (
             <UseIntentPrompt
               key="use-intent"
               taskId={taskId}
               artefactId={data.artefact_id}
+              question={REPORT_INTENT}
               triggerId={sectionAnchor(
                 sections[useIntentTriggerAt].title,
                 useIntentTriggerAt,

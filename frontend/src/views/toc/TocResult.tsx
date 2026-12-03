@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { askForFinishAlerts } from "../../lib/askForAlerts";
 import { prefersReducedMotion } from "../../lib/motion";
 import { useSearchParams } from "react-router";
 
 import { useFunnel, useTask, useToc, useTocEvidence, useTocProposals } from "../../api/queries";
 import { formatDate } from "../../lib/dates";
+import { feedbackEnabled } from "../../lib/feedback";
 import { formatCount } from "../../lib/format";
 import { scrub } from "../../lib/scrub";
 import type { LiveSection, LiveSketch } from "../../store";
@@ -17,6 +18,8 @@ import { REPORT_BODY_CLASS } from "../artefactPresentation";
 import { ReportExpandScope, seedReportExpanded } from "../ArtefactOutline";
 import { LiveDraft, SeePlanLink, SourceDossier, usePrefersReducedMotion } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
+import { TOC_INTENT } from "../feedback/questions";
+import { UseIntentPrompt, type UseIntentHandle } from "../feedback/UseIntentPrompt";
 import { usePlanPanel } from "../planPanel";
 import { usePublicView } from "../publicView";
 import { REPORT_ACTIONS_CLASS, REPORT_DATELINE_CLASS, REPORT_TITLE_CLASS, ReportFacts, ReportKindRow, ReportPage, type ReportFact } from "../reportPage";
@@ -53,6 +56,17 @@ const HEADER_P = `mt-3 max-w-[56em] ${REPORT_BODY_CLASS}`;
 
 /** The canvas between a draft that failed its checks and its retry. */
 const EMPTY_SKETCH: LiveSketch = { boxes: [], links: [] };
+
+/** The `id` of the marker at the end of Detailed information. The use-intent
+ *  question opens when the reader scrolls down to it. */
+const DETAIL_END_ID = "toc-detail-end";
+
+/** Whether no edit form is open. The use-intent question never opens over one.
+ *  ponytail: the add-box, edit-box and edit-connection forms are the only
+ *  `<form>` elements in the canvas area, and two of them keep their open state
+ *  inside `DetailPanel`, so this reads the DOM. If another kind of form goes
+ *  into the canvas area, lift the open state to `TocPage` and pass it down. */
+const noEditFormOpen = () => document.querySelector("#toc-canvas form") === null;
 
 /** The steps an "Update the report" walk runs (`toc_plan`): a walk
  *  whose steps are only these rewrites the report and searches nothing. */
@@ -127,10 +141,20 @@ function HeaderParts({
  *  header, the canvas with its bar and detail panel, and the report under it.
  *  The report's expand state is the task's, as the Evidence search's is. */
 /** The report's Download menu; a download that cannot be made says so in
- *  the page's error toast. Only a signed-in reader has it. */
-function TocDownload({ graph }: { graph: TocGraph }) {
+ *  the page's error toast. Only a signed-in reader has it. `onExport` runs
+ *  after each export; for the PDF, after the browser's print dialog closes,
+ *  so that nothing of the page's is in front of the printed report. */
+function TocDownload({ graph, onExport }: { graph: TocGraph; onExport: () => void }) {
   const { toast } = useToast();
-  return <DownloadMenu items={tocDownloads(graph, (message) => toast({ title: message, tone: "error" }))} />;
+  const items = tocDownloads(graph, (message) => toast({ title: message, tone: "error" })).map((item) => ({
+    ...item,
+    onSelect: () => {
+      item.onSelect();
+      if ("prints" in item) window.addEventListener("afterprint", onExport, { once: true });
+      else onExport();
+    },
+  }));
+  return <DownloadMenu items={items} />;
 }
 
 export function TocResult({ taskId }: { taskId: string }) {
@@ -161,6 +185,7 @@ function TocPage({ taskId }: { taskId: string }) {
   // A reference's dossier, by its document row (or its title, for a report written before ids).
   const [reference, setReference] = useState<string | null>(null);
   const canEdit = toc.data?.can_edit === true;
+  const useIntent = useRef<UseIntentHandle>(null);
   const panel = usePanelWidth({ label: "Resize the details panel", initial: 380, edge: "left" });
   const { editor, toast, dismissToast, undoLast, error } = useTocEditor(taskId, canEdit);
   // A review runs in the background; poll for its card while it runs, and once more when it ends.
@@ -367,7 +392,7 @@ function TocPage({ taskId }: { taskId: string }) {
           {/* Download arrives with the committed report. */}
           {report !== null && !isPublicView && (
             <span className={arriving}>
-              <TocDownload graph={graph} />
+              <TocDownload graph={graph} onExport={() => useIntent.current?.ask()} />
             </span>
           )}
         </ReportKindRow>
@@ -533,11 +558,20 @@ function TocPage({ taskId }: { taskId: string }) {
       {(showLive || report !== null) && (
         <section aria-label="Detailed information" className="mt-10 border-t border-line pt-6">
           {report !== null ? (
-            <ReportBody taskId={taskId} graph={graph} rows={rows} arriving={arriving} onSelect={select} onPathway={showPathway} onOpenReference={openReference} />
+            <>
+              <ReportBody taskId={taskId} graph={graph} rows={rows} arriving={arriving} onSelect={select} onPathway={showPathway} onOpenReference={openReference} />
+              <div id={DETAIL_END_ID} aria-hidden="true" className="h-px" />
+            </>
           ) : (
             <LiveReportBody parts={parts} active={active} sources={sources} still={reduceMotion || stream?.connectionStatus !== "connected"} />
           )}
         </section>
+      )}
+      {/* In-app feedback, element C: asked once the theory is checked and its
+          report is written, at the end of Detailed information or after an
+          export. Never over an edit form. */}
+      {feedbackEnabled("use_intent_toc") && !isPublicView && graph.check_status === "checked" && report !== null && (
+        <UseIntentPrompt ref={useIntent} taskId={taskId} question={TOC_INTENT} triggerId={DETAIL_END_ID} canOpen={noEditFormOpen} />
       )}
       {reference !== null && <SourceDossier taskId={taskId} sourceRef={reference} onClose={() => setReference(null)} />}
       {toast !== null && <UndoToast text={toast} onUndo={undoLast} onClose={dismissToast} />}
