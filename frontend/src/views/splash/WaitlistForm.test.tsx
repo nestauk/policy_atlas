@@ -5,6 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WAITLIST_LIMITS, WaitlistForm } from "./WaitlistForm";
 
 describe("WaitlistForm length limits", () => {
+  it("links to the Privacy notice in a new tab, with or without an invite link", () => {
+    for (const inviteCode of [null, "K7Q2M9XD3FHP"]) {
+      const { unmount } = render(<WaitlistForm inviteCode={inviteCode} />);
+      const link = screen.getByRole("link", { name: "Privacy notice" });
+      expect(link).toHaveAttribute("href", "/privacy");
+      expect(link).toHaveAttribute("target", "_blank");
+      unmount();
+    }
+  });
+
   it("shows a live over-limit warning and disables submit", async () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, "fetch");

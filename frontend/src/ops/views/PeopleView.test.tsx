@@ -57,6 +57,12 @@ describe("People", () => {
     expect(row("Priya Shah")).toHaveTextContent("Priority panel");
   });
 
+  it("offers Invite links and Add person in the header", async () => {
+    await openPeople();
+    expect(screen.getByRole("link", { name: "Invite links" })).toHaveAttribute("href", "/invite-links");
+    expect(screen.getByRole("link", { name: "Add person" })).toHaveAttribute("href", "/people/new");
+  });
+
   it("filters by name, email or organisation, and opens on ?q=", async () => {
     const user = await openPeople();
     await user.type(screen.getByRole("searchbox", { name: "Find a person, organisation or cohort" }), "policy lab");

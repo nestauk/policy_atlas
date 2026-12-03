@@ -16,6 +16,9 @@ export type Requests = components["schemas"]["RequestsOut"];
 export type ActionResult = components["schemas"]["ActionResult"];
 export type Cohort = components["schemas"]["CohortOut"];
 export type CohortSave = components["schemas"]["CohortSave"];
+export type InviteLink = components["schemas"]["InviteLinkOut"];
+export type ImportRow = components["schemas"]["ImportRow"];
+export type ImportProblem = components["schemas"]["ImportProblem"];
 export type Audience = components["schemas"]["AudienceIn"];
 export type AnnouncementKind = components["schemas"]["AnnouncementTestIn"]["kind"];
 export type AnnouncementMessage = Omit<components["schemas"]["AnnouncementTestIn"], "kind">;
@@ -96,7 +99,7 @@ export function createOpsApiClient(auth: AuthApi) {
 
 export type OpsClient = ReturnType<typeof createOpsApiClient>;
 
-function useOpsClient(): OpsClient {
+export function useOpsClient(): OpsClient {
   const auth = useAuth();
   return useMemo(() => createOpsApiClient(auth), [auth]);
 }
@@ -143,6 +146,7 @@ const COHORTS = [...OPS, "cohorts"] as const;
 const ANNOUNCEMENTS = [...OPS, "announcements"] as const;
 const DRAFTS = [...OPS, "announcement-drafts"] as const;
 const FEATURES = [...OPS, "features"] as const;
+const INVITE_LINKS = [...OPS, "invite-links"] as const;
 
 export function usePeople() {
   const client = useOpsClient();
@@ -160,6 +164,11 @@ export function useOrganisations() {
 export function useCohorts() {
   const client = useOpsClient();
   return useQuery({ queryKey: COHORTS, queryFn: () => unwrap(client.GET("/api/v1/ops/cohorts")) });
+}
+
+export function useInviteLinks() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: INVITE_LINKS, queryFn: () => unwrap(client.GET("/api/v1/ops/invite-links")) });
 }
 
 /** Create a cohort (no id) or replace one's details. */
@@ -218,6 +227,12 @@ export function useOpsAction<V, R>(run: (client: OpsClient, variables: V) => Pro
     mutationFn: (variables: V) => run(client, variables),
     onSettled: () => queryClient.invalidateQueries({ queryKey: OPS }),
   });
+}
+
+/** Refresh every ops list once, after a run of writes made without `useOpsAction`. */
+export function useRefreshOps() {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: OPS });
 }
 
 /** A call that changes no list (a preview, a test email, a picture upload), so nothing is refreshed after it. */

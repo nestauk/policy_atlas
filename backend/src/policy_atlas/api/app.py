@@ -99,6 +99,8 @@ _CONFLICT_CODES = {
     # name who and when), or was already sent or deleted.
     "draft_changed",
     "draft_gone",
+    # A people-file run met a deactivated person and may not turn them back on.
+    "deactivated",
 }
 
 _CAPACITY_CODES = {"chat_capacity", "resend_cooldown"}

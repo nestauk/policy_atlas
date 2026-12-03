@@ -149,7 +149,10 @@ function SignedInShell() {
   const me = people.data?.find((person) => person.user_id === auth.user?.sub);
   const sections = (
     <>
-      <NavItem to="/people">People</NavItem>
+      {/* Invite links is reached from People, so it keeps People as the current section. */}
+      <NavItem to="/people" match={(pathname) => /^\/(people|invite-links)(\/|$)/.test(pathname)}>
+        People
+      </NavItem>
       <NavItem to="/organisations">Organisations</NavItem>
       <NavItem to="/cohorts">Cohorts</NavItem>
       <NavItem to="/features">Features</NavItem>

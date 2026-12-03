@@ -6,6 +6,7 @@ import { AnnouncementsView } from "./views/AnnouncementsView";
 import { AnnouncementView } from "./views/AnnouncementView";
 import { ComposeAnnouncementView } from "./views/ComposeAnnouncementView";
 import { CohortsView } from "./views/CohortsView";
+import { InviteLinksView } from "./views/InviteLinksView";
 import { FeaturesView } from "./views/FeaturesView";
 import { CohortFeaturesView, OrganisationFeaturesView, PersonFeaturesView } from "./views/ManageFeaturesView";
 import { OrganisationsView } from "./views/OrganisationsView";
@@ -29,6 +30,7 @@ export const opsRoutes: RouteObject[] = [
       { path: "organisations/:orgId/features", element: <OrganisationFeaturesView /> },
       { path: "cohorts", element: <CohortsView /> },
       { path: "cohorts/:cohortId/quota", element: <CohortQuotaView /> },
+      { path: "invite-links", element: <InviteLinksView /> },
       { path: "cohorts/:cohortId/features", element: <CohortFeaturesView /> },
       { path: "features", element: <FeaturesView /> },
       { path: "announcements", element: <AnnouncementsView /> },
