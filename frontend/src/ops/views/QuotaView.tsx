@@ -266,7 +266,7 @@ export function CohortQuotaView() {
       key={cohort.cohort_id}
       back={<PageBackLink to="/cohorts">Cohorts</PageBackLink>}
       title={`Quota for ${cohort.name}`}
-      line={`Applies to everyone in ${cohort.name} who doesn't have a personalised quota, before their organisation's. If someone is in several cohorts with a quota, the one they joined last applies.`}
+      line={`Applies to everyone in ${cohort.name} who doesn't have a personalised quota, before their organisation's. If someone is in several cohorts with a quota, the most generous one applies.`}
       initial={draftOf(cohort)}
       placeholders={{ tasks: inherits("the organisation or default", defaults.tasks), runs: inherits("the organisation or default", defaults.runs) }}
       who={WARNING_WHO.organisation(cohort.name)}

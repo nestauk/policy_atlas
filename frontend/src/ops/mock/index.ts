@@ -6,6 +6,9 @@ import type {
   AnnouncementKind,
   Audience,
   Cohort,
+  Features,
+  FeatureSettings,
+  FeatureSubject,
   Organisation,
   Person,
   RecipientPreview,
@@ -15,6 +18,7 @@ import {
   cohortFixtures,
   defaultAccess,
   exampleAudience,
+  featureFixtures,
   LATE_UNSUBSCRIBER,
   NESTA,
   noFeatures,
@@ -26,6 +30,7 @@ import {
   SPRING,
   TOMAS,
   type ExamplePerson,
+  type MockFeature,
 } from "./fixtures";
 
 /*
@@ -39,6 +44,8 @@ interface OpsMockState {
   people: Person[];
   organisations: Organisation[];
   cohorts: Cohort[];
+  /** The features in their saved order, each with its default and fixed counts. */
+  features: MockFeature[];
   requests: Requests;
   /** The people the announcement routes choose from (the annex's 82). */
   example: ExamplePerson[];
@@ -73,6 +80,7 @@ export const opsMock: OpsMockState = {
   people: [],
   organisations: [],
   cohorts: [],
+  features: [],
   requests: requestFixtures(),
   example: [],
   announcements: [],
@@ -89,6 +97,7 @@ export function resetOpsMock() {
   opsMock.people = peopleFixtures();
   opsMock.organisations = organisationFixtures();
   opsMock.cohorts = cohortFixtures();
+  opsMock.features = featureFixtures();
   opsMock.requests = requestFixtures();
   opsMock.example = exampleAudience();
   opsMock.announcements = announcementFixtures();
@@ -528,13 +537,134 @@ function announcementRoute(method: string, path: string, body: Record<string, un
   return undefined;
 }
 
+/* Features: the access rule, the Features page's answer and the six routes, in memory. */
+
+/**
+ * Like the server's rule: the person's own setting, then their cohorts' (on
+ * when any says on; the first by name gives the source), then their
+ * organisation's, then the default.
+ */
+function accessOf(subject: Person): Person["feature_access"] {
+  const cohorts = opsMock.cohorts
+    .filter((cohort) => subject.cohorts.some((own) => own.cohort_id === cohort.cohort_id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const org = opsMock.organisations.find((entry) => entry.org_id === subject.organisation?.org_id);
+  return opsMock.features.map(({ key, enabled }) => {
+    const own = subject.features[key];
+    if (own != null) return { key, enabled: own, source: { kind: "person" } };
+    const set = cohorts.filter((cohort) => cohort.features[key] != null);
+    const cohort = set.find((entry) => entry.features[key] === true) ?? set[0];
+    if (cohort !== undefined) return { key, enabled: cohort.features[key] === true, source: { kind: "cohort", name: cohort.name } };
+    const fromOrg = org?.features[key];
+    if (org !== undefined && fromOrg != null) return { key, enabled: fromOrg, source: { kind: "organisation", name: org.name } };
+    return { key, enabled, source: { kind: "default" } };
+  });
+}
+
+function featuresOut(): Features {
+  const hasSetting = (features: FeatureSettings) => Object.values(features).some((value) => value != null);
+  const byName = <T extends { name: string }>(rows: T[]) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
+  const subjects: FeatureSubject[] = [
+    ...byName(opsMock.organisations.filter((org) => hasSetting(org.features))).map((org) => ({
+      kind: "organisation" as const,
+      id: org.org_id,
+      name: org.name,
+      email: null,
+      people: org.people,
+      features: org.features,
+    })),
+    ...byName(opsMock.cohorts.filter((cohort) => hasSetting(cohort.features))).map((cohort) => ({
+      kind: "cohort" as const,
+      id: cohort.cohort_id,
+      name: cohort.name,
+      email: null,
+      people: cohort.people,
+      features: cohort.features,
+    })),
+    ...[...opsMock.people]
+      .filter((subject) => hasSetting(subject.features))
+      .sort((a, b) => a.display_name.localeCompare(b.display_name))
+      .map((subject) => ({
+        kind: "person" as const,
+        id: subject.user_id,
+        name: subject.display_name,
+        email: subject.email ?? null,
+        people: null,
+        features: subject.features,
+      })),
+  ];
+  return {
+    features: opsMock.features.map(({ key, enabled, people, whenOn, whenOff }) => ({
+      key,
+      enabled,
+      people,
+      people_with_access: enabled ? whenOn : whenOff,
+    })),
+    subjects,
+  };
+}
+
+/** A settings body as the server reads it: every feature on, off or null, or null when one is missing. */
+function settingsOf(body: Record<string, unknown>): FeatureSettings | null {
+  const settings = {} as FeatureSettings;
+  for (const { key } of opsMock.features) {
+    const value = body[key];
+    if (value !== true && value !== false && value !== null) return null;
+    settings[key] = value;
+  }
+  return settings;
+}
+
+const MISSING_FEATURE = () => apiError(422, "validation_error", "every feature needs a value: true, false or null");
+
+function featureRoute(method: string, path: string, body: Record<string, unknown>): Response | undefined {
+  if (method === "GET" && path === "/api/v1/ops/features") return json(featuresOut());
+  if (method !== "POST") return undefined;
+  const byDefault = /^\/api\/v1\/ops\/features\/([^/]+)\/default$/.exec(path);
+  if (byDefault !== null) {
+    const feature = opsMock.features.find((entry) => entry.key === byDefault[1]);
+    if (feature === undefined) return apiError(404, "not_found", "resource not found");
+    if (typeof body.enabled !== "boolean") return apiError(422, "validation_error", "enabled must be true or false");
+    feature.enabled = body.enabled;
+    return json(featuresOut());
+  }
+  if (path === "/api/v1/ops/features/order") {
+    const order = (body.features as string[] | undefined) ?? [];
+    const keys = opsMock.features.map((entry) => entry.key);
+    if (order.length !== keys.length || keys.some((key) => !order.includes(key))) {
+      return apiError(422, "validation_error", "the order must name every feature once");
+    }
+    opsMock.features = order.map((key) => opsMock.features.find((entry) => entry.key === key) as MockFeature);
+    return json(featuresOut());
+  }
+  const subject = /^\/api\/v1\/ops\/(people|cohorts|organisations)(?:\/([^/]+))?\/features$/.exec(path);
+  if (subject === null) return undefined;
+  const settings = settingsOf(body);
+  if (settings === null) return MISSING_FEATURE();
+  if (subject[1] === "people") {
+    return bulk((body.user_ids as string[] | undefined) ?? [], (target) => {
+      target.features = settings;
+      return "ok";
+    });
+  }
+  const list: Array<Cohort | Organisation> = subject[1] === "cohorts" ? opsMock.cohorts : opsMock.organisations;
+  const target = list.find((entry) => ("cohort_id" in entry ? entry.cohort_id : entry.org_id) === subject[2]);
+  if (target === undefined) return apiError(404, "not_found", "resource not found");
+  target.features = settings;
+  return json(target);
+}
+
 function route(method: string, path: string, body: Record<string, unknown>, query = new URLSearchParams()): Response {
   const announcement = announcementRoute(method, path, body, query);
   if (announcement !== undefined) return announcement;
+  const feature = featureRoute(method, path, body);
+  if (feature !== undefined) return feature;
   const ids = (body.user_ids as string[] | undefined) ?? [];
   const now = new Date().toISOString();
 
-  if (method === "GET" && path === "/api/v1/ops/people") return json(opsMock.people);
+  if (method === "GET" && path === "/api/v1/ops/people") {
+    return json(opsMock.people.map((subject) => ({ ...subject, feature_access: accessOf(subject) })));
+  }
   if (method === "GET" && path === "/api/v1/ops/organisations") return json(opsMock.organisations);
   if (method === "GET" && path === "/api/v1/ops/requests") {
     // Like the server: only requests still waiting for a decision, and the

@@ -163,7 +163,7 @@ this person · Options scoping on, from Nesta.
 
 | Round | Phase | Date | Notes applied | Sign-off |
 |---|---|---|---|---|
-| 1 | build, agent pass | | | lead |
+| 1 | build, agent pass | 2026-12-03 | The "Inherits …" line shows only under Inherit (no blank line under On or Off). The line under a form title is capped at the reading width, which also applies to the quota pages. The People column in the Settings table is wider. Proposals left for the owner: the failed dialog's second sentence; the example table's row order (the build lists organisations first, as the rule says); refusal text as a sentence. | lead |
 | 2 | build, owner pass | | | owner |
 | 3 | review, agent pass | | | lead |
 | 4 | review, owner pass | | | owner |

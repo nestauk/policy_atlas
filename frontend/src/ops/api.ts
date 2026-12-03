@@ -25,6 +25,11 @@ export type AnnouncementResult = components["schemas"]["AnnouncementResultOut"];
 export type DraftFields = components["schemas"]["AnnouncementDraftIn"];
 export type AnnouncementDraft = components["schemas"]["AnnouncementDraftOut"];
 export type AnnouncementDraftSummary = components["schemas"]["AnnouncementDraftSummaryOut"];
+/** One subject's own setting for each feature: true on, false off, null inherit. */
+export type FeatureSettings = components["schemas"]["FeatureSettings"];
+export type FeatureKey = keyof FeatureSettings;
+export type Features = components["schemas"]["FeaturesOut"];
+export type FeatureSubject = components["schemas"]["FeatureSubjectOut"];
 
 /** A refused or failed ops call: the HTTP status (0 for no answer) and the
  *  error envelope's code, message and details. */
@@ -101,6 +106,7 @@ const REQUESTS = [...OPS, "requests"] as const;
 const COHORTS = [...OPS, "cohorts"] as const;
 const ANNOUNCEMENTS = [...OPS, "announcements"] as const;
 const DRAFTS = [...OPS, "announcement-drafts"] as const;
+const FEATURES = [...OPS, "features"] as const;
 
 export function usePeople() {
   const client = useOpsClient();
@@ -344,6 +350,69 @@ export function useOrganisationQuota(orgId: string) {
       }),
     ),
   );
+}
+
+/** The features' defaults, counts and order, and every subject with a setting of its own. */
+export function useFeatures() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: FEATURES, queryFn: () => unwrap(client.GET("/api/v1/ops/features")) });
+}
+
+/**
+ * A write that answers with the whole Features page. The answer replaces the
+ * page's data at once, so a confirmed change shows before the lists refresh.
+ */
+function useFeaturesWrite<V>(run: (client: OpsClient, variables: V) => Promise<Features>) {
+  const client = useOpsClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: V) => run(client, variables),
+    onSuccess: (data) => queryClient.setQueryData(FEATURES, data),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: OPS }),
+  });
+}
+
+export function useFeatureDefault() {
+  return useFeaturesWrite((client, { feature, enabled }: { feature: string; enabled: boolean }) =>
+    unwrap(client.POST("/api/v1/ops/features/{feature}/default", { params: { path: { feature } }, body: { enabled } })),
+  );
+}
+
+/** Save the order of the features on the product's New page: every key once. */
+export function useFeatureOrder() {
+  return useFeaturesWrite((client, features: string[]) =>
+    unwrap(client.POST("/api/v1/ops/features/order", { body: { features } })),
+  );
+}
+
+export function usePeopleFeatures() {
+  return useOpsAction((client, body: FeatureSettings & { user_ids: string[] }) =>
+    unwrap(client.POST("/api/v1/ops/people/features", { body })),
+  );
+}
+
+export function useCohortFeatures(cohortId: string) {
+  return useOpsAction((client, body: FeatureSettings) =>
+    unwrap(client.POST("/api/v1/ops/cohorts/{cohort_id}/features", { params: { path: { cohort_id: cohortId } }, body })),
+  );
+}
+
+export function useOrganisationFeatures(orgId: string) {
+  return useOpsAction((client, body: FeatureSettings) =>
+    unwrap(client.POST("/api/v1/ops/organisations/{org_id}/features", { params: { path: { org_id: orgId } }, body })),
+  );
+}
+
+/** Each feature's name on the ops pages. A key the server adds must be named here first. */
+export const FEATURE_NAME = {
+  evidence_search: "Evidence search",
+  theory_of_change: "Theory of change",
+  options_scoping: "Options scoping",
+} satisfies Record<FeatureKey, string>;
+
+/** A feature's name from a key the server sent; an unknown key shows as itself. */
+export function featureName(key: string): string {
+  return (FEATURE_NAME as Record<string, string>)[key] ?? key;
 }
 
 /** Where a limit came from, in the pages' words: "this person", a name, "the default", "administrator". */

@@ -1,4 +1,4 @@
-import type { AccessRequest, Cohort, Organisation, Person, Requests } from "../api";
+import type { AccessRequest, Cohort, FeatureKey, Organisation, Person, Requests } from "../api";
 
 /*
  * The ops mock's fixtures: people with every flag and invitation time the
@@ -21,13 +21,36 @@ const MINUTE = 60 * 1000;
 /** No setting on any feature: the subject inherits each one. */
 export const noFeatures = (): Person["features"] => ({ evidence_search: null, options_scoping: null, theory_of_change: null });
 
-/** Each feature as the production defaults give it: Evidence search only. */
+/** Each feature as the production defaults give it: Evidence search only. The mock's people route works out the real answer on reading. */
 export const defaultAccess = (): Person["feature_access"] => [
   { key: "evidence_search", enabled: true, source: { kind: "default" } },
   { key: "options_scoping", enabled: false, source: { kind: "default" } },
   { key: "theory_of_change", enabled: false, source: { kind: "default" } },
 ];
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+
+/** One feature as the mock keeps it: its default, and the fixed count of people with access when it is on and off. */
+export interface MockFeature {
+  key: FeatureKey;
+  enabled: boolean;
+  people: number;
+  whenOn: number;
+  whenOff: number;
+}
+
+/*
+ * The Features tab's example (design annex § Fixed example data): production,
+ * with Evidence search on by default and the other two off, in the order
+ * Evidence search, Theory of change, Options scoping. 25 people are counted;
+ * the counts are fixed numbers, not worked out from the People list.
+ */
+export function featureFixtures(): MockFeature[] {
+  return [
+    { key: "evidence_search", enabled: true, people: 25, whenOn: 25, whenOff: 0 },
+    { key: "theory_of_change", enabled: false, people: 25, whenOn: 25, whenOff: 19 },
+    { key: "options_scoping", enabled: false, people: 25, whenOn: 24, whenOff: 21 },
+  ];
+}
 
 export function organisationFixtures(): Organisation[] {
   return [
@@ -39,7 +62,7 @@ export function organisationFixtures(): Organisation[] {
       task_quota_per_year: 100,
       runs_per_user: null,
       domains: ["nesta.org.uk"],
-      features: noFeatures(),
+      features: { ...noFeatures(), options_scoping: true },
     },
     {
       org_id: POLICY_LAB,
@@ -97,7 +120,7 @@ export function cohortFixtures(): Cohort[] {
       links: [],
       created_at: iso(20 * 24 * 60 * MINUTE),
       people: 18,
-      features: noFeatures(),
+      features: { ...noFeatures(), theory_of_change: true, options_scoping: true },
     },
   ];
 }
@@ -141,7 +164,7 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 12,
       limits: { task_quota_per_year: 100, runs_per_user: 3, task_quota_from: { kind: "organisation", name: "Nesta" }, runs_from: { kind: "default" } },
       cohorts: [],
-      features: noFeatures(),
+      features: { ...noFeatures(), options_scoping: false },
       feature_access: defaultAccess(),
     },
     {
@@ -159,7 +182,7 @@ export function peopleFixtures(): Person[] {
       tasks_this_year: 64,
       limits: { task_quota_per_year: null, runs_per_user: 6, task_quota_from: { kind: "person" }, runs_from: { kind: "person" } },
       cohorts: [],
-      features: noFeatures(),
+      features: { ...noFeatures(), theory_of_change: true },
       feature_access: defaultAccess(),
     },
     {
