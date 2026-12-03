@@ -35,8 +35,10 @@ from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     app_user,
     conversation,
+    feature_access,
     organisation,
     project,
     project_membership,
@@ -92,6 +94,9 @@ def tenancy_client(
         init(key_dir),
         "http://app.example.test",
         os.environ["DATABASE_URL"],
+        # Every feature on, as in `make dev`; the server's own default is
+        # Evidence search only.
+        features_on=frozenset(FEATURE_KEYS),
     )
     # Unique subs per client for the same reason `resource_support` mints
     # them: the test database is shared across the suite and listings would
@@ -291,6 +296,40 @@ def make_user(
         )
     )
     return user_id
+
+
+def set_feature(
+    conn: Connection,
+    feature: str,
+    enabled: bool,
+    *,
+    user_id: str | None = None,
+    cohort_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
+) -> None:
+    """Store an on or off for one feature on one person, cohort or organisation.
+
+    Replaces any setting that subject already has for the feature.
+
+    Args:
+        conn: Open database connection.
+        feature: The feature key.
+        enabled: On or off.
+        user_id: The person, when the subject is a person.
+        cohort_id: The cohort, when the subject is a cohort.
+        org_id: The organisation, when the subject is an organisation.
+    """
+    subject = {"user_id": user_id, "cohort_id": cohort_id, "org_id": org_id}
+    (column, value), = ((key, value) for key, value in subject.items() if value is not None)
+    conn.execute(
+        feature_access.delete().where(
+            feature_access.c.feature == feature, feature_access.c[column] == value
+        )
+    )
+    conn.execute(
+        feature_access.insert().values(feature=feature, enabled=enabled, updated_at=now(),
+                                       **subject)
+    )
 
 
 def unregistered_user() -> str:

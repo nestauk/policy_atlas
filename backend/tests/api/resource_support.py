@@ -21,6 +21,7 @@ from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     capability_run,
     option_membership,
     project_membership,
@@ -56,6 +57,9 @@ def api_client(
         init(key_dir),
         "http://app.example.test",
         os.environ["DATABASE_URL"],
+        # Every feature on, as in `make dev`; the server's own default is
+        # Evidence search only.
+        features_on=frozenset(FEATURE_KEYS),
     )
     # Unique subs per client: the test DB is shared across the suite, and
     # owner-scoped listings would otherwise see other tests' tasks.

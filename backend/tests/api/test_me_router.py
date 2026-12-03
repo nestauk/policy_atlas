@@ -38,6 +38,12 @@ def test_me_provisions_an_unenrolled_caller_with_the_sub_rendering(
             "organisation": None,
             "is_admin": False,
             "task_quota": {"used": 0, "limit": 50},
+            # The test settings turn every feature on, in the code's order.
+            "features": [
+                {"key": "evidence_search", "enabled": True},
+                {"key": "options_scoping", "enabled": True},
+                {"key": "theory_of_change", "enabled": True},
+            ],
         }
 
 

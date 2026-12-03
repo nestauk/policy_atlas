@@ -164,11 +164,12 @@ export interface paths {
          *     Args:
          *         user: The authenticated caller.
          *         conn: Open database connection.
-         *         settings: Application settings (the yearly task quota).
+         *         settings: Application settings (the yearly task quota, the starting features).
          *
          *     Returns:
          *         The caller's identity, with their organisation resolved by name, and
-         *         their task quota unless they are exempt (task 064a, Q8).
+         *         their task quota unless they are exempt (task 064a, Q8), and their
+         *         features in the New page's order.
          */
         get: operations["get_me_api_v1_me_get"];
         put?: never;
@@ -441,16 +442,17 @@ export interface paths {
          *     the thing it was created for. So any refusal below rolls the task row back
          *     with it.
          *
-         *     A theory of change is refused unless the server setting is on (task 054,
-         *     C15), before anything is written. So is a create past the caller's
+         *     A capability whose feature is off for the caller is refused before
+         *     anything is written, by the same rule that ``/me`` reports (ADR 0052).
+         *     The capability key is the feature key. So is a create past the caller's
          *     yearly quota (task 064a, Q8; ADR 0045): administrators are exempt, which
          *     makes this route the fifth named reader of the administrator flag.
          *
          *     Raises:
          *         HTTPException: 404 when a named source task is not readable by the
          *             caller.
-         *         ApiUnprocessable: 422 ``capability_not_enabled`` for a theory of
-         *             change while ``POLICY_ATLAS_THEORY_OF_CHANGE`` is off.
+         *         ApiUnprocessable: 422 ``capability_not_enabled`` when the feature for
+         *             the capability is off for the caller.
          *         ApiConflict: 409 ``task_quota``, ``visibility_conflict``,
          *             ``link_source_capability``, ``link_project_mismatch`` or
          *             ``link_source_unfinished``.
@@ -4054,6 +4056,20 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * FeatureOut
+         * @description Whether one feature is on for the caller.
+         *
+         *     Args:
+         *         key: The feature key; today each is a capability key.
+         *         enabled: Whether the caller may create a task with it.
+         */
+        FeatureOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Key */
+            key: string;
+        };
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
         /**
          * FreeTextCompileOut
@@ -4738,12 +4754,17 @@ export interface components {
          *             creation, whose quota it exempts (ADR 0045).
          *         task_quota: The caller's task quota, or `None` when the caller is
          *             exempt (an administrator).
+         *         features: Each feature with whether it is on for the caller, in the
+         *             order the New page shows them (ADR 0052). Empty when the server
+         *             does not report them.
          */
         MeOut: {
             /** Display Name */
             display_name: string;
             /** Email */
             email?: string | null;
+            /** Features */
+            features?: components["schemas"]["FeatureOut"][];
             /** Is Admin */
             is_admin: boolean;
             organisation?: components["schemas"]["OrganisationRef"] | null;

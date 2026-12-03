@@ -3336,6 +3336,25 @@
         "title": "FailedEventError",
         "type": "object"
       },
+      "FeatureOut": {
+        "description": "Whether one feature is on for the caller.\n\nArgs:\n    key: The feature key; today each is a capability key.\n    enabled: Whether the caller may create a task with it.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "enabled"
+        ],
+        "title": "FeatureOut",
+        "type": "object"
+      },
       "FindingOut": {
         "discriminator": {
           "mapping": {
@@ -4826,7 +4845,7 @@
         "type": "object"
       },
       "MeOut": {
-        "description": "The authenticated caller's own identity row.\n\nReturned by `GET /api/v1/me`, which also provisions the row on first call\n(contract \u00a7 2). The frontend keys the whole tenancy UI off this shape: a\n`null` organisation hides the scope switcher entirely, which is what makes\nthe slice a dark launch for anyone not yet enrolled.\n\nArgs:\n    user_id: The caller's token subject \u2014 the identity the API keys on.\n    display_name: How the caller is named on screen. Never an address:\n        the ops-set name, or a rendering derived from `user_id` for a\n        caller provisioned by their first `/me` call.\n    email: The caller's own address once ops has resolved it, else\n        `None`. Ops- and admin-facing; never another person's.\n    organisation: The caller's organisation, or `None` when unenrolled.\n    is_admin: Whether the caller holds the read-across-organisations\n        support role. Read-only in every sense: no route and no request\n        body can set it. The one write path that consults it is task\n        creation, whose quota it exempts (ADR 0045).\n    task_quota: The caller's task quota, or `None` when the caller is\n        exempt (an administrator).",
+        "description": "The authenticated caller's own identity row.\n\nReturned by `GET /api/v1/me`, which also provisions the row on first call\n(contract \u00a7 2). The frontend keys the whole tenancy UI off this shape: a\n`null` organisation hides the scope switcher entirely, which is what makes\nthe slice a dark launch for anyone not yet enrolled.\n\nArgs:\n    user_id: The caller's token subject \u2014 the identity the API keys on.\n    display_name: How the caller is named on screen. Never an address:\n        the ops-set name, or a rendering derived from `user_id` for a\n        caller provisioned by their first `/me` call.\n    email: The caller's own address once ops has resolved it, else\n        `None`. Ops- and admin-facing; never another person's.\n    organisation: The caller's organisation, or `None` when unenrolled.\n    is_admin: Whether the caller holds the read-across-organisations\n        support role. Read-only in every sense: no route and no request\n        body can set it. The one write path that consults it is task\n        creation, whose quota it exempts (ADR 0045).\n    task_quota: The caller's task quota, or `None` when the caller is\n        exempt (an administrator).\n    features: Each feature with whether it is on for the caller, in the\n        order the New page shows them (ADR 0052). Empty when the server\n        does not report them.",
         "properties": {
           "display_name": {
             "title": "Display Name",
@@ -4842,6 +4861,13 @@
               }
             ],
             "title": "Email"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureOut"
+            },
+            "title": "Features",
+            "type": "array"
           },
           "is_admin": {
             "title": "Is Admin",
@@ -16310,7 +16336,7 @@
     },
     "/api/v1/me": {
       "get": {
-        "description": "Return the caller's identity row, provisioning it on first call.\n\nThe insert carries only what the API can know: the subject, and a display\nname derived from it. `email`, `org_id` and `is_admin` are ops-owned and\nare never written here \u2014 not even as explicit NULLs on the conflict path,\nbecause `DO NOTHING` means the statement touches an existing row not at\nall.\n\nArgs:\n    user: The authenticated caller.\n    conn: Open database connection.\n    settings: Application settings (the yearly task quota).\n\nReturns:\n    The caller's identity, with their organisation resolved by name, and\n    their task quota unless they are exempt (task 064a, Q8).",
+        "description": "Return the caller's identity row, provisioning it on first call.\n\nThe insert carries only what the API can know: the subject, and a display\nname derived from it. `email`, `org_id` and `is_admin` are ops-owned and\nare never written here \u2014 not even as explicit NULLs on the conflict path,\nbecause `DO NOTHING` means the statement touches an existing row not at\nall.\n\nArgs:\n    user: The authenticated caller.\n    conn: Open database connection.\n    settings: Application settings (the yearly task quota, the starting features).\n\nReturns:\n    The caller's identity, with their organisation resolved by name, and\n    their task quota unless they are exempt (task 064a, Q8), and their\n    features in the New page's order.",
         "operationId": "get_me_api_v1_me_get",
         "responses": {
           "200": {
@@ -16814,7 +16840,7 @@
         ]
       },
       "post": {
-        "description": "Create one active task owned by the authenticated subject.\n\nStamps the creator's organisation onto the row (contract \u00a7 7) \u2014 NULL when\nthe creator is unenrolled, which leaves the row reachable by its owner\nalone. `visibility` takes the column default `private` (owner amendment\n2026-08-26 \u2014 new work is unshared until its owner deliberately shares it).\n\nTask 044 (C10): projects and Links arrive in the **same** request and are\nwritten in the **same** transaction. The old create-then-patch flow could\nleave a real, unassigned task behind, and \"Starts from\" cannot be built on\na flow with that failure mode \u2014 a scoping task linked to nothing has lost\nthe thing it was created for. So any refusal below rolls the task row back\nwith it.\n\nA theory of change is refused unless the server setting is on (task 054,\nC15), before anything is written. So is a create past the caller's\nyearly quota (task 064a, Q8; ADR 0045): administrators are exempt, which\nmakes this route the fifth named reader of the administrator flag.\n\nRaises:\n    HTTPException: 404 when a named source task is not readable by the\n        caller.\n    ApiUnprocessable: 422 ``capability_not_enabled`` for a theory of\n        change while ``POLICY_ATLAS_THEORY_OF_CHANGE`` is off.\n    ApiConflict: 409 ``task_quota``, ``visibility_conflict``,\n        ``link_source_capability``, ``link_project_mismatch`` or\n        ``link_source_unfinished``.",
+        "description": "Create one active task owned by the authenticated subject.\n\nStamps the creator's organisation onto the row (contract \u00a7 7) \u2014 NULL when\nthe creator is unenrolled, which leaves the row reachable by its owner\nalone. `visibility` takes the column default `private` (owner amendment\n2026-08-26 \u2014 new work is unshared until its owner deliberately shares it).\n\nTask 044 (C10): projects and Links arrive in the **same** request and are\nwritten in the **same** transaction. The old create-then-patch flow could\nleave a real, unassigned task behind, and \"Starts from\" cannot be built on\na flow with that failure mode \u2014 a scoping task linked to nothing has lost\nthe thing it was created for. So any refusal below rolls the task row back\nwith it.\n\nA capability whose feature is off for the caller is refused before\nanything is written, by the same rule that ``/me`` reports (ADR 0052).\nThe capability key is the feature key. So is a create past the caller's\nyearly quota (task 064a, Q8; ADR 0045): administrators are exempt, which\nmakes this route the fifth named reader of the administrator flag.\n\nRaises:\n    HTTPException: 404 when a named source task is not readable by the\n        caller.\n    ApiUnprocessable: 422 ``capability_not_enabled`` when the feature for\n        the capability is off for the caller.\n    ApiConflict: 409 ``task_quota``, ``visibility_conflict``,\n        ``link_source_capability``, ``link_project_mismatch`` or\n        ``link_source_unfinished``.",
         "operationId": "create_task_api_v1_tasks_post",
         "requestBody": {
           "content": {

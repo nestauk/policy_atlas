@@ -202,8 +202,10 @@ cohort_member = Table(
     Index("ix_cohort_member_user_id", "user_id"),
 )
 
-# The closed list of feature keys, as SQL; a new feature widens both checks (ADR 0052).
-_FEATURE_CHECK = "feature IN ('evidence_search', 'options_scoping', 'theory_of_change')"
+#: The closed list of feature keys, in their starting order on the New page. A new
+#: feature is one more key here and one migration that widens both checks (ADR 0052).
+FEATURE_KEYS: tuple[str, ...] = ("evidence_search", "options_scoping", "theory_of_change")
+_FEATURE_CHECK = "feature IN ({})".format(", ".join(f"'{key}'" for key in FEATURE_KEYS))
 
 # An operator's on or off for one feature on one person, cohort or organisation.
 # No row means the subject inherits. The row goes when its subject is deleted.
