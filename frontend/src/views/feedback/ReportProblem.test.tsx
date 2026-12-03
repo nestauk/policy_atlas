@@ -6,7 +6,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/gen/types";
 import { attachedContext, ReportProblem } from "./ReportProblem";
 
-const state = vi.hoisted(() => ({ submit: vi.fn(), isSuccess: false }));
+const state = vi.hoisted(() => ({
+  submit: vi.fn(),
+  isSuccess: false,
+  email: "reader@example.test" as string | null,
+}));
+vi.mock("../../api/queries", () => ({
+  useMe: () => ({ data: { email: state.email } }),
+}));
 vi.mock("../../api/feedback", () => ({
   useSubmitFeedback: () => ({
     mutate: state.submit,
@@ -38,6 +45,7 @@ function renderButton(task: components["schemas"]["TaskOut"] | undefined) {
 beforeEach(() => {
   state.submit.mockReset();
   state.isSuccess = false;
+  state.email = "reader@example.test";
 });
 
 describe("attachedContext", () => {
@@ -99,7 +107,7 @@ describe("ReportProblem", () => {
         step_reached: "Screening",
         step_status: "running",
         query_text: "What works for school attendance?",
-        email_copy: false,
+        email_copy: true,
       }),
     );
     expect(state.submit.mock.calls[0][0].client.browser).toBe(navigator.userAgent);
@@ -118,17 +126,31 @@ describe("ReportProblem", () => {
     );
   });
 
-  it("asks for an email copy when its checkbox is ticked", async () => {
+  it("asks for an email copy by default, and not when its checkbox is cleared", async () => {
     const user = userEvent.setup();
     renderButton(TASK);
     await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
-    await user.click(
-      screen.getByRole("checkbox", { name: "Receive an email copy of your report?" }),
-    );
+    const copy = screen.getByRole("checkbox", { name: "Receive an email copy of your report?" });
+    expect(copy).toBeChecked();
+    await user.click(copy);
     await user.click(screen.getByRole("button", { name: "Send report" }));
 
-    expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ email_copy: true }));
+    expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ email_copy: false }));
+  });
+
+  it("has no email checkbox and asks for no copy when the account has no address", async () => {
+    state.email = null;
+    const user = userEvent.setup();
+    renderButton(TASK);
+    await user.click(screen.getByRole("button", { name: /Report a problem/ }));
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Receive an email copy of your report?" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Send report" }));
+
+    expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ email_copy: false }));
   });
 
   it("works on a page with no task, with no question checkbox", async () => {

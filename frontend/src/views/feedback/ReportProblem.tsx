@@ -10,6 +10,7 @@ import { useLocation } from "react-router";
 
 import { useSubmitFeedback } from "../../api/feedback";
 import type { components } from "../../api/gen/types";
+import { useMe } from "../../api/queries";
 import { Button } from "../../ui/brand/Button";
 import { Checkbox } from "../../ui/brand/Checkbox";
 import { Sheet, SheetContent } from "../../ui/radix/Sheet";
@@ -88,7 +89,10 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
   const [context] = useState(() => attachedContext(task, location.pathname, new Date()));
   const [description, setDescription] = useState(DESCRIPTION_TEMPLATE);
   const [includeQuestion, setIncludeQuestion] = useState(true);
-  const [emailCopy, setEmailCopy] = useState(false);
+  // The copy goes to the account's address. With no address there is no
+  // checkbox and no copy.
+  const hasEmail = Boolean(useMe().data?.email);
+  const [emailCopy, setEmailCopy] = useState(true);
   const question = task?.question ?? null;
 
   const onSubmit = (event: FormEvent) => {
@@ -106,7 +110,7 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
       step_status: context.stepStatus,
       query_text: includeQuestion ? question : null,
       client: { browser: context.browser, time: context.time.toISOString() },
-      email_copy: emailCopy,
+      email_copy: hasEmail && emailCopy,
     });
   };
 
@@ -173,13 +177,15 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
         />
       )}
 
-      <Checkbox
-        checked={emailCopy}
-        onChange={setEmailCopy}
-        label={
-          <span className="text-body text-navy">Receive an email copy of your report?</span>
-        }
-      />
+      {hasEmail && (
+        <Checkbox
+          checked={emailCopy}
+          onChange={setEmailCopy}
+          label={
+            <span className="text-body text-navy">Receive an email copy of your report?</span>
+          }
+        />
+      )}
 
       {submit.isError && (
         <p role="alert" className="text-meta text-red">
