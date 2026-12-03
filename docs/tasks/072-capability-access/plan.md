@@ -1,10 +1,10 @@
 # Implementation plan: 072-capability-access
 
-> Status: **draft 3, not approved** (draft 2 plus the cohort rule and the gate map of
-> 2026-12-03). The plan-stage adversarial review (Codex, read-only,
+> Status: **approved by the owner 2026-12-03, in chat** (draft 3: draft 2 plus the cohort
+> rule and the gate map of 2026-12-03). The plan-stage adversarial review (Codex, read-only,
 > 7 findings: 6 material, 1 minor) is folded in (§ Folded findings). Contract: [contract.md](contract.md) revision 4.
 > Rubric: [rubric.md](rubric.md), 42 rows. Annex: [design-annex.md](design-annex.md)
-> version 3. ADR: 0052, written after this plan is approved.
+> version 3. ADR: [0052](../../adr/0052-feature-access-for-people-cohorts-and-organisations.md).
 > Terms, items (A1 to C6), invariants (I1 to I9) and the live checks are the contract's and
 > are not restated. The build runs in a fresh conversation with `task-cycle-build`,
 > opening on Phase 0. Line numbers are from `dev` at `ae720a97`.

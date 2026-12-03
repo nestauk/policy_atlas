@@ -2,8 +2,10 @@
 
 > **Status:** revision 4: revision 3 plus the owner ruling of 2026-12-03 on cohorts (A2, A5;
 > § Owner rulings). Revision 3 was revision 2 (approved) plus the contract-stage
-> adversarial review (Codex, read-only, 12 findings: § Folded findings). The owner confirms the changes of
-> revision 3 together with the plan ([plan.md](plan.md)). Contract approved (before planning): 2026-12-02 · owner, in chat · Plan approved (before implementation): _date · who_ · ADR: 0052, to write at step 4.
+> adversarial review (Codex, read-only, 12 findings: § Folded findings).
+> Contract approved: 2026-12-02 (owner, in chat, revision 2) and 2026-12-03 (revisions 3
+> and 4, with the fourth spec file) · Plan approved: 2026-12-03 (owner, in chat) · ADR:
+> [0052](../../adr/0052-feature-access-for-people-cohorts-and-organisations.md).
 > Branch `task/072-capability-access`. Tier 4 (a migration and production config).
 > Screens and copy: [design-annex.md](design-annex.md) version 3. Rubric:
 > [rubric.md](rubric.md).
