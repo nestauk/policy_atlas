@@ -69,6 +69,7 @@ request that changes the code, and run `make okf-validate`.
 * [An identifier sweep must also rename stored JSON keys](stored-json-keys-are-vocabulary-too.md) - when you rename vocabulary.
 * [A facet rename rewrites stored group-id prefixes](facet-key-rename-rewrites-stored-id-prefixes.md) - when you rename a grouping facet.
 * [Postgres facts behind the ops login's grants](pa-ops-grants-postgres-facts.md) - when you add a table or column that `pa_ops` uses.
+* [An audit row's before-value needs the lock before the read](audit-before-value-needs-the-lock-before-the-read.md) - when a write records the value before and after.
 
 ## Model calls, prompts and tracing (`core`, `model_routes.toml`)
 
@@ -147,6 +148,8 @@ request that changes the code, and run `make okf-validate`.
 * [Stream-fed state needs the same ownership gate](stream-fed-state-needs-ownership-gates.md) - when you show owner-only state.
 * [String offsets from Python are code points](cross-language-string-offsets.md) - when you slice spans in the frontend.
 * [A frontend label list is tested against the API's labels](frontend-label-lists-mirror-backend-vocabulary.md) - when you copy backend vocabulary.
+* [A response field with a plain default becomes required in the generated types](openapi-typescript-default-makes-a-field-required.md) - when an older server may leave a field out.
+* [Reading a query again can unmount the form that shows the error](refetching-a-gate-query-unmounts-what-it-gates.md) - when an error handler invalidates a query.
 * [Label maps live in one module; fixtures use raw keys](server-key-label-maps-one-home-raw-fixtures.md) - when you show a server key.
 * [Report pages use the report's four text styles](report-typography.md) - when you style a report page.
 * [Auth gating covers the cold path; sign-out needs a consumer](live-idp-cold-path-and-signout.md) - when you change frontend auth.
@@ -186,6 +189,8 @@ request that changes the code, and run `make okf-validate`.
 * [Column-churning migration tests need a scratch database](column-churn-migrations-need-scratch-db.md) - when a migration test changes columns.
 * [Historical migration tests reflect old names below a rename](migration-tests-reflect-old-names-below-rename-revision.md) - when you test across a rename revision.
 * [Postgres collation order is not Python's sorted](postgres-collation-order-is-not-python-sorted.md) - when a test checks ORDER BY.
+* [A new table breaks six table-count pins](new-table-breaks-table-count-pins.md) - when a migration adds or drops a table.
+* [A test for a replaced rule makes the old and new rule disagree](rule-replacement-tests-make-old-and-new-disagree.md) - when a slice replaces a rule.
 * [JSONB reorders dictionary keys](jsonb-reorders-dict-keys.md) - when you compare stored JSON.
 * [The suite sends nothing out; keys are scrubbed](tests-are-zero-egress-scrub-keys.md) - when you load settings in tests.
 * [pytest-socket blocks only the current process](pytest-socket-process-local.md) - when a test spawns a process.

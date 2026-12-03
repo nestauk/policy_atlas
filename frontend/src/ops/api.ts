@@ -6,6 +6,7 @@ import { createAuthMiddleware } from "../api/authMiddleware";
 import type { components, paths } from "../api/gen/types-ops";
 import { useAuth } from "../auth";
 import type { AuthApi } from "../auth/types";
+import { capabilityLabel } from "../lib/capabilities";
 
 export type Person = components["schemas"]["PersonOut"];
 export type LimitSource = components["schemas"]["LimitSourceOut"];
@@ -25,6 +26,46 @@ export type AnnouncementResult = components["schemas"]["AnnouncementResultOut"];
 export type DraftFields = components["schemas"]["AnnouncementDraftIn"];
 export type AnnouncementDraft = components["schemas"]["AnnouncementDraftOut"];
 export type AnnouncementDraftSummary = components["schemas"]["AnnouncementDraftSummaryOut"];
+/** One subject's own setting for each feature: true on, false off, null inherit. */
+export type FeatureSettings = components["schemas"]["FeatureSettings"];
+export type FeatureKey = keyof FeatureSettings;
+export type Features = components["schemas"]["FeaturesOut"];
+export type FeatureSubject = components["schemas"]["FeatureSubjectOut"];
+
+/** No setting on any feature: the subject inherits each one. */
+export const noFeatures = (): FeatureSettings => ({ evidence_search: null, options_scoping: null, theory_of_change: null });
+
+/**
+ * What a person gets for one feature without a setting of their own, by the
+ * server's rule: their cohorts with a setting (on wins; the first by name
+ * gives the source), then their organisation, then the default.
+ *
+ * Args:
+ *   person: The person.
+ *   key: The feature.
+ *   cohorts: Every cohort; only the person's own are read.
+ *   org: The person's organisation, if any.
+ *   enabledByDefault: The feature's default.
+ *
+ * Returns:
+ *   Whether the feature is on, and where that answer came from.
+ */
+export function inheritedFeature(
+  person: Person,
+  key: FeatureKey,
+  cohorts: readonly Cohort[],
+  org: Organisation | undefined,
+  enabledByDefault: boolean,
+): { enabled: boolean; source: LimitSource } {
+  const set = cohorts
+    .filter((cohort) => person.cohorts.some((own) => own.cohort_id === cohort.cohort_id) && cohort.features[key] != null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const cohort = set.find((entry) => entry.features[key] === true) ?? set[0];
+  if (cohort !== undefined) return { enabled: cohort.features[key] === true, source: { kind: "cohort", name: cohort.name } };
+  const fromOrg = org?.features[key];
+  if (org !== undefined && fromOrg != null) return { enabled: fromOrg, source: { kind: "organisation", name: org.name } };
+  return { enabled: enabledByDefault, source: { kind: "default" } };
+}
 
 /** A refused or failed ops call: the HTTP status (0 for no answer) and the
  *  error envelope's code, message and details. */
@@ -101,6 +142,7 @@ const REQUESTS = [...OPS, "requests"] as const;
 const COHORTS = [...OPS, "cohorts"] as const;
 const ANNOUNCEMENTS = [...OPS, "announcements"] as const;
 const DRAFTS = [...OPS, "announcement-drafts"] as const;
+const FEATURES = [...OPS, "features"] as const;
 
 export function usePeople() {
   const client = useOpsClient();
@@ -345,6 +387,65 @@ export function useOrganisationQuota(orgId: string) {
     ),
   );
 }
+
+/** The features' defaults, counts and order, and every subject with a setting of its own. */
+export function useFeatures() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: FEATURES, queryFn: () => unwrap(client.GET("/api/v1/ops/features")) });
+}
+
+/**
+ * A write that answers with the whole Features page. The answer replaces the
+ * page's data at once, so a confirmed change shows before the lists refresh.
+ */
+function useFeaturesWrite<V>(run: (client: OpsClient, variables: V) => Promise<Features>) {
+  const client = useOpsClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: V) => run(client, variables),
+    onSuccess: (data) => queryClient.setQueryData(FEATURES, data),
+    // After a success the cache already holds the answer, so the features query is left as it is.
+    onSettled: (_data, error) =>
+      queryClient.invalidateQueries({
+        queryKey: OPS,
+        predicate: error === null ? (query) => query.queryKey[1] !== FEATURES[1] : undefined,
+      }),
+  });
+}
+
+export function useFeatureDefault() {
+  return useFeaturesWrite((client, { feature, enabled }: { feature: string; enabled: boolean }) =>
+    unwrap(client.POST("/api/v1/ops/features/{feature}/default", { params: { path: { feature } }, body: { enabled } })),
+  );
+}
+
+/** Save the order of the features on the product's New page: every key once. */
+export function useFeatureOrder() {
+  return useFeaturesWrite((client, features: string[]) =>
+    unwrap(client.POST("/api/v1/ops/features/order", { body: { features } })),
+  );
+}
+
+export function usePeopleFeatures() {
+  return useOpsAction((client, body: FeatureSettings & { user_ids: string[] }) =>
+    unwrap(client.POST("/api/v1/ops/people/features", { body })),
+  );
+}
+
+export function useCohortFeatures(cohortId: string) {
+  return useOpsAction((client, body: FeatureSettings) =>
+    unwrap(client.POST("/api/v1/ops/cohorts/{cohort_id}/features", { params: { path: { cohort_id: cohortId } }, body })),
+  );
+}
+
+export function useOrganisationFeatures(orgId: string) {
+  return useOpsAction((client, body: FeatureSettings) =>
+    unwrap(client.POST("/api/v1/ops/organisations/{org_id}/features", { params: { path: { org_id: orgId } }, body })),
+  );
+}
+
+/** A feature's name from a key the server sent; an unknown key shows as itself. */
+export const featureName = (key: string): string => capabilityLabel(key);
 
 /** Where a limit came from, in the pages' words: "this person", a name, "the default", "administrator". */
 export function sourceLabel(source: LimitSource): string {

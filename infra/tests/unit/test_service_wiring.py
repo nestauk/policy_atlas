@@ -5,7 +5,7 @@ from pathlib import Path
 
 from tests.unit.test_synth import (
     ANNOUNCEMENTS_APP_TEMPLATE, BEDROCK_APP_TEMPLATE, EMAIL_SWITCHES_OFF_APP_TEMPLATE,
-    OPENAI_APP_TEMPLATE, TEMPLATES, _resources,
+    OPENAI_APP_TEMPLATE, PROD_APP_TEMPLATE, TEMPLATES, _resources,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -28,7 +28,7 @@ API_ENVIRONMENT_NAMES = {
     "LANGFUSE_TRACING_ENVIRONMENT",
     "POLICY_ATLAS_MODEL_ROUTE",
     "POLICY_ATLAS_UPLOAD_BUCKET",
-    "POLICY_ATLAS_THEORY_OF_CHANGE",
+    "POLICY_ATLAS_FEATURES_ON",
     "POLICY_ATLAS_INGEST_MODE",
     "POLICY_ATLAS_INGEST_QUEUE_URL",
 }
@@ -46,8 +46,8 @@ OPS_ENVIRONMENT_NAMES = {
     "POLICY_ATLAS_SERVICE_ROLE", "POLICY_ATLAS_SELF_SIGNUP",
     "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR", "OPS_UI_DIR",
     "OPS_CONTENT_SECURITY_POLICY", "OPS_CSP_MODE",
-    "RUNS_PER_USER", "TASK_QUOTA_PER_YEAR", "DB_POOL_SIZE", "DB_MAX_OVERFLOW",
-    "FORWARDED_ALLOW_IPS", "LOG_LEVEL", "LOG_FORMAT", "PA_BACKEND_MODE",
+    "RUNS_PER_USER", "TASK_QUOTA_PER_YEAR", "POLICY_ATLAS_FEATURES_ON", "DB_POOL_SIZE",
+    "DB_MAX_OVERFLOW", "FORWARDED_ALLOW_IPS", "LOG_LEVEL", "LOG_FORMAT", "PA_BACKEND_MODE",
 }
 
 # Set on the ops container only when email.announcements is true.
@@ -102,17 +102,24 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_INGEST_MODE"] == "queued"
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
-    assert environment["POLICY_ATLAS_THEORY_OF_CHANGE"] == "1"
 
 
-def test_theory_of_change_is_on_in_staging_only():
-    """Colleagues try it on staging; production stays off."""
-    config = json.loads((REPO_ROOT / "infra/pa_config.json").read_text())
-    backends = {env: config[env]["policy_atlas_config"]["backend"] for env in config}
-    assert {env: backend.get("theory_of_change") for env, backend in backends.items()} == {
-        "staging": True,
-        "prod": False,
+def _environment(family: str, template: dict) -> dict[str, object]:
+    """The plain environment map of the only container in ``family``."""
+    container = _container(_task_definition(family, template))
+    return {item["Name"]: item["Value"] for item in container["Environment"]}
+
+
+def test_both_services_start_with_the_same_features_in_each_environment():
+    """All three on staging, Evidence search only on production, on the API and the ops server."""
+    expected = {
+        "staging": "evidence_search,options_scoping,theory_of_change",
+        "prod": "evidence_search",
     }
+    for env_name, template in (("staging", TEMPLATES["app"]), ("prod", PROD_APP_TEMPLATE)):
+        for service in ("api", "ops"):
+            environment = _environment(f"policy-atlas-v3-{service}", template)
+            assert environment["POLICY_ATLAS_FEATURES_ON"] == expected[env_name], (env_name, service)
 
 
 def _image_bucket_id(template: dict) -> str:
@@ -229,6 +236,7 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
         "OPS_CSP_MODE": "enforce",
         "RUNS_PER_USER": "3",
         "TASK_QUOTA_PER_YEAR": "50",
+        "POLICY_ATLAS_FEATURES_ON": "evidence_search,options_scoping,theory_of_change",
         "DB_POOL_SIZE": "5",
         "DB_MAX_OVERFLOW": "5",
         "FORWARDED_ALLOW_IPS": "1.2.3.4/5",

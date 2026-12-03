@@ -772,8 +772,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   own slice; web search follows the Responses API move.
 - Full-text depth on a link and links to Evidence search tasks: see
   [theory-of-change/capability.md](specs/capabilities/theory-of-change/capability.md) (⏸ items).
-  Other contract seams: findings reuse, the cross-task duplicate gap, the Miro API, removing the
-  build flag, an upload retention rule, and how an older theory signals it may be out of date.
+  Other contract seams: findings reuse, the cross-task duplicate gap, the Miro API,
+  an upload retention rule, and how an older theory signals it may be out of date.
   Condition: none recorded.
 - `pa_changed` and `prior_version` are stored and never shown. Not built: Undo per automatic change,
   Undo all, Keep mine, Restore for a set-aside pathway, and the plan-change choice (Redraft or Keep
@@ -1498,6 +1498,49 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `frontend/src/ops/ui.tsx` (`TABLE_CLASS`): the ops tables are wider than a phone screen and
   scroll sideways, so the last column starts off screen. Condition: operators use the ops pages
   on a phone.
+- `api/routers/common.py`: the access rule for features (`feature_access_for`) and the quota rule
+  (`effective_limits`) sit in a module that describes itself as display helpers.
+  `ops/features.py` imports the rule from that router module, and `api/routers/ops_features.py`
+  imports helpers with a leading underscore from `api/routers/ops.py` and calls the route function
+  `list_organisations` as a helper. One module for the two rules, beside the other `api/*.py`
+  helpers, would fix the first two. Condition: the next change to either rule, or a third ops
+  router.
+- The feature keys are plain text (`str`) in the API contracts, so the frontend's lists of keys
+  are not type-checked against the backend; a test compares the display names with the keys in
+  `frontend/openapi-ops.json`. Typing the keys changes the generated types. Condition: a fourth
+  feature.
+- `frontend/src/ops/api.ts` (`inheritedFeature`): the Manage features page works out in the
+  browser what "Inherit" gives a person who has a setting of their own. It repeats the server's
+  rule, and it orders cohort names by the browser's rules while the server uses the database's,
+  so with two cohorts that both say on the page can name another cohort than the Current access
+  panel. The value is always the same. Condition: the rule changes, or an operator reports the
+  difference; then the server sends the inherited value (a new field).
+- `/me` reads `feature_default` twice and the Features page three times, and the Manage features
+  pages load the whole `GET /api/v1/ops/features` answer for the defaults and the order.
+  `set_features` (`ops/features.py`) deletes and inserts for each changed key, and repeats the
+  subject lookup and lock of `commands.set_quota`. Condition: `/me` shows in a latency measurement,
+  or settings for many people at once are built.
+- A save on the Manage features page or a quota page sends every field and has no version
+  check. When two operators have the same subject open, the second save puts back the first
+  operator's old values for the fields the second did not touch. The stored state and the
+  `ops_action` rows are correct and show it. Condition: operators outside the engineering team
+  work on the same subjects.
+- A save that changes nothing still writes an `ops_action` row ("on → on"), for features as for
+  quotas. Condition: the `ops_action` log gets a page and such rows get in the way.
+- `api/routers/ops.py` (`_bulk`): the bulk routes other than the features route run a user id
+  twice when the body repeats it, and no bulk route limits the length of an id (a very long
+  one fails the whole request at the audit index). Only operators can send these bodies.
+  Condition: a pass over the bulk routes.
+- `frontend/src/ops/views/QuotaView.tsx`: a field changed while a save runs is overwritten when
+  the save succeeds. The Manage features page keeps such a change. Condition: the quota page
+  is next changed.
+- The ops pages set features for one person, cohort or organisation at a time. Not built:
+  settings for several ticked people at once, and a Features column on the People table.
+  Condition: operators ask.
+- The starting defaults (`features_on` in `infra/pa_config.json`) are checked when the services
+  start, not when the stack is synthesised: a wrong key stops both services at deploy time. An
+  infra test pins both lists. The configuration also cannot say "nothing on". Condition: the list
+  is edited often, or an environment must start with every feature off.
 
 ### Work to do
 
@@ -1527,8 +1570,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - The `amazoncognito.com` sign-in address stays beside `auth.<domain_name>`. Condition: nothing
   links to it any more (check the CSP and the SSM parameter `/policy_atlas_v3/auth/hosted_domain`);
   then remove it in its own change.
-- **Planned** (the cohort follow-on task) Cohorts are built; their follow-ons are not: feature
-  versions per organisation or cohort, numbers per person and cohort (with Metabase and PostHog
+- **Planned** (the cohort follow-on task) Cohorts are built, and so is a feature that is on or off for a person, cohort
+  or organisation ([ADR 0052](adr/0052-feature-access-for-people-cohorts-and-organisations.md)).
+  Their follow-ons are not: versions of a feature per organisation or cohort, numbers per person and cohort (with Metabase and PostHog
   links), CSV (comma-separated values) import of a pilot with cohorts, and onboarding answers. The
   design is in the owner's explainer. Condition: that task starts.
 - **Now** Confirm on staging that `AdminUserGlobalSignOut` succeeds on an account that is already
@@ -1738,6 +1782,17 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   cross-language test. Add one. Condition: the next cleanup chore.
 - **Now** Theory of change write and upload routes lack the same-organisation colleague case. One
   parametrised matrix over the router's write routes. Condition: the next cleanup chore.
+- **Now** Six test files pin the number of tables (`test_embeddings`, `test_appraise`,
+  `test_classify`, `test_screen`, `test_acquire`, `test_ingest_full_text`), and the fast lane
+  leaves the last one out. One shared count, or one test. Condition: the next cleanup chore.
+- **Now** `tests/api/test_tasks_router.py`: several tests commit runs and scopes and do not
+  remove them. Only the screening rows have caused a failure in another file so far (and are
+  now removed). Condition: the next cleanup chore.
+- **Now** `scripts/ops_e2e_local.sh` has no feature section (a default, a setting on a cohort,
+  a refused and an accepted creation, the audit rows). Condition: the next cleanup chore.
+- The ops mock (`frontend/src/ops/mock`) gives fixed "people with access" counts that follow
+  only the default, so no frontend test sees a count change after a setting. The backend route
+  test covers the counts. Condition: the Features page gains logic that depends on the counts.
 - **Now** The mock API (`frontend/src/mock/api.ts`) has no public mode and covers project mutations
   only in part. Condition: the next cleanup chore.
 

@@ -6,6 +6,8 @@ import { AnnouncementsView } from "./views/AnnouncementsView";
 import { AnnouncementView } from "./views/AnnouncementView";
 import { ComposeAnnouncementView } from "./views/ComposeAnnouncementView";
 import { CohortsView } from "./views/CohortsView";
+import { FeaturesView } from "./views/FeaturesView";
+import { CohortFeaturesView, OrganisationFeaturesView, PersonFeaturesView } from "./views/ManageFeaturesView";
 import { OrganisationsView } from "./views/OrganisationsView";
 import { PeopleView } from "./views/PeopleView";
 import { CohortQuotaView, OrganisationQuotaView, PersonQuotaView } from "./views/QuotaView";
@@ -21,10 +23,14 @@ export const opsRoutes: RouteObject[] = [
       { path: "people", element: <PeopleView /> },
       { path: "people/new", element: <AddPersonView /> },
       { path: "people/:userId/quota", element: <PersonQuotaView /> },
+      { path: "people/:userId/features", element: <PersonFeaturesView /> },
       { path: "organisations", element: <OrganisationsView /> },
       { path: "organisations/:orgId/quota", element: <OrganisationQuotaView /> },
+      { path: "organisations/:orgId/features", element: <OrganisationFeaturesView /> },
       { path: "cohorts", element: <CohortsView /> },
       { path: "cohorts/:cohortId/quota", element: <CohortQuotaView /> },
+      { path: "cohorts/:cohortId/features", element: <CohortFeaturesView /> },
+      { path: "features", element: <FeaturesView /> },
       { path: "announcements", element: <AnnouncementsView /> },
       { path: "announcements/new", element: <ComposeAnnouncementView /> },
       // The same page: the first save of a new email moves it here without a remount.

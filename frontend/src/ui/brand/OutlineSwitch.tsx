@@ -14,6 +14,7 @@ import { cn } from "./cn";
  *   value: The chosen view.
  *   onChange: Called with the view pressed.
  *   height: 40 (default) or 32 px.
+ *   describedBy: Ids of the lines that describe the group, for `aria-describedby`.
  */
 export function OutlineSwitch<K extends string>({
   label,
@@ -21,15 +22,17 @@ export function OutlineSwitch<K extends string>({
   value,
   onChange,
   height = 40,
+  describedBy,
 }: {
   label: string;
   choices: ReadonlyArray<{ key: K; label: string }>;
   value: K;
   onChange: (key: K) => void;
   height?: 40 | 32;
+  describedBy?: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex">
+    <div role="group" aria-label={label} aria-describedby={describedBy} className="flex">
       {choices.map((choice, index) => {
         const pressed = choice.key === value;
         return (

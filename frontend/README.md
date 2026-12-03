@@ -72,8 +72,11 @@ root) runs a separate browser test against the real local API.
 - `VITE_OIDC_AUTHORITY`, `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_REDIRECT_URI`: cloud sign-in through
   OpenID Connect (OIDC). With no authority set, the app uses the local dev token.
 - `VITE_DEV_TOKEN`: a local dev token. `make dev` sets it.
-- `VITE_OPTIONS_SCOPING=1` and `VITE_THEORY_OF_CHANGE=1`: show those Capabilities. `make dev`
-  sets both.
+- No build value turns a Capability on. The app asks the API which features (Capabilities a
+  person may start) are on, through `GET /api/v1/me`, and shows the others as "Coming soon".
+  An operator sets features on the ops pages. Before that, each environment starts from
+  `POLICY_ATLAS_FEATURES_ON` (the `features_on` key in `infra/pa_config.json`). `make dev` turns
+  all three on.
 - `VITE_WAF_CAPTCHA_SCRIPT_URL` and `VITE_WAF_CAPTCHA_API_KEY`: the CAPTCHA (a puzzle that
   shows a person, not a program, is there) on the waitlist form. The firewall (AWS WAF, the
   Amazon Web Services web application firewall) checks the answer. `scripts/deploy.sh` sets

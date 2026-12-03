@@ -17,20 +17,28 @@ alone:
 from __future__ import annotations
 
 import uuid
-from dataclasses import replace
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.schema import (
     capability_run,
+    feature_access,
     project_membership,
     task,
 )
-from tests.api.org_support import make_org, make_project, ops_enrol, seeded, tenancy_client
+from tests.api.org_support import (
+    make_org,
+    make_project,
+    ops_enrol,
+    seeded,
+    set_feature,
+    tenancy_client,
+)
 from tests.api.resource_support import remove_committed_tasks  # noqa: F401 — autouse
 from tests.helpers import seed_walk
 
@@ -466,28 +474,29 @@ def test_the_default_create_is_still_an_evidence_search_with_nothing_attached(
         assert body["links"] == []
 
 
-def test_a_theory_of_change_is_created_only_while_the_server_setting_is_on(
-    tmp_path: Path, engine: Engine
+@pytest.mark.parametrize("capability", ["evidence_search", "options_scoping", "theory_of_change"])
+def test_a_task_is_created_only_while_its_capability_feature_is_on_for_the_caller(
+    tmp_path: Path, engine: Engine, capability: str
 ) -> None:
-    """Task 054, C15: 422 ``capability_not_enabled`` while off, nothing written."""
+    """A hand-made request for a feature that is off is refused, and nothing is written."""
+    name = f"Gated {uuid.uuid4()}"
     with tenancy_client(tmp_path, count=1) as (client, [owner]):
-        refused = _create(
-            client, owner.headers, name="Refused theory", capability="theory_of_change"
-        )
-        assert refused.status_code == 422
-        assert refused.json()["error"]["code"] == "capability_not_enabled"
-        assert _task_count(engine, "Refused theory") == 0
-        # The other two kinds are untouched by the setting.
-        for capability in ("evidence_search", "options_scoping"):
-            created = _create(client, owner.headers, capability=capability)
-            assert created.status_code == 201, created.text
+        try:
+            with seeded(engine) as conn:
+                ops_enrol(conn, user_id=owner.user_id)
+                set_feature(conn, capability, False, user_id=owner.user_id)
+            refused = _create(client, owner.headers, name=name, capability=capability)
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["error"]["code"] == "capability_not_enabled"
+            assert _task_count(engine, name) == 0
 
-        client.app.state.settings = replace(  # type: ignore[attr-defined]
-            client.app.state.settings,  # type: ignore[attr-defined]
-            theory_of_change_enabled=True,
-        )
-        accepted = _create(
-            client, owner.headers, name="Accepted theory", capability="theory_of_change"
-        )
-        assert accepted.status_code == 201, accepted.text
-        assert accepted.json()["capability"] == "theory_of_change"
+            with seeded(engine) as conn:
+                set_feature(conn, capability, True, user_id=owner.user_id)
+            accepted = _create(client, owner.headers, name=name, capability=capability)
+            assert accepted.status_code == 201, accepted.text
+            assert accepted.json()["capability"] == capability
+        finally:
+            with seeded(engine) as conn:
+                conn.execute(
+                    feature_access.delete().where(feature_access.c.user_id == owner.user_id)
+                )

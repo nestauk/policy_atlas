@@ -595,7 +595,7 @@ class Api:
             env = {
                 **os.environ,
                 "POLICY_ATLAS_MODEL_ROUTE": "openai-direct",
-                "POLICY_ATLAS_THEORY_OF_CHANGE": "1",
+                "POLICY_ATLAS_FEATURES_ON": "evidence_search,options_scoping,theory_of_change",
             }
             # Another checkout's backend (e.g. a worktree at a fixed commit) runs on this
             # checkout's virtual environment and .env; PYTHONPATH puts its code first.

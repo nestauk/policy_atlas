@@ -8,6 +8,8 @@ so the parameters each route sends are validated against the service model.
 from __future__ import annotations
 
 import os
+import threading
+import time
 import uuid
 from collections.abc import Iterator, MutableMapping, Sequence
 from contextlib import contextmanager
@@ -27,19 +29,27 @@ from policy_atlas.api.deps import Identity, get_identity
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     app_user,
+    cohort,
+    cohort_member,
+    feature_access,
+    feature_default,
     ops_action,
     organisation,
     organisation_domain,
     task,
     waitlist_entry,
 )
+from policy_atlas.ops import features
 from tests.api.org_support import (
     Principal,
     make_org,
     make_task,
     ops_enrol,
+    remove_committed,
     seeded,
+    set_feature,
     tenancy_client,
     unique_email,
 )
@@ -81,6 +91,12 @@ _OPS_ROUTES = {
     ("POST", "/api/v1/ops/requests/{entry_id}/approve"),
     ("POST", "/api/v1/ops/requests/{entry_id}/reject"),
     ("DELETE", "/api/v1/ops/requests/{entry_id}"),
+    ("GET", "/api/v1/ops/features"),
+    ("POST", "/api/v1/ops/features/order"),
+    ("POST", "/api/v1/ops/features/{feature}/default"),
+    ("POST", "/api/v1/ops/people/features"),
+    ("POST", "/api/v1/ops/cohorts/{cohort_id}/features"),
+    ("POST", "/api/v1/ops/organisations/{org_id}/features"),
 }
 
 
@@ -258,7 +274,8 @@ def test_every_ops_route_refuses_without_a_token_or_the_role(
         plain = _principal(settings, tmp_path, "plain")
         with seeded(engine) as conn:
             ops_enrol(conn, user_id=plain.user_id)
-        ids = {"org_id": uuid.uuid4(), "entry_id": uuid.uuid4(), "cohort_id": uuid.uuid4()}
+        ids = {"org_id": uuid.uuid4(), "entry_id": uuid.uuid4(), "cohort_id": uuid.uuid4(),
+               "feature": "theory_of_change"}
         filled = [(m, p.format(**ids)) for m, p in routes]
         for method, path in filled:
             assert client.request(method, path).status_code == 401, (method, path)
@@ -1131,3 +1148,321 @@ def test_approving_a_rejected_request_reverses_the_decision(ops: Harness) -> Non
             select(waitlist_entry.c.rejected_at).where(waitlist_entry.c.entry_id == entry_id)
         ).scalar_one() is None
 
+
+
+# --- features (ADR 0052) -------------------------------------------------------
+
+
+def _seed_cohort(h: Harness, members: Sequence[str] = ()) -> uuid.UUID:
+    """Commit one cohort with these members and return its id."""
+    cohort_id = uuid.uuid4()
+    with seeded(h.engine) as conn:
+        conn.execute(insert(cohort).values(
+            cohort_id=cohort_id, name=f"Cohort {cohort_id}", created_at=datetime.now(UTC)))
+        for user_id in members:
+            conn.execute(insert(cohort_member).values(
+                cohort_id=cohort_id, user_id=user_id, added_at=datetime.now(UTC)))
+    return cohort_id
+
+
+def _features(h: Harness) -> dict[str, Any]:
+    """The Features page's answer."""
+    response = h.client.get("/api/v1/ops/features", headers=h.actor.headers)
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _settings_body(**values: bool | None) -> dict[str, bool | None]:
+    """A full settings body: every feature inherits unless named."""
+    return {key: values.get(key) for key in FEATURE_KEYS}
+
+
+def _stored_settings(h: Harness) -> list[tuple[Any, ...]]:
+    """Every stored feature setting, in a fixed order."""
+    with h.engine.connect() as conn:
+        return [tuple(row) for row in conn.execute(
+            select(feature_access.c.feature, feature_access.c.user_id,
+                   feature_access.c.cohort_id, feature_access.c.org_id,
+                   feature_access.c.enabled)
+            .order_by(feature_access.c.feature, feature_access.c.enabled)
+        )]
+
+
+def test_features_page_counts_people_without_the_deactivated_and_lists_subjects(
+    ops: Harness,
+) -> None:
+    """Counts move by the active people only; every subject with a setting is listed."""
+    before = {row["key"]: row for row in _features(ops)["features"]}
+    org_id = _seed_org(ops)
+    member = _seed_person(ops, org_id=org_id, label="feat-member")
+    loner = _seed_person(ops, org_id=None, label="feat-loner")
+    gone = _seed_person(ops, org_id=None, label="feat-gone", deactivated_at=datetime.now(UTC))
+    cohort_id = _seed_cohort(ops, [member])
+    try:
+        with seeded(ops.engine) as conn:
+            set_feature(conn, "theory_of_change", True, cohort_id=cohort_id)
+            set_feature(conn, "options_scoping", True, org_id=org_id)
+            set_feature(conn, "theory_of_change", True, user_id=loner)
+            set_feature(conn, "theory_of_change", True, user_id=gone)
+        body = _features(ops)
+        after = {row["key"]: row for row in body["features"]}
+        assert [row["key"] for row in body["features"]] == list(FEATURE_KEYS)
+        for key in FEATURE_KEYS:
+            assert after[key]["people"] - before[key]["people"] == 2
+        assert (after["theory_of_change"]["people_with_access"]
+                - before["theory_of_change"]["people_with_access"]) == 2
+        assert after["theory_of_change"]["enabled"] is False
+
+        subjects = {row["id"]: row for row in body["subjects"]}
+        org = subjects[str(org_id)]
+        assert (org["kind"], org["people"], org["features"]) == (
+            "organisation", 1, _settings_body(options_scoping=True))
+        group = subjects[str(cohort_id)]
+        assert (group["kind"], group["name"], group["people"], group["features"]) == (
+            "cohort", f"Cohort {cohort_id}", 1, _settings_body(theory_of_change=True))
+        person = subjects[loner]
+        assert (person["kind"], person["people"], person["features"]) == (
+            "person", None, _settings_body(theory_of_change=True))
+        assert person["email"].startswith("feat-loner")
+        assert gone in subjects and member not in subjects
+        kinds = [row["kind"] for row in body["subjects"]]
+        assert kinds == sorted(kinds, key=["organisation", "cohort", "person"].index)
+    finally:
+        remove_committed(ops.engine, user_ids=[member, loner, gone], cohort_ids=[cohort_id],
+                         org_ids=[org_id])
+
+
+def test_default_route_stores_the_default_and_writes_one_audit_row(ops: Harness) -> None:
+    """On or off is stored; a missing, unknown or not-boolean value changes nothing."""
+    path = "/api/v1/ops/features/theory_of_change/default"
+    try:
+        for refused in ({}, {"enabled": None}, {"enabled": "yes"}):
+            response, lines = _post(ops, path, refused)
+            assert response.status_code == 422 and lines == [], response.text
+        response, lines = _post(ops, "/api/v1/ops/features/map_stakeholders/default",
+                                {"enabled": True})
+        assert response.status_code == 404 and lines == []
+        with ops.engine.connect() as conn:
+            assert conn.execute(select(func.count()).select_from(feature_default)).scalar() == 0
+
+        response, lines = _post(ops, path, {"enabled": True})
+        assert response.status_code == 200, response.text
+        row = next(r for r in response.json()["features"] if r["key"] == "theory_of_change")
+        assert row["enabled"] is True
+        assert row["people_with_access"] == row["people"]
+        with ops.engine.connect() as conn:
+            stored = conn.execute(
+                select(feature_default.c.enabled)
+                .where(feature_default.c.feature == "theory_of_change")
+            ).scalar_one()
+        assert stored is True
+        _assert_audited(ops, lines, action="feature.default", outcome="ok",
+                        target="theory_of_change: default off → on")
+    finally:
+        remove_committed(ops.engine)
+
+
+def test_a_second_default_write_waits_and_reports_the_first_writers_value_as_before(
+    engine: Engine,
+) -> None:
+    """Two operators at once: the second's "before" is what the first one saved."""
+    settings = Settings("i", "c", None, None, "o", "db")
+    second: list[features.DefaultChange] = []
+
+    def write_off() -> None:
+        with engine.begin() as conn:
+            second.append(features.set_default(
+                conn, feature="theory_of_change", enabled=False, settings=settings))
+
+    waiting = text(
+        "SELECT count(*) FROM pg_locks JOIN pg_database d ON d.oid = pg_locks.database "
+        "WHERE locktype = 'advisory' AND NOT granted AND d.datname = current_database()"
+    )
+    thread = threading.Thread(target=write_off)
+    try:
+        with engine.begin() as first:
+            features.set_default(first, feature="theory_of_change", enabled=True,
+                                 settings=settings)
+            thread.start()
+            with engine.connect() as probe:
+                deadline = time.monotonic() + 10
+                while probe.execute(waiting).scalar() == 0:
+                    assert time.monotonic() < deadline, "the second write never waited"
+                    probe.rollback()
+            assert second == []
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+        assert [(change.before, change.after) for change in second] == [(True, False)]
+    finally:
+        thread.join(timeout=10)
+        remove_committed(engine)
+
+
+def test_settings_routes_save_on_off_and_inherit_with_one_audit_row_each(ops: Harness) -> None:
+    """Organisation, cohort and people routes store on and off, and null clears."""
+    org_id = _seed_org(ops)
+    cohort_id = _seed_cohort(ops)
+    first = _seed_person(ops, org_id=None, label="feat-first")
+    second = _seed_person(ops, org_id=None, label="feat-second")
+    try:
+        for path, action, who in (
+            (f"/api/v1/ops/organisations/{org_id}/features", "org.features", org_id),
+            (f"/api/v1/ops/cohorts/{cohort_id}/features", "cohort.features", cohort_id),
+        ):
+            saved = _settings_body(options_scoping=True, theory_of_change=False)
+            response, lines = _post(ops, path, saved)
+            assert response.status_code == 200, response.text
+            assert response.json()["features"] == saved
+            _assert_audited(ops, lines, action=action, outcome="ok", target=(
+                f"{who}: evidence_search inherit → inherit, options_scoping inherit → on, "
+                "theory_of_change inherit → off"))
+            response, lines = _post(ops, path, _settings_body())
+            assert response.status_code == 200
+            assert response.json()["features"] == _settings_body()
+            assert [line["target"] for line in lines] == [
+                f"{who}: evidence_search inherit → inherit, options_scoping on → inherit, "
+                "theory_of_change off → inherit"]
+        assert _stored_settings(ops) == []
+
+        response, lines = _post(ops, "/api/v1/ops/people/features", {
+            # A repeated id is one person: one change, one audit row.
+            "user_ids": [first, second, first, "no-such-person"],
+            **_settings_body(evidence_search=False),
+        })
+        assert response.status_code == 200, response.text
+        assert [r["outcome"] for r in response.json()["results"]] == ["ok", "ok", "failed"]
+        rows = [row for row in _audit(ops) if row["action"] == "person.features"]
+        assert [(row["target"], row["outcome"]) for row in rows] == [
+            (f"{who}: evidence_search inherit → off, options_scoping inherit → inherit, "
+             "theory_of_change inherit → inherit", "ok") for who in (first, second)
+        ] + [("no-such-person", "failed")]
+        assert len(lines) == 3
+        assert sorted(_stored_settings(ops)) == sorted(
+            [("evidence_search", who, None, None, False) for who in (first, second)])
+
+        for path in (f"/api/v1/ops/organisations/{uuid.uuid4()}/features",
+                     f"/api/v1/ops/cohorts/{uuid.uuid4()}/features"):
+            assert _post(ops, path, _settings_body())[0].status_code == 404
+    finally:
+        remove_committed(ops.engine, user_ids=[first, second], cohort_ids=[cohort_id],
+                         org_ids=[org_id])
+
+
+def test_a_features_body_with_a_missing_feature_is_refused_and_changes_nothing(
+    ops: Harness,
+) -> None:
+    """Leaving a feature out is a validation error on all three routes, never a clear."""
+    org_id = _seed_org(ops)
+    cohort_id = _seed_cohort(ops)
+    person = _seed_person(ops, org_id=None, label="feat-missing")
+    try:
+        with seeded(ops.engine) as conn:
+            set_feature(conn, "theory_of_change", True, org_id=org_id)
+            set_feature(conn, "theory_of_change", True, cohort_id=cohort_id)
+            set_feature(conn, "theory_of_change", True, user_id=person)
+        stored = _stored_settings(ops)
+        partial = {"evidence_search": None, "options_scoping": None}
+        for path, body in (
+            (f"/api/v1/ops/organisations/{org_id}/features", partial),
+            (f"/api/v1/ops/cohorts/{cohort_id}/features", partial),
+            ("/api/v1/ops/people/features", {"user_ids": [person], **partial}),
+        ):
+            response, lines = _post(ops, path, body)
+            assert response.status_code == 422 and lines == [], response.text
+        assert _stored_settings(ops) == stored
+        assert _audit(ops) == []
+    finally:
+        remove_committed(ops.engine, user_ids=[person], cohort_ids=[cohort_id],
+                         org_ids=[org_id])
+
+
+def test_a_feature_setting_reaches_the_public_me_route(ops: Harness, tmp_path: Path) -> None:
+    """A person's off written here changes their next ``/me``; clearing it gives it back."""
+    with tenancy_client(tmp_path / "api", count=1) as (api, [member]):
+        with seeded(ops.engine) as conn:
+            ops_enrol(conn, user_id=member.user_id)
+        try:
+            def options_scoping() -> bool:
+                me = api.get("/api/v1/me", headers=member.headers).json()
+                return bool(next(
+                    f["enabled"] for f in me["features"] if f["key"] == "options_scoping"))
+
+            assert options_scoping() is True
+            body = {"user_ids": [member.user_id], **_settings_body(options_scoping=False)}
+            assert _post(ops, "/api/v1/ops/people/features", body)[0].status_code == 200
+            assert options_scoping() is False
+            body = {"user_ids": [member.user_id], **_settings_body()}
+            assert _post(ops, "/api/v1/ops/people/features", body)[0].status_code == 200
+            assert options_scoping() is True
+        finally:
+            remove_committed(ops.engine, user_ids=[member.user_id])
+
+
+def test_saved_order_comes_back_from_the_ops_page_and_from_me(
+    ops: Harness, tmp_path: Path
+) -> None:
+    """One audit row; a missing, unknown or repeated key is refused and changes nothing."""
+    order = ["theory_of_change", "evidence_search", "options_scoping"]
+    with tenancy_client(tmp_path / "api", count=1) as (api, [member]):
+        try:
+            for refused in (
+                order[:2],
+                [*order[:2], "map_stakeholders"],
+                [*order[:2], "evidence_search"],
+                [*order, "evidence_search"],
+            ):
+                response, lines = _post(ops, "/api/v1/ops/features/order", {"features": refused})
+                assert response.status_code == 422 and lines == [], refused
+            assert [row["key"] for row in _features(ops)["features"]] == list(FEATURE_KEYS)
+
+            response, lines = _post(ops, "/api/v1/ops/features/order", {"features": order})
+            assert response.status_code == 200, response.text
+            assert [row["key"] for row in response.json()["features"]] == order
+            _assert_audited(ops, lines, action="feature.order", outcome="ok", target=(
+                "order evidence_search, options_scoping, theory_of_change → "
+                "theory_of_change, evidence_search, options_scoping"))
+            assert [row["key"] for row in _features(ops)["features"]] == order
+            me = api.get("/api/v1/me", headers=member.headers).json()
+            assert [feature["key"] for feature in me["features"]] == order
+        finally:
+            remove_committed(ops.engine, user_ids=[member.user_id])
+
+
+def test_read_routes_carry_own_settings_and_a_persons_access_with_its_source(
+    ops: Harness,
+) -> None:
+    """People, cohorts and organisations show their own settings; people also their access."""
+    org_id = _seed_org(ops)
+    person = _seed_person(ops, org_id=org_id, label="feat-read")
+    cohort_id = _seed_cohort(ops, [person])
+    try:
+        with seeded(ops.engine) as conn:
+            set_feature(conn, "options_scoping", True, org_id=org_id)
+            set_feature(conn, "options_scoping", False, cohort_id=cohort_id)
+            set_feature(conn, "theory_of_change", True, user_id=person)
+            org_name = conn.execute(
+                select(organisation.c.name).where(organisation.c.org_id == org_id)
+            ).scalar_one()
+        people = {p["user_id"]: p for p in ops.client.get(
+            "/api/v1/ops/people", headers=ops.actor.headers).json()}
+        assert people[person]["features"] == _settings_body(theory_of_change=True)
+        assert people[person]["feature_access"] == [
+            {"key": "evidence_search", "enabled": True,
+             "source": {"kind": "default", "name": None}},
+            {"key": "options_scoping", "enabled": False,
+             "source": {"kind": "cohort", "name": f"Cohort {cohort_id}"}},
+            {"key": "theory_of_change", "enabled": True,
+             "source": {"kind": "person", "name": None}},
+        ]
+        assert people[ops.actor.user_id]["features"] == _settings_body()
+        cohorts = {c["cohort_id"]: c for c in ops.client.get(
+            "/api/v1/ops/cohorts", headers=ops.actor.headers).json()}
+        assert cohorts[str(cohort_id)]["features"] == _settings_body(options_scoping=False)
+        organisations = {o["org_id"]: o for o in ops.client.get(
+            "/api/v1/ops/organisations", headers=ops.actor.headers).json()}
+        assert organisations[str(org_id)]["features"] == _settings_body(options_scoping=True)
+        assert organisations[str(org_id)]["name"] == org_name
+    finally:
+        remove_committed(ops.engine, user_ids=[person], cohort_ids=[cohort_id],
+                         org_ids=[org_id])
