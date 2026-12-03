@@ -59,13 +59,14 @@ export function ReportProblem({ task }: { task: Task | undefined }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="min-h-11 cursor-pointer text-meta font-semibold text-navy hover:text-blue"
-      >
-        Report a problem
-      </button>
+      <Button
+  variant="outline"
+  size="sm"
+  onClick={() => setOpen(true)}
+  className="whitespace-nowrap md:ml-3"
+>
+  ⚠ Report a problem
+</Button>
       {open && (
         <Sheet open onOpenChange={(next) => !next && setOpen(false)}>
           <SheetContent
