@@ -13,6 +13,7 @@
                 "from_name": "Policy Atlas",
                 "announcements": true,
                 "pictures": true,
+                "problem_reports": true,
                 "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {
@@ -63,6 +64,7 @@
                 "from_name": "Policy Atlas",
                 "announcements": true,
                 "pictures": true,
+                "problem_reports": true,
                 "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {

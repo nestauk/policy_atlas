@@ -197,6 +197,18 @@ def get_optional_mailer(request: Request) -> Mailer | None:
     return cast("Mailer | None", getattr(request.app.state, "mailer", None))
 
 
+def get_optional_mail_settings(request: Request) -> MailSettings | None:
+    """Return the email settings the lifespan built, or ``None``.
+
+    Args:
+        request: Incoming request whose application may own the settings.
+
+    Returns:
+        The sender, reply and public addresses, or ``None`` when any is unset.
+    """
+    return cast("MailSettings | None", getattr(request.app.state, "mail_settings", None))
+
+
 def get_mailer(request: Request) -> Mailer:
     """Return the mailer the operations lifespan built.
 

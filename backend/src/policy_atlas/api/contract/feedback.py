@@ -108,6 +108,10 @@ class ProblemReportIn(BaseModel):
         description="The research question, when the user left its checkbox on.",
     )
     client: ProblemClientInfo
+    email_copy: bool = Field(
+        default=False,
+        description="Whether the user asked for an email copy of the report.",
+    )
 
 
 class MissingPaperIn(BaseModel):

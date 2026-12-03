@@ -203,9 +203,10 @@ def route_problem_report(
     """Send one problem report to its destination.
 
     This function is the one seam for routing. The destinations are stubs: the
-    repository has no alert channel (no Slack, SNS, SES or Sentry) and no eval
+    repository has no alert channel (no Slack, SNS or Sentry) and no eval
     backlog. Each destination is a structured log line, which CloudWatch
     keeps. To add a real channel, replace the log call for that destination.
+    The email copy of a report is separate: the feedback route sends it.
 
     Args:
         client: Langfuse client, or ``None`` when tracing is off.

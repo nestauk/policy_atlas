@@ -7,10 +7,15 @@ same as before the element.
 Order of work for a submit. The Postgres row commits first, because Postgres
 is the system of record. The Langfuse score is written after the commit. A
 failure of the mirror is logged and does not fail the request.
+
+A problem report is also emailed after the response: one copy to the team
+inbox, and one to the user when they asked for it. A failed email is logged
+and the stored report is not changed.
 """
 
 from __future__ import annotations
 
+import html
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +24,8 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, NamedTuple
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+import structlog
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from langfuse import Langfuse
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
@@ -46,6 +52,8 @@ from policy_atlas.api.deps import (
     get_current_user,
     get_engine,
     get_langfuse_client,
+    get_optional_mail_settings,
+    get_optional_mailer,
     get_paper_lookup,
     get_settings,
 )
@@ -62,6 +70,7 @@ from policy_atlas.core.feedback import (
 )
 from policy_atlas.core.schema import (
     annotation,
+    app_user,
     artefact,
     block,
     capability_run,
@@ -71,6 +80,9 @@ from policy_atlas.core.schema import (
     source_snapshot,
     task_source_snapshot,
 )
+from policy_atlas.ops.mail import Mailer, MailSettings, failure_code
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(
     prefix="/api/v1/feedback",
@@ -101,6 +113,10 @@ JUDGE_VERDICT_KEYS = (
     "judge_model",
     "judge_prompt_version",
 )
+#: How many characters of the record's id the subject of a problem report email has.
+PROBLEM_EMAIL_ID_CHARS = 8
+#: The HTML part of a problem report email: the escaped text, with its line breaks kept.
+PROBLEM_EMAIL_HTML = '<pre style="font-family:inherit;white-space:pre-wrap;">{}</pre>'
 #: The Langfuse score values of a citation flag (the brief, element A).
 CITATION_FLAG_SCORE = {"useful": 1.0, "not_relevant": -1.0}
 #: The Langfuse score values of a use-intent answer (the brief, element C).
@@ -296,6 +312,8 @@ def _problem_report(conn: Connection, body: ProblemReportIn, user_id: str) -> _P
     }
     if body.query_text:
         payload["query_text"] = body.query_text
+    if body.email_copy:
+        payload["email_copy"] = True
     return _Prepared(
         target_type="run",
         target_id=str(run_id) if run_id is not None else None,
@@ -306,6 +324,77 @@ def _problem_report(conn: Connection, body: ProblemReportIn, user_id: str) -> _P
         score_comment=body.description or None,
         score_metadata=where,
     )
+
+
+def email_problem_report(
+    mailer: Mailer,
+    body: ProblemReportIn,
+    *,
+    feedback_event_id: uuid.UUID,
+    run_id: uuid.UUID | None,
+    pa_version: str | None,
+    team_address: str,
+    user_address: str | None,
+    reporter: str,
+) -> None:
+    """Email one problem report to the team inbox, and to the user on request.
+
+    The two emails are sent separately, so that a failure of one does not stop
+    the other. A failure is logged with a short code only, because the error's
+    message can hold an address.
+
+    Args:
+        mailer: Sends each email. It adds ``From`` and ``Reply-To``.
+        body: The report as the user sent it.
+        feedback_event_id: The stored ``feedback_event`` row of the report.
+        run_id: The run the report is about, if there is one.
+        pa_version: The version of the running application, if known.
+        team_address: The team inbox, which gets every report.
+        user_address: The address on the user's account, or ``None``. The user
+            cannot type one, so a report cannot send email to a stranger.
+        reporter: Who sent the report: the address, else the user id.
+    """
+    # ponytail: no limit on how many reports one user emails to the team; add a
+    # per-user rate limit here if the inbox gets flooded.
+    lines = {
+        "Report": str(feedback_event_id),
+        "Reported by": reporter,
+        "Page": body.page,
+        "Step reached": " · ".join(filter(None, (body.step_reached, body.step_status))) or "None",
+        "Run": str(run_id) if run_id is not None else "No run",
+        "Version": pa_version or "unknown",
+        "Browser": body.client.browser,
+        "Time": body.client.time.isoformat(),
+    }
+    if body.query_text:
+        lines["Research question"] = body.query_text
+    report = "\n".join(
+        [body.description or "(No description)", "", *(f"{k}: {v}" for k, v in lines.items())]
+    )
+    # The id keeps a mail program from threading every report into one conversation.
+    subject = f"Policy Atlas problem report {str(feedback_event_id)[:PROBLEM_EMAIL_ID_CHARS]}"
+    copies = {team_address: report}
+    if body.email_copy and user_address:
+        copies[user_address] = (
+            "This is a copy of the problem report that you sent to the Policy Atlas team.\n\n"
+            + report
+        )
+    for address, text in copies.items():
+        try:
+            mailer.send(
+                to=address,
+                subject=subject,
+                html=PROBLEM_EMAIL_HTML.format(html.escape(text)),
+                text=text + "\n",
+                headers={},
+            )
+        except Exception as exc:  # noqa: BLE001 - the report is stored; the email is a copy
+            log.warning(
+                "feedback.problem_report.email_failed",
+                feedback_event_id=str(feedback_event_id),
+                copy="team" if address == team_address else "user",
+                code=failure_code(exc),
+            )
 
 
 def _missing_paper(conn: Connection, body: MissingPaperIn, user_id: str) -> _Prepared:
@@ -589,6 +678,9 @@ def submit_feedback(
     langfuse: Annotated[Langfuse | None, Depends(get_langfuse_client)],
     lookup: Annotated[PaperLookup | None, Depends(get_paper_lookup)],
     analytics: Annotated[Sender | None, Depends(get_analytics_sender)],
+    mailer: Annotated[Mailer | None, Depends(get_optional_mailer)],
+    mail_settings: Annotated[MailSettings | None, Depends(get_optional_mail_settings)],
+    background: BackgroundTasks,
 ) -> FeedbackOut:
     """Store one feedback record, then mirror it as a Langfuse score.
 
@@ -609,6 +701,9 @@ def submit_feedback(
         langfuse: The Langfuse client, or ``None`` when tracing is off.
         lookup: The OpenAlex lookups for a missing paper, or ``None``.
         analytics: The PostHog sender, or ``None`` when analytics is off.
+        mailer: The mailer, or ``None`` when the sender settings are unset.
+        mail_settings: The sender settings; the reply address is the team inbox.
+        background: Runs the problem report emails after the response.
 
     Returns:
         The stored record.
@@ -680,6 +775,22 @@ def submit_feedback(
             problem_kind=body.problem_kind,
             trace_id=recorded.trace_id,
         )
+        if mailer is not None and mail_settings is not None:
+            with engine.connect() as conn:
+                user_email = conn.execute(
+                    select(app_user.c.email).where(app_user.c.user_id == user.user_id)
+                ).scalar_one()
+            background.add_task(
+                email_problem_report,
+                mailer,
+                body,
+                feedback_event_id=recorded.feedback_event_id,
+                run_id=prepared.capability_run_id,
+                pa_version=settings.pa_version,
+                team_address=mail_settings.reply_to,
+                user_address=user_email,
+                reporter=user_email or user.user_id,
+            )
     if isinstance(body, MissingPaperIn):
         resolving = _RESOLVER_POOL.submit(
             resolve_and_store,

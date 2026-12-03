@@ -63,7 +63,7 @@ describe("ReportProblem", () => {
     const user = userEvent.setup();
     renderButton(TASK);
 
-    await user.click(screen.getByRole("button", { name: "Report a problem" }));
+    await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
     const dialog = screen.getByRole("dialog", { name: "Report a problem" });
     expect(dialog).toHaveTextContent("Attached automatically");
@@ -74,13 +74,18 @@ describe("ReportProblem", () => {
     expect(dialog).toHaveTextContent("Goes to the Policy Atlas team");
   });
 
-  it("sends the kind, the description and the question, which is on by default", async () => {
+  it("sends the description and the question, which is on by default", async () => {
     const user = userEvent.setup();
     renderButton(TASK);
-    await user.click(screen.getByRole("button", { name: "Report a problem" }));
+    await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
-    await user.click(screen.getByRole("radio", { name: "Search stalled or took too long" }));
-    await user.type(screen.getByLabelText("What happened?"), "No progress for an hour");
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    const box = screen.getByLabelText("Describe the problem:");
+    expect(box).toHaveValue(
+      "What you were doing:\n\nWhat you expected:\n\nWhat happened instead:\n",
+    );
+    await user.clear(box);
+    await user.type(box, "No progress for an hour");
     await user.click(screen.getByRole("button", { name: "Send report" }));
 
     expect(state.submit).toHaveBeenCalledWith(
@@ -88,37 +93,53 @@ describe("ReportProblem", () => {
         kind: "problem_report",
         surface: "app_header",
         task_id: "task-1",
-        problem_kind: "stalled",
+        problem_kind: "other",
         description: "No progress for an hour",
         page: "/tasks/task-1/result",
         step_reached: "Screening",
         step_status: "running",
         query_text: "What works for school attendance?",
+        email_copy: false,
       }),
     );
     expect(state.submit.mock.calls[0][0].client.browser).toBe(navigator.userAgent);
   });
 
-  it("leaves the question out when its checkbox is cleared, and needs no kind", async () => {
+  it("leaves the question out when its checkbox is cleared, and sends no untouched headings", async () => {
     const user = userEvent.setup();
     renderButton(TASK);
-    await user.click(screen.getByRole("button", { name: "Report a problem" }));
+    await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
     await user.click(screen.getByRole("checkbox", { name: "Include my research question text" }));
     await user.click(screen.getByRole("button", { name: "Send report" }));
 
     expect(state.submit).toHaveBeenCalledWith(
-      expect.objectContaining({ problem_kind: "other", query_text: null }),
+      expect.objectContaining({ description: "", query_text: null }),
     );
+  });
+
+  it("asks for an email copy when its checkbox is ticked", async () => {
+    const user = userEvent.setup();
+    renderButton(TASK);
+    await user.click(screen.getByRole("button", { name: /Report a problem/ }));
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Receive an email copy of your report?" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Send report" }));
+
+    expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ email_copy: true }));
   });
 
   it("works on a page with no task, with no question checkbox", async () => {
     const user = userEvent.setup();
     renderButton(undefined);
-    await user.click(screen.getByRole("button", { name: "Report a problem" }));
+    await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent("No run");
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Include my research question text" }),
+    ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Send report" }));
 
     expect(state.submit).toHaveBeenCalledWith(
@@ -131,7 +152,7 @@ describe("ReportProblem", () => {
     const user = userEvent.setup();
     renderButton(TASK);
 
-    await user.click(screen.getByRole("button", { name: "Report a problem" }));
+    await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
     expect(screen.getByRole("status")).toHaveTextContent("Your report was sent");
   });

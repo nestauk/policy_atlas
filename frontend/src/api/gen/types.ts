@@ -222,6 +222,9 @@ export interface paths {
          *         langfuse: The Langfuse client, or ``None`` when tracing is off.
          *         lookup: The OpenAlex lookups for a missing paper, or ``None``.
          *         analytics: The PostHog sender, or ``None`` when analytics is off.
+         *         mailer: The mailer, or ``None`` when the sender settings are unset.
+         *         mail_settings: The sender settings; the reply address is the team inbox.
+         *         background: Runs the problem report emails after the response.
          *
          *     Returns:
          *         The stored record.
@@ -6623,6 +6626,12 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Email Copy
+             * @description Whether the user asked for an email copy of the report.
+             * @default false
+             */
+            email_copy: boolean;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

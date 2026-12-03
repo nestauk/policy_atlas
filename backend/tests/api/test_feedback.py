@@ -13,12 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import get_langfuse_client
 from policy_atlas.core.feedback import route_problem_report
-from policy_atlas.core.schema import artefact, feedback_event
+from policy_atlas.core.schema import app_user, artefact, feedback_event
+from policy_atlas.ops.mail import MailSettings, MemoryMailer
 from tests.api.resource_support import api_client, create_task
 from tests.feedback_support import FakeLangfuse, seed_component_run
 from tests.helpers import now, seed_source, seed_walk
@@ -295,6 +296,68 @@ def test_a_problem_report_before_any_run_has_no_run_and_no_score(
         assert (row["target_type"], row["target_id"]) == ("run", None)
         assert _row(engine, second.json()["feedback_event_id"])["retracted_at"] is None
         assert langfuse.scores == []
+
+
+def test_a_problem_report_is_emailed_to_the_team_and_to_the_user_on_request(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """The team inbox gets every report; the user's own address gets one only when asked."""
+    mail = MailSettings(
+        from_address="Policy Atlas <updates@example.test>",
+        reply_to="team@example.test",
+        site_url="https://example.test",
+        api_url="https://api.example.test",
+    )
+    mailer = MemoryMailer(mail)
+    with feedback_client(tmp_path, "problem_report") as (client, owner, _other, _langfuse):
+        client.app.state.mailer = mailer  # type: ignore[attr-defined]
+        client.app.state.mail_settings = mail  # type: ignore[attr-defined]
+        body = _problem(description="<b>Stuck</b>")
+
+        # No copy asked for: the team only.
+        first = client.post(URL, headers=owner, json=body)
+        assert first.status_code == 201, first.text
+        row = _row(engine, first.json()["feedback_event_id"])
+        assert "email_copy" not in row["payload"]
+        (team_copy,) = mailer.sent
+        assert team_copy.to == "team@example.test"
+        assert team_copy.subject == (
+            f"Policy Atlas problem report {str(row['feedback_event_id'])[:8]}"
+        )
+        assert team_copy.text.startswith("<b>Stuck</b>\n")
+        assert f"Reported by: {row['user_id']}" in team_copy.text
+        assert "Page: /tasks/abc/result" in team_copy.text
+        assert "&lt;b&gt;Stuck&lt;/b&gt;" in team_copy.html and "<b>" not in team_copy.html
+
+        # A copy asked for, but the account has no address: still the team only.
+        mailer.sent.clear()
+        assert client.post(URL, headers=owner, json={**body, "email_copy": True}).status_code == 201
+        assert [email.to for email in mailer.sent] == ["team@example.test"]
+
+        # A copy asked for and an address on the account: both.
+        with engine.begin() as conn:
+            conn.execute(
+                update(app_user)
+                .where(app_user.c.user_id == row["user_id"])
+                .values(email="reporter@example.test")
+            )
+        mailer.sent.clear()
+        third = client.post(URL, headers=owner, json={**body, "email_copy": True})
+        assert _row(engine, third.json()["feedback_event_id"])["payload"]["email_copy"] is True
+        assert [email.to for email in mailer.sent] == ["team@example.test", "reporter@example.test"]
+        assert "Reported by: reporter@example.test" in mailer.sent[0].text
+        assert mailer.sent[1].text.startswith("This is a copy of the problem report")
+
+        # A failed send does not fail the report, and does not stop the other copy.
+        mailer.sent.clear()
+
+        def refuse_the_team(to: str) -> None:
+            if to == "team@example.test":
+                raise RuntimeError("SES is down")
+
+        mailer.on_send = refuse_the_team
+        assert client.post(URL, headers=owner, json={**body, "email_copy": True}).status_code == 201
+        assert [email.to for email in mailer.sent] == ["reporter@example.test"]
 
 
 def test_problem_reports_route_by_kind() -> None:

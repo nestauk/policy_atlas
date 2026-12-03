@@ -240,7 +240,7 @@ class PolicyAtlasStack(Stack):
             family="policy-atlas-v3-api",
         )
 
-        be_task_def.add_container("policy-atlas-backend-container",
+        be_container = be_task_def.add_container("policy-atlas-backend-container",
             image=backend_image,
             cpu=be_config["cpu"],
             memory_limit_mib=be_config["memory_limit_mib"],
@@ -618,8 +618,8 @@ class PolicyAtlasStack(Stack):
             ],
         )
 
-        # Announcement email from the ops server, and the DMARC record
-        # (components/email.py).
+        # Announcement email from the ops server, problem report email from
+        # the API, and the DMARC record (components/email.py).
         Email(self, "Email",
             email_config=pa_app_config.get("email"),
             hosted_zone=hosted_zone,
@@ -627,6 +627,8 @@ class PolicyAtlasStack(Stack):
             response_headers_policy=security_headers,
             ops_task_role=ops_task_def.task_role,
             ops_container=ops_container,
+            api_task_role=be_task_def.task_role,
+            api_container=be_container,
             public_site_url=f"https://{domain_name}",
             public_api_url=f"https://{be_domain}",
         )

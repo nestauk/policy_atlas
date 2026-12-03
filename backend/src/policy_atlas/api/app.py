@@ -352,10 +352,10 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     from policy_atlas.api.routers.conversations import (
         task_router as task_conversations_router,
     )
-    from policy_atlas.api.routers.feedback import router as feedback_router
     from policy_atlas.api.routers.email_preferences import (
         router as email_preferences_router,
     )
+    from policy_atlas.api.routers.feedback import router as feedback_router
     from policy_atlas.api.routers.longlist import router as longlist_router
     from policy_atlas.api.routers.me import router as me_router
     from policy_atlas.api.routers.profile import router as profile_router
@@ -488,6 +488,18 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.run_executor = executor
         app.state.http_client = http_client
         app.state.authenticator = JwtAuthenticator(settings, http_client)
+        # The problem report email (ADR 0051, amendment of 2026-12-03). Without
+        # the four sender settings there is no mailer, and a report is stored
+        # and not emailed.
+        app.state.mail_settings = mail_settings = mail_settings_from(settings)
+        app.state.mailer = None
+        if mail_settings is not None:
+            from policy_atlas.ops.mail import SesMailer, ses_client
+
+            # Credentials come from the task role; the region is the pool's.
+            app.state.mailer = SesMailer(
+                ses_client(identity_from_issuer(settings.oidc_issuer).region), mail_settings
+            )
         try:
             from policy_atlas.api.deps import warn_on_partial_live_keys
 

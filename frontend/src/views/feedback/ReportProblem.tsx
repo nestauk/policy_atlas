@@ -8,24 +8,17 @@
 import { useId, useState, type FormEvent } from "react";
 import { useLocation } from "react-router";
 
-import { useSubmitFeedback, type FeedbackBody } from "../../api/feedback";
+import { useSubmitFeedback } from "../../api/feedback";
 import type { components } from "../../api/gen/types";
 import { Button } from "../../ui/brand/Button";
 import { Checkbox } from "../../ui/brand/Checkbox";
 import { Sheet, SheetContent } from "../../ui/radix/Sheet";
 
-type ProblemBody = Extract<FeedbackBody, { kind: "problem_report" }>;
-type ProblemKind = ProblemBody["problem_kind"];
 type Task = components["schemas"]["TaskOut"];
 
-/** "What kind of problem?", in display order. */
-const PROBLEM_KIND_LABELS: Readonly<Record<ProblemKind, string>> = {
-  error: "Something broke or errored",
-  stalled: "Search stalled or took too long",
-  unusable: "Output isn't usable",
-  other: "Something else",
-};
-const PROBLEM_KINDS = Object.keys(PROBLEM_KIND_LABELS) as ProblemKind[];
+/** The headings the description box starts with. */
+const DESCRIPTION_TEMPLATE =
+  "What you were doing:\n\nWhat you expected:\n\nWhat happened instead:\n";
 
 /** How many characters of a run id the "Attached automatically" box shows. */
 const SHORT_RUN_ID_CHARS = 8;
@@ -93,9 +86,9 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
   const location = useLocation();
   const submit = useSubmitFeedback(task?.task_id);
   const [context] = useState(() => attachedContext(task, location.pathname, new Date()));
-  const [problemKind, setProblemKind] = useState<ProblemKind | null>(null);
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(DESCRIPTION_TEMPLATE);
   const [includeQuestion, setIncludeQuestion] = useState(true);
+  const [emailCopy, setEmailCopy] = useState(false);
   const question = task?.question ?? null;
 
   const onSubmit = (event: FormEvent) => {
@@ -104,14 +97,16 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
       kind: "problem_report",
       surface: "app_header",
       task_id: task?.task_id ?? null,
-      // No kind is required: a report with none goes with "Something else".
-      problem_kind: problemKind ?? "other",
-      description: description.trim(),
+      // The form does not ask for a kind. The API still needs one.
+      problem_kind: "other",
+      // The headings alone are not a description.
+      description: description === DESCRIPTION_TEMPLATE ? "" : description.trim(),
       page: context.page,
       step_reached: context.stepReached,
       step_status: context.stepStatus,
       query_text: includeQuestion ? question : null,
       client: { browser: context.browser, time: context.time.toISOString() },
+      email_copy: emailCopy,
     });
   };
 
@@ -144,34 +139,13 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-6">
-      <fieldset>
-        <legend className="text-body font-bold text-navy">What kind of problem?</legend>
-        <div className="mt-2 flex flex-col">
-          {PROBLEM_KINDS.map((value) => (
-            <label
-              key={value}
-              className="flex min-h-11 cursor-pointer items-center gap-3 text-body text-navy"
-            >
-              <input
-                type="radio"
-                name={`${uid}-kind`}
-                checked={problemKind === value}
-                onChange={() => setProblemKind(value)}
-                className="size-4 shrink-0 accent-navy"
-              />
-              {PROBLEM_KIND_LABELS[value]}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
       <div>
         <label htmlFor={`${uid}-what`} className="text-body font-bold text-navy">
-          What happened?
+          Describe the problem:
         </label>
         <textarea
           id={`${uid}-what`}
-          rows={4}
+          rows={8}
           value={description}
           maxLength={5000}
           onChange={(event) => setDescription(event.target.value)}
@@ -198,6 +172,14 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
           label={<span className="text-body text-navy">Include my research question text</span>}
         />
       )}
+
+      <Checkbox
+        checked={emailCopy}
+        onChange={setEmailCopy}
+        label={
+          <span className="text-body text-navy">Receive an email copy of your report?</span>
+        }
+      />
 
       {submit.isError && (
         <p role="alert" className="text-meta text-red">
