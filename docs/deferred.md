@@ -85,6 +85,13 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   [data-model.md](specs/system/data-model.md). Condition: as the spec says.
 - Formal sign-off (clearance) workflow and full role-based access control: see
   [product.md](specs/product.md) § In / out of scope. Condition: as the spec says.
+- In-app feedback, an email for the three-week follow-up: the question "Did you use this in your
+  work?" is asked only in the app (`api/follow_up.py`: no scheduler, a follow-up is due when a read
+  says so), so it reaches only owners who come back between 21 and 60 days. Condition: the response
+  rate (`follow_up_shown` against the eligible outputs) shows that too few owners come back.
+- In-app feedback, a use-intent question on the Options scoping longlist: the question is asked on
+  an Evidence search report, a theory of change and an Options scoping comparison report only.
+  Condition: the owner wants a use signal before the assessment.
 
 ## Evidence search: search and acquisition
 

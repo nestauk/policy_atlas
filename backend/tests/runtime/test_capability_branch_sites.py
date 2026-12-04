@@ -93,6 +93,9 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/scoping_plan.py", "compose_scoping"): (1, "OS composer"),
     ("runtime/task_agent_scoping.py", "read_baseline_state"): (3, "OS module"),
     ("runtime/task_agent_scoping.py", "baseline_built_from"): (1, "OS module"),
+    ("api/routers/feedback.py", "_use_target"): (
+        1, "use-intent: OS takes the comparison report only; ToC has its own branch (the task)"
+    ),
 }
 
 

@@ -1,0 +1,91 @@
+/**
+ * Onboarding profile: the list of uses and the list of government
+ * professions, in one file.
+ *
+ * The API stores the codes, not the labels, so a label can change here with
+ * no change to stored data. The J1 to J7 labels will be revised after user
+ * testing. The type check fails if a use or a profession has no label.
+ */
+import type { components } from "../api/gen/types";
+
+export type ProfileJob = components["schemas"]["UserProfileIn"]["jobs"][number];
+export type ProfileProfession = NonNullable<components["schemas"]["UserProfileIn"]["profession"]>;
+
+/** "What will you mainly use Policy Atlas for?": the uses, in display order. */
+export const JOB_LABELS: Readonly<Record<ProfileJob, string>> = {
+  j1: "Build or defend a spending bid",
+  j2: "Pressure-test someone else's bid or numbers",
+  j3: "Test claims in a policy proposal",
+  j4: "Turn evidence into briefing, fast",
+  j5: "Bring in international evidence and ideas",
+  j6: "Compare interventions across countries",
+  j7: "Get up to speed on a new policy area",
+  other: "Something else",
+  not_sure: "I'm not sure yet",
+};
+
+/*
+ * The government professions: the names and the four types on GOV.UK,
+ * "Government professions" (updated 30 September 2026). Operational delivery
+ * and policy are each a type with one profession.
+ * https://www.gov.uk/government/publications/government-professions/government-professions
+ */
+const FUNCTIONAL_PROFESSIONS = {
+  actuary: "Actuary",
+  commercial: "Commercial",
+  communications: "Communications",
+  counter_fraud: "Counter Fraud",
+  cyber: "Cyber",
+  debt: "Debt",
+  digital_and_data: "Digital and Data",
+  economics: "Economics",
+  finance: "Finance",
+  geography: "Geography",
+  grants: "Grants",
+  human_resources: "Human Resources",
+  internal_audit: "Internal Audit",
+  legal: "Legal",
+  project_delivery: "Project Delivery",
+  property: "Property",
+  operational_research: "Operational Research",
+  risk_management: "Risk Management",
+  security: "Security",
+  social_research: "Social research",
+  statistics: "Statistics",
+} as const;
+const SPECIALIST_PROFESSIONS = {
+  corporate_finance: "Corporate Finance",
+  intelligence_analysis: "Intelligence Analysis",
+  knowledge_and_information_management: "Knowledge and Information Management",
+  clinical: "Clinical",
+  occupational_psychology: "Occupational Psychology",
+  planning: "Planning",
+  planning_inspection: "Planning Inspection",
+  science_and_engineering: "Science and Engineering",
+  tax: "Tax",
+  veterinary: "Veterinary",
+} as const;
+
+/** "Do you belong to a government profession?": the professions, in display order. */
+export const PROFESSION_LABELS: Readonly<Record<ProfileProfession, string>> = {
+  operational_delivery: "Operational delivery",
+  policy: "Policy",
+  ...FUNCTIONAL_PROFESSIONS,
+  ...SPECIALIST_PROFESSIONS,
+};
+
+/**
+ * The type of a profession, to show under its label.
+ *
+ * Args:
+ *   profession: The profession's code.
+ *
+ * Returns:
+ *   The type. Undefined for operational delivery and policy, which are types
+ *   themselves.
+ */
+export function professionType(profession: ProfileProfession): string | undefined {
+  if (profession in FUNCTIONAL_PROFESSIONS) return "Functional profession";
+  if (profession in SPECIALIST_PROFESSIONS) return "Specialist profession";
+  return undefined;
+}

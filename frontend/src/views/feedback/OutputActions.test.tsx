@@ -1,0 +1,125 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { OutputActions } from "./OutputActions";
+
+type Stored = {
+  feedback_event_id: string;
+  target_type: string;
+  target_id: string;
+  payload: object;
+};
+const state = vi.hoisted(() => ({
+  ratings: [] as Stored[],
+  submit: vi.fn(),
+  retract: vi.fn(),
+}));
+vi.mock("../../api/feedback", () => ({
+  useFeedback: () => ({ data: state.ratings }),
+  useSubmitFeedback: () => ({ mutate: state.submit, isPending: false, isError: false }),
+  useRetractFeedback: () => ({ mutate: state.retract, isPending: false, isError: false }),
+}));
+
+const BODY = {
+  kind: "rating",
+  surface: "report_claim_sidebar",
+  task_id: "task-1",
+  artefact_id: "report-1",
+  target_type: "claim",
+  target_id: "claim-1",
+};
+
+function renderRow(withReport = true) {
+  return render(
+    <OutputActions
+      taskId="task-1"
+      artefactId="report-1"
+      target={{ type: "claim", id: "claim-1" }}
+      surface="report_claim_sidebar"
+      noun="claim"
+      copyText="A claim."
+      report={withReport ? (close) => <button onClick={close}>Close the form</button> : undefined}
+    />,
+  );
+}
+
+beforeEach(() => {
+  state.ratings = [];
+  state.submit.mockReset();
+  state.retract.mockReset();
+});
+
+describe("OutputActions", () => {
+  it("copies the text and says so", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    renderRow();
+
+    await user.click(screen.getByRole("button", { name: "Copy claim" }));
+
+    expect(writeText).toHaveBeenCalledWith("A claim.");
+    expect(await screen.findByRole("status")).toHaveTextContent("Copied");
+  });
+
+  it("saves a thumb on the first click, then the optional note", async () => {
+    const user = userEvent.setup();
+    renderRow();
+
+    await user.click(screen.getByRole("button", { name: "Bad claim" }));
+    expect(state.submit.mock.calls[0][0]).toEqual({ ...BODY, rating: "down", note: null });
+
+    await user.type(screen.getByLabelText(/Tell us more/), "Too sure");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(state.submit.mock.calls[1][0]).toEqual({ ...BODY, rating: "down", note: "Too sure" });
+    expect(screen.queryByLabelText(/Tell us more/)).not.toBeInTheDocument();
+  });
+
+  it("does not save again when the note is empty", async () => {
+    const user = userEvent.setup();
+    renderRow();
+
+    await user.click(screen.getByRole("button", { name: "Good claim" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(state.submit).toHaveBeenCalledOnce();
+  });
+
+  it("shows the saved thumb as pressed, and a second click retracts it", async () => {
+    state.ratings = [
+      // The same id on another type of output is not this output's rating.
+      { feedback_event_id: "event-0", target_type: "report", target_id: "claim-1", payload: { rating: "down" } },
+      { feedback_event_id: "event-1", target_type: "claim", target_id: "claim-1", payload: { rating: "up" } },
+    ];
+    const user = userEvent.setup();
+    renderRow();
+    const up = screen.getByRole("button", { name: "Good claim" });
+
+    expect(up).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Bad claim" })).toHaveAttribute("aria-pressed", "false");
+    await user.click(up);
+
+    expect(state.retract).toHaveBeenCalledWith("event-1");
+    expect(state.submit).not.toHaveBeenCalled();
+  });
+
+  it("opens the caller's report form from Report, and the form can close it", async () => {
+    const user = userEvent.setup();
+    renderRow();
+    const report = screen.getByRole("button", { name: "Report claim" });
+
+    expect(report).toHaveAttribute("aria-expanded", "false");
+    await user.click(report);
+    expect(report).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "Close the form" }));
+
+    expect(screen.queryByRole("button", { name: "Close the form" })).not.toBeInTheDocument();
+  });
+
+  it("has no Report button without a report form", () => {
+    renderRow(false);
+
+    expect(screen.queryByRole("button", { name: "Report claim" })).not.toBeInTheDocument();
+  });
+});

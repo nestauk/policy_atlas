@@ -125,6 +125,28 @@ class PolicyAtlasStack(Stack):
         # field to the app secret first, then switch the route in pa_config.json.
         model_route = be_config.get("model_route", "openai-direct")
         ingest_mode = be_config.get("ingest_mode")
+        # In-app feedback: a comma-separated list of the elements that are on
+        # (backend/src/policy_atlas/api/settings.py, FEEDBACK_ELEMENTS). Empty
+        # means every element is off. scripts/deploy.sh reads the same value
+        # for the frontend build (VITE_FEEDBACK), so the two sides agree.
+        feedback = be_config.get("feedback", "")
+        # The three-week follow-up (the "use_follow_up" element): the days
+        # after an output when its question becomes due and stops being due,
+        # and the first day whose outputs get one. An empty release date
+        # means that no output is ever due. Staging can set the delay to 0 to
+        # test the question on a new output.
+        follow_up_delay_days = str(be_config.get("follow_up_delay_days", 21))
+        follow_up_window_days = str(be_config.get("follow_up_window_days", 60))
+        follow_up_release_date = be_config.get("follow_up_release_date", "")
+        # Product analytics (backend/src/policy_atlas/api/analytics.py): the
+        # PostHog project key and host. A project key is write-only and not a
+        # secret (PostHog puts it in browser code), so it is a plain value.
+        # Empty means analytics is off, whatever "feedback" names.
+        posthog_api_key = be_config.get("posthog_api_key", "")
+        posthog_host = be_config.get("posthog_host", "")
+        # The git tag or commit of this deploy (scripts/deploy.sh passes it as
+        # CDK context). Stored on each feedback event. Empty when not given.
+        pa_version = self.node.try_get_context("pa_version") or ""
         # The features that start on for everyone (ADR 0052): all on staging,
         # Evidence search only on production. An operator can change a default
         # on the ops pages, and a stored default wins over this list. The API
@@ -227,7 +249,7 @@ class PolicyAtlasStack(Stack):
             family="policy-atlas-v3-api",
         )
 
-        be_task_def.add_container("policy-atlas-backend-container",
+        be_container = be_task_def.add_container("policy-atlas-backend-container",
             image=backend_image,
             cpu=be_config["cpu"],
             memory_limit_mib=be_config["memory_limit_mib"],
@@ -257,6 +279,13 @@ class PolicyAtlasStack(Stack):
                 "LANGFUSE_TRACING_ENVIRONMENT": env_name,
                 "POLICY_ATLAS_MODEL_ROUTE": model_route,
                 "POLICY_ATLAS_UPLOAD_BUCKET": uploads_bucket.bucket_name,
+                "POLICY_ATLAS_FEEDBACK": feedback,
+                "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS": follow_up_delay_days,
+                "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS": follow_up_window_days,
+                "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE": follow_up_release_date,
+                "POSTHOG_API_KEY": posthog_api_key,
+                "POSTHOG_HOST": posthog_host,
+                "POLICY_ATLAS_VERSION": pa_version,
                 "POLICY_ATLAS_FEATURES_ON": features_on,
                 "POLICY_ATLAS_INGEST_MODE": ingest_mode,
                 "POLICY_ATLAS_INGEST_QUEUE_URL": ingest.queue.queue_url,
@@ -605,8 +634,8 @@ class PolicyAtlasStack(Stack):
             ],
         )
 
-        # Announcement email from the ops server, and the DMARC record
-        # (components/email.py).
+        # Announcement email from the ops server, problem report email from
+        # the API, and the DMARC record (components/email.py).
         Email(self, "Email",
             email_config=pa_app_config.get("email"),
             hosted_zone=hosted_zone,
@@ -614,6 +643,9 @@ class PolicyAtlasStack(Stack):
             response_headers_policy=security_headers,
             ops_task_role=ops_task_def.task_role,
             ops_container=ops_container,
+            api_task_role=be_task_def.task_role,
+            api_container=be_container,
+            public_site_url=f"https://{domain_name}",
             public_api_url=f"https://{be_domain}",
         )
 

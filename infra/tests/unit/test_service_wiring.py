@@ -28,6 +28,13 @@ API_ENVIRONMENT_NAMES = {
     "LANGFUSE_TRACING_ENVIRONMENT",
     "POLICY_ATLAS_MODEL_ROUTE",
     "POLICY_ATLAS_UPLOAD_BUCKET",
+    "POLICY_ATLAS_FEEDBACK",
+    "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS",
+    "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS",
+    "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE",
+    "POSTHOG_API_KEY",
+    "POSTHOG_HOST",
+    "POLICY_ATLAS_VERSION",
     "POLICY_ATLAS_FEATURES_ON",
     "POLICY_ATLAS_INGEST_MODE",
     "POLICY_ATLAS_INGEST_QUEUE_URL",
@@ -50,7 +57,9 @@ OPS_ENVIRONMENT_NAMES = {
     "DB_MAX_OVERFLOW", "FORWARDED_ALLOW_IPS", "LOG_LEVEL", "LOG_FORMAT", "PA_BACKEND_MODE",
 }
 
-# Set on the ops container only when email.announcements is true.
+# Set on the ops container only when email.announcements is true. The first three
+# are also set on the API container when email.problem_reports is true, with
+# PUBLIC_SITE_URL (the ops container always has that one).
 ANNOUNCEMENT_ENVIRONMENT = {
     "ANNOUNCEMENT_FROM_ADDRESS": "Policy Atlas <updates@v3.policyatlas.uk>",
     "ANNOUNCEMENT_REPLY_TO": "policyatlas@nesta.org.uk",
@@ -85,7 +94,11 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     environment = {
         item["Name"]: item["Value"] for item in api_container["Environment"]
     }
-    assert set(environment) == API_ENVIRONMENT_NAMES
+    # The committed config has problem report email on: the four sender settings.
+    sender_names = (set(ANNOUNCEMENT_ENVIRONMENT) - {"ANNOUNCEMENT_IMAGE_BUCKET"}) | {
+        "PUBLIC_SITE_URL"
+    }
+    assert set(environment) == API_ENVIRONMENT_NAMES | sender_names
     assert environment["APP_ORIGIN"] == "https://v3.policyatlas.uk"
     assert environment["PA_BACKEND_MODE"] == "live"
     assert environment["RUN_EXECUTOR_MAX"] == "10"
@@ -101,6 +114,22 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_INGEST_MODE"] == "queued"
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
+    assert environment["POLICY_ATLAS_FEEDBACK"] == ""
+    assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "60"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == ""
+    assert environment["POSTHOG_API_KEY"] == ""
+    assert environment["POSTHOG_HOST"] == ""
+    assert environment["POLICY_ATLAS_VERSION"] == ""
+
+
+def test_every_feedback_element_is_off_in_every_environment():
+    """In-app feedback ships dark: an owner turns an element on by name."""
+    config = json.loads((REPO_ROOT / "infra/pa_config.json").read_text())
+    assert {env: config[env]["policy_atlas_config"]["backend"]["feedback"] for env in config} == {
+        "staging": "",
+        "prod": "",
+    }
 
 
 def _environment(family: str, template: dict) -> dict[str, object]:
@@ -252,7 +281,7 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
     assert "db_connection_string" in json.dumps(secrets["DATABASE_URL"])
 
 
-def test_announcement_settings_reach_only_the_ops_container_and_only_when_switched_on():
+def test_sender_settings_reach_the_ops_and_api_containers_only_when_switched_on():
     ops = _container(_task_definition("policy-atlas-v3-ops", ANNOUNCEMENTS_APP_TEMPLATE))
     environment = {item["Name"]: item["Value"] for item in ops["Environment"]}
     assert set(environment) == OPS_ENVIRONMENT_NAMES | set(ANNOUNCEMENT_ENVIRONMENT)
@@ -260,11 +289,20 @@ def test_announcement_settings_reach_only_the_ops_container_and_only_when_switch
     assert {name: environment[name] for name in ANNOUNCEMENT_ENVIRONMENT} == {
         **ANNOUNCEMENT_ENVIRONMENT, "ANNOUNCEMENT_IMAGE_BUCKET": {"Ref": bucket_id},
     }
+    # The API (problem report email) gets the four sender settings, never the bucket.
     api = _container(_task_definition("policy-atlas-v3-api", ANNOUNCEMENTS_APP_TEMPLATE))
-    assert not {item["Name"] for item in api["Environment"]} & set(ANNOUNCEMENT_ENVIRONMENT)
-    # Switched off: the ops container has exactly its base settings.
+    api_environment = {item["Name"]: item["Value"] for item in api["Environment"]}
+    assert {
+        name: api_environment.get(name) for name in ANNOUNCEMENT_ENVIRONMENT
+    } == ANNOUNCEMENT_ENVIRONMENT
+    assert api_environment["PUBLIC_SITE_URL"] == "https://v3.policyatlas.uk"
+    # Switched off: the ops container has exactly its base settings, the API has none.
     off = _container(_task_definition("policy-atlas-v3-ops", EMAIL_SWITCHES_OFF_APP_TEMPLATE))
     assert {item["Name"] for item in off["Environment"]} == OPS_ENVIRONMENT_NAMES
+    api_off = _container(_task_definition("policy-atlas-v3-api", EMAIL_SWITCHES_OFF_APP_TEMPLATE))
+    assert not {item["Name"] for item in api_off["Environment"]} & (
+        set(ANNOUNCEMENT_ENVIRONMENT) | {"PUBLIC_SITE_URL"}
+    )
 
 
 def test_ops_and_api_task_roles_hold_only_their_expected_cognito_permissions():
