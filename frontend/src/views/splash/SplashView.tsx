@@ -153,6 +153,16 @@ export function SplashView() {
           </p>
           <ul className={`mt-8 flex flex-col gap-3 ${SPLASH_PROSE}`}>
             <li>
+              <Link to="/whats-new" className="text-aqua no-underline hover:underline">
+                What&apos;s new
+              </Link>
+            </li>
+            <li>
+              <Link to="/faq" className="text-aqua no-underline hover:underline">
+                Frequently asked questions
+              </Link>
+            </li>
+            <li>
               <a
                 href="https://www.nesta.org.uk/"
                 target="_blank"

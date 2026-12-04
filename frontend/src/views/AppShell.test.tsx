@@ -695,6 +695,8 @@ describe("AppShell — global chrome", () => {
   it("shows the site footer with privacy and terms links on workspace-level pages", () => {
     renderShell("/new");
     expect(screen.getByRole("contentinfo")).toHaveTextContent(SITE_DISCLAIMER);
+    expect(screen.getByRole("link", { name: "What's new" })).toHaveAttribute("href", "/whats-new");
+    expect(screen.getByRole("link", { name: "FAQ" })).toHaveAttribute("href", "/faq");
     expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
     expect(screen.getByRole("link", { name: "Terms of use" })).toHaveAttribute("href", "/terms");
   });

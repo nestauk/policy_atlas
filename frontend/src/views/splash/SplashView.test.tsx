@@ -33,6 +33,8 @@ describe("SplashView", () => {
     expect(screen.getAllByRole("link", { name: /request access/i }).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /^request access$/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "What's new" })).toHaveAttribute("href", "/whats-new");
+    expect(screen.getByRole("link", { name: "Frequently asked questions" })).toHaveAttribute("href", "/faq");
     // Feature steps stay hidden until screenshots are ready.
     expect(screen.queryByText(/quickly become an expert/i)).not.toBeInTheDocument();
   });

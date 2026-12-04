@@ -17,6 +17,8 @@ import { TasksListView } from "./views/TasksListView";
 import { WorkspaceView } from "./views/WorkspaceView";
 import { PrivacyView } from "./views/legal/PrivacyView";
 import { TermsView } from "./views/legal/TermsView";
+import { FaqView } from "./views/info/FaqView";
+import { WhatsNewView } from "./views/info/WhatsNewView";
 import { UnsubscribeView } from "./views/unsubscribe/UnsubscribeView";
 import { PublicTaskShell } from "./views/PublicTaskShell";
 import { SplashView } from "./views/splash/SplashView";
@@ -63,6 +65,8 @@ export const publicRouter = createBrowserRouter([
   { path: "/", element: <SplashView /> },
   { path: "/privacy", element: <PrivacyView /> },
   { path: "/terms", element: <TermsView /> },
+  { path: "/whats-new", element: <WhatsNewView /> },
+  { path: "/faq", element: <FaqView /> },
   { path: "/unsubscribe", element: <UnsubscribeView /> },
   {
     path: "/tasks/:taskId",
@@ -101,6 +105,10 @@ export const authenticatedRouter = createBrowserRouter([
           { path: "/projects/:projectId", element: <ProjectDetailView /> },
           { path: "/privacy", element: <PrivacyView /> },
           { path: "/terms", element: <TermsView /> },
+          { path: "/whats-new", element: <WhatsNewView /> },
+          { path: "/faq", element: <FaqView /> },
+  { path: "/whats-new", element: <WhatsNewView /> },
+  { path: "/faq", element: <FaqView /> },
 
           {
             path: "/tasks/:taskId",
