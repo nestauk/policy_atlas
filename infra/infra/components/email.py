@@ -70,6 +70,7 @@ class Email(Construct):
         api_task_role: The public API's task role.
         api_container: The public API's container.
         public_site_url: The public site's address, for example ``https://example.org``.
+            Set on the API container only; the stack always sets it on the ops container.
         public_api_url: The public API's address, for example ``https://api.example.org``.
 
     Raises:
@@ -152,12 +153,13 @@ class Email(Construct):
         settings = {
             "ANNOUNCEMENT_FROM_ADDRESS": f"{email_config['from_name']} <{from_address}>",
             "ANNOUNCEMENT_REPLY_TO": email_config["reply_to"],
-            "PUBLIC_SITE_URL": public_site_url,
             "PUBLIC_API_URL": public_api_url,
         }
         if problem_reports:
             allow_send(api_task_role)
-            for name, value in settings.items():
+            # The ops container always has PUBLIC_SITE_URL (the stack sets it for
+            # invite links). The API has it only for this email.
+            for name, value in {**settings, "PUBLIC_SITE_URL": public_site_url}.items():
                 api_container.add_environment(name, value)
         if not announcements:
             return

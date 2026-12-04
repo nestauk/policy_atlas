@@ -8,6 +8,7 @@ from datetime import date
 from math import isfinite
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from policy_atlas.core.schema import FEATURE_KEYS
 
@@ -108,7 +109,8 @@ class Settings:
             (``ANNOUNCEMENT_REPLY_TO``).
         public_site_url: The public site's address, no trailing slash
             (``PUBLIC_SITE_URL``). Not ``app_origin``: on the operations service
-            that is the operations site.
+            that is the operations site. The operations service puts it in
+            front of an invite link and does not start without it.
         public_api_url: The public API's address, no trailing slash
             (``PUBLIC_API_URL``); the one-click unsubscribe header points there.
         announcement_image_bucket: The storage bucket (Amazon S3) that holds
@@ -179,6 +181,7 @@ def load_settings() -> Settings:
         raise RuntimeError("OIDC_JWKS_URL must be an HTTPS URL")
 
     ingest_mode = ingest_mode_from_env()
+    service_role = service_role_from_env()
 
     follow_up_delay_days = _nonnegative_int("POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS", default=21)
     follow_up_window_days = _positive_int("POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS", default=60)
@@ -215,7 +218,7 @@ def load_settings() -> Settings:
         follow_up_window_days=follow_up_window_days,
         follow_up_release_date=follow_up_release_date_from_env(),
         pa_version=_optional("POLICY_ATLAS_VERSION"),
-        service_role=service_role_from_env(),
+        service_role=service_role,
         self_signup_enabled=_optional("POLICY_ATLAS_SELF_SIGNUP") == "1",
         self_signup_max_per_hour=_positive_int(
             "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR", default=100
@@ -225,7 +228,7 @@ def load_settings() -> Settings:
         ops_csp_enforced=_optional("OPS_CSP_MODE") == "enforce",
         announcement_from_address=_optional("ANNOUNCEMENT_FROM_ADDRESS"),
         announcement_reply_to=_optional("ANNOUNCEMENT_REPLY_TO"),
-        public_site_url=_url("PUBLIC_SITE_URL"),
+        public_site_url=public_site_url_from_env(required=service_role == "ops"),
         public_api_url=_url("PUBLIC_API_URL"),
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
     )
@@ -293,6 +296,45 @@ def features_on_from_env() -> frozenset[str]:
     if unknown:
         raise RuntimeError(f"POLICY_ATLAS_FEATURES_ON names unknown features: {unknown}")
     return frozenset(keys)
+
+
+def public_site_url_from_env(*, required: bool) -> str | None:
+    """Read ``PUBLIC_SITE_URL``: the public site's address, with no trailing slash.
+
+    The address is the scheme and host only, such as ``https://example.org``. A
+    local ``http://localhost`` or ``http://127.0.0.1`` (with a port) is allowed.
+
+    Args:
+        required: Whether a missing value stops the start (the operations
+            service, which builds invite links from it).
+
+    Returns:
+        The address, or ``None`` when it is not set and not required.
+
+    Raises:
+        RuntimeError: If it is required and missing, not https (outside
+            local), or has a path, query, fragment or user part.
+    """
+    value = _url("PUBLIC_SITE_URL")
+    if value is None:
+        if required:
+            raise RuntimeError("PUBLIC_SITE_URL environment variable is required")
+        return None
+    parts = urlsplit(value)
+    local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
+    if (
+        (parts.scheme != "https" and not local)
+        or not parts.hostname
+        or parts.username is not None
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or value.endswith(("?", "#"))
+    ):
+        raise RuntimeError(
+            "PUBLIC_SITE_URL must be an https address with no path, query or fragment"
+        )
+    return value
 
 
 def service_role_from_env() -> Literal["api", "ops"]:

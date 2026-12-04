@@ -49,7 +49,7 @@ APP_SECRET_NAMES = {
     "LANGFUSE_HOST",
 }
 OPS_ENVIRONMENT_NAMES = {
-    "OIDC_ISSUER", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "APP_ORIGIN",
+    "OIDC_ISSUER", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "APP_ORIGIN", "PUBLIC_SITE_URL",
     "POLICY_ATLAS_SERVICE_ROLE", "POLICY_ATLAS_SELF_SIGNUP",
     "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR", "OPS_UI_DIR",
     "OPS_CONTENT_SECURITY_POLICY", "OPS_CSP_MODE",
@@ -57,12 +57,12 @@ OPS_ENVIRONMENT_NAMES = {
     "DB_MAX_OVERFLOW", "FORWARDED_ALLOW_IPS", "LOG_LEVEL", "LOG_FORMAT", "PA_BACKEND_MODE",
 }
 
-# Set on the ops container only when email.announcements is true. The first four
-# are also set on the API container when email.problem_reports is true.
+# Set on the ops container only when email.announcements is true. The first three
+# are also set on the API container when email.problem_reports is true, with
+# PUBLIC_SITE_URL (the ops container always has that one).
 ANNOUNCEMENT_ENVIRONMENT = {
     "ANNOUNCEMENT_FROM_ADDRESS": "Policy Atlas <updates@v3.policyatlas.uk>",
     "ANNOUNCEMENT_REPLY_TO": "policyatlas@nesta.org.uk",
-    "PUBLIC_SITE_URL": "https://v3.policyatlas.uk",
     "PUBLIC_API_URL": "https://api.v3.policyatlas.uk",
     "ANNOUNCEMENT_IMAGE_BUCKET": None,
 }
@@ -95,7 +95,9 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
         item["Name"]: item["Value"] for item in api_container["Environment"]
     }
     # The committed config has problem report email on: the four sender settings.
-    sender_names = set(ANNOUNCEMENT_ENVIRONMENT) - {"ANNOUNCEMENT_IMAGE_BUCKET"}
+    sender_names = (set(ANNOUNCEMENT_ENVIRONMENT) - {"ANNOUNCEMENT_IMAGE_BUCKET"}) | {
+        "PUBLIC_SITE_URL"
+    }
     assert set(environment) == API_ENVIRONMENT_NAMES | sender_names
     assert environment["APP_ORIGIN"] == "https://v3.policyatlas.uk"
     assert environment["PA_BACKEND_MODE"] == "live"
@@ -243,8 +245,11 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
         "OIDC_JWKS_URL": environment["OIDC_JWKS_URL"],
         "OIDC_CLIENT_ID": environment["OIDC_CLIENT_ID"],
         "APP_ORIGIN": "https://ops.v3.policyatlas.uk",
+        # The public site, from domain_name: invite-link addresses and announcement email.
+        "PUBLIC_SITE_URL": "https://v3.policyatlas.uk",
         "POLICY_ATLAS_SERVICE_ROLE": "ops",
-        "POLICY_ATLAS_SELF_SIGNUP": "0",
+        # Staging has self-signup on in the committed config; production has it off.
+        "POLICY_ATLAS_SELF_SIGNUP": "1",
         "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR": "100",
         "OPS_UI_DIR": "/app/ops-ui",
         # No API origin and no CAPTCHA hosts: the ops pages call only their
@@ -290,11 +295,14 @@ def test_sender_settings_reach_the_ops_and_api_containers_only_when_switched_on(
     assert {
         name: api_environment.get(name) for name in ANNOUNCEMENT_ENVIRONMENT
     } == ANNOUNCEMENT_ENVIRONMENT
+    assert api_environment["PUBLIC_SITE_URL"] == "https://v3.policyatlas.uk"
     # Switched off: the ops container has exactly its base settings, the API has none.
     off = _container(_task_definition("policy-atlas-v3-ops", EMAIL_SWITCHES_OFF_APP_TEMPLATE))
     assert {item["Name"] for item in off["Environment"]} == OPS_ENVIRONMENT_NAMES
     api_off = _container(_task_definition("policy-atlas-v3-api", EMAIL_SWITCHES_OFF_APP_TEMPLATE))
-    assert not {item["Name"] for item in api_off["Environment"]} & set(ANNOUNCEMENT_ENVIRONMENT)
+    assert not {item["Name"] for item in api_off["Environment"]} & (
+        set(ANNOUNCEMENT_ENVIRONMENT) | {"PUBLIC_SITE_URL"}
+    )
 
 
 def test_ops_and_api_task_roles_hold_only_their_expected_cognito_permissions():
