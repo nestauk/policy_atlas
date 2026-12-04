@@ -14,7 +14,7 @@ findings and no rubric status: there was no review stack and no rubric.
 | `make verify` | pass | Exit 0 on the first run. Backend: 5,534 tests passed, `mypy` 0 issues in 692 files, `ruff` clean, the build passed. Infra: 179 passed. Frontend: 173 files, 2,324 tests passed; the build passed. `okf-validate`: 210 concepts, 0 violations. `audit-paths`, `rules-check`: 0 violations. `prompt-guard`: 77 prompt files unchanged. `drift-check: OK`. Lint: 0 errors, 1 warning that is older than this change (`views/splash/SplashField.tsx:181`). |
 | `pnpm vitest run src/views/ArtefactView.baseline.test.tsx` | pass | 30 tests. The file has the one test that this step added (see § Checks beyond the build). It was in the tree before the frontend stage of `make verify` began, so that run includes it. |
 
-The tree of the run had one change that is not in a commit: a comment in
+The tree of the run had one change that was not yet in a commit: a comment in
 `frontend/src/lib/feedback.ts` (see § Review handoff).
 
 ## Checks beyond the build
@@ -169,10 +169,10 @@ database are counts only.
 
 ## Review handoff
 
-- `frontend/src/lib/feedback.ts` has one change in the working tree that no commit holds.
-  It removes "as for `VITE_THEORY_OF_CHANGE`" from the header comment. The change is
-  correct (task 072 removed that build flag), but it was there before step 6 began and
-  this step did not write it, so the commit of this step leaves it out.
+- `frontend/src/lib/feedback.ts` had one change in the working tree when step 6 began. It
+  removes "as for `VITE_THEORY_OF_CHANGE`" from the header comment (task 072 removed that
+  build flag). Step 6 did not write it, so it has its own commit, after the commit of this
+  step, made when Rosie asked for it on 2026-12-04.
 - **Knowledge candidates:**
   - A theory check of named links is a successful check walk with no `toc_report` step.
     Code that needs "the walk that wrote the report" must ask for the completed step

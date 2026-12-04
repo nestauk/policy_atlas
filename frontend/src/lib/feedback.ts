@@ -3,7 +3,7 @@
  *
  * Each feedback element has its own flag, so that each one can ship alone.
  * `VITE_FEEDBACK` is a comma-separated list of the elements that are on. It is
- * read at build time, as for `VITE_THEORY_OF_CHANGE`. The API has the same list
+ * read at build time. The API has the same list
  * in `POLICY_ATLAS_FEEDBACK` and returns a 404 for an element that is off.
  */
 
