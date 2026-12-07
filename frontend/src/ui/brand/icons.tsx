@@ -306,3 +306,31 @@ export function ExitFullScreenIcon(props: IconProps) {
     </Glyph>
   );
 }
+
+/** Bold: a heavy B (the ops message's formatting buttons); its heavier line is the point. */
+export function BoldIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path strokeWidth="2.25" d="M4.75 8h4.75a2.75 2.75 0 0 1 0 5.5H4.75V2.5h4a2.75 2.75 0 0 1 0 5.5" />
+    </Glyph>
+  );
+}
+
+/** Italic: a slanted I between its two bars. */
+export function ItalicIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M12.5 2.5h-6M9.5 13.5h-6M10 2.5 6 13.5" />
+    </Glyph>
+  );
+}
+
+/** Link: two chain links. */
+export function LinkIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M6.67 8.67a3.33 3.33 0 0 0 5.03.36l2-2a3.33 3.33 0 0 0-4.71-4.71l-1.15 1.14" />
+      <path d="M9.33 7.33a3.33 3.33 0 0 0-5.03-.36l-2 2a3.33 3.33 0 0 0 4.71 4.71l1.14-1.14" />
+    </Glyph>
+  );
+}

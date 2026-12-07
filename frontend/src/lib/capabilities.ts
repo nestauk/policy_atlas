@@ -1,90 +1,86 @@
-import { useFeatureFlagEnabled } from "posthog-js/react";
+import type { components } from "../api/gen/types";
 
 /**
  * The kinds of work the system can do.
  *
- * Two are listed but cannot run yet. The shape of the product stays visible
- * so the rest reads as planned rather than forgotten.
+ * The key is the API's stored `task.capability` value, so the label lookup
+ * below works straight off `TaskOut.capability` with no translation table in
+ * between. The first three are features: `/me` says, for each person, whether
+ * each is on and in which order the New page lists them (ADR 0052). Mapping
+ * stakeholders is not a feature; it is listed so the shape of the product
+ * stays visible, and cannot run yet.
  */
-export const CAPABILITIES = [
-  {
-    key: "evidence_search",
-    name: "Evidence search",
-    available: true,
-  },
-  {
-    // The key is the API's stored `task.capability` value, so
-    // the label lookup below works straight off `TaskOut.capability` with no
-    // translation table in between.
-    key: "options_scoping",
-    name: "Options scoping",
-    // The PostHog feature flag `options_scoping` decides this at run time
-    // (`useCapabilities` below). VITE_OPTIONS_SCOPING=1 is only the fallback
-    // for a build with no PostHog token (local dev, tests) and for the moment
-    // before the flags arrive. Delete both once shortlist + assessment land.
-    available: import.meta.env.VITE_OPTIONS_SCOPING === "1",
-  },
-  {
-    key: "theory_of_change",
-    name: "Theory of change",
-    // The PostHog feature flag `theory_of_change` decides this, with
-    // VITE_THEORY_OF_CHANGE=1 as the fallback, like Options scoping above.
-    // The API has its own switch (POLICY_ATLAS_THEORY_OF_CHANGE) and refuses
-    // to create one while that is off, whatever the flag says.
-    available: import.meta.env.VITE_THEORY_OF_CHANGE === "1",
-  },
-  {
-    key: "map_stakeholders",
-    name: "Mapping stakeholders",
-    available: false,
-  },
+const CAPABILITIES = [
+  { key: "evidence_search", name: "Evidence search" },
+  { key: "options_scoping", name: "Options scoping" },
+  { key: "theory_of_change", name: "Theory of change" },
+  { key: "map_stakeholders", name: "Mapping stakeholders" },
 ] as const;
 
 const LABEL_BY_KEY = new Map<string, string>(
   CAPABILITIES.map((capability) => [capability.key, capability.name]),
 );
 
-/**
- * The capability list, with PostHog feature flags deciding the flagged entries.
- *
- * A flag's key is the capability's key. Each flag gives true or false once
- * PostHog has answered, and undefined when PostHog is not running, has not
- * answered yet, or has no flag of that key; the entry then keeps its
- * environment-variable default from `CAPABILITIES`.
- *
- * Returns:
- *   `CAPABILITIES` with `available` settled for the current person.
- */
-export function useCapabilities() {
-  const flags: Record<string, boolean | undefined> = {
-    options_scoping: useFeatureFlagEnabled("options_scoping"),
-    theory_of_change: useFeatureFlagEnabled("theory_of_change"),
-  };
-  return CAPABILITIES.map((capability) => ({
-    ...capability,
-    available: flags[capability.key] ?? capability.available,
-  }));
-}
-
 /** One of the keys the New task screen can offer. */
 export type SelectableCapabilityKey = "evidence_search" | "options_scoping" | "theory_of_change";
+
+/** One row of the New task picker. */
+export type CapabilityRow = {
+  key: (typeof CAPABILITIES)[number]["key"];
+  name: string;
+  available: boolean;
+};
+
+type Feature = components["schemas"]["FeatureOut"];
+
+/**
+ * The New task picker's rows for what `/me` says about the person's features.
+ *
+ * A missing value never grants: with no `features` (before `/me` answers, or
+ * an answer without them) only Evidence search is available, in the static
+ * order. A feature key `/me` sends that this list does not know is ignored; a
+ * feature this list knows that `/me` leaves out is not available and comes
+ * after the ones `/me` orders. Mapping stakeholders is always last and never
+ * available. The browser only shows access; the API decides it.
+ *
+ * Args:
+ *   features: The `features` field of `/me`, in the order an operator set,
+ *     or undefined when there is no answer yet.
+ *
+ * Returns:
+ *   The four rows, each with whether it can be chosen.
+ */
+export function capabilityRows(features: readonly Feature[] | undefined): CapabilityRow[] {
+  if (!features?.length) {
+    return CAPABILITIES.map((c) => ({ ...c, available: c.key === "evidence_search" }));
+  }
+  const rank = (key: string) => {
+    const at = features.findIndex((f) => f.key === key);
+    return at < 0 ? features.length : at;
+  };
+  return [
+    ...CAPABILITIES.filter((c) => c.key !== "map_stakeholders")
+      .map((c) => ({ ...c, available: features.some((f) => f.key === c.key && f.enabled) }))
+      .sort((a, b) => rank(a.key) - rank(b.key)),
+    { ...CAPABILITIES[3], available: false },
+  ];
+}
 
 /**
  * Whether a URL parameter names a capability a new task can be created with.
  *
  * Args:
  *   key: A raw `?capability=` value, or null when the parameter is absent.
- *   capabilities: The list to check against; pass `useCapabilities()` so
- *     feature flags count. Defaults to the build-time list.
+ *   rows: The picker's rows, from `capabilityRows`.
  *
  * Returns:
- *   Whether the value is one of the selectable keys.
+ *   Whether the value is a row that can be chosen.
  */
 export function isSelectableCapability(
   key: string | null | undefined,
-  capabilities: readonly { key: string; available: boolean }[] = CAPABILITIES,
+  rows: readonly CapabilityRow[],
 ): key is SelectableCapabilityKey {
-  return capabilities.some((capability) => capability.key === key && capability.available);
+  return rows.some((row) => row.key === key && row.available);
 }
 
 /**

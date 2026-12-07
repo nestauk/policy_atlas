@@ -19,5 +19,5 @@ So the template code and the SES wiring go together. Test the synthesised templa
 # Evidence
 
 - `infra/infra/cognito_auth.py`: `cognito.UserInvitationConfig(email_subject=..., email_body=...)` sits beside `ses_region` and `ses_verified_domain`.
-- Both environments have an SES identity with production access (see the deferred entry on application-sent email in `docs/deferred.md`).
+- Both environments have an SES identity with production access. The ops server's announcement email sends through the same identities ([ADR 0051](../adr/0051-announcement-email-from-the-ops-server.md); [ses-v2-raw-send-permissions-and-throttling](ses-v2-raw-send-permissions-and-throttling.md)).
 

@@ -356,7 +356,7 @@ shortlist choice, a variant's link to its parent or a child task's dependency ac
   *variant* is a **new option** linked to its parent, never a new version of it;
 - typed relations **variant of** / **part of** between option ids;
 - **state records** against the id: included · excluded (with the constraint) · on the shortlist
-  (proposed by Policy Atlas / added by you) · assessed (scoping pass / full run);
+  (proposed by Policy Atlas / added by you) · assessed;
 - **membership records** against the id and a design version: the intervention profile records and the
   findings that belong to it (also the validated set behind its pattern claims);
 - a link to the child Evidence search task a full run mints (one row of `task_link`, below).

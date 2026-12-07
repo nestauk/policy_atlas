@@ -101,50 +101,17 @@ Rules for names:
 
 ## Feature flags
 
-### The two flags we have
+### Capabilities do not use PostHog flags
 
-| Flag key in PostHog | What it controls |
-| --- | --- |
-| `options_scoping` | "Options scoping" on the New task page. |
-| `theory_of_change` | "Theory of change" on the New task page. |
+PostHog does not decide who can start "Options scoping" or "Theory of change". The API decides
+that for each person, and an operator sets it on the ops pages. The app reads the answer from
+`GET /api/v1/me` (`capabilityRows()` in `frontend/src/lib/capabilities.ts`). Architecture
+decision record (ADR)
+[0052](adr/0052-feature-access-for-people-cohorts-and-organisations.md) gives the design.
 
-The flag key is the same as the capability key in `frontend/src/lib/capabilities.ts`.
+A flag named `options_scoping` or `theory_of_change` in PostHog has no effect on the app.
 
-### How the app decides
-
-`useCapabilities()` in `capabilities.ts` asks PostHog for each flag.
-
-- PostHog answers **on** or **off**: the app uses that answer.
-- PostHog gives **no answer**: the app uses the fallback, which is the old environment
-  variable (`VITE_OPTIONS_SCOPING=1`, `VITE_THEORY_OF_CHANGE=1`).
-
-PostHog gives no answer in three cases: PostHog is not turned on, the flags have not arrived
-yet (a moment after the first page load), or the flag does not exist in PostHog.
-
-So `make dev` still shows the two capabilities with no PostHog token, because the Makefile
-sets the two variables. When you add the token and create the flags, PostHog decides.
-
-### Create the flags in PostHog
-
-Do this one time for each flag.
-
-1. In PostHog, open **Feature flags** and select **New feature flag**.
-2. Type the key exactly: `options_scoping` (then do the same for `theory_of_change`).
-3. Under **Release conditions**, select who gets it. For example: 100% of users, or only
-   people whose ID is in a list.
-4. Save. To hide the capability from all people, turn the flag off.
-
-A person's ID in PostHog is the `sub` value of the sign-in token. With `make dev`, the ID is
-`dev-user`.
-
-### Theory of change has a second switch
-
-The API has its own switch, `POLICY_ATLAS_THEORY_OF_CHANGE` (set by `theory_of_change` in
-`infra/pa_config.json`). While it is off, the API refuses to make a theory of change, whatever
-the flag says. This is a safety control, and the flag does not replace it.
-
-To release theory of change in an environment: turn the API switch on first, then use the
-PostHog flag to select who sees it.
+Use a PostHog flag for a change to the look of a page, or for an A/B test, as below.
 
 ### Put a new feature behind a flag
 
@@ -194,7 +161,6 @@ The app has no experiment today. This section tells you how to make the first on
 | `frontend/src/lib/analytics.ts` | Starts PostHog in the browser. Has `track` and `identifyUser`. |
 | `frontend/src/main.tsx` | Calls `initAnalytics()` before the app shows. |
 | `frontend/src/App.tsx` | Tells PostHog who is signed in, and resets at sign-out. |
-| `frontend/src/lib/capabilities.ts` | Reads the two capability flags. |
 | `frontend/src/views/DownloadMenu.tsx`, `SourcesView.tsx` | Send `file_downloaded`. |
 | `backend/src/policy_atlas/api/app.py` | Starts PostHog in the API. |
 | `backend/src/policy_atlas/api/auth.py` | Tells PostHog which person made each API request. |

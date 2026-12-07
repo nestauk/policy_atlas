@@ -113,6 +113,7 @@ _COUNTRIES_WITH_THE = frozenset(
         "dominican republic",
         "democratic republic of the congo",
         "republic of the congo",
+        "european union",
     }
 )
 
@@ -196,7 +197,15 @@ def _lever_label(option: OptionOut) -> str:
     )
 
 
-def _country_with_article(name: str) -> str:
+def country_with_article(name: str) -> str:
+    """A place's name as it reads after "in": "the United Kingdom", "Denmark".
+
+    Args:
+        name: The place's name.
+
+    Returns:
+        The name, with "the" before it when the name takes one.
+    """
     key = name.strip().lower()
     return f"the {name}" if key.startswith("united") or key in _COUNTRIES_WITH_THE else name
 
@@ -204,11 +213,11 @@ def _country_with_article(name: str) -> str:
 def _evaluated_in(countries: Sequence[EvaluatedCountryOut]) -> str:
     if not countries:
         return "No evaluation gives a place"
-    first = _country_with_article(countries[0].country)
+    first = country_with_article(countries[0].country)
     if len(countries) == 1:
         return f"Evaluated in {first}"
     if len(countries) == 2:
-        return f"Evaluated in {first} and {_country_with_article(countries[1].country)}"
+        return f"Evaluated in {first} and {country_with_article(countries[1].country)}"
     others = _count_of(len(countries) - 1, "other country", "other countries")
     return f"Evaluated in {first} and {others}"
 

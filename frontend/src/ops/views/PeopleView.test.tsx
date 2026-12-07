@@ -57,6 +57,12 @@ describe("People", () => {
     expect(row("Priya Shah")).toHaveTextContent("Priority panel");
   });
 
+  it("offers Invite links and Add person in the header", async () => {
+    await openPeople();
+    expect(screen.getByRole("link", { name: "Invite links" })).toHaveAttribute("href", "/invite-links");
+    expect(screen.getByRole("link", { name: "Add person" })).toHaveAttribute("href", "/people/new");
+  });
+
   it("filters by name, email or organisation, and opens on ?q=", async () => {
     const user = await openPeople();
     await user.type(screen.getByRole("searchbox", { name: "Find a person, organisation or cohort" }), "policy lab");
@@ -95,7 +101,7 @@ describe("People", () => {
       "De-enrol",
       "Deactivate",
       "Reactivate",
-      "Select all 6 shown",
+      "Select all 7 shown",
       "Clear selection",
     ]) {
       expect(within(bar).getByRole("button", { name })).toBeInTheDocument();
@@ -115,7 +121,7 @@ describe("People", () => {
   it("ticks everyone shown from the header and clears the selection", async () => {
     const user = await openPeople();
     await user.click(screen.getByRole("checkbox", { name: "Select everyone shown" }));
-    expect(selectionBar()).toHaveTextContent("6 selected");
+    expect(selectionBar()).toHaveTextContent("7 selected");
     await user.click(screen.getByRole("button", { name: "Clear selection" }));
     expect(document.querySelector("[data-selection-bar]")).toBeNull();
   });
@@ -276,7 +282,7 @@ describe("People, after the review", () => {
     const user = await openPeople();
     const slot = screen.getByRole("table", { name: "People" }).parentElement?.previousElementSibling as HTMLElement;
     // With nothing ticked the room holds only "Select all".
-    expect(within(slot).getByRole("button", { name: "Select all 6 shown" })).toBeInTheDocument();
+    expect(within(slot).getByRole("button", { name: "Select all 7 shown" })).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Select Tom Ellis" }));
     expect(slot).toContainElement(selectionBar());
   });
@@ -428,3 +434,62 @@ describe("People, filter dropdowns", () => {
   });
 });
 
+
+describe("People, a long list", () => {
+  /** The list as `n` active people, "Person 001" to "Person n", in that order. */
+  function manyPeople(n: number) {
+    const base = opsMock.people.find((person) => person.deactivated_at == null);
+    if (base === undefined) throw new Error("no active person to copy");
+    opsMock.people = Array.from({ length: n }, (_, index) => {
+      const number = String(index + 1).padStart(3, "0");
+      return { ...base, user_id: `sub-many-${number}`, display_name: `Person ${number}`, email: `person${number}@example.org` };
+    });
+  }
+  const bodyRows = () => within(screen.getByRole("table", { name: "People" })).getAllByRole("row").slice(1);
+
+  it("shows the first 50, and Show more adds the next 50 with focus on the first new row", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    expect(bodyRows()).toHaveLength(50);
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(bodyRows()).toHaveLength(100);
+    expect(screen.getByRole("checkbox", { name: "Select Person 051" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(bodyRows()).toHaveLength(120);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("searches every row, also those not shown yet, and a new search starts again at 50", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    const search = screen.getByPlaceholderText("Find a person, organisation or cohort");
+    await user.type(search, "Person 117");
+    expect(bodyRows().map((each) => within(each).getAllByRole("cell")[1].textContent)).toEqual(["Person 117"]);
+    await user.clear(search);
+    expect(bodyRows()).toHaveLength(50);
+  });
+
+  it("sorts the full list, also the rows not shown yet, and shows the first 50 of the new order", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    await screen.findByText("Person 001", { selector: "span" });
+    const sortByName = screen.getByRole("button", { name: "Sort by name" });
+    await user.click(sortByName);
+    await waitFor(() => expect(sortByName.closest("th")).toHaveAttribute("aria-sort", "ascending"));
+    await user.click(sortByName);
+    await waitFor(() => expect(sortByName.closest("th")).toHaveAttribute("aria-sort", "descending"));
+    expect(bodyRows()).toHaveLength(50);
+    expect(bodyRows().map((each) => within(each).getAllByRole("cell")[1].textContent).slice(0, 2)).toEqual(["Person 120", "Person 119"]);
+  });
+
+  it("Select all ticks every match, also past Show more, and shows them all", async () => {
+    manyPeople(120);
+    const user = await openPeople();
+    await user.click(screen.getByRole("button", { name: "Select all 120" }));
+    expect(bodyRows()).toHaveLength(120);
+    expect(screen.getByRole("checkbox", { name: "Select Person 120" })).toBeChecked();
+    expect(selectionBar()).toHaveTextContent("120 selected");
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+});

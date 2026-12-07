@@ -2,12 +2,13 @@ import { useState } from "react";
 import { blobUrl } from "../lib/blobUrl";
 import { useNavigate, useSearchParams } from "react-router";
 
-import { useProjects, useTasks } from "../api/queries";
+import { useMe, useProjects, useTasks } from "../api/queries";
 import { useCreateTask } from "../api/mutations";
 import {
+  type CapabilityRow,
   type SelectableCapabilityKey,
+  capabilityRows,
   isSelectableCapability,
-  useCapabilities,
 } from "../lib/capabilities";
 import { actionFailedNotice } from "../lib/errors";
 import { useDocumentTitle } from "../lib/title";
@@ -25,12 +26,17 @@ import { ProjectPicker } from "./ProjectPicker";
 import { AttachFileButton } from "./toc/uploads";
 import type { TocUploadHandOff } from "./workspace/TaskAgentPane";
 
-/** Step one: pick a kind of work. Two of the four can run. */
-function CapabilityList({ onPick }: { onPick: (key: SelectableCapabilityKey) => void }) {
-  const capabilities = useCapabilities();
+/** Step one: pick a kind of work. A row that is off reads "Coming soon". */
+function CapabilityList({
+  rows,
+  onPick,
+}: {
+  rows: readonly CapabilityRow[];
+  onPick: (key: SelectableCapabilityKey) => void;
+}) {
   return (
     <ul role="list" className="mt-10 flex flex-col">
-      {capabilities.map((capability) =>
+      {rows.map((capability) =>
         capability.available ? (
           <li key={capability.key}>
             <button
@@ -396,10 +402,15 @@ export function NewTaskView() {
   // The chosen capability is URL-addressable, like every other view state.
   // A key that is not one of the selectable ones — an old bookmark, a typo —
   // falls back to the picker rather than rendering a form for work the
-  // server would refuse to create.
+  // server would refuse to create. Until `/me` answers only Evidence search
+  // counts, so a link to another kind shows the picker, then its form.
+  const rows = capabilityRows(useMe().data?.features);
   const requested = searchParams.get("capability");
-  const capabilities = useCapabilities();
-  const picked = isSelectableCapability(requested, capabilities) ? requested : null;
+  // A form once shown stays while the URL names it, even if `/me` now says
+  // the feature is off: a refused create keeps the question and its notice.
+  const [opened, setOpened] = useState<SelectableCapabilityKey | null>(null);
+  const picked = isSelectableCapability(requested, rows) ? requested : requested === opened ? opened : null;
+  if (picked !== opened) setOpened(picked);
 
   return (
     <main className="mx-auto flex max-w-[1180px] justify-center px-6 pt-11 pb-9 max-md:px-4 max-md:py-6">
@@ -412,6 +423,7 @@ export function NewTaskView() {
               {COPY.newTaskPrompt}
             </h1>
             <CapabilityList
+              rows={rows}
               onPick={(key) => {
                 const next = new URLSearchParams(searchParams);
                 next.set("capability", key);

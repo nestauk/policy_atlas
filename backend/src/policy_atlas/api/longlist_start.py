@@ -70,6 +70,7 @@ from policy_atlas.runtime.scoping_plan import (
     ScopingPlan,
     compose_longlist_screen_intent,
     longlist_inputs,
+    scoping_scope_context,
     shortlist_proposal_stale,
 )
 
@@ -242,7 +243,7 @@ def admit_and_mint(
                     evidence_scope_id=scope_id,
                     task_id=task_id,
                     intent=intent,
-                    context=context,
+                    context=scoping_scope_context(context),
                     created_at=datetime.now(UTC),
                     purpose=purpose,
                     plan_id=current["plan_id"],
@@ -269,6 +270,8 @@ def admit_and_mint(
                     user_id=user_id,
                     evidence_scope_id=admitted.evidence_scope_id,
                     capability_run_id=admitted.capability_run_id,
+                    executor=executor,
+                    user_cap=user_cap,
                 )
             except BaseException:
                 _dispatching_tasks.discard(task_id)

@@ -50,6 +50,7 @@ from policy_atlas.core.embeddings import (
 from policy_atlas.core.liveness import ACTIVITY_QUERY_MAX as ACTIVITY_QUERY_MAX
 from policy_atlas.core.posthog_ai import capture_tool_span
 from policy_atlas.core.liveness import normalise_query as normalise_query
+from policy_atlas.core.openai_client import CarriedTurn
 from policy_atlas.core.schema import (
     CONTEXT_TYPES,
     EFFECT_DIRECTIONS,
@@ -140,13 +141,6 @@ SEARCH_QUERY_MAX_LENGTH = 1000
 LOOKUP_ROW_CAP = 100
 # Bounds shared with the directive grammar.
 DIRECTIVE_SECTION_TEXT_MAX = 200
-# A template's section instructions are code, not model output: the baseline's
-# eight foci (``baseline_prompt.BASELINE_SECTIONS``) are lead-authored, versioned
-# with the template and 250-450 characters each. The 200-character bound above
-# exists to fence *untrusted* directive text — a steering delta, a proposal —
-# so it still governs every title, every nav label and every focus outside
-# template mode.
-DIRECTIVE_TEMPLATE_FOCUS_MAX = 600
 DIRECTIVE_LIST_MAX = 200
 
 # The closed lookup query vocabulary v1. Unknown kind → tool-level
@@ -304,6 +298,71 @@ class ToolExchange(TypedDict):
     result: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class CarriedCall:
+    """Which model turn one tool exchange came from, so that turn can be sent back.
+
+    In plain terms: a tool loop keeps one of these beside each transcript
+    exchange, in memory only, for the life of that one loop. The next request
+    then sends the model's own earlier turn (its reasoning included) instead of
+    a rebuilt copy. It is never stored or traced; the product's record of the
+    exchange stays the transcript.
+
+    Attributes:
+        turn: The model's output items for the turn.
+        call_id: The id of the model's call this exchange answers.
+    """
+
+    turn: CarriedTurn
+    call_id: str
+
+
+class CarriedHistory:
+    """The model turn behind each transcript exchange, for one tool loop.
+
+    In plain terms: a loop's ``turn_fn`` makes one of these and keeps it for
+    the life of that loop (one section, or one chat answer), in memory only.
+    After each turn it notes the entries the backend returned, one per tool
+    call; on the next turn, once the loop has run those calls (one transcript
+    exchange each, in order), they line up with the new exchanges. If the
+    counts ever differ, those exchanges get no entry and are sent rebuilt.
+    """
+
+    def __init__(self) -> None:
+        self._links: list[CarriedCall | None] = []
+        self._pending: list[CarriedCall | None] = []
+
+    def catch_up(self, transcript: Sequence[ToolExchange]) -> None:
+        """Line the last turn's entries up with the exchanges the loop added.
+
+        Args:
+            transcript: The loop's exchanges so far, the last turn's included.
+        """
+        added = len(transcript) - len(self._links)
+        self._links.extend(self._pending if len(self._pending) == added else [None] * added)
+        self._pending = []
+
+    def expect(self, links: Sequence[CarriedCall | None] | None, *, calls: int) -> None:
+        """Note a turn's entries, to line up with its exchanges on the next turn.
+
+        Args:
+            links: One entry per tool call, or ``None`` when the turn has none.
+            calls: The number of tool calls the turn made.
+        """
+        self._pending = list(links) if links is not None else [None] * calls
+
+    def kwargs(self) -> dict[str, Any]:
+        """``{"carried": [...]}`` for the next backend call, or ``{}`` with nothing to carry.
+
+        Nothing is passed when there is nothing to carry, so a backend that
+        returns no entries is called exactly as it always was.
+
+        Returns:
+            The keyword arguments to add to the backend call.
+        """
+        return {"carried": list(self._links)} if any(self._links) else {}
+
+
 # --- Directive types (the fail-closed context["synthesis"] grammar) ---
 
 
@@ -333,8 +392,7 @@ class SynthesisDirective:
 
     sections: list[dict[str, Any]] | None = None  # validated section specs
     section_budget: int | None = None
-    #: Output kind. ``None`` is the Evidence search report. ``"baseline"`` is the
-    #: options-scoping baseline template (baseline mode in ``synthesise``).
+    #: Output kind. ``None`` is the Evidence search report.
     template: str | None = None
     column_boosts: dict[str, dict[str, float]] = field(default_factory=dict)
     tag_boosts: dict[str, float] = field(default_factory=dict)
@@ -480,7 +538,13 @@ class MalformedEmissionError(Exception):
     turn-consuming error exchange — the model reads the bounded validation
     error as data and re-emits — so recovery stays inside the turn budget; on
     the forced final turn it is a structural failure (never an extension).
+
+    Attributes:
+        carried: The turn the faulty call came from, when the backend has it
+            (the loop carries it on, with the error as that call's result).
     """
+
+    carried: CarriedCall | None = None
 
 
 class SectionLoopResult(TypedDict):
@@ -533,16 +597,14 @@ _DIRECTIVE_KEYS = {"sections", "retrieval_boosts", "section_budget", "template"}
 #: The output kinds ``template`` may name. Fail-closed: an unrecognised
 #: template would otherwise silently fall back to the Evidence search report
 #: while the plan row claims a baseline was written.
-TEMPLATE_KEYS = frozenset({"baseline"})
+TEMPLATE_KEYS: frozenset[str] = frozenset()
 
 _SECTION_KEYS_REQUIRED = {"title", "focus"}
 _SECTION_KEYS_WITH_GROUPS = {"title", "focus", "group_ids"}
 #: ``nav_label`` is an optional extra on any section spec, read by
 #: ``SectionSpec`` and ``_sections_from_directive``.
-#: ``turn_cap`` is one too: a template's sections carry their own
-#: generation-loop bound (the baseline's is
-#: ``baseline_prompt.BASELINE_SECTION_TURN_CAP``), and a supplied section that
-#: omits it falls back to the template default / ``SECTION_TURN_CAP``.
+#: ``turn_cap`` is one too: a supplied section that omits it falls back to
+#: ``SECTION_TURN_CAP``.
 _SECTION_KEYS_OPTIONAL: set[str] = {"nav_label", "turn_cap"}
 _SECTION_KEYS_ALLOWED: set[str] = _SECTION_KEYS_WITH_GROUPS | _SECTION_KEYS_OPTIONAL
 _BOOST_KEYS = {"columns", "tags", "appraisal_tier", "screen_confidence"}
@@ -862,7 +924,6 @@ def _parse_sections(
     grouping_group_ids: set[str] | None,
     section_budget: int | None = None,
     defer_group_membership: bool = False,
-    focus_max: int = DIRECTIVE_SECTION_TEXT_MAX,
 ) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         _directive_fail("synthesis directive sections must be a list")
@@ -886,7 +947,7 @@ def _parse_sections(
         section: dict[str, Any] = {
             "title": title,
             "focus": _bounded_string(
-                item["focus"], field=f"sections[{index}].focus", max_length=focus_max
+                item["focus"], field=f"sections[{index}].focus"
             ),
         }
         if "nav_label" in item:
@@ -1039,24 +1100,12 @@ def parse_synthesis_directive(
         if "section_budget" in raw
         else None
     )
-    # In template mode ``section_budget`` means "proposals allowed on top of
-    # the supplied list", not "ceiling on the whole
-    # report" — the baseline supplies eight required sections and allows two
-    # proposals, so capping the supplied list at two would refuse the very
-    # directive the template exists to carry. Outside template mode the
-    # Evidence search meaning is untouched.
-    supplied_cap = None if template is not None else section_budget
     sections = (
         _parse_sections(
             raw["sections"],
             grouping_group_ids=grouping_group_ids,
-            section_budget=supplied_cap,
+            section_budget=section_budget,
             defer_group_membership=defer_group_membership,
-            focus_max=(
-                DIRECTIVE_TEMPLATE_FOCUS_MAX
-                if template is not None
-                else DIRECTIVE_SECTION_TEXT_MAX
-            ),
         )
         if "sections" in raw
         else None
@@ -3452,6 +3501,7 @@ def run_tool_loop(
     on_tool_start: Callable[[str, dict[str, Any]], None] | None = None,
     langfuse_client: Any | None = None,
     on_tool_result: Callable[[str, dict[str, Any]], None] | None = None,
+    calls_per_turn: int = READ_CALLS_PER_TURN_CAP,
 ) -> ToolLoopResult:
     """Run the shared bounded read-tool loop with an adapter-owned terminal emission.
 
@@ -3466,6 +3516,8 @@ def run_tool_loop(
             traces as a ``tool:{name}`` observation beside the turn's generation.
         on_tool_result: Optional hook invoked with the tool's name and result
             after a tool call has run and been added to the transcript.
+        calls_per_turn: Tool calls run from one turn; the rest come back to
+            the model as errors to re-request.
 
     Returns:
         Terminal emission, transcript, and bounded-loop accounting.
@@ -3532,13 +3584,13 @@ def run_tool_loop(
                 tool_name = "invalid"
             if not isinstance(arguments, dict):
                 arguments = {}
-            if executed_this_turn >= READ_CALLS_PER_TURN_CAP:
+            if executed_this_turn >= calls_per_turn:
                 transcript.append({
                     "tool": tool_name,
                     "arguments": cast("dict[str, Any]", arguments),
                     "result": {
                         "error": (
-                            f"read batch limit ({READ_CALLS_PER_TURN_CAP} per turn) "
+                            f"read batch limit ({calls_per_turn} per turn) "
                             "exceeded; call not executed — re-request next turn"
                         )
                     },
@@ -3632,6 +3684,13 @@ def run_section_loop(
     claims on an open turn by itself (the offline scripted backend) is still
     accepted.
 
+    The loop keeps, in memory and for this one section only, the model turn
+    behind each transcript exchange (:class:`CarriedHistory`), and passes it to
+    the backend as ``carried`` on each later turn and on the write turn, so the
+    model's own earlier turns (its reasoning included) are sent back instead of
+    rebuilt copies. A ``ready`` turn is never sent back; a malformed emission is
+    sent back with its error as the result of the faulty call.
+
     Args:
         backend: Synthesis backend implementing ``section_turn``, and
             optionally ``section_emit_stream`` for a streamed write turn.
@@ -3672,6 +3731,8 @@ def run_section_loop(
 
     stream_emit = getattr(backend, "section_emit_stream", None)
 
+    carried = CarriedHistory()
+
     def write(transcript: list[ToolExchange]) -> UsageResult[Mapping[str, Any]]:
         # The write turn: "Writing" for the user, then the section streamed
         # when the backend can, else the forced emit_section call.
@@ -3679,28 +3740,41 @@ def run_section_loop(
             activity=activity("synthesise.writing"), section=section_line
         )
         if stream_emit is not None:
-            streamed: UsageResult[Mapping[str, Any]] = stream_emit(seed, transcript)
+            streamed: UsageResult[Mapping[str, Any]] = stream_emit(
+                seed, transcript, **carried.kwargs()
+            )
             return streamed
         forced: UsageResult[Mapping[str, Any]] = backend.section_turn(
-            seed, transcript, force_emit=True
+            seed, transcript, force_emit=True, **carried.kwargs()
         )
         return forced
 
     def turn_fn(
         transcript: list[ToolExchange], *, force_emit: bool
     ) -> UsageResult[LoopTurn]:
-        if force_emit:
-            result, usage = write(transcript)
-        else:
-            result, usage = backend.section_turn(seed, transcript, force_emit=False)
-            if result.get("ready"):
-                # The writer said it has enough (write_section):
-                # write in this same loop turn and count both calls' tokens.
-                result, write_usage = write(transcript)
-                usage = add_token_usage(usage, write_usage)
+        carried.catch_up(transcript)
+        try:
+            if force_emit:
+                result, usage = write(transcript)
+            else:
+                result, usage = backend.section_turn(
+                    seed, transcript, force_emit=False, **carried.kwargs()
+                )
+                if result.get("ready"):
+                    # The writer said it has enough (write_section):
+                    # write in this same loop turn and count both calls' tokens.
+                    # The ready turn itself never enters the history.
+                    result, write_usage = write(transcript)
+                    usage = add_token_usage(usage, write_usage)
+        except MalformedEmissionError as exc:
+            # The loop records one error exchange, the faulty call's result.
+            carried.expect([exc.carried], calls=1)
+            raise
+        tool_calls = result.get("tool_calls", [])
+        carried.expect(result.get("carried"), calls=len(tool_calls))
         return {
             "emission": result.get("claims"),
-            "tool_calls": result.get("tool_calls", []),
+            "tool_calls": tool_calls,
             "malformed": int(result.get("malformed_claims", 0)),
             "extra_ignored": int(result.get("extra_tool_calls_ignored", 0)),
         }, usage

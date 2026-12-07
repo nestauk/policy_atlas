@@ -17,7 +17,9 @@ hard gates of the [task-cycle](../../.claude/skills/task-cycle/SKILL.md) skill.
   registered in `docs/deferred.md`.
 - **Backend stack.** Postgres with pgvector (Amazon Aurora in the cloud), LangGraph, and two model
   routes, `openai-direct` and `bedrock`
-  ([ADR 0041](../adr/0041-bedrock-inference-route-and-model-route-file.md)). Document ingest in
+  ([ADR 0041](../adr/0041-bedrock-inference-route-and-model-route-file.md)). Every OpenAI-SDK
+  model call goes to the Responses endpoint with `store=false`, through one module
+  ([ADR 0050](../adr/0050-responses-api-one-send-module-carried-reasoning.md)). Document ingest in
   the cloud runs off the request path, through a queue and an AWS Lambda function
   ([ADR 0043](../adr/0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md)).
 - **Frontend.** Vite, React, TypeScript and pnpm, under `frontend/`
@@ -33,11 +35,19 @@ hard gates of the [task-cycle](../../.claude/skills/task-cycle/SKILL.md) skill.
 - **Browser security headers.** One CloudFront response headers policy sends a Content Security
   Policy built from `infra/pa_config.json`, a Permissions-Policy and HSTS with subdomains. The
   per-environment key `csp_mode` chooses report-only or enforce; each environment switches to
-  enforce after a manual browser check
+  enforce after a manual browser check. The ops service sends its own, stricter policy under
+  the same key
   ([ADR 0048](../adr/0048-content-security-policy-and-security-headers-on-cloudfront.md)).
 - **Accounts and operations.** An operations service behind the office allowlist, with its own
-  pages and its own database login, and self-signup for one email domain
+  pages and its own database login, and self-signup for a listed email domain or through an
+  invite link, in an environment that turns it on
   ([ADR 0046](../adr/0046-ops-service-ops-pages-self-signup-and-ops-database-login.md)).
+  Operators can write and send an email to account holders from the ops pages, through SES
+  (Simple Email Service), with an unsubscribe page on the public site
+  ([ADR 0051](../adr/0051-announcement-email-from-the-ops-server.md)). Two switches control it
+  (`email.pictures`, `email.announcements`); both are on in both environments. Staging is
+  deployed and checked first. Production's deploy waits for the staging live checks and the
+  Data Protection Officer's record.
 - **Command surface.** The root `Makefile` (see [harness.md](harness.md) § Tool layer).
 - **Prompt governance.** The code is the source of truth for prompts. The app never fetches a
   prompt from Langfuse ([ADR 0038](../adr/0038-langfuse-observability-boundaries.md),

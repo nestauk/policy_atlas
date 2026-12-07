@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import MagicMock
 
 import pytest
@@ -91,6 +91,7 @@ def test_api_mode_excludes_ops_routes_and_static_bundle(tmp_path: Path) -> None:
 
     assert not any(path.startswith("/api/v1/ops") for path in paths)
     assert "/api/v1/me" in paths
+    assert {"/api/v1/unsubscribe", "/api/v1/resubscribe"} <= paths
     with TestClient(app, raise_server_exceptions=False) as client:
         assert client.get("/people").json()["error"]["code"] == "not_found"
         assert client.get("/assets/x.js").status_code == 404
@@ -108,7 +109,17 @@ def test_ops_mode_has_only_ops_and_health_api_routes(tmp_path: Path) -> None:
     assert "/healthz" in paths
     assert "/readyz" in paths
     assert "/api/v1/ops/organisations" in paths
+    assert {
+        "/api/v1/ops/announcements",
+        "/api/v1/ops/announcements/recipients",
+        "/api/v1/ops/announcements/test",
+        "/api/v1/ops/announcement-images",
+        "/api/v1/ops/announcements/{announcement_id}",
+        "/api/v1/ops/announcements/{announcement_id}/retry",
+    } <= paths
     assert "/api/v1/me" not in paths
+    assert "/api/v1/unsubscribe" not in paths
+    assert "/api/v1/resubscribe" not in paths
     assert not any(path.startswith("/api/v1/tasks") for path in paths)
     assert not any(path.startswith("/api/v1/projects") for path in paths)
     assert not any(path.startswith("/api/v1/runs") for path in paths)
@@ -176,6 +187,33 @@ def test_ops_lifespan_does_not_start_api_work(
     sweep.assert_called_once()
 
 
+def test_api_mode_builds_no_mailer_even_with_the_sender_settings(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The public API never builds a mailer and never starts an announcement sender."""
+    del engine
+    import boto3
+
+    from policy_atlas.ops import announcements
+
+    client = MagicMock()
+    resume = MagicMock()
+    monkeypatch.setattr(boto3, "client", client)
+    monkeypatch.setattr(announcements, "resume_all", resume)
+    settings = replace(
+        _settings(tmp_path, service_role="api", ops_ui_dir=None),
+        announcement_from_address="Policy Atlas <updates@example.test>",
+        announcement_reply_to="team@example.test",
+        public_site_url="https://site.example.test",
+        public_api_url="https://api.example.test",
+    )
+    app = create_app(settings=settings)
+    with TestClient(app):
+        assert getattr(app.state, "mailer", None) is None
+    assert not any(call.args[:1] == ("sesv2",) for call in client.call_args_list)
+    resume.assert_not_called()
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 def test_ops_self_signup_task_is_optional_and_cancelled(tmp_path: Path, enabled: bool) -> None:
     """The optional sweep task is created only when enabled and stops before disposal."""
@@ -222,3 +260,28 @@ def test_require_ops_allows_only_an_ops_row(engine: Engine, tmp_path: Path) -> N
         response = client.get("/api/v1/ops/organisations", headers=principal.headers)
         assert response.status_code == 200
         assert isinstance(response.json(), list)
+
+
+def test_ops_pages_send_the_content_security_policy_in_the_configured_mode(
+    tmp_path: Path,
+) -> None:
+    """Report-only keeps the framing ban enforced; enforce sends the full policy."""
+    base = _settings(tmp_path, service_role="ops", ops_ui_dir=_ui_bundle(tmp_path))
+    policy = "default-src 'self'; frame-ancestors 'none'"
+
+    def headers(**changes: Any) -> Any:
+        app = create_app(settings=replace(base, **changes))
+        with TestClient(app, raise_server_exceptions=False) as client:
+            return client.get("/people").headers
+
+    reported = headers(ops_csp=policy)
+    assert reported["content-security-policy"] == "frame-ancestors 'none'"
+    assert reported["content-security-policy-report-only"] == policy
+    enforced = headers(ops_csp=policy, ops_csp_enforced=True)
+    assert enforced["content-security-policy"] == policy
+    assert "content-security-policy-report-only" not in enforced
+    unset = headers()
+    assert unset["content-security-policy"] == "frame-ancestors 'none'"
+    assert "content-security-policy-report-only" not in unset
+    api = headers(service_role="api", ops_csp=policy)
+    assert "content-security-policy" not in api

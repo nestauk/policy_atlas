@@ -29,6 +29,7 @@ def _set_required_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", os.environ["DATABASE_URL"])
     monkeypatch.setenv("OIDC_JWKS_URL", "https://dev-issuer.local/jwks")
     monkeypatch.delenv("OIDC_JWKS_PATH", raising=False)
+    monkeypatch.setenv("PUBLIC_SITE_URL", "https://app.example.test")
 
 
 def test_db_pool_settings_default_to_five_and_ten(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -55,18 +56,33 @@ def test_db_pool_settings_honor_environment_overrides(monkeypatch: pytest.Monkey
     assert settings.db_max_overflow == 10
 
 
-@pytest.mark.parametrize(("value", "enabled"), [(None, False), ("0", False), ("1", True)])
-def test_the_theory_of_change_setting_is_on_only_for_1(
-    monkeypatch: pytest.MonkeyPatch, value: str | None, enabled: bool
+@pytest.mark.parametrize("value", [None, "", " , "])
+def test_with_no_features_configured_only_evidence_search_is_on(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
 ) -> None:
-    """`POLICY_ATLAS_THEORY_OF_CHANGE` (task 054, C15): off unless exactly `1`."""
+    """An unset or empty `POLICY_ATLAS_FEATURES_ON` never opens a newer feature."""
     _set_required_env(monkeypatch)
     if value is None:
-        monkeypatch.delenv("POLICY_ATLAS_THEORY_OF_CHANGE", raising=False)
+        monkeypatch.delenv("POLICY_ATLAS_FEATURES_ON", raising=False)
     else:
-        monkeypatch.setenv("POLICY_ATLAS_THEORY_OF_CHANGE", value)
+        monkeypatch.setenv("POLICY_ATLAS_FEATURES_ON", value)
 
-    assert load_settings().theory_of_change_enabled is enabled
+    assert load_settings().features_on == frozenset({"evidence_search"})
+
+
+def test_the_features_on_list_is_read_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_FEATURES_ON", "evidence_search, theory_of_change")
+
+    assert load_settings().features_on == frozenset({"evidence_search", "theory_of_change"})
+
+
+def test_an_unknown_feature_key_stops_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_FEATURES_ON", "evidence_search,mapping_stakeholders")
+
+    with pytest.raises(RuntimeError, match="mapping_stakeholders"):
+        load_settings()
 
 
 def test_db_pool_size_zero_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -134,6 +150,47 @@ def test_self_signup_is_enabled_only_for_one(
         monkeypatch.setenv("POLICY_ATLAS_SELF_SIGNUP", value)
 
     assert load_settings().self_signup_enabled is enabled
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        ("https://v3.policyatlas.uk", True),
+        ("http://localhost:5173", True),
+        ("http://127.0.0.1:8003", True),
+        (None, False),
+        ("http://v3.policyatlas.uk", False),
+        ("https://v3.policyatlas.uk/app", False),
+        ("https://v3.policyatlas.uk?x=1", False),
+        ("https://v3.policyatlas.uk#top", False),
+        ("https://user@v3.policyatlas.uk", False),
+    ],
+)
+def test_ops_mode_requires_a_well_formed_public_site_url(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, accepted: bool
+) -> None:
+    _set_required_env(monkeypatch)
+    if value is None:
+        monkeypatch.delenv("PUBLIC_SITE_URL", raising=False)
+    else:
+        monkeypatch.setenv("PUBLIC_SITE_URL", value)
+    monkeypatch.setenv("POLICY_ATLAS_SERVICE_ROLE", "ops")
+    if accepted:
+        assert load_settings().public_site_url == value
+    else:
+        with pytest.raises(RuntimeError, match="PUBLIC_SITE_URL"):
+            load_settings()
+
+
+def test_the_api_starts_without_a_public_site_url_and_drops_a_trailing_slash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_SERVICE_ROLE", "api")
+    monkeypatch.delenv("PUBLIC_SITE_URL", raising=False)
+    assert load_settings().public_site_url is None
+    monkeypatch.setenv("PUBLIC_SITE_URL", "https://v3.policyatlas.uk/")
+    assert load_settings().public_site_url == "https://v3.policyatlas.uk"
 
 
 def test_self_signup_cap_and_ops_ui_directory_parse(

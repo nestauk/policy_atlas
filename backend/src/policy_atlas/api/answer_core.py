@@ -6,8 +6,13 @@ citation-source resolution) lives here so a Task Agent turn taken while a
 scoping walk is paused on its baseline gate can answer from the same
 evidence, over that walk's pinned component runs, without inheriting the
 chat's reservation, single-flight locks, ``chat_turn`` row or eligibility
-fences. Those stay in ``api.chat_turns``: this module writes no rows and
-takes no locks.
+fences. Those stay in ``api.chat_turns``: this module takes no locks, and the
+only rows it writes are the line reads of an options-scoping task's document
+tools (``document_read``, purpose ``chat``).
+
+On an options-scoping task the answer reads the documents through the
+analysts' tools (catalogue, notes, word search, line read) in place of the
+passage search, because no scope of such a task stores vectors.
 """
 
 from __future__ import annotations
@@ -20,7 +25,12 @@ from typing import Any, Protocol, cast
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.chat_scope import ResolvedRunScope, build_chat_readers
+from policy_atlas.api.chat_scope import (
+    ResolvedRunScope,
+    build_chat_readers,
+    build_record_readers,
+    scoping_document_tools,
+)
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.usage import usage_metadata
@@ -29,21 +39,30 @@ from policy_atlas.evidence_search.extract.quote_verify import (
     build_basis,
     locate_unique_span,
 )
+from policy_atlas.evidence_search.synthesis.section_prompt import (
+    LOOKUP_TOOL_SCHEMA,
+    QUERY_FINDINGS_TOOL_SCHEMA,
+)
 from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     SECTION_TURN_CAP,
+    CarriedHistory,
+    ChunkRetriever,
     ToolExchange,
     build_section_tools,
     gathered_ids,
     run_tool_loop,
 )
 from policy_atlas.options_scoping.labels import DocumentLabels, labels_for_snapshots
-from policy_atlas.runtime.chat_backend import ChatBackend
+from policy_atlas.options_scoping.reads.reads_backend import ANALYST_TOOL_SCHEMAS
+from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, capability_of_task
+from policy_atlas.runtime.chat_backend import ChatBackend, traceable_turn
 from policy_atlas.runtime.chat_context import assemble_chat_frame, window_turns
 from policy_atlas.runtime.chat_floor import apply_citation_floor
 from policy_atlas.runtime.chat_prompt import (
     CHAT_MAX_OUTPUT_TOKENS,
     CHAT_MODEL,
     CHAT_PROMPT_VERSION,
+    CHAT_SCOPING_TOOLS_NOTE,
     build_chat_messages,
 )
 
@@ -52,7 +71,18 @@ _TOOL_LABELS = {
     "search_chunks": "Searching the evidence…",
     "query_findings": "Reading findings…",
     "lookup": "Looking up sources…",
+    "catalogue": "Listing the documents…",
+    "document_notes": "Reading a document's notes…",
+    "search_text": "Searching the documents…",
+    "read_lines": "Reading a document…",
 }
+
+#: The tools offered on an options-scoping task: the analysts' document tools
+#: in place of the passage search, then findings and lookup as on any task.
+_SCOPING_TOOL_SCHEMAS = [*ANALYST_TOOL_SCHEMAS, QUERY_FINDINGS_TOOL_SCHEMA, LOOKUP_TOOL_SCHEMA]
+
+#: The document tools, whose results name the chunks of the lines they return.
+_DOCUMENT_TOOLS = frozenset({"catalogue", "document_notes", "search_text", "read_lines"})
 
 
 class CancelCheck(Protocol):
@@ -384,6 +414,22 @@ def _appraised_chunk_ids(transcript: list[ToolExchange]) -> set[str]:
     return appraised
 
 
+def _document_chunk_ids(transcript: list[ToolExchange]) -> set[str]:
+    """Extract the chunk ids the document tools returned lines from."""
+    found: set[str] = set()
+    for exchange in transcript:
+        if exchange["tool"] not in _DOCUMENT_TOOLS:
+            continue
+        result = exchange["result"]
+        hits = result.get("hits")
+        for part in [result, *(hits if isinstance(hits, list) else [])]:
+            groups = part.get("chunks") if isinstance(part, dict) else None
+            for group in groups if isinstance(groups, list) else []:
+                if isinstance(group, dict) and isinstance(group.get("chunk_id"), str):
+                    found.add(group["chunk_id"])
+    return found
+
+
 def _trace_id(root_span: Any) -> str | None:
     """Read the SDK-exposed trace id without pretending one exists in no-op mode."""
     if root_span is None:
@@ -464,9 +510,14 @@ def answer_over_scope(
 
     with engine.connect() as conn:
         frame = assemble_chat_frame(conn, task_id=task_id, entry_artefact_id=entry_artefact_id)
-    retriever, findings_reader, lookup_reader = build_chat_readers(
-        engine, scope, task_id, embedding_backend=backends.embedding
-    )
+        scoping = capability_of_task(conn, task_id) == OPTIONS_SCOPING
+    retriever: ChunkRetriever | None = None
+    if scoping:
+        findings_reader, lookup_reader = build_record_readers(engine, scope, task_id)
+    else:
+        retriever, findings_reader, lookup_reader = build_chat_readers(
+            engine, scope, task_id, embedding_backend=backends.embedding
+        )
     tools = build_section_tools(
         retriever=retriever,
         findings_reader=findings_reader,
@@ -477,13 +528,29 @@ def answer_over_scope(
         window=[(turn.user_message, turn.answer) for turn in window_turns(window)],
         question=question,
     )
+    tool_kwargs: dict[str, Any] = {}
+    if scoping:
+        tools = {
+            **tools,
+            **scoping_document_tools(engine, task_id, prompt_version=CHAT_PROMPT_VERSION),
+        }
+        messages[0] = {
+            **messages[0],
+            "content": messages[0]["content"] + CHAT_SCOPING_TOOLS_NOTE,
+        }
+        tool_kwargs["tools"] = _SCOPING_TOOL_SCHEMAS
 
     call_count = 0
+    # This answer's model turns, in memory only: sent back on its later
+    # requests. The next answer starts again from the stored chat history.
+    carried = CarriedHistory()
 
     def turn_fn(transcript: list[ToolExchange], *, force_emit: bool) -> Any:
         nonlocal call_count
         _stop()
         call_count += 1
+        carried.catch_up(transcript)
+        carried_kwargs = carried.kwargs()
 
         def _call() -> Any:
             # The delta sink rides every turn: the backend only streams
@@ -495,6 +562,8 @@ def answer_over_scope(
                 force_emit=force_emit,
                 max_output_tokens=CHAT_MAX_OUTPUT_TOKENS,
                 on_delta=_emit_delta,
+                **carried_kwargs,
+                **tool_kwargs,
             )
 
         def _record(span: Any, result: tuple[dict[str, Any], Any]) -> None:
@@ -505,7 +574,7 @@ def answer_over_scope(
                     "tool_exchanges": len(transcript),
                     "force_emit": force_emit,
                 },
-                output=response,
+                output=traceable_turn(response),
                 metadata={
                     "prompt_version": CHAT_PROMPT_VERSION,
                     "call_index": call_count,
@@ -524,9 +593,11 @@ def answer_over_scope(
             call=_call,
             update=_record,
         )
+        tool_calls = response.get("tool_calls", [])
+        carried.expect(response.get("carried"), calls=len(tool_calls))
         return {
             "emission": response.get("answer"),
-            "tool_calls": response.get("tool_calls", []),
+            "tool_calls": tool_calls,
             "malformed": 0,
         }, usage
 
@@ -562,12 +633,16 @@ def answer_over_scope(
         emission = loop["emission"]
         if emission is None:
             raise RuntimeError("chat loop completed without an answer emission")
+        gathered = gathered_ids(loop["transcript"])
+        # A line the document tools returned may be cited: the floor's
+        # appraisal check is for passage search, which these tasks do not use.
+        document_chunk_ids = _document_chunk_ids(loop["transcript"])
         floored = apply_citation_floor(
             emission,
-            tool_chunk_ids=gathered_ids(loop["transcript"])["chunk_ids"],
-            tool_finding_ids=gathered_ids(loop["transcript"])["finding_ids"],
+            tool_chunk_ids=gathered["chunk_ids"] | document_chunk_ids,
+            tool_finding_ids=gathered["finding_ids"],
             frame_chunk_ids=set(frame.citable_chunk_ids),
-            appraised_chunk_ids=_appraised_chunk_ids(loop["transcript"]),
+            appraised_chunk_ids=_appraised_chunk_ids(loop["transcript"]) | document_chunk_ids,
         )
         # Trace-level I/O makes the turn legible from the trace *list*
         # (the persisted floored answer, not the raw emission — the

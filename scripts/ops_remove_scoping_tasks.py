@@ -76,6 +76,13 @@ RESULT_TABLES: tuple[str, ...] = (
     "synthesis_result",
     "source_tag",
     "search_coverage_record",
+    "document_read",
+    "scoping_paper",
+    "option_assessment",
+    "scoping_report",
+    "baseline_measure",
+    "baseline_driver",
+    "baseline_power",
 )
 
 #: Child-before-parent deletion order for every table that carries a
@@ -107,11 +114,23 @@ RESULT_TABLES: tuple[str, ...] = (
 #:   named by ``task_link.option_id``, whose rows are already gone);
 #:   ``longlist_result`` FKs to ``runs`` and ``evidence_scope``;
 #:   ``intervention_profile_record`` FKs to ``source_extraction_record``.
+#: - The document reads and baseline rows lead too: ``document_read`` FKs to
+#:   ``task_source_snapshot`` and every one of them to ``capability_run``.
+#: - ``scoping_paper`` FKs to ``option_assessment``, so it precedes it; the
+#:   assessment FKs to ``option``, ``evidence_scope`` and ``artefact``, and the
+#:   report to ``artefact`` and ``capability_run``: both precede them.
 #:
 #: Never touched — corpus-level, shared between tasks: ``source_snapshot``,
 #: ``chunk``, ``chunk_embedding``. ``finding_reference_union`` is a VIEW, not
 #: a table: never deleted from.
 TASK_ID_TABLES: tuple[str, ...] = (
+    "document_read",
+    "scoping_paper",
+    "option_assessment",
+    "scoping_report",
+    "baseline_measure",
+    "baseline_driver",
+    "baseline_power",
     "option_membership",
     "option_relation",
     "option",

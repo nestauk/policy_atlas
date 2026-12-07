@@ -483,7 +483,7 @@ describe("PastRunLine — a run the stream is not following", () => {
       stages: [
         { stage: "acquire", label: "Searching", status: "completed", started_at: "2026-11-04T10:00:00Z", ended_at: "2026-11-04T10:01:00Z", summary: { acquired: 312 }, counts: [{ value: 312, noun: "found" }] },
         { stage: "screen", label: "Screening", status: "completed", started_at: "2026-11-04T10:01:00Z", ended_at: "2026-11-04T10:02:30Z", summary: { relevant: 118 }, counts: [] },
-        { stage: "synthesise", label: "Writing", status: "completed", started_at: "2026-11-04T10:05:00Z", ended_at: "2026-11-04T10:14:00Z", summary: {} },
+        { stage: "baseline_write", label: "Writing", status: "completed", started_at: "2026-11-04T10:05:00Z", ended_at: "2026-11-04T10:14:00Z", summary: {} },
       ],
     } as Partial<TaskAgentThreadRun>);
 
@@ -514,6 +514,13 @@ describe("PastRunLine — a run the stream is not following", () => {
     past({ run: run({ purpose: "baseline" }), capability: "options_scoping" });
     expect(screen.getByText("The baseline is ready")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Read it →" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=baseline`);
+  });
+
+  it("words a past assessment walk as the options assessed and the report ready, never the baseline", () => {
+    const { container } = past({ run: run({ purpose: "assessment" }), capability: "options_scoping" });
+    expect(screen.getByText("The options are assessed")).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/baseline/i);
+    expect(screen.getByRole("link", { name: "Read it →" })).toHaveAttribute("href", `/tasks/${TASK_ID}/result?view=report`);
   });
 
   it("folds its steps behind Show steps, as the ended card does, with their counts, times and links", async () => {

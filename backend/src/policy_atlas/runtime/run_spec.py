@@ -50,6 +50,26 @@ COMPONENT_REGISTRY: dict[str, dict[str, list[str]]] = {
     "toc_summarise": {"requires": ["evidence_scope_id"]},
     "toc_report": {"requires": ["evidence_scope_id"]},
     "shortlist": {"requires": ["evidence_scope_id"]},
+    # One status call over the longlist's options.
+    "longlist_status": {"requires": ["evidence_scope_id"]},
+    # One first read of each document that passed the screen.
+    "first_read": {"requires": ["evidence_scope_id"]},
+    # The baseline chain: its search plan, ledger, five papers and writer.
+    "baseline_search_plan": {"requires": ["evidence_scope_id"]},
+    "measures_ledger": {"requires": ["evidence_scope_id"]},
+    "baseline_analysts": {"requires": ["evidence_scope_id"]},
+    "baseline_write": {"requires": ["evidence_scope_id"]},
+    # An assessment run (its option walks, then the report) and one option's walk.
+    "assess_options": {"requires": ["evidence_scope_id"]},
+    "scoping_report": {"requires": ["evidence_scope_id"]},
+    "option_search_plan": {"requires": ["evidence_scope_id"]},
+    "option_screen": {"requires": ["evidence_scope_id"]},
+    "scheme_ledger": {"requires": ["evidence_scope_id"]},
+    "option_map": {"requires": ["evidence_scope_id"]},
+    "option_analysts": {"requires": ["evidence_scope_id"]},
+    "option_claims": {"requires": ["evidence_scope_id"]},
+    "page_write": {"requires": ["evidence_scope_id"]},
+    "option_preferences": {"requires": ["evidence_scope_id"]},
 }
 VALID_COMPONENTS = set(COMPONENT_REGISTRY.keys())
 

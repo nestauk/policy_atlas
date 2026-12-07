@@ -33,6 +33,8 @@ Presently we are considering the following **Capabilities:**
 
 **Evidence base:** the collection of documents collected by an Evidence search. The word stays: "evidence base" names the collected sources, "Evidence search" names the capability, and the synthesised output is the report (owner ruling, 2026-09-04).
 
+**Feature:** a part of the product that is on or off for each person. An operator sets it on the ops pages: each feature has a default for the environment, and a person, a cohort or an organisation can have its own setting (ADR 0052). Today each feature is one Capability and uses the same key (`evidence_search`, `options_scoping`, `theory_of_change`); later a feature can be something that is not a Capability. The ops pages say "feature"; the product's own pages keep "Capability" language.
+
 **Capability Components (Components):** an internal backend concept. Components carry out specific processing steps of a Capability (eg, search, screening, evidence type classification), can be combined in different ways, and generate Artefacts (such as synthesis reports or screened source lists) that then form a Task's Artefacts. They can modify and enable different gradations/variations of a Capability, such as extractions component only running on Evidence search runs with "Detailed report" enabled.
 
 **Task:** a single use of a Capability, that generates Artefacts (eg, a report, source list) and organises them across "tabs" such as Results and Sources

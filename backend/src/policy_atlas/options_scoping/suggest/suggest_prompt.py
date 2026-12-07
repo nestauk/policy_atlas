@@ -43,8 +43,7 @@ SUGGEST_BOUND = 10
 SUGGEST_MAX_OUTPUT_TOKENS = 16_384
 
 # The fenced inputs are bounded against a runaway artefact, not filtered:
-# well above any baseline or report the product has written.
-SUGGEST_SECTION_MAX = 20_000
+# well above any report the product has written.
 SUGGEST_REPORT_MAX = 60_000
 SUGGEST_FIELD_MAX = 2_000
 
@@ -276,33 +275,10 @@ def _existing_option_data(option: dict[str, str]) -> dict[str, str]:
     }
 
 
-def _section_block(title: str, body: str) -> str:
-    safe_title = _fence_safe(sanitize_prompt_field(title, max_chars=SUGGEST_FIELD_MAX))
-    safe_body = _fence_safe(sanitize_prompt_field(body, max_chars=SUGGEST_SECTION_MAX))
-    return f'<section title="{safe_title}">\n{safe_body}\n</section>'
-
-
-def render_baseline_blocks(baseline_sections: list[tuple[str, str]]) -> str:
-    """Render the baseline's sections as fenced data blocks.
-
-    Shared by every longlist prompt that reads the baseline as reference
-    (task 046, item 9).
-
-    Args:
-        baseline_sections: ``(title, markdown)`` per baseline section, in
-            document order.
-
-    Returns:
-        One block per section, or a plain line when there is none.
-    """
-    blocks = [_section_block(title, body) for title, body in baseline_sections]
-    return "\n\n".join(blocks) if blocks else "No baseline sections."
-
-
 def build_suggest_messages(
     *,
     plan: SuggestPlanContext,
-    baseline_sections: list[tuple[str, str]],
+    baseline: str,
     linked_reports: list[LinkedReportContext],
     bound: int = SUGGEST_BOUND,
 ) -> list[ChatCompletionMessageParam]:
@@ -310,8 +286,7 @@ def build_suggest_messages(
 
     Args:
         plan: The plan fields the step reads.
-        baseline_sections: ``(title, markdown)`` per baseline section, in
-            document order.
+        baseline: The baseline's short form, one fenced block for each part.
         linked_reports: One entry per linked Evidence search task with a
             report, in link order; empty when none.
         bound: The suggestion bound.
@@ -362,7 +337,7 @@ def build_suggest_messages(
                 bound=bound,
                 levers_json=json.dumps(lever_types_as_data(), ensure_ascii=False),
                 plan_json=plan_json,
-                baseline_blocks=render_baseline_blocks(baseline_sections),
+                baseline_blocks=baseline,
                 linked_reports=reports,
             ),
         },

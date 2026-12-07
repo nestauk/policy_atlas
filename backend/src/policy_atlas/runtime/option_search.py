@@ -48,13 +48,15 @@ import uuid
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from psycopg.errors import LockNotAvailable
 from pydantic import ValidationError
 from sqlalchemy import Integer, cast, func, select, update
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import OperationalError
 
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import events, tracing
@@ -68,10 +70,12 @@ from policy_atlas.runtime.capability_registry import (
 )
 from policy_atlas.runtime.scoping_plan import (
     ACQUIRE_ONLY_KEY,
+    ASSESSMENT_PURPOSE,
     BASELINE_CONFIRM,
     OPTION_SEARCH_CAP,
     TARGETED_PURPOSE,
     ScopingPlan,
+    scoping_scope_context,
 )
 from policy_atlas.runtime.toc_plan import TOC_LINK_SCALE_KEY, TOC_REFORMULATE_KEY
 from policy_atlas.runtime.walk_pool import TOC_ITEM_WIDTH, option_search_pool, toc_item_pool
@@ -94,6 +98,9 @@ TOC_NEW_LINK_SEARCHES_STAGE = "toc_new_link_searches"
 #: The stage of the third fan-out: one reformulated search per link the judge
 #: left with too little evidence.
 TOC_RETRY_SEARCHES_STAGE = "toc_retry_searches"
+
+#: The stage an assessment run's option walks run under.
+OPTION_ASSESSMENTS_STAGE = "option_assessments"
 
 #: How long the longlist walk waits for its option searches, counted from the
 #: join (the parent's own broad chain has already run by then). Fifteen
@@ -181,7 +188,9 @@ def run_option_search(
     Returns:
         The child walk's ``capability_run_id``.
     """
-    scope_context: dict[str, Any] = {"capability": OPTIONS_SCOPING, "option_id": str(option_id)}
+    scope_context = scoping_scope_context(
+        {"capability": OPTIONS_SCOPING, "option_id": str(option_id)}
+    )
     if parent_capability_run_id is not None:
         # A longlist walk's option search only acquires: the
         # composer reads this key; the parent's one screen judges the pool.
@@ -224,6 +233,8 @@ class ChildSearchRequest:
             options-scoping child runs :func:`unattended_plan`).
         plan_id: The plan version the child runs.
         pool: The pool it runs on; ``None`` is the option-search pool.
+        purpose: The intent record's purpose: ``targeted`` for a search, or
+            ``assessment`` for an option's assessment walk.
     """
 
     intent: str
@@ -231,6 +242,7 @@ class ChildSearchRequest:
     plan: Any
     plan_id: uuid.UUID
     pool: Callable[[], ThreadPoolExecutor] | None = None
+    purpose: str = TARGETED_PURPOSE
 
 
 def run_child_search(
@@ -270,7 +282,7 @@ def run_child_search(
                 intent=request.intent,
                 context=request.context,
                 created_at=datetime.now(UTC),
-                purpose=TARGETED_PURPOSE,
+                purpose=request.purpose,
                 plan_id=request.plan_id,
             )
         )
@@ -879,6 +891,8 @@ def join_option_searches(
     child_ids: list[uuid.UUID],
     stage: str = OPTION_SEARCHES_STAGE,
     timeout: float | None = None,
+    walk_timeout: float | None = None,
+    on_walks_cut: Callable[[list[uuid.UUID]], None] | None = None,
 ) -> JoinOutcome:
     """The join barrier: wait for every child, outside any transaction.
 
@@ -887,7 +901,10 @@ def join_option_searches(
     counts as ended when its pool job is no longer pending (it raised before
     opening, or the process that submitted it is gone). At the timeout, a
     straggler with a row is marked ``interrupted``; one still queued is
-    cancelled or abandoned so it never starts. Emits the stage's completion.
+    cancelled or abandoned so it never starts. With ``walk_timeout``, a child
+    is also cut off on its own once it has run that long since its row opened
+    (a child still queued for its pool is not timed). Emits the stage's
+    completion.
 
     Args:
         engine: Database engine.
@@ -896,6 +913,10 @@ def join_option_searches(
         child_ids: The children the fan-out dispatched.
         stage: The barrier stage the completion is emitted under.
         timeout: Seconds to wait; ``None`` uses :data:`OPTION_SEARCH_JOIN_TIMEOUT`.
+        walk_timeout: Seconds each child may run from its row's start, or
+            ``None`` for no limit of its own.
+        on_walks_cut: Called with the children ``walk_timeout`` cut off, as
+            soon as they are marked ``interrupted``.
 
     Returns:
         The counts.
@@ -904,6 +925,7 @@ def join_option_searches(
     statuses: dict[uuid.UUID, str] = {}
     pending: list[uuid.UUID] = list(child_ids)
     sources = 0
+    cut: list[uuid.UUID] = []
     # The progress poll started at the fan-out ends here: from now on this
     # loop publishes the same line.
     _stop_progress_poll(parent_id)
@@ -912,10 +934,24 @@ def join_option_searches(
             engine, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
         )
         pending = [child for child in child_ids if not _ended(child, statuses.get(child))]
+        if walk_timeout is not None and pending:
+            overdue = _running_since_before(
+                engine,
+                task_id=task_id,
+                child_ids=pending,
+                cutoff=datetime.now(UTC) - timedelta(seconds=walk_timeout),
+            )
+            if overdue:
+                cut.extend(_interrupt_children(engine, task_id=task_id, child_ids=overdue))
+                if on_walks_cut is not None:
+                    on_walks_cut(overdue)
+                pending = [child for child in pending if child not in overdue]
         if not pending or time.monotonic() >= deadline:
             break
         time.sleep(OPTION_SEARCH_JOIN_POLL)
-    interrupted = _interrupt_children(engine, task_id=task_id, child_ids=pending)
+    interrupted = cut + _interrupt_children(engine, task_id=task_id, child_ids=pending)
+    for child in cut:
+        statuses[child] = "interrupted"
     for child in pending:
         statuses[child] = "interrupted"
     finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
@@ -983,24 +1019,27 @@ def _publish_progress(
         statuses = child_walks(conn, task_id=task_id, parent_id=parent_id)
         sources = child_acquired_total(conn, child_ids=child_ids)
     finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
+    unit = "searches"
+    if stage == OPTION_SEARCHES_STAGE:
+        line = activity(
+            "option_searches.progress", done=finished, total=len(child_ids), sources=sources
+        )
+    elif stage == OPTION_ASSESSMENTS_STAGE:
+        # An option is done when its walk has ended, however it ended.
+        finished = sum(1 for child in child_ids if statuses.get(child) in _TERMINAL)
+        line = activity("option_assessments.progress", done=finished, total=len(child_ids))
+        unit = "options"
+    else:
+        line = activity(
+            "toc_searches.progress", done=finished, total=len(child_ids), found=sources
+        )
     tick_hub.publish_tick(
         task_id,
         stage=stage,
-        activity=(
-            activity(
-                "option_searches.progress",
-                done=finished,
-                total=len(child_ids),
-                sources=sources,
-            )
-            if stage == OPTION_SEARCHES_STAGE
-            else activity(
-                "toc_searches.progress", done=finished, total=len(child_ids), found=sources
-            )
-        ),
+        activity=line,
         done=finished,
         total=len(child_ids),
-        unit="searches",
+        unit=unit,
         run_id=parent_id,
     )
     return statuses, sources
@@ -1089,6 +1128,104 @@ def _stop_progress_poll(parent_id: uuid.UUID) -> None:
         thread.join(timeout=5.0)
 
 
+def _running_since_before(
+    engine: Engine, *, task_id: uuid.UUID, child_ids: list[uuid.UUID], cutoff: datetime
+) -> list[uuid.UUID]:
+    """The active children whose row opened before ``cutoff``."""
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(capability_run.c.capability_run_id)
+                .where(capability_run.c.task_id == task_id)
+                .where(capability_run.c.capability_run_id.in_(child_ids))
+                .where(capability_run.c.status.in_(("running", "paused")))
+                .where(capability_run.c.started_at < cutoff)
+            ).scalars()
+        )
+
+
+def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UUID) -> bool:
+    """Whether a child walk was cut off by its parent while it ran.
+
+    A child the join or its parent's end marked ``interrupted`` (or abandoned)
+    keeps running on its worker until it checks: the runner asks before each
+    step and stops without writing more.
+
+    Args:
+        engine: Database engine.
+        task_id: The task.
+        capability_run_id: The child walk.
+
+    Returns:
+        Whether the walk is abandoned or its row no longer active.
+    """
+    with _handles_lock:
+        if capability_run_id in _abandoned:
+            return True
+    with engine.connect() as conn:
+        status = conn.execute(
+            select(capability_run.c.status)
+            .where(capability_run.c.task_id == task_id)
+            .where(capability_run.c.capability_run_id == capability_run_id)
+        ).scalar_one_or_none()
+    return status is not None and status not in ("running", "paused")
+
+
+def child_walk_cut_off_before_commit(
+    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
+) -> bool:
+    """Whether an assessment's option walk was cut off, checked inside the step's transaction.
+
+    :func:`walk_cut_off` runs before a step; a parent can cut the walk off while
+    the step runs. Asked just before the step's transaction commits, with the
+    walk row locked, so the parent cannot mark the walk between this check and
+    the commit. Only an assessment's option walk (a child under the assessment
+    purpose) is checked; every other walk commits its step as it always has.
+
+    Args:
+        conn: The step's open transaction.
+        task_id: The task.
+        capability_run_id: The walk.
+
+    Returns:
+        Whether the walk is an option walk its parent has cut off; the caller
+        then rolls the step back.
+    """
+    walk = conn.execute(
+        select(capability_run.c.parent_capability_run_id, evidence_scope.c.purpose)
+        .select_from(
+            capability_run.join(
+                evidence_scope,
+                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                & (evidence_scope.c.task_id == capability_run.c.task_id),
+            )
+        )
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == capability_run_id)
+    ).one_or_none()
+    if walk is None or walk.parent_capability_run_id is None or walk.purpose != ASSESSMENT_PURPOSE:
+        return False
+    with _handles_lock:
+        if capability_run_id in _abandoned:
+            return True
+    try:
+        # NOWAIT: only a writer ending the walk ever holds a child's row, and
+        # waiting on it could deadlock (that writer next appends an event,
+        # whose sequence this transaction may already hold).
+        with conn.begin_nested():
+            status = conn.execute(
+                select(capability_run.c.status)
+                .where(capability_run.c.task_id == task_id)
+                .where(capability_run.c.capability_run_id == capability_run_id)
+                .with_for_update(nowait=True)
+            ).scalar_one()
+    except OperationalError as exc:
+        if isinstance(exc.orig, LockNotAvailable):
+            return True
+        raise
+    return status not in ("running", "paused")
+
+
 def _ended(child: uuid.UUID, status: str | None) -> bool:
     if status is not None:
         return status in _TERMINAL
@@ -1154,6 +1291,7 @@ def abandon_children(
                 TOC_ITEM_SEARCHES_STAGE,
                 TOC_NEW_LINK_SEARCHES_STAGE,
                 TOC_RETRY_SEARCHES_STAGE,
+                OPTION_ASSESSMENTS_STAGE,
             )
             for child in dispatched_children(
                 conn, task_id=task_id, parent_id=parent_id, stage=stage

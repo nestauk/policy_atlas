@@ -221,6 +221,9 @@ bedrock-runtime = [
 cognito-idp = [
     { name = "mypy-boto3-cognito-idp" },
 ]
+sesv2 = [
+    { name = "mypy-boto3-sesv2" },
+]
 
 [[package]]
 name = "botocore"
@@ -1279,14 +1282,14 @@ html-clean = [
 
 [[package]]
 name = "lxml-html-clean"
-version = "0.4.5"
+version = "0.4.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lxml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0a/63/195dfdde380a84df309e3bccf4384b034b745dba43426886f7ae623b4fba/lxml_html_clean-0.4.5.tar.gz", hash = "sha256:e2a4c7d5beedd17cd7b484d848a0571e54baa239a4f9df5546e3acba7f990560", size = 24142 }
+sdist = { url = "https://files.pythonhosted.org/packages/a4/3f/0472a5f672dd958fce055a0344f7f89df930f18eb92344429e5b94e6e968/lxml_html_clean-0.4.7.tar.gz", hash = "sha256:840112c2c8a5698adf61adddc84dc978a882f4e0eb2e5639811559f9a96073e6", size = 30484 }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/bd/6e2b76a6c5dee10397db9c929f0c5066766ec1036046f0335b7ca7ca08b8/lxml_html_clean-0.4.5-py3-none-any.whl", hash = "sha256:c76fcadd1e5bfb9b8bafc2200d51e4e78eb0dad67f56881c21dfb6484c7e7746", size = 14573 },
+    { url = "https://files.pythonhosted.org/packages/b4/7d/48981b2d515ee26a484a505b7478ac0b03ef1084f560e752f37cc35a7452/lxml_html_clean-0.4.7-py3-none-any.whl", hash = "sha256:f93785f536c0a3fd595dabf9fc00aea2d1538ca7953227933576a3586f6f77e5", size = 16520 },
 ]
 
 [[package]]
@@ -1436,6 +1439,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/31/17/529be73e0cd5a9cebeac8ddf5a06926c7021eda7e61943bd6f1c8a904a48/mypy_boto3_cognito_idp-1.44.6.tar.gz", hash = "sha256:de74d1109ff6fe47dc0094875b6d9db8cc6abb69112f798b64b21b575c7e2b97", size = 60286 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0c/22/74308fbccc14e11ffae4c91a21a8e4a1c827d4bc4cc97be3e3bea7d7febb/mypy_boto3_cognito_idp-1.44.6-py3-none-any.whl", hash = "sha256:0063eb3467bad64ebe9f9f648cff7322103da5c55bbeb87396512ad0cdcc430e", size = 66857 },
+]
+
+[[package]]
+name = "mypy-boto3-sesv2"
+version = "1.44.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f0/50/a3eebec0c4be5d8d6e87b79fa76796a5741538454e70ac6beea1e40cac1c/mypy_boto3_sesv2-1.44.6.tar.gz", hash = "sha256:f9314d1c80866006155fe7384810800d6d974f7bcf3427059ea028fb96214bb3", size = 50082 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/22/4b/9743cc6691ef9bb149ee1b63e5518844b197d4d394f6c0cfd0243b49e45a/mypy_boto3_sesv2-1.44.6-py3-none-any.whl", hash = "sha256:c382293e8e04c3ceb731becfe70632fd3ddeadeca288957768a1096ac333a220", size = 56081 },
 ]
 
 [[package]]
@@ -1992,7 +2004,7 @@ dev = [
     { name = "types-psycopg2" },
 ]
 ops = [
-    { name = "boto3-stubs", extra = ["bedrock-runtime", "cognito-idp"] },
+    { name = "boto3-stubs", extra = ["bedrock-runtime", "cognito-idp", "sesv2"] },
 ]
 
 [package.metadata]
@@ -2036,7 +2048,7 @@ dev = [
     { name = "ruff", specifier = ">=0.4" },
     { name = "types-psycopg2" },
 ]
-ops = [{ name = "boto3-stubs", extras = ["cognito-idp", "bedrock-runtime"], specifier = ">=1.44.6,<2" }]
+ops = [{ name = "boto3-stubs", extras = ["cognito-idp", "bedrock-runtime", "sesv2"], specifier = ">=1.44.6,<2" }]
 
 [[package]]
 name = "posthog"

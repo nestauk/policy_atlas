@@ -36,6 +36,12 @@
 # that sets nothing keeps them. Streamed chat is the exception to the retry:
 # its timeout bounds the wait between chunks, and it is never tried twice.
 #
+# stream = true (optional) sends a step's one-shot structured call as a stream and
+# gathers the answer. A long answer then keeps the connection busy while it is
+# written, and timeout_s bounds the wait between two pieces of the answer instead
+# of the whole call, so a request that goes silent is given up early and tried
+# again. The answer is parsed and checked exactly as the ordinary call's is.
+#
 # first_content_s (optional, streamed steps only) is how many seconds a streamed
 # call may wait for the first words of its answer before the app gives up on the
 # stream and makes the step's ordinary call instead. A route's step table may
@@ -80,9 +86,9 @@ synthesise_propose_sections = { tier = "standard", reasoning_effort = "none", ti
 synthesise_write_block_summary = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }
 synthesise_write_artefact_summary = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }
 synthesise_judge_summary = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }
-synthesise_section_turn = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }   # section turns and the repair share this step (D10)
-synthesise_section_emit = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }   # the streamed final turn (task 058, D1): tools kept with tool_choice none, no response_format (the reply is parsed as the emit_section arguments), outside the retry loop
-synthesise_write_key_findings = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }
+synthesise_section_turn = { tier = "standard", reasoning_effort = "low", timeout_s = 120 }   # section turns and the repair share this step
+synthesise_section_emit = { tier = "standard", reasoning_effort = "low", timeout_s = 120 }   # the streamed final turn: tools kept with tool_choice none, no response_format (the reply is parsed as the emit_section arguments), outside the retry loop
+synthesise_write_key_findings = { tier = "standard", reasoning_effort = "medium", timeout_s = 120 }
 synthesise_write_case_studies = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }
 synthesise_write_source_note = { tier = "fast", reasoning_effort = "medium", timeout_s = 30 }
 synthesise_write_intro = { tier = "fast", reasoning_effort = "medium", timeout_s = 30 }
@@ -90,7 +96,7 @@ judge_grounding = { tier = "fast", reasoning_effort = "medium", timeout_s = 120 
 # --- Conversation and agents -----------------------------------------------
 task_title = { tier = "fast", reasoning_effort = "low", timeout_s = 20 }   # one short line from the confirmed question (task 058, round 14)
 chat_title = { tier = "fast", reasoning_effort = "low", timeout_s = 20 }   # one short line from the chat's first message (task 058, round 14)
-chat = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }   # the tool turn, the prose stream and the final parse share this step
+chat = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }   # the tool turn, the prose stream and the final parse share this step. No reasoning: at low the forced tool turns reasoned for up to 46 s each on a live answer
 agent_route = { tier = "standard", reasoning_effort = "medium", timeout_s = 60 }
 agent_triage = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
 agent_decide = { tier = "standard", reasoning_effort = "medium", timeout_s = 60 }
@@ -100,7 +106,7 @@ agent_option_design = { tier = "standard", reasoning_effort = "medium", timeout_
 agent_suggest = { tier = "standard", reasoning_effort = "medium", timeout_s = 60 }
 task_agent_turn = { tier = "standard", reasoning_effort = "medium", timeout_s = 60 }
 # --- Options scoping (the judgment calls run on the strongest tier) ----------
-task_agent_scoping_turn = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
+task_agent_scoping_turn = { tier = "standard", reasoning_effort = "low", timeout_s = 60 }   # was frontier at low effort; standard was enough on a replay
 # timeout_s 60, not 300 (task 056, owner 2026-11-02): the longlist and profile calls take 5 to 20 s, so a
 # stalled request is retried after a minute, not five.
 longlist_discover = { tier = "frontier", reasoning_effort = "low", timeout_s = 60 }
@@ -108,17 +114,45 @@ longlist_assign = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
 longlist_themes = { tier = "standard", reasoning_effort = "medium", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
 longlist_assign_themes = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
 longlist_type = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
-longlist_constrain = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
-longlist_distinct = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
-longlist_authority = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
+longlist_constrain = { tier = "standard", reasoning_effort = "low", timeout_s = 60 }   # was frontier at low effort; standard was enough on a replay
+longlist_distinct = { tier = "standard", reasoning_effort = "low", timeout_s = 60 }   # was frontier at low effort; standard was enough on a replay
+longlist_authority = { tier = "standard", reasoning_effort = "low", timeout_s = 60 }   # was frontier at low effort; standard was enough on a replay
 longlist_shortlist = { tier = "frontier", reasoning_effort = "low", timeout_s = 60 }
 shortlist_note = { tier = "standard", reasoning_effort = "low", timeout_s = 30 }   # the not-covered note written alone from the places (task 058, round 14; owner 2026-11-09: standard at low, the frontier call was slow)
 option_profile_line = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
-option_profile_potential_impact = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
-option_profile_ambition = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
+option_profile_potential_impact = { tier = "standard", reasoning_effort = "low", timeout_s = 60 }   # was frontier at low effort; standard was enough on a replay
+option_profile_ambition = { tier = "standard", reasoning_effort = "low", timeout_s = 60 }   # was frontier at low effort; standard was enough on a replay
 option_profile_setting = { tier = "standard", reasoning_effort = "high", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
 option_profile_fold = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
 option_profile_place_sentences = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
+first_read = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }   # one document's notes, outline and card
+longlist_status = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }   # every option against the stored measures
+# The baseline chain. Starting timeouts, to be set from staging timings:
+# the analyst's 480 s is for one turn request of its tool loop, not the whole loop.
+baseline_search_plan = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }
+measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 240 }
+measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
+baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
+baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed: timeout_s is the longest wait between pieces; probes saw one pause of about 225 s mid-answer
+baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
+# One option's assessment. Starting timeouts, to be set from staging timings:
+# the analyst's 900 s is for one turn request of its tool loop, not the whole loop.
+option_search_plan = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+option_screen = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }
+scheme_ledger = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+option_map = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }
+option_chain_repair = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+option_placement = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+page_write = { tier = "standard", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
+page_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
+page_write_summary_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # as the sentence repair
+option_preferences = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+# The report over the assessed options: one call on the top model (a starting timeout).
+scoping_report = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
+scoping_report_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
+scoping_report_summary_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # as the sentence repair
+baseline_write_summary_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # as the sentence repair
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle
 # tier). Effort as the branch sent it: "none" on Terra (the judge was measured at it;
@@ -224,8 +258,8 @@ search_generate_queries = { timeout_s = 15 }         # n 95, p99 3.5 s (floor)
 synthesise_propose_sections = { timeout_s = 15 }     # n 30, p99 4.3 s (floor)
 synthesise_write_block_summary = { timeout_s = 15 }  # n 254, p99 2.7 s (floor)
 synthesise_judge_summary = { timeout_s = 15 }        # n 277, p99 2.3 s (floor)
-synthesise_section_turn = { timeout_s = 25 }         # n 424, p99 11.0 s (repair shares the step)
-synthesise_section_emit = { timeout_s = 25 }         # inherits the section turn's bound as the gap allowed between chunks (task 058 plan, owner item 2)
+synthesise_section_turn = { timeout_s = 60 }         # interim while the step reasons; re-size from staging at twice the healthy p99 (ADR 0043). Repair shares the step
+synthesise_section_emit = { timeout_s = 60 }         # same bound as the section turn, whose cached prompt start and effort it shares
 synthesise_write_source_note = { timeout_s = 15 }    # n 33, p99 1.8 s (floor)
 longlist_assign = { timeout_s = 50 }                 # n 71, p99 22.6 s
 option_profile_line = { timeout_s = 85 }             # n 65, p99 41.7 s (above today's 60)

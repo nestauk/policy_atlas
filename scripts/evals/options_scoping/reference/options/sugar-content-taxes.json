@@ -1,0 +1,113 @@
+{
+  "option": "Sugar-content taxes on food and drinks",
+  "question": "What interventions could reduce childhood obesity? (United Kingdom)",
+  "source": {
+    "title": "Blueprint for halving obesity: 'Expand the soft drinks industry levy' and 'Tax sugar and salt sold in processed foods', with the linked rapid review of fiscal interventions",
+    "publisher": "Nesta",
+    "year": 2024,
+    "url": "https://blueprint.nesta.org.uk/intervention/expand-the-soft-drinks-industry-levy/",
+    "more_urls": [
+      "https://blueprint.nesta.org.uk/intervention/tax-sugar-salt-sold-in-processed-foods/"
+    ],
+    "licence_note": "The Blueprint site states no licence; the key points below are our own words and no text is copied."
+  },
+  "key_points": [
+    {
+      "id": "p1",
+      "point": "The UK Soft Drinks Industry Levy cut the calories people take from soft drinks, and most of that cut came from manufacturers changing recipes, not from shoppers changing what they buy."
+    },
+    {
+      "id": "p2",
+      "point": "Extending the levy to sweetened milk-based drinks would have a small effect on calorie intake (a few kilocalories per person per day) and so a small effect on obesity."
+    },
+    {
+      "id": "p3",
+      "point": "No study has evaluated a levy on milk-based drinks; the estimate for that extension is the effect of the existing levy carried over by assumption."
+    },
+    {
+      "id": "p4",
+      "point": "A tax on sugar (and salt) used in processed food, restaurants and catering, as the National Food Strategy proposed (about £3 per kg of sugar and £6 per kg of salt, with home cooking exempt), could have a much larger effect than a change to the drinks levy."
+    },
+    {
+      "id": "p5",
+      "point": "The estimated effect of a sugar tax on food comes from a simulation model with assumed reformulation and consumer response, not from an evaluation of such a tax."
+    },
+    {
+      "id": "p6",
+      "point": "The cost to government of either tax is low compared with its expected benefit, and the tax raises revenue."
+    },
+    {
+      "id": "p7",
+      "point": "A flat tax can take a larger share of income from lower-income households if prices rise, while lower-income groups may also cut their intake the most."
+    },
+    {
+      "id": "p8",
+      "point": "Hungary's public health product tax led some manufacturers to change recipes and sales of taxed products fell, but consumption rose again over the longer run."
+    },
+    {
+      "id": "p9",
+      "point": "A new tax needs clear product definitions and thresholds and lead-in time for reformulation, as the drinks levy had (announced 2016, in force 2018)."
+    },
+    {
+      "id": "p10",
+      "point": "Estimates of the effect on children are missing or incomplete; the modelling was done mainly for adults."
+    }
+  ],
+  "references": [
+    {
+      "title": "Does a spoonful of sugar levy help the calories go down? An analysis of the UK Soft Drinks Industry Levy",
+      "doi": "10.1162/rest_a_01345",
+      "url": null
+    },
+    {
+      "title": "The impact of a tax on added sugar and salt",
+      "doi": "10.1920/wp.ifs.2021.2121",
+      "url": "https://ifs.org.uk/publications/impact-tax-added-sugar-and-salt"
+    },
+    {
+      "title": "Changes in soft drinks purchased by British households associated with the UK soft drinks industry levy: a controlled interrupted time series analysis",
+      "doi": "10.1136/bmjopen-2023-077059",
+      "url": null
+    },
+    {
+      "title": "What is the impact of the UK soft drinks industry levy on childhood tooth decay?",
+      "doi": "10.1038/s41432-024-01025-3",
+      "url": null
+    },
+    {
+      "title": "National Food Strategy: Independent Review. Recommendations in full",
+      "doi": null,
+      "url": "https://www.nationalfoodstrategy.org/wp-content/uploads/2021/07/National-Food-Strategy-Recommendations-in-Full.pdf"
+    },
+    {
+      "title": "Assessing the impact of Hungary's public health product tax: an interrupted time series analysis",
+      "doi": "10.21101/cejph.a7284",
+      "url": null
+    },
+    {
+      "title": "The effects of an abrupt increase in taxes on candy and soda in Norway: an observational study of retail sales",
+      "doi": "10.1186/s12966-020-01017-3",
+      "url": null
+    },
+    {
+      "title": "The negative impact of sugar-sweetened beverages on children's health: an update of the literature",
+      "doi": "10.1186/s40608-017-0178-9",
+      "url": null
+    },
+    {
+      "title": "The impact of taxing sugar-sweetened beverages on diabetes: a critical review",
+      "doi": "10.1007/s00125-023-06064-6",
+      "url": null
+    },
+    {
+      "title": "Strengthening the Soft Drinks Industry Levy",
+      "doi": null,
+      "url": "https://www.gov.uk/government/consultations/strengthening-the-soft-drinks-industry-levy"
+    },
+    {
+      "title": "Sugar reduction: report on progress between 2015 and 2019",
+      "doi": null,
+      "url": null
+    }
+  ]
+}

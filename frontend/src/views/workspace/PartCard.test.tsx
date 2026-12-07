@@ -164,22 +164,6 @@ describe("PartCard (task 058, N18; annex scene 11)", () => {
     expect(screen.queryByRole("textbox", { name: "Change it" })).toBeNull();
   });
 
-  it("renders every option as a choice when none is primary (task 044: scoping depth has no default, ruling 25)", async () => {
-    const user = userEvent.setup();
-    const onSend = renderPart(
-      proposal("depth", {
-        options: [
-          { id: "rapid", label: "Rapid scoping", sub: null, primary: false, reason: null },
-          { id: "standard", label: "Standard scoping", sub: null, primary: false, reason: null },
-        ],
-      }),
-    );
-    expect(screen.getByRole("radio", { name: /Rapid scoping/ }).dataset.partOption).toBe("secondary");
-    expect(screen.getByRole("radio", { name: /Standard scoping/ }).dataset.partOption).toBe("secondary");
-    await user.click(screen.getByRole("radio", { name: /Standard scoping/ }));
-    expect(onSend).toHaveBeenCalledWith("Standard scoping\n\n[confirm part=depth option=standard]");
-  });
-
   it("presets send directly and show their own sub text, band included", async () => {
     const user = userEvent.setup();
     const onSend = renderPart(
@@ -394,7 +378,7 @@ describe("planSteps (task 058, N18)", () => {
 
   it("counts the scoping parts, adding Who can act and Your options only once proposed", () => {
     const before = planSteps("options_scoping", [turn(1, "opening", proposal("question"))], new Map());
-    expect(before.map((step) => step.name)).toEqual(["Question", "Settings", "Constraints", "Depth", "Risk appetite"]);
+    expect(before.map((step) => step.name)).toEqual(["Question", "Settings", "Constraints", "Risk appetite"]);
     const turns = [turn(1, "opening", proposal("question")), turn(2, "next", proposal("who_can_act")), turn(3, "next", proposal("your_options"))];
     const after = planSteps("options_scoping", turns, derivePartStates(turns));
     expect(after.map((step) => step.name)).toEqual([
@@ -403,7 +387,6 @@ describe("planSteps (task 058, N18)", () => {
       "Constraints",
       "Who can act",
       "Your options",
-      "Depth",
       "Risk appetite",
     ]);
   });
@@ -420,7 +403,7 @@ describe("planSteps (task 058, N18)", () => {
         steps={planSteps("options_scoping", turns, derivePartStates(turns))}
       />,
     );
-    expect(screen.getByTestId("plan-stepper")).toHaveTextContent("Plan · decision 1 of 5 · Question");
+    expect(screen.getByTestId("plan-stepper")).toHaveTextContent("Plan · decision 1 of 4 · Question");
   });
 
   it("renders the two scoping parts the planner proposes, by their names", () => {
@@ -441,7 +424,7 @@ describe("planSteps (task 058, N18)", () => {
         steps={steps}
       />,
     );
-    expect(screen.getByTestId("plan-stepper")).toHaveTextContent("Plan · decision 5 of 7 · Your options");
+    expect(screen.getByTestId("plan-stepper")).toHaveTextContent("Plan · decision 5 of 6 · Your options");
     expect(screen.getByRole("radio", { name: /I have some/ })).toBeInTheDocument();
   });
 

@@ -1,4 +1,4 @@
-.PHONY: setup dev dev-seed test test-fast typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
+.PHONY: setup dev dev-ops dev-seed test test-fast typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
 
 # Root Makefile (025 A.2 monorepo hoist): the Python project lives in
 # backend/; this Makefile owns the shared db service + the root-level gates
@@ -48,6 +48,10 @@ setup:
 #     confirmation still reaches a human.
 # Usage: make user-create ENV=staging EMAIL=a@b.org NAME="A Name" [ORG="Org"]
 # Omit ORG to create the account in no organisation.
+#        make org-domain-add ENV=staging DOMAIN=b.org ORG="Org"
+#        make user-deactivate ENV=staging EMAIL=a@b.org   (or SUB=<cognito sub>, not both)
+#        make user-reissue ENV=staging EMAIL=a@b.org   (new temporary password)
+#        make user-reset-app ENV=staging EMAIL=a@b.org   (lost phone: show the QR code again)
 # Optional on every target: OPERATOR="ticket-123" (an annotation; the STS ARN
 # is logged regardless).
 # The wrappers forward through scripts/ops_run.sh to the real CLI
@@ -57,10 +61,14 @@ setup:
 ops-require = $(foreach v,$(1),$(if $($(v)),,$(error $(v)=... is required for this target)))
 OPS_COMMON = $(if $(OPERATOR),--operator "$(OPERATOR)")
 
-.PHONY: org-create user-create user-enrol user-resync user-reissue user-de-enrol rows-assign admin-grant admin-revoke
+.PHONY: org-create user-create user-enrol user-resync user-reissue user-reset-app user-de-enrol rows-assign admin-grant admin-revoke ops-grant ops-revoke org-domain-add org-domain-remove user-deactivate user-reactivate
 
 org-create:
 	@$(call ops-require,ENV NAME) scripts/ops_run.sh $(ENV) $(OPS_COMMON) org create --name "$(NAME)"
+org-domain-add:
+	@$(call ops-require,ENV DOMAIN ORG) scripts/ops_run.sh $(ENV) $(OPS_COMMON) org domain add --domain "$(DOMAIN)" --org "$(ORG)"
+org-domain-remove:
+	@$(call ops-require,ENV DOMAIN) scripts/ops_run.sh $(ENV) $(OPS_COMMON) org domain remove --domain "$(DOMAIN)"
 user-create:
 	@$(call ops-require,ENV EMAIL NAME) scripts/ops_run.sh $(ENV) $(OPS_COMMON) user create --email "$(EMAIL)" --display-name "$(NAME)" $(if $(ORG),--org "$(ORG)") $(if $(INVITE),--invite "$(INVITE)")
 user-enrol:
@@ -69,14 +77,24 @@ user-resync:
 	@$(call ops-require,ENV EMAIL) scripts/ops_run.sh $(ENV) $(OPS_COMMON) user resync --email "$(EMAIL)"
 user-reissue:
 	@$(call ops-require,ENV EMAIL) scripts/ops_run.sh $(ENV) $(OPS_COMMON) user reissue --email "$(EMAIL)"
+user-reset-app:
+	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) user reset-app $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
 user-de-enrol:
 	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) user de-enrol $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
+user-deactivate:
+	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) user deactivate $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
+user-reactivate:
+	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) user reactivate $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
 rows-assign:
 	@$(call ops-require,ENV ORG) scripts/ops_run.sh $(ENV) $(OPS_COMMON) rows assign $(if $(TASK),--task "$(TASK)") $(if $(PROJECT),--project "$(PROJECT)") --org "$(ORG)"
 admin-grant:
 	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) admin grant $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
 admin-revoke:
 	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) admin revoke $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
+ops-grant:
+	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) ops grant $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
+ops-revoke:
+	@$(call ops-require,ENV) scripts/ops_run.sh $(ENV) $(OPS_COMMON) ops revoke $(if $(EMAIL),--email "$(EMAIL)") $(if $(SUB),--sub "$(SUB)")
 
 # Run the whole app locally: API on :8000 + Vite on :5173, one Ctrl-C stops
 # both. Self-contained auth: initialises the dev issuer on first run
@@ -88,11 +106,35 @@ dev:
 	@test -d backend/.dev-issuer || \
 	  (cd backend && uv run python -m policy_atlas.api.dev_issuer init --dir .dev-issuer)
 	@(trap 'kill 0' INT TERM EXIT; \
-	  POLICY_ATLAS_THEORY_OF_CHANGE=1 TASK_QUOTA_PER_YEAR=100000 $(MAKE) -C backend dev & \
+	  POLICY_ATLAS_FEATURES_ON=evidence_search,options_scoping,theory_of_change TASK_QUOTA_PER_YEAR=100000 $(MAKE) -C backend dev & \
 	  token=$$(cd backend && uv run python -m policy_atlas.api.dev_issuer mint \
 	    --dir .dev-issuer --sub dev-user --client-id policy-atlas-dev \
 	    --ttl 14400 2>/dev/null | tail -1); \
-	  cd frontend && VITE_DEV_TOKEN="$$token" VITE_OPTIONS_SCOPING=1 VITE_THEORY_OF_CHANGE=1 pnpm dev & \
+	  cd frontend && VITE_DEV_TOKEN="$$token" pnpm dev & \
+	  wait)
+
+# Run the ops pages locally against the real ops server: the ops server on
+# :8001 and its pages on http://localhost:5175, one Ctrl-C stops both. It can
+# run beside `make dev` (same database, same dev issuer). Signs in as dev-user,
+# who gets the ops role here; run `make dev-seed` once first. Local differences
+# from the deployed ops server: it uses the database owner's login, not the
+# restricted `pa_ops` login, and it cannot send email (those routes answer 503).
+# Invite links point at http://localhost:5173, the page `make dev` serves.
+dev-ops:
+	@! lsof -ti :8001 -sTCP:LISTEN >/dev/null || \
+	  { echo "port 8001 already in use:"; lsof -i :8001 -sTCP:LISTEN; exit 1; }
+	@test -d backend/.dev-issuer || \
+	  (cd backend && uv run python -m policy_atlas.api.dev_issuer init --dir .dev-issuer)
+	@uv run --project backend python scripts/dev_org_seed.py --ops-only
+	@(trap 'kill 0' INT TERM EXIT; \
+	  (cd backend && POLICY_ATLAS_SERVICE_ROLE=ops \
+	    PUBLIC_SITE_URL=http://localhost:5173 \
+	    POLICY_ATLAS_FEATURES_ON=evidence_search,options_scoping,theory_of_change TASK_QUOTA_PER_YEAR=100000 \
+	    uv run --env-file .env uvicorn policy_atlas.api.app:create_app --factory --reload --port 8001) & \
+	  token=$$(cd backend && uv run python -m policy_atlas.api.dev_issuer mint \
+	    --dir .dev-issuer --sub dev-user --client-id policy-atlas-dev \
+	    --ttl 14400 2>/dev/null | tail -1); \
+	  cd frontend && VITE_DEV_TOKEN="$$token" pnpm exec vite --config vite.ops.config.ts --port 5175 --strictPort & \
 	  wait)
 
 # Seed the LOCAL dev DB with "Dev Org" + three enrolled identities so the 033
@@ -162,6 +204,9 @@ eval-check:
 	uv run --project backend python scripts/evals/screening/tests/test_screening.py
 	uv run --project backend ruff check scripts/evals/screening
 	uv run --project backend ruff format --check scripts/evals/screening
+	uv run --project backend python scripts/evals/options_scoping/tests/test_options_scoping_evals.py
+	uv run --project backend ruff check scripts/evals/options_scoping
+	uv run --project backend ruff format --check scripts/evals/options_scoping
 
 # Installs frontend dependencies from the committed lockfile.
 # A prerequisite for drift-check (and any other frontend gate) in CI, where

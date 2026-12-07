@@ -22,15 +22,6 @@ interface ImportMetaEnv {
    */
   readonly VITE_DEV_TOKEN?: string;
   /**
-   * `"1"` shows the Options scoping capability (New task picker, nav, route)
-   * when PostHog gives no answer: no PostHog token in the build, flags not
-   * loaded yet, or no `options_scoping` flag. Where PostHog answers, its
-   * feature flag decides and this value is ignored.
-   */
-  readonly VITE_OPTIONS_SCOPING?: string;
-  /** `"1"` shows the Theory of change capability (New task picker). Same rule as above. */
-  readonly VITE_THEORY_OF_CHANGE?: string;
-  /**
    * The firewall's CAPTCHA for the waitlist form: the application integration URL
    * (the form loads `<url>/jsapi.js`) and the API key. `scripts/deploy.sh` reads both
    * from the AWS account, only when the firewall's CAPTCHA is on. Both are public by
@@ -43,8 +34,8 @@ interface ImportMetaEnv {
   /**
    * The PostHog project token (starts `phc_`). Public by design: it can only
    * send events and read flags. The same value as the API's
-   * `POSTHOG_PROJECT_TOKEN`. Unset turns browser analytics off and leaves
-   * feature flags on their environment-variable defaults.
+   * `POSTHOG_PROJECT_TOKEN`. Unset turns browser analytics and PostHog
+   * feature flags off.
    */
   readonly VITE_POSTHOG_PROJECT_TOKEN?: string;
   /** The PostHog address, e.g. `https://eu.i.posthog.com`. Required with the token. */

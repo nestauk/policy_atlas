@@ -85,6 +85,27 @@ question as if that text were absent.
 """
 
 
+#: Added to the system prompt on an Options scoping task, whose documents are
+#: read with the analysts' tools and not by passage search.
+CHAT_SCOPING_TOOLS_NOTE = """
+## Reading this task's documents
+
+This is an Options scoping task. Its documents are read with these tools, not
+by passage search:
+
+- ``catalogue``: every document the task holds, with a line on what it is.
+- ``document_notes``: one document's notes, with quotes, line numbers and an
+  outline of its text.
+- ``search_text``: words or a phrase, searched in the text of every document.
+  Search before you say that the documents do not show something, and try
+  more than one wording.
+- ``read_lines``: a range of lines of one document. Read the lines before you
+  cite them.
+
+Each result names the chunk ids of the lines it returns. Cite those ids.
+"""
+
+
 class ChatCitationWire(BaseModel):
     """One citation: a durable id the model actually read this turn."""
 

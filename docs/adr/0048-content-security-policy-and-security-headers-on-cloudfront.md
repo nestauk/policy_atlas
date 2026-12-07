@@ -78,8 +78,8 @@ The pages these decisions rest on (gathered 2026-11-18, more in the task's gitig
   person adding it to rerun the manual pass.
 - HSTS `includeSubDomains` stays in browsers for up to a year after any rollback, so no
   plain-HTTP subdomain can be added under `policyatlas.uk` later.
-- The 065 ops pages and the API's own responses are not served by CloudFront and carry no
-  CSP (recorded in `docs/deferred.md`).
+- The API's own responses are not served by CloudFront and carry no CSP (recorded in
+  `docs/deferred.md`). The ops pages send their own (see the amendment below).
 - Rollback: `csp_mode: "report-only"` and a deploy; a full revert restores the managed
   policy.
 
@@ -104,3 +104,36 @@ Two changes from decision 2, made in the review stack (owner ruling, 2026-11-19)
   because the hosts the CAPTCHA script calls are known only after the staging pass.
 
 The staging CSP is 476 characters and production's 429.
+
+## Amendment (2026-11-20, task 064e)
+
+The staging report-only console pass and the browser's network list showed the full set of
+CAPTCHA addresses. The page asks for `jsapi.js` at the WAF `ApplicationIntegrationURL`,
+`<id>.<region>.captcha-sdk.awswaf.com`, which redirects (307) to
+`<id>.<id>.<region>.captcha.awswaf.com`; a CSP checks both addresses. `jsapi.js` loads
+`challenge.js` from `<id>.<id>.<region>.token.awswaf.com` and a font stylesheet with its fonts
+from `static.captcha.awswaf.com`, and the audio puzzle plays a `data:` clip. Its calls go only
+to the captcha and token hosts. When the CAPTCHA is on, the policy now has:
+
+- `script-src https://*.<region>.captcha-sdk.awswaf.com https://*.<region>.captcha.awswaf.com
+  https://*.<region>.token.awswaf.com`, pinned to the stack's region;
+- `https://static.captcha.awswaf.com` in `style-src` and `font-src`;
+- `media-src 'self' data:`;
+- `connect-src` narrowed from `https://*.awswaf.com` to the same three regional hosts as
+  `script-src`.
+
+The staging CSP is now 814 characters. Production's CSP does not change (the CAPTCHA is off
+there). The decision itself stands.
+
+## Amendment (2026-11-23): a policy for the ops pages
+
+The ops pages are served by the ops service through the load balancer, so they did not get
+the CloudFront policy. The ops service now sends its own. The app stack builds the string
+with the same function (`content_security_policy`) and gives it to the ops container in
+`OPS_CONTENT_SECURITY_POLICY`; a small middleware in the backend sends it. The ops policy has
+no API origin (the pages call their own host), no CAPTCHA hosts, and `frame-ancestors 'none'`.
+
+`csp_mode` governs both sites. In report-only mode the ops pages keep the enforced header
+`Content-Security-Policy: frame-ancestors 'none'` that they had before, beside the
+report-only header. The manual console pass covers both sites before the switch to enforce.
+The API's JSON responses still carry no policy.

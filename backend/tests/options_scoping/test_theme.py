@@ -168,6 +168,11 @@ def test_theme_needs_a_longlist(conn: Connection) -> None:
             True,
         ),
         ("theme", ("Grouping into themes", "Included options grouped into themes."), False),
+        (
+            "longlist_status",
+            ("Checking what is in place", "Each option against the measures already in place."),
+            False,
+        ),
         # Task 055 (PG3): its own stage key and words, not the Evidence search's select.
         ("shortlist", ("Shortlisting", "Proposing options for close reading."), False),
     ],
@@ -189,8 +194,9 @@ def test_the_registry_the_graph_the_plan_mapping_and_the_stream_know_the_step(
         "Clustering into options",
         "Sources grouped into options. Options may be combined or added.",
     )
-    assert [c for c, _ in LONGLIST_CHAIN][-5:] == [
+    assert [c for c, _ in LONGLIST_CHAIN][-6:] == [
         "longlist",
+        "longlist_status",
         "option_profile",
         "constrain",
         "theme",
@@ -229,8 +235,9 @@ def test_option_profile_then_constrain_then_theme_run_last_and_the_stream_carrie
         task_id, outcome = _longlist_walk(engine)
         assert outcome.status == "succeeded"
         components = [step.component for step in outcome.steps]
-        assert components[-5:] == [
+        assert components[-6:] == [
             "longlist",
+            "longlist_status",
             "option_profile",
             "constrain",
             "theme",

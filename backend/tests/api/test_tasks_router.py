@@ -108,12 +108,20 @@ def test_task_with_no_run_reports_source_count_as_none(engine: Engine, tmp_path:
 
 
 def test_task_with_a_run_reports_source_count_as_included_screens(
-    engine: Engine, tmp_path: Path
+    engine: Engine, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
     """A capability_run makes `source_count` real: Included screens, not snapshots."""
     with api_client(tmp_path) as (client, owner, _other):
         task_id = create_task(client, owner)
         pid = uuid.UUID(task_id)
+
+        def remove_committed_rows() -> None:
+            # The screening rows are committed; a test that reads the whole
+            # screening table on the same worker would see them.
+            with engine.begin() as conn:
+                delete_task_data(conn, pid)
+
+        request.addfinalizer(remove_committed_rows)
         with engine.begin() as conn:
             scope_id = uuid.uuid4()
             conn.execute(
