@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -46,8 +46,11 @@ describe("SplashView", () => {
     const main = screen.getByRole("main");
     expect(within(main).getByRole("heading", { level: 1 })).toBeInTheDocument();
     expect(within(main).getByRole("heading", { name: /^request access$/i })).toBeInTheDocument();
+    // The app's own footer, with the two Policy Atlas links.
     const footer = screen.getByRole("contentinfo");
-    expect(within(footer).getByRole("link", { name: /^About Nesta\s*\(opens in new tab\)$/ })).toHaveAttribute("target", "_blank");
+    expect(within(footer).getByRole("link", { name: /^Policy Atlas project page\s*\(opens in new tab\)$/ })).toHaveAttribute("target", "_blank");
+    expect(within(footer).getByRole("link", { name: /^Policy Atlas Substack\s*\(opens in new tab\)$/ })).toHaveAttribute("target", "_blank");
+    expect(within(footer).getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
   });
 
   describe("the fold animation", () => {
@@ -55,17 +58,27 @@ describe("SplashView", () => {
       vi.restoreAllMocks();
     });
 
-    it("stops by itself after five seconds", () => {
-      let pending: FrameRequestCallback[] = [];
+    /** Frame requests held back, so the test says when a frame runs. */
+    const holdFrames = () => {
+      const pending = new Map<number, FrameRequestCallback>();
+      let nextId = 1;
       vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-        pending.push(callback);
-        return pending.length;
+        pending.set(nextId, callback);
+        return nextId++;
+      });
+      vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+        pending.delete(id);
       });
       const runFramesAt = (now: number) => {
-        const due = pending;
-        pending = [];
+        const due = [...pending.values()];
+        pending.clear();
         act(() => due.forEach((callback) => callback(now)));
       };
+      return { pending, runFramesAt };
+    };
+
+    it("runs until the reader stops it, and plays again on request", () => {
+      const { pending, runFramesAt } = holdFrames();
       const start = performance.now();
       render(
         <MemoryRouter>
@@ -74,11 +87,32 @@ describe("SplashView", () => {
       );
 
       // The header mark and the field behind the hero each run a loop.
-      expect(pending).toHaveLength(2);
-      runFramesAt(start + 1000);
-      expect(pending).toHaveLength(2);
+      expect(pending.size).toBe(2);
       runFramesAt(start + 6000);
-      expect(pending).toHaveLength(0);
+      expect(pending.size).toBe(2);
+
+      fireEvent.click(screen.getByRole("button", { name: "Stop animation" }));
+      // The field draws its resting frame once, then nothing asks for a frame.
+      runFramesAt(start + 7000);
+      expect(pending.size).toBe(0);
+
+      fireEvent.click(screen.getByRole("button", { name: "Play animation" }));
+      expect(pending.size).toBe(2);
+    });
+
+    it("starts stopped for a reader who asked for reduced motion", () => {
+      vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+      const { pending, runFramesAt } = holdFrames();
+      render(
+        <MemoryRouter>
+          <SplashView />
+        </MemoryRouter>,
+      );
+
+      runFramesAt(performance.now());
+      expect(pending.size).toBe(0);
+      expect(screen.getByRole("button", { name: "Play animation" })).toBeInTheDocument();
+      vi.unstubAllGlobals();
     });
   });
 });

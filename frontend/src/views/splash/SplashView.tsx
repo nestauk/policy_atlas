@@ -1,17 +1,16 @@
 import { useState } from "react";
-import { Link } from "react-router";
 
 import { useAuth } from "../../auth";
 import { acceptDevToken } from "../../auth/DevTokenAuthProvider";
 import { DevTokenLoginPanel } from "../../auth/DevTokenLoginPanel";
 import { AUTH_RETURN_TO_KEY } from "../../auth/OidcAuthProvider";
 import { FoldMarkAnimated } from "../../ui/brand/FoldMarkAnimated";
-import { DECORATIVE_MOTION_MS } from "../../ui/motion/motion";
+import { prefersReducedMotion } from "../../ui/motion/motion";
+import { AppFooter } from "../AppFooter";
 import { SplashFeatureSteps } from "./SplashFeatureSteps";
 import { SplashField } from "./SplashField";
 import { SPLASH_PROSE } from "./splashTypography";
 import { WaitlistForm } from "./WaitlistForm";
-import { ExternalLink } from "../../ui/brand/ExternalLink";
 
 /** Set true once product screenshots replace the dashed placeholders. */
 const SHOW_SPLASH_FEATURE_STEPS = false;
@@ -21,10 +20,15 @@ const SHOW_SPLASH_FEATURE_STEPS = false;
  * waitlist form, and Sign-in into Cognito (or the dev-token panel when
  * OIDC is unset). Feature steps 01–06 stay behind
  * {@link SHOW_SPLASH_FEATURE_STEPS} until screenshots are ready.
+ *
+ * The fold marks turn until the reader stops them with the hero's
+ * Stop animation button (WCAG 2.2.2); they start stopped for a reader who
+ * asked for reduced motion.
  */
 export function SplashView() {
   const auth = useAuth();
   const [showDevSignIn, setShowDevSignIn] = useState(false);
+  const [animating, setAnimating] = useState(() => !prefersReducedMotion());
   const oidcConfigured = Boolean(import.meta.env.VITE_OIDC_AUTHORITY);
 
   const onSignIn = () => {
@@ -43,7 +47,7 @@ export function SplashView() {
       <header className="flex justify-center border-b border-white/15 px-6">
         <div className="flex h-16 w-full max-w-[1180px] items-center gap-6">
           <div className="flex min-w-0 items-center gap-1.25">
-            <FoldMarkAnimated stopAfterMs={DECORATIVE_MOTION_MS} />
+            <FoldMarkAnimated reducedMotion={!animating} />
             <span className="whitespace-nowrap font-display text-heading font-extrabold tracking-[-0.02em]">
               Policy <b className="font-extrabold text-aqua">Atlas</b>
             </span>
@@ -53,7 +57,7 @@ export function SplashView() {
 
       <main>
         <section className="relative flex min-h-[calc(100vh-64px)] items-center justify-center overflow-hidden px-6 py-20 [&_:focus-visible]:outline-aqua">
-          <SplashField />
+          <SplashField paused={!animating} />
           <div className="relative z-10 w-full max-w-[1180px]">
             <div id="splash-copy" className="max-w-[20em]">
               <h1 className="m-0 font-display text-hero font-extrabold tracking-[-0.025em] text-pretty text-white">
@@ -79,6 +83,14 @@ export function SplashView() {
               </div>
             </div>
           </div>
+          {/* Navy behind the label, so a sheet passing under it cannot lower its contrast. */}
+          <button
+            type="button"
+            onClick={() => setAnimating((on) => !on)}
+            className="absolute right-6 bottom-6 z-10 inline-flex min-h-8 cursor-pointer items-center border border-white/40 bg-navy px-3 text-meta font-semibold text-white hover:border-aqua hover:text-aqua"
+          >
+            {animating ? "Stop animation" : "Play animation"}
+          </button>
         </section>
 
         {SHOW_SPLASH_FEATURE_STEPS ? <SplashFeatureSteps /> : null}
@@ -113,52 +125,7 @@ export function SplashView() {
 
       </main>
 
-      <footer
-        id="links"
-        className="flex justify-center border-t border-white/15 bg-navy px-6 pb-24"
-      >
-        <div className="w-full max-w-[1180px] pt-[72px]">
-          <p className={`max-w-xl ${SPLASH_PROSE} text-navy-muted text-pretty`}>
-            Policy Atlas is an experimental AI-powered tool developed by Nesta, the UK&apos;s
-            research and innovation foundation. It is currently in private beta testing.
-          </p>
-          <ul className={`mt-8 flex flex-col gap-3 ${SPLASH_PROSE}`}>
-            <li>
-              <ExternalLink
-                href="https://www.nesta.org.uk/"
-                className="text-aqua no-underline hover:underline"
-              >
-                About Nesta
-              </ExternalLink>
-            </li>
-            <li>
-              <ExternalLink
-                href="https://www.nesta.org.uk/task/policy-atlas-harnessing-ai-to-improve-policy-design/"
-                className="text-aqua no-underline hover:underline"
-              >
-                Policy Atlas project page
-              </ExternalLink>
-            </li>
-            <li>
-              <ExternalLink
-                href="https://substack.com/@policyatlas1"
-                className="text-aqua no-underline hover:underline"
-              >
-                Policy Atlas Substack
-              </ExternalLink>
-            </li>
-          </ul>
-          <p className={`mt-10 ${SPLASH_PROSE} text-white/50`}>
-            <Link to="/privacy" className="text-aqua no-underline hover:underline">
-              Privacy
-            </Link>
-            {" · "}
-            <Link to="/terms" className="text-aqua no-underline hover:underline">
-              Terms
-            </Link>
-          </p>
-        </div>
-      </footer>
+      <AppFooter />
     </div>
   );
 }

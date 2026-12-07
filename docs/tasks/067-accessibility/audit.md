@@ -32,13 +32,14 @@
 ## Decisions for the owner
 
 These findings change the visual design beyond focus states. The owner decided D1 to D5 on
-2026-11-23 and D6 on 2026-12-01.
+2026-11-23 and D6 on 2026-12-01. D3 was revised on 2026-12-07, after the review of the pull
+request.
 
 | Id | Decision | Outcome |
 |---|---|---|
 | D1 | Focus on cut-corner buttons: keep the inset ring that `dev` already has, or remove the cut corner while the button has focus (`clip-path: none`) | **Keep the inset ring.** It is the documented Focus Rule (`DESIGN.md` § Shapes), and the button does not change shape on focus. |
 | D2 | Border colour of form fields | **Navy, 1px** (14.62:1 on white) on every text field, select trigger and unchecked checkbox. It is the border an open select already has. On the dark plan panel: On Navy Muted (6.83:1 on Navy Deep). |
-| D3 | Splash animation | **Stop after 5 seconds** and hold the last frame. No new control. |
+| D3 | Splash animation | **A "Stop animation" button** in the hero. The marks turn until the reader stops them, then rest as shut diamonds; "Play animation" starts them again. For a reader who asked for reduced motion they start stopped. *First outcome (2026-11-23): stop after 5 seconds and hold the last frame, no new control. The review of the pull request found that the held frame looked random, because each mark stopped part-way through a fold.* |
 | D4 | Start button: white label on Green is 3.12:1 | **Approved:** Green Pressed (`#147a6c`, 5.21:1) as the fill and Green Deep (`#0c6b5a`, 6.43:1) on hover. |
 | D5 | Other colour changes: a darker red for small red text (K3, K4), darker placeholders (K6, K7), and a different dash for two verdict lines on the theory of change (V1) | **All three approved.** |
 | D6 | Reasons shown on hover only (C2, C3): make each hint a focusable button, or put the same words in the dossier | **The dossier.** The hover-only hint stays (`DESIGN.md` § "A value with a reason"). The dossier carries each reason in the hover's own words, and it opens from the keyboard and on a touch screen. |
@@ -183,6 +184,10 @@ These findings change the visual design beyond focus states. The owner decided D
 - **Proposed fix:** stop the loop 5 seconds after it starts and hold the last frame, in
   `SplashField` and in the header mark on the splash page only. The in-app "working" marks
   are a status indicator and stay as they are.
+- **Built (D3 as revised):** the loop does not stop by itself. The hero has a "Stop
+  animation" button (`views/splash/SplashView.tsx`), which is the pause control that 2.2.2
+  accepts in place of the 5-second limit. It stops the field and the header mark together,
+  and both then show the still frame that reduced motion already used.
 
 ### 9. Request-access form (3.3.1 Error Identification, 3.3.3 Error Suggestion, 4.1.3 Status Messages)
 
@@ -471,7 +476,7 @@ The findings above describe `dev` before the work. This table says where each on
 | Part 1: 5 | `<main>` and `<footer>` on the landing page. |
 | Part 1: 6 | `ExternalLink` on 13 links (the fourteenth, in `EvidenceMarks`, already said it in its `aria-label`). |
 | Part 1: 7 | One `@custom-variant` applies every `hover:` style on `:focus-visible`; links inside a sentence are underlined. |
-| Part 1: 8 | The splash animation stops after 5 seconds (D3). |
+| Part 1: 8 | The splash animation has a "Stop animation" button and starts stopped under reduced motion (D3 as revised). |
 | Part 1: 9 | Focus to the first error; Submit not disabled for incomplete input; the confirmation takes focus; a server error is an alert. |
 | Part 1: 11 | Comment and `DESIGN.md` corrected. |
 | K1, K3, K4, K6, K7; V1 | Start button, Red Deep, placeholders, verdict dashes (D4, D5). |

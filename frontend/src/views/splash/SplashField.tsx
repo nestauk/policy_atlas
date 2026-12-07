@@ -7,7 +7,6 @@ import {
   splashPathsAt,
   type FoldPath,
 } from "../../ui/brand/foldMark";
-import { DECORATIVE_MOTION_MS } from "../../ui/motion/motion";
 
 interface PlacedSheet {
   x: string;
@@ -20,26 +19,21 @@ interface PlacedSheet {
   degrees: number;
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 /**
  * Full-bleed animated fold-mark constellation behind the splash hero copy.
  *
  * Placement clears overlapping seeds and the live copy box, matching the
- * design prototype. Freezes under `prefers-reduced-motion`; otherwise folds
- * for `DECORATIVE_MOTION_MS` and then holds its last frame.
+ * design prototype. While `paused` every sheet rests as a shut diamond;
+ * otherwise the sheets fold until the parent pauses them.
  */
 export function SplashField({
+  paused,
   foldSpeed = 0.4,
   spread = 1,
   sheetScale = 1,
   minGap = 12,
 }: {
+  paused: boolean;
   foldSpeed?: number;
   spread?: number;
   sheetScale?: number;
@@ -49,19 +43,10 @@ export function SplashField({
   const copyRef = useRef<HTMLElement | null>(null);
   const frames = useRef(splashFoldFrames()).current;
   const [sheets, setSheets] = useState<PlacedSheet[]>([]);
-  const [reduced, setReduced] = useState(prefersReducedMotion);
   const copyBox = useRef<{ left: number; right: number; top: number; bottom: number } | null>(
     null,
   );
   const fieldBox = useRef<{ w: number; h: number } | null>(null);
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => setReduced(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
 
   const measure = () => {
     const field = fieldRef.current;
@@ -123,7 +108,7 @@ export function SplashField({
         !hitsCopy(cx, cy, r + minGap);
       if (!clear) return;
       const off = s.off * spread;
-      const result = reduced
+      const result = paused
         ? splashPathsAt(0.6, frames)
         : splashPathsAt(clock + off, frames);
       const paths = result.paths.map((p) => ({
@@ -168,14 +153,14 @@ export function SplashField({
     });
 
     // Initial placement happens on the first animation frame (before paint),
-    // for the reduced (static) case as a single frame.
+    // for the paused (static) case as a single frame.
     let raf = 0;
     const start = performance.now();
     const tick = (now: number) => {
       measure();
       clock = ((now - start) / 1000) * foldSpeed;
       setSheets(place(clock));
-      if (!reduced && now - start < DECORATIVE_MOTION_MS) raf = requestAnimationFrame(tick);
+      if (!paused) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
 
@@ -184,7 +169,7 @@ export function SplashField({
       window.removeEventListener("resize", onResize);
       window.clearTimeout(t);
     };
-  }, [foldSpeed, spread, sheetScale, minGap, reduced]);
+  }, [foldSpeed, spread, sheetScale, minGap, paused]);
 
   return (
     <div

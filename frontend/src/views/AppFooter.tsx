@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 
 import { cn } from "../ui/brand/cn";
+import { ExternalLink } from "../ui/brand/ExternalLink";
 
 /** Disclaimer shown on every workspace-level page, above the legal links. */
 export const SITE_DISCLAIMER =
@@ -11,13 +12,15 @@ export const NESTA_TAGLINE =
   "Nesta is the research and innovation foundation that designs, tests and scales solutions for the biggest challenges of our time.";
 
 /** Footer link: white and underlined, since colour alone cannot mark a link on navy. */
-const FOOTER_LINK = "w-max text-body text-white underline hover:text-aqua";
+const FOOTER_LINK = "w-max text-meta text-white underline hover:text-aqua";
 
 /**
  * Site footer in Nesta's standard style (the navy footer of Nesta's web
  * apps): logo, semibold tagline and the AI/Nesta disclaimer on the left, a
- * white rule, then Privacy policy and Terms of use on the right. On a narrow
- * screen it is one column, the links last.
+ * white rule, then the project page, the Substack, Privacy policy and Terms
+ * of use on the right. On a narrow screen it is one column, the links last.
+ * Its type is a step below the page's (Body and Meta), so it does not read
+ * louder than the content above it. The splash page uses it too.
  *
  * Args:
  *   className: Optional class overrides (e.g. drop `mt-auto` when the parent
@@ -28,18 +31,27 @@ export function AppFooter({ className }: { className?: string } = {}) {
     <footer
       className={cn(
         // Focus rings are white here: the house blue on navy is 1.7:1 (DESIGN.md, The Focus Rule).
-        "mt-auto flex w-full shrink-0 flex-col gap-6 bg-navy px-6 py-8 text-white lg:flex-row lg:items-stretch lg:gap-0 lg:px-16 lg:py-10 [&_:focus-visible]:outline-white",
+        "mt-auto flex w-full shrink-0 flex-col gap-4 bg-navy px-6 py-8 text-white lg:flex-row lg:items-stretch lg:gap-0 lg:px-16 [&_:focus-visible]:outline-white",
         className,
       )}
     >
-      <div className="flex max-w-prose-measure flex-col gap-6">
+      <div className="flex max-w-prose-measure flex-col gap-4">
         {/* Master artwork from nesta.org.uk, never redrawn (PRODUCT.md). */}
-        <img src="/brand/nesta-logo-white.svg" alt="Nesta" width={121} height={32} />
-        <p className="text-lead font-semibold text-pretty">{NESTA_TAGLINE}</p>
-        <p className="text-body">{SITE_DISCLAIMER}</p>
+        <img src="/brand/nesta-logo-white.svg" alt="Nesta" width={91} height={24} />
+        <p className="text-body font-semibold text-pretty">{NESTA_TAGLINE}</p>
+        <p className="text-meta">{SITE_DISCLAIMER}</p>
       </div>
       <div aria-hidden="true" className="my-4 mr-4 ml-16 hidden w-0.5 shrink-0 bg-white lg:block" />
-      <div className="flex flex-wrap gap-x-8 gap-y-3 lg:flex-col lg:justify-center lg:gap-6 lg:py-4">
+      <div className="flex flex-wrap gap-x-8 gap-y-3 lg:flex-col lg:justify-center lg:py-4">
+        <ExternalLink
+          href="https://www.nesta.org.uk/task/policy-atlas-harnessing-ai-to-improve-policy-design/"
+          className={FOOTER_LINK}
+        >
+          Policy Atlas project page
+        </ExternalLink>
+        <ExternalLink href="https://substack.com/@policyatlas1" className={FOOTER_LINK}>
+          Policy Atlas Substack
+        </ExternalLink>
         <Link to="/privacy" className={FOOTER_LINK}>
           Privacy policy
         </Link>

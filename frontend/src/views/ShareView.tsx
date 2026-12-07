@@ -316,7 +316,11 @@ export function ShareView() {
     ));
 
   return (
-    <main aria-labelledby={titleId} className={cn(LIFECYCLE_PAGE_CLASS, "py-8 max-md:px-0 max-md:py-0")}>
+    <main
+      aria-labelledby={titleId}
+      // At least the pane's height, as Sources is: the footer starts below the first screen.
+      className={cn(LIFECYCLE_PAGE_CLASS, "min-h-full py-8 max-md:px-0 max-md:py-0")}
+    >
       <h1 id={titleId} className="sr-only">
         {LIFECYCLE_LABELS.share}
       </h1>

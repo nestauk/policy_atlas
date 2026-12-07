@@ -106,7 +106,11 @@ export function HistoryView() {
   const days = groupByDay(items);
 
   return (
-    <main aria-labelledby={headingId} className={`${LIFECYCLE_PAGE_CLASS} py-8`}>
+    <main
+      aria-labelledby={headingId}
+      // At least the pane's height, as Sources is: the footer starts below the first screen.
+      className={`${LIFECYCLE_PAGE_CLASS} min-h-full py-8`}
+    >
       <h1 id={headingId} className="sr-only">
         {LIFECYCLE_LABELS.history}
       </h1>

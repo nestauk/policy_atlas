@@ -550,8 +550,6 @@ export function AppShell() {
           lead={undefined}
         />
       )}
-      {/* List pages only — Plan hosts its own footer in the chat scroll. */}
-      {base === null && <AppFooter />}
     </div>
   );
 
@@ -579,7 +577,14 @@ export function AppShell() {
                 </TaskLiveProvider>
               </RunStreamProvider>
             ) : (
-              shellChrome
+              // List pages only — Plan hosts its own footer in the chat
+              // scroll. The footer comes after the shell's full-height box,
+              // not in it: a short page fills the first screen and the footer
+              // starts below it, reached by scrolling.
+              <>
+                {shellChrome}
+                <AppFooter />
+              </>
             )}
           </PublicViewProvider>
         </TitleMarkerProvider>

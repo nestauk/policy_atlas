@@ -46,7 +46,7 @@ other part of the evidence, and it is not done yet.
 | 1.4.10 Reflow | A task page scrolls in a short viewport; it showed no content at 400% zoom. |
 | 1.4.11 Non-text Contrast | Field, select, checkbox and radio borders 1.27 to 2.38:1 to 14.62:1. Focus ring on the navy plan panel 1.70:1 to 14.62:1. |
 | 2.1.1 Keyboard | The page pane takes focus after navigation, so it scrolls from the keyboard at once. Menus are focusable containers. |
-| 2.2.2 Pause, Stop, Hide | The landing animation stops after 5 seconds. |
+| 2.2.2 Pause, Stop, Hide | The landing animation has a "Stop animation" button, and starts stopped under reduced motion. |
 | 2.4.1 Bypass Blocks | "Skip to main content" in both shells. |
 | 2.4.2 Page Titled | Titles for the longlist, the shortlist and the theory of change. |
 | 2.4.3 Focus Order | Focus returns to the citation when its panel closes. A contents link moves focus to its section. The plan document takes focus when it opens. Focus moves to the page after a route change. The request form moves focus to the first error and to the confirmation. The chat field gets focus back after a reply. |
