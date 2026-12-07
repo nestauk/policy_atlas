@@ -10,20 +10,24 @@ refuses to open a turn while a walk is paused.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api import answer_core
 from policy_atlas.api.answer_core import AnswerBackends, answer_over_scope
 from policy_atlas.api.app import ApiConflict
-from policy_atlas.api.chat_scope import resolve_run_components
+from policy_atlas.api.chat_scope import (
+    resolve_run_components,
+    resolve_terminal_run_components,
+)
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     capability_run,
     chat_turn,
     chunk,
+    chunk_embedding,
     conversation,
     runs,
     source_snapshot,
@@ -31,7 +35,13 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.runtime.chat_backend import StubChatBackend
-from tests.api.test_chat_turns import _chat
+from policy_atlas.runtime.chat_prompt import (
+    CHAT_SCOPING_TOOLS_NOTE,
+    ChatAnswerWire,
+    ChatCitationWire,
+    ChatClaimWire,
+)
+from tests.api.test_chat_turns import _chat, _walk
 from tests.helpers import now
 from tests.runtime.test_runner import _cleanup, _seed_task
 
@@ -89,10 +99,10 @@ def _paused_scoping_walk(
     return capability_run_id
 
 
-def _first_seeded_chunk(engine: Engine, task_id: uuid.UUID) -> tuple[str, str]:
-    """Return one of the fixture's real chunk ids and its document title."""
+def _seeded_chunk_titles(engine: Engine, task_id: uuid.UUID) -> dict[str, str]:
+    """Return the fixture's real chunk ids, each with its document title."""
     with engine.connect() as conn:
-        row = (
+        rows = (
             conn.execute(
                 select(chunk.c.chunk_id, source_snapshot.c.metadata)
                 .select_from(
@@ -106,40 +116,37 @@ def _first_seeded_chunk(engine: Engine, task_id: uuid.UUID) -> tuple[str, str]:
                     )
                 )
                 .where(task_source_snapshot.c.task_id == task_id)
-                .order_by(chunk.c.sequence.asc())
-                .limit(1)
             )
             .mappings()
-            .one()
+            .all()
         )
-    metadata = row["metadata"] if isinstance(row["metadata"], dict) else {}
-    return str(row["chunk_id"]), str(metadata.get("title"))
+    return {
+        str(row["chunk_id"]): str((row["metadata"] or {}).get("title")) for row in rows
+    }
 
 
-def _citing_tools(chunk_record_id: str) -> object:
-    """Build a tool set returning one appraised chunk, as the chat tests do."""
+def _first_seeded_chunk(engine: Engine, task_id: uuid.UUID) -> tuple[str, str]:
+    """Return one of the fixture's real chunk ids and its document title."""
+    chunk_id, title = next(iter(_seeded_chunk_titles(engine, task_id).items()))
+    return chunk_id, title
 
-    def _build(**_: object) -> dict[str, object]:
-        return {
-            "search_chunks": lambda _arguments: {
-                "chunks": [
-                    {
-                        "chunk_record_id": chunk_record_id,
-                        "content": "Evidence text.",
-                        "appraised": True,
-                    }
-                ]
-            },
-            "query_findings": lambda _arguments: {"findings": []},
-            "lookup": lambda _arguments: {"result": {}},
+
+def _citing_tools(chunk_id: str) -> object:
+    """Build document tools whose word search returns one line of ``chunk_id``."""
+
+    def _build(*_args: object, **_kwargs: object) -> dict[str, object]:
+        hit = {
+            "document": "D0000000",
+            "line": 1,
+            "lines": "1| Evidence text.",
+            "chunks": [{"chunk_id": chunk_id, "line_from": 1, "line_to": 1}],
         }
+        return {"search_text": lambda _arguments: {"hits": [hit], "total": 1}}
 
     return _build
 
 
-def test_answers_over_a_paused_walk_without_writing_a_row(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_answers_over_a_paused_walk_without_writing_a_row(engine: Engine) -> None:
     """A paused walk's scope answers with resolved citations and no durable row."""
     task_id: uuid.UUID | None = None
     try:
@@ -147,8 +154,7 @@ def test_answers_over_a_paused_walk_without_writing_a_row(
         capability_run_id = _paused_scoping_walk(
             engine, task_id=task_id, scope_id=scope_id
         )
-        chunk_id, title = _first_seeded_chunk(engine, task_id)
-        monkeypatch.setattr(answer_core, "build_section_tools", _citing_tools(chunk_id))
+        titles = _seeded_chunk_titles(engine, task_id)
 
         scope = resolve_run_components(
             engine, task_id, capability_run_id=capability_run_id
@@ -164,7 +170,7 @@ def test_answers_over_a_paused_walk_without_writing_a_row(
             scope=scope,
             entry_artefact_id=None,
             window=[],
-            question="What does the baseline say?",
+            question="What does the baseline say about the test source?",
             backends=AnswerBackends(chat=StubChatBackend()),
             trace_run_id=uuid.uuid4(),
             on_delta=deltas.append,
@@ -172,9 +178,10 @@ def test_answers_over_a_paused_walk_without_writing_a_row(
 
         assert prose
         assert "".join(deltas) == prose
-        assert payload.citations[0]["id"] == chunk_id
+        chunk_id = payload.citations[0]["id"]
+        assert chunk_id in titles
         # Resolved to a document, not left as a durable id (the chat rule).
-        assert payload.citations[0]["source_title"] == title
+        assert payload.citations[0]["source_title"] == titles[chunk_id]
         assert payload.citations[0]["source_id"]
         # The cited chunk's snapshot basis rides through unchanged (task 046).
         assert payload.citations[0]["text_basis"] == "full_text"
@@ -251,5 +258,183 @@ def test_chat_route_still_refuses_a_paused_walk(engine: Engine) -> None:
                 chat_backend=StubChatBackend(),
             )
         assert raised.value.code == "run_active"
+    finally:
+        _cleanup(engine, task_id)
+
+
+class _ReadThenCite:
+    """A scripted model: one tool call per turn, then an answer citing what it read.
+
+    ``calls`` holds the tool calls in order; the answer cites the first chunk
+    a document tool's last result named, or says the evidence is not held.
+    """
+
+    mode = "stub"
+
+    def __init__(self, calls: list[dict[str, Any]]) -> None:
+        self.calls = calls
+        self.offered: list[Any] = []
+        self.system: list[str] = []
+        self.results: list[dict[str, Any]] = []
+
+    def chat_turn(
+        self, messages: list[dict[str, str]], transcript: list[Any], *, force_emit: bool,
+        **kwargs: Any,
+    ) -> Any:
+        self.offered.append(kwargs.get("tools"))
+        self.system.append(messages[0]["content"])
+        if len(transcript) < len(self.calls) and not force_emit:
+            return {"answer": None, "tool_calls": [self.calls[len(transcript)]]}, None
+        self.results = [exchange["result"] for exchange in transcript]
+        last = self.results[-1]
+        hits = last.get("hits") or [{}]
+        groups = last.get("chunks") or hits[0].get("chunks")
+        if not groups or "chunk_id" not in groups[0]:
+            return {
+                "answer": ChatAnswerWire(
+                    prose="Not held.", citations=[], claims=[], evidence_not_held=True
+                ),
+                "tool_calls": [],
+            }, None
+        claim = "The source describes itself as a test source"
+        return {
+            "answer": ChatAnswerWire(
+                prose=f"{claim} [1].",
+                citations=[ChatCitationWire(id=groups[0]["chunk_id"], quote="test source")],
+                claims=[ChatClaimWire(text=claim, citation_indexes=[1])],
+            ),
+            "tool_calls": [],
+        }, None
+
+
+def test_scoping_chat_answers_from_a_document_with_no_vectors(engine: Engine) -> None:
+    """The document tools find and read the text; the citation survives the floor."""
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, scope_id = _seed_task(engine)
+        capability_run_id = _paused_scoping_walk(engine, task_id=task_id, scope_id=scope_id)
+        titles = _seeded_chunk_titles(engine, task_id)
+        with engine.begin() as conn:
+            conn.execute(
+                chunk_embedding.delete().where(
+                    chunk_embedding.c.chunk_id.in_([uuid.UUID(c) for c in titles])
+                )
+            )
+        scope = resolve_run_components(engine, task_id, capability_run_id=capability_run_id)
+        assert scope is not None
+        backend = _ReadThenCite(
+            [{"tool": "search_text", "arguments": {"words": "test source"}}]
+        )
+
+        _prose, payload = answer_over_scope(
+            engine,
+            task_id=task_id,
+            trace_session_id=task_id,
+            scope=scope,
+            entry_artefact_id=None,
+            window=[],
+            question="How does the source describe itself?",
+            backends=AnswerBackends(chat=backend),
+            trace_run_id=uuid.uuid4(),
+        )
+
+        hit = backend.results[0]["hits"][0]
+        read = backend.results[0]
+        assert "Synthetic Policy Atlas test source." in hit["lines"]
+        assert [citation["id"] for citation in payload.citations] == [
+            read["hits"][0]["chunks"][0]["chunk_id"]
+        ]
+        assert payload.citations[0]["source_title"] == titles[payload.citations[0]["id"]]
+        assert payload.stripped == []
+        # The model was offered the document tools, not the passage search,
+        # and told how to read with them.
+        offered = {tool["function"]["name"] for tool in backend.offered[0]}
+        assert {"catalogue", "document_notes", "search_text", "read_lines"} <= offered
+        assert "search_chunks" not in offered
+        assert backend.system[0].endswith(CHAT_SCOPING_TOOLS_NOTE)
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_scoping_chat_stores_each_line_read(engine: Engine) -> None:
+    """A line read cites the chunk it returned and is stored as the chat's read."""
+    from policy_atlas.core.schema import document_read
+    from policy_atlas.options_scoping.reads.handles import document_handle
+
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, scope_id = _seed_task(engine)
+        capability_run_id = _paused_scoping_walk(engine, task_id=task_id, scope_id=scope_id)
+        with engine.connect() as conn:
+            tss_id = conn.execute(
+                select(task_source_snapshot.c.task_source_snapshot_id)
+                .where(task_source_snapshot.c.task_id == task_id)
+                .limit(1)
+            ).scalar_one()
+        scope = resolve_run_components(engine, task_id, capability_run_id=capability_run_id)
+        assert scope is not None
+        backend = _ReadThenCite(
+            [
+                {
+                    "tool": "read_lines",
+                    "arguments": {
+                        "document": document_handle(tss_id),
+                        "line_from": 1,
+                        "line_to": 1,
+                    },
+                }
+            ]
+        )
+
+        _prose, payload = answer_over_scope(
+            engine,
+            task_id=task_id,
+            trace_session_id=task_id,
+            scope=scope,
+            entry_artefact_id=None,
+            window=[],
+            question="What does the first line say?",
+            backends=AnswerBackends(chat=backend),
+            trace_run_id=uuid.uuid4(),
+        )
+
+        assert payload.citations[0]["id"] == backend.results[0]["chunks"][0]["chunk_id"]
+        with engine.connect() as conn:
+            reads = conn.execute(
+                select(document_read.c.purpose, document_read.c.line_from)
+                .where(document_read.c.task_id == task_id)
+            ).all()
+        assert [(row.purpose, row.line_from) for row in reads] == [("chat", 1)]
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_evidence_search_chat_still_searches_passages(engine: Engine) -> None:
+    """An Evidence search chat keeps its passage search and the standard tool set."""
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, scope_id, _conversation_id = _chat(engine)
+        _walk(engine, task_id=task_id, scope_id=scope_id, status="succeeded")
+        scope = resolve_terminal_run_components(engine, task_id=task_id)
+        assert scope is not None
+        backend = _ReadThenCite([{"tool": "search_chunks", "arguments": {"query": "housing"}}])
+
+        answer_over_scope(
+            engine,
+            task_id=task_id,
+            trace_session_id=task_id,
+            scope=scope,
+            entry_artefact_id=None,
+            window=[],
+            question="What works for housing?",
+            backends=AnswerBackends(chat=backend),
+            trace_run_id=uuid.uuid4(),
+        )
+
+        # The passage search ran: its result is a chunk list, not a refusal.
+        assert isinstance(backend.results[0].get("chunks"), list)
+        assert "error" not in backend.results[0]
+        assert backend.offered == [None, None]
+        assert not backend.system[0].endswith(CHAT_SCOPING_TOOLS_NOTE)
     finally:
         _cleanup(engine, task_id)

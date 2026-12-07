@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { formatDate } from "../../lib/dates";
 import { Figures } from "../../lib/figures";
-import { Button } from "../../ui/brand/Button";
+import { Button, buttonVariants } from "../../ui/brand/Button";
 import { Checkbox } from "../../ui/brand/Checkbox";
 import { Chip } from "../../ui/brand/Chip";
 import { cn } from "../../ui/brand/cn";
@@ -41,12 +41,14 @@ import {
   RowMenu,
   SearchField,
   SearchSelect,
+  ShowMoreFoot,
   SortTh,
   TABLE_CLASS,
   TABLE_WRAP_CLASS,
   TD_CLASS,
   TH_CLASS,
   useRecordedToast,
+  useShowMore,
   useSort,
 } from "../ui";
 import { draftErrors, draftIsValid, QuotaFields, valuesOf, WARNING_WHO, type QuotaDraft, type QuotaErrors } from "./QuotaFields";
@@ -159,7 +161,7 @@ export function PeopleView() {
       (cohortFilter === ALL || person.cohorts.some((own) => own.cohort_id === cohortFilter)) &&
       (statusFilter === ALL || (person.deactivated_at != null) === (statusFilter === DEACTIVATED)),
   );
-  const { sorted: shown, sort, onSort } = useSort(visible, {
+  const { sorted, sort, onSort } = useSort(visible, {
     name: (person) => person.display_name,
     email: (person) => person.email,
     organisation: (person) => person.organisation?.name,
@@ -170,6 +172,11 @@ export function PeopleView() {
     last: (person) => (waitingForSignIn(person) ? person.invited_at : person.last_task_at),
   });
   const th = { sort, onSort };
+  const { setList, ...more } = useShowMore(
+    sorted,
+    JSON.stringify([query, orgFilter, cohortFilter, statusFilter, sort]),
+    (person) => selected.has(person.user_id),
+  );
   if (people.isPending) return <Loading />;
   const setFilter = (key: "org" | "cohort" | "status", value: string) => {
     const next = new URLSearchParams(params);
@@ -178,7 +185,11 @@ export function PeopleView() {
     setParams(next, { replace: true });
     setSelected(new Set());
   };
-  const selectAllShown = () => setSelected(new Set(visible.map((person) => person.user_id)));
+  // Select all ticks every match, also those past "Show more", and shows them all.
+  const selectAllShown = () => {
+    setSelected(new Set(visible.map((person) => person.user_id)));
+    more.showAll();
+  };
   const selectAllLabel =
     visible.length === all.length ? `Select all ${visible.length}` : `Select all ${visible.length} shown`;
   const byId = new Map(all.map((person) => [person.user_id, person]));
@@ -257,6 +268,7 @@ export function PeopleView() {
     return [
       { label: "Enrol or move to an organisation…", onSelect: open("move") },
       { label: "Set quota…", onSelect: () => navigate(`/people/${person.user_id}/quota`) },
+      { label: "Manage features…", onSelect: () => navigate(`/people/${person.user_id}/features`) },
       { label: "Add to cohort…", onSelect: open("cohortAdd") },
       { label: "Remove from cohort…", onSelect: open("cohortRemove"), disabled: person.cohorts.length === 0 },
       // Only while the invitation is unused.
@@ -314,7 +326,14 @@ export function PeopleView() {
     <>
       <PageHeader
         title="People"
-        actions={<PagePrimary to="/people/new">Add person</PagePrimary>}
+        actions={
+          <>
+            <Link to="/invite-links" className={buttonVariants({ variant: "outline", size: "entry" })}>
+              Invite links
+            </Link>
+            <PagePrimary to="/people/new">Add person</PagePrimary>
+          </>
+        }
         filters={
           <div className="flex flex-wrap items-center gap-3">
             <SearchField placeholder="Find a person, organisation or cohort" value={query} onChange={search} />
@@ -429,7 +448,7 @@ export function PeopleView() {
                   <Checkbox
                     checked={allVisibleTicked}
                     label={<span className="sr-only">Select everyone shown</span>}
-                    onChange={(on) =>
+                    onChange={(on) => {
                       setSelected((current) => {
                         const next = new Set(current);
                         for (const person of visible) {
@@ -437,8 +456,9 @@ export function PeopleView() {
                           else next.delete(person.user_id);
                         }
                         return next;
-                      })
-                    }
+                      });
+                      if (on) more.showAll();
+                    }}
                   />
                 </th>
                 <SortTh {...th} sortKey="name" label="Name" className="w-36" />
@@ -453,8 +473,8 @@ export function PeopleView() {
                 </th>
               </tr>
             </thead>
-            <tbody>
-              {shown.map((person) => {
+            <tbody ref={setList}>
+              {more.shown.map((person) => {
                 const note = notes[person.user_id];
                 const quotaLimit = person.limits.task_quota_per_year;
                 const isTicked = selected.has(person.user_id);
@@ -552,6 +572,7 @@ export function PeopleView() {
           {visible.length === 0 && <EmptyRows label="No people match." />}
         </div>
       )}
+      {!people.isError && <ShowMoreFoot more={more} />}
       {retry !== null && <FailedDialog message="Could not finish the action." onRetry={retry} onClose={() => setRetry(null)} />}
 
       {viewing !== null && (

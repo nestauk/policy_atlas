@@ -340,7 +340,7 @@ def test_a_question_is_answered_over_the_longlist_and_its_option_searches(
             )
             chunk_ids = _chunk_ids(conn, found)
 
-        response = _turn(client, owner.headers, built.task_id, "Which options have evidence?")
+        response = _turn(client, owner.headers, built.task_id, "Which options cut the NEET rate?")
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["kind"] == "answer"
@@ -410,7 +410,8 @@ def test_an_inherited_document_is_cited_with_its_inherited_label(
             seed_ingested_full_text(conn, tss_id=own, chunks=["The deep read found gains."])
 
         try:
-            response = _turn(client, owner.headers, built.task_id, "What did the deep read find?")
+            question = "What did the deep read report as gains?"
+            response = _turn(client, owner.headers, built.task_id, question)
             assert response.status_code == 200, response.text
             citation = response.json()["answer"]["citations"][0]
             assert citation["source_id"] == str(own)

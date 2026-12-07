@@ -17,6 +17,10 @@ it **and** every option search's targeted scope, so an added option's own
 documents are reachable; before that, over the baseline walk. A document in
 two of those scopes is one document under the precedence rule
 (``build_retrieval_scope``).
+
+**An options-scoping task's documents** are not searched by passage: no scope
+of such a task stores vectors. Chat reads them with the analysts' tools
+(``scoping_document_tools``) over every document the task holds.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ from policy_atlas.core.schema import (
     longlist_result,
     runs,
     selection_result,
+    task_source_snapshot,
 )
 from policy_atlas.evidence_search.assess.appraise import appraisal_tier
 from policy_atlas.evidence_search.synthesis.synthesis_tools import (
@@ -50,6 +55,8 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     make_lookup_reader,
 )
 from policy_atlas.options_scoping.labels import labels_for_snapshots
+from policy_atlas.options_scoping.reads.analyst import loop_tool
+from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, capability_of_task
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE
 
@@ -329,32 +336,30 @@ def build_chat_readers(
         Chunk retriever, findings reader (when extraction resolved), and lookup reader.
     """
     with engine.connect() as conn:
-        selected_tss_ids: set[uuid.UUID] = set()
-        if scope.selection_run_id is not None:
-            selected = conn.execute(
-                select(selection_result.c.selected)
-                .where(selection_result.c.task_id == task_id)
-                .where(selection_result.c.evidence_scope_id == scope.evidence_scope_id)
-                .where(selection_result.c.run_id == scope.selection_run_id)
-            ).scalar_one_or_none()
-            if isinstance(selected, list):
-                for item in selected:
-                    if isinstance(item, dict) and isinstance(item.get("tss_id"), str):
-                        try:
-                            selected_tss_ids.add(uuid.UUID(item["tss_id"]))
-                        except ValueError:
-                            continue
-        retrieval_scope = build_retrieval_scope(
-            conn,
-            task_id=task_id,
-            scope_id=scope.evidence_scope_id,
-            selected_tss_ids=selected_tss_ids,
-            extra_scope_ids=scope.extra_scope_ids,
-            # Each search opens its own short read and closes it.
-            connect=engine.connect,
-        )
-        if scope.resolve_labels:
-            _fill_resolved_labels(conn, task_id=task_id, docs=retrieval_scope.docs)
+        retriever = _chunk_retriever(conn, engine, scope, task_id, embedding_backend)
+    return (retriever, *build_record_readers(engine, scope, task_id))
+
+
+def build_record_readers(
+    engine: Engine, scope: ResolvedRunScope, task_id: uuid.UUID
+) -> tuple[
+    Callable[[dict[str, Any]], dict[str, Any]] | None,
+    Callable[[dict[str, Any]], dict[str, Any]],
+]:
+    """Build the findings and lookup readers bound to one resolved chat scope.
+
+    The readers chat has beside the passage search; an options-scoping task's
+    chat has these and its document tools.
+
+    Args:
+        engine: Database engine; connections are opened only to build/read.
+        scope: Turn-start terminal component resolution.
+        task_id: Task owning all returned evidence.
+
+    Returns:
+        Findings reader (when extraction resolved) and lookup reader.
+    """
+    with engine.connect() as conn:
         terminal_run_ids = set(
             conn.execute(
                 select(runs.c.run_id)
@@ -379,14 +384,6 @@ def build_chat_readers(
                 ).scalars()
             )
 
-    retriever = ChunkRetriever(
-        retrieval_scope,
-        embedder=embedding_backend or StubEmbeddingBackend(),
-        directive=SynthesisDirective(),
-        reranker=PassThroughChunkReranker(),
-        selection_reference_resolved=scope.selection_run_id is not None,
-    )
-
     def lookup_reader(arguments: dict[str, Any]) -> dict[str, Any]:
         with engine.connect() as conn:
             return make_lookup_reader(
@@ -402,7 +399,7 @@ def build_chat_readers(
             )(arguments)
 
     if scope.extraction_run_id is None:
-        return retriever, None, lookup_reader
+        return None, lookup_reader
     extraction_run_id = scope.extraction_run_id
 
     def findings_reader(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -424,7 +421,82 @@ def build_chat_readers(
                 grouping_groups=groups,
             )(arguments)
 
-    return retriever, findings_reader, lookup_reader
+    return findings_reader, lookup_reader
+
+
+def _chunk_retriever(
+    conn: Connection,
+    engine: Engine,
+    scope: ResolvedRunScope,
+    task_id: uuid.UUID,
+    embedding_backend: EmbeddingBackend | None,
+) -> ChunkRetriever:
+    """Build the passage search over the scope's embedded chunks."""
+    selected_tss_ids: set[uuid.UUID] = set()
+    if scope.selection_run_id is not None:
+        selected = conn.execute(
+            select(selection_result.c.selected)
+            .where(selection_result.c.task_id == task_id)
+            .where(selection_result.c.evidence_scope_id == scope.evidence_scope_id)
+            .where(selection_result.c.run_id == scope.selection_run_id)
+        ).scalar_one_or_none()
+        if isinstance(selected, list):
+            for item in selected:
+                if isinstance(item, dict) and isinstance(item.get("tss_id"), str):
+                    try:
+                        selected_tss_ids.add(uuid.UUID(item["tss_id"]))
+                    except ValueError:
+                        continue
+    retrieval_scope = build_retrieval_scope(
+        conn,
+        task_id=task_id,
+        scope_id=scope.evidence_scope_id,
+        selected_tss_ids=selected_tss_ids,
+        extra_scope_ids=scope.extra_scope_ids,
+        # Each search opens its own short read and closes it.
+        connect=engine.connect,
+    )
+    if scope.resolve_labels:
+        _fill_resolved_labels(conn, task_id=task_id, docs=retrieval_scope.docs)
+    return ChunkRetriever(
+        retrieval_scope,
+        embedder=embedding_backend or StubEmbeddingBackend(),
+        directive=SynthesisDirective(),
+        reranker=PassThroughChunkReranker(),
+        selection_reference_resolved=scope.selection_run_id is not None,
+    )
+
+
+def scoping_document_tools(
+    engine: Engine, task_id: uuid.UUID, *, prompt_version: str
+) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
+    """Build chat's document tools over every document an options-scoping task holds.
+
+    Every scope's documents are held: the baseline's, the longlist's and the
+    option searches'. Each ``read_lines`` call stores a ``document_read`` row
+    of purpose ``chat`` (committed on its own).
+
+    Args:
+        engine: Database engine; each tool call opens its own short connection.
+        task_id: The options-scoping task.
+        prompt_version: The chat prompt version, stored on each line read.
+
+    Returns:
+        ``catalogue``, ``document_notes``, ``search_text`` and ``read_lines``,
+        each taking the tool call's arguments.
+    """
+    with engine.connect() as conn:
+        held = frozenset(
+            conn.execute(
+                select(task_source_snapshot.c.task_source_snapshot_id).where(
+                    task_source_snapshot.c.task_id == task_id
+                )
+            ).scalars()
+        )
+    tools = DocumentTools(
+        engine, task_id, held, purpose="chat", step="chat", prompt_version=prompt_version
+    )
+    return {name: loop_tool(method) for name, method in tools.as_mapping().items()}
 
 
 def _fill_resolved_labels(

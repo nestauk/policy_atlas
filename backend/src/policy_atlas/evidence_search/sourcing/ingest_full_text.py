@@ -61,6 +61,7 @@ from policy_atlas.core.embeddings import (
     EmbeddingBackend,
     StubEmbeddingBackend,
     embed_pending_chunks,
+    scope_embeds,
 )
 from policy_atlas.core.liveness import publish_progress
 from policy_atlas.core.markup import strip_markup
@@ -192,6 +193,10 @@ NOT_READ_YET_REASONS = frozenset({"not_ready", "send_failed", "worker_error"})
 # a reason-coded outcome instead of being chunked as text (a JPEG routed to the
 # plain path would carry NUL bytes into the INSERT and kill the whole run).
 _NON_TEXT_TYPE_PREFIXES = ("image/", "audio/", "video/", "font/", "model/")
+
+# Characters Postgres cannot store in parsed text: NUL, and the surrogate code
+# points (U+D800 to U+DFFF), which a Python ``str`` can hold but UTF-8 cannot encode.
+_UNSTORABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
 
 # A short page telling the client to enable JavaScript or cookies is the host
 # blocking a bot, not the document — record it as blocked_by_host, never as full
@@ -962,8 +967,13 @@ def parse_and_segment(body: bytes, content_type: str, thin_min: int) -> dict[str
     for c in result["chunks"]:
         # Stray NULs from PDF/HTML extraction would abort the whole write
         # transaction at INSERT (Postgres text rejects NUL) — replace like any
-        # other undecodable byte.
-        c["content"] = c["content"].replace("\x00", "�")
+        # other undecodable byte. A lone surrogate (a PDF text layer can give
+        # one) cannot be encoded as UTF-8, so it fails the content hash first.
+        c["content"] = _UNSTORABLE_CHARS.sub("�", c["content"])
+        if "heading_path" in c["locator"]:
+            c["locator"]["heading_path"] = [
+                _UNSTORABLE_CHARS.sub("�", h) for h in c["locator"]["heading_path"]
+            ]
     total_chars = sum(len(c["content"]) for c in result["chunks"])
     if total_chars == 0:
         reason = "no_text_layer" if base_type == "application/pdf" else "empty"
@@ -1618,6 +1628,8 @@ def ingest_full_text_sources(
         fetcher: The ``DocumentFetcher`` seam; used only by the default queue
             client below.
         embedder: Optional embedding backend. Defaults to the deterministic stub.
+            Unused when the scope's context turns embedding off
+            (:data:`~policy_atlas.core.embeddings.NO_EMBEDDING_KEY`).
         queue: Where the messages go. ``None`` (tests, direct calls) builds the
             inline local client: every document is handled on the caller's thread
             and on ``conn``, each in a savepoint.
@@ -1656,9 +1668,10 @@ def ingest_full_text_sources(
         embedder = StubEmbeddingBackend()
     pool = AdaptivePool()  # one per stage: it learns the provider's allowance once
     stage_embedder: _StageEmbedder | None = None
+    embeds = scope_embeds(context.context)
     if connect is None:
         connect = inline_connect(conn)
-    else:
+    elif embeds:
         stage_embedder = _StageEmbedder(
             connect=connect, embedder=embedder, pool=pool, task_id=task_id, run_id=run_id
         )
@@ -1687,7 +1700,7 @@ def ingest_full_text_sources(
             sleep=sleep,
             started_at=started_at,
             stage_started=stage_started,
-            embedder=embedder,
+            embedder=embedder if embeds else None,
             pool=pool,
             stage_embedder=stage_embedder,
         )
@@ -1711,7 +1724,7 @@ def _run_stage(
     sleep: Callable[[float], None],
     started_at: float,
     stage_started: datetime,
-    embedder: EmbeddingBackend,
+    embedder: EmbeddingBackend | None,
     pool: AdaptivePool,
     stage_embedder: _StageEmbedder | None,
 ) -> dict[str, Any]:
@@ -1886,8 +1899,11 @@ def _run_stage(
             raise RuntimeError(f"ingest left a row in status {status!r}")
     assert eligible_set == {row.task_source_snapshot_id for row in rows}
 
+    embed_counts: dict[str, int]
     if stage_embedder is not None:
         embed_counts = stage_embedder.finish(ingested_snapshot_ids)
+    elif embedder is None:  # the scope turned embedding off: no vector at all
+        embed_counts = {"off": 1}
     else:
         embed_counts = embed_pending_chunks(
             conn,

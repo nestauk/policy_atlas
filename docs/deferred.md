@@ -222,6 +222,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   boilerplate. Condition: content-quality evals show boilerplate ingest.
 - `evidence_search/sourcing/acquire.py`: Overton records with several PDFs: ingest reads the primary
   `pdf_url` only (`grouped_pdf_ids_in_result` is kept). Condition: none recorded.
+- `fetch_live.py`: The fetcher asks hosts for gzip or deflate only and refuses an answer in any
+  other format or in stacked layers, but the HTTP library still expands each network chunk of a
+  gzip answer before the 25 MB check. gzip expands at most about 1,000 times, so one 64 KB chunk
+  can become about 66 MB in memory. Condition: a later security slice; then the fetcher
+  reads raw bytes and expands them itself with an output limit.
 - `fetch_live.py`: `getaddrinfo` runs outside the 30-second request timeout. Condition: telemetry
   shows DNS (domain name system) resolver stalls tying up fetch workers.
 - `fetch_live.py`: the SSRF (server-side request forgery) guard allows any port on a public address.
@@ -234,6 +239,20 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `evidence_search/sourcing/ingest_full_text.py`: `set_forkserver_preload` acts only before the
   forkserver starts. Ingest is the only forkserver user in `backend/src`. Condition: a second,
   earlier forkserver user.
+- `core/embeddings.py`: The batch split (`_embed_units_with_isolation`) catches a configuration
+  error (a missing credential, region or profile) and reports it as failed texts; it does not raise
+  it. The knowledge note `isolation-belts-reraise-config-errors` says such errors must be raised.
+  Condition: the next change to the embedding pass.
+- `core/embeddings.py`: The batch split stops when both halves of a failed batch fail with an
+  outage-type error. Two texts that each reliably cause such an error (a timeout, a server error or
+  an invalid vector), one in each half, therefore fail the whole batch on every pass, where the
+  full split isolated them. No such text is known. Condition: the log event
+  `embedding.outage_split_stopped` repeats for the same texts across passes; then count a text's
+  failed passes and send repeat failures through the full split.
+- `core/embeddings.py`: A stop for an outage records the texts as failed, where a throttled batch
+  is deferred, and the OpenAI backend still retries up to 4 times inside each of the 3 calls.
+  Condition: an outage inflates a run's failure count or stalls ingest on the OpenAI route; then
+  the split raises one outage signal that the worker pool waits on.
 - `core/embeddings.py`: Embedding batch slices share one database connection, so they run in
   sequence. Condition: embedding wall time sets the ingest stage time.
 - `evidence_search/sourcing/ingest_upload.py`: `ingest_upload` runs its embed pass outside any trace
@@ -504,8 +523,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Planned** (synthesis refinement) `block.summary_status` says `failed` but the judge's reason
   lives only in logs and traces. Add a `summary_reason` column (a schema change). Condition:
   synthesis refinement.
-- **Planned** (synthesis refinement) The baseline writer asks for tools the scoping chain never
-  fills (4 to 7 `characterisation_summary` errors per baseline). Condition: synthesis refinement.
+- **Planned** (synthesis refinement) A check of the model's own sentences for facts stated without
+  a source. The grounding judge checks a claim against a cited source, so a sentence the writer
+  marks as its own judgement is not checked at all; this is a new kind of check. In Options scoping
+  (`options_scoping/reads/write.py`) a sentence that fails its check and comes back from repair as
+  the model's own judgement keeps a flag only when it still states a figure; otherwise it is shown
+  as reasoning, unchecked. Condition: synthesis refinement.
 
 ## Options scoping
 
@@ -517,6 +540,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - "Assess all kept options" beside "Assess these N": see
   [options-scoping/capability.md](specs/capabilities/options-scoping/capability.md) (ruling 19).
   Condition: live runs show what a standard run costs.
+- "Assess an option I describe": a second way into Options scoping for a user who already has
+  one option in mind (plan, baseline, the stated option, its assessment; no longlist and no
+  report). It needs a place to describe the option and a step that makes the same option record
+  the longlist makes. It would also let a user state a novel option, or an extension of a measure
+  already in place. Condition: the options scoping assessment is merged.
 - A report written from the longlist alone: the report comes from the assessment, so before it the
   Result is the longlist
   ([options-scoping/capability.md](specs/capabilities/options-scoping/capability.md), ruling 50).
@@ -524,22 +552,13 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - "Search further" at the baseline gate: an additive re-acquire that rewrites the sections that
   gained sources (build it once for the longlist too). Today a request in words is refused as not
   yet available. Condition: none recorded.
-- Baseline latency levers not taken: start the longlist's retrieval while the user reads the
-  baseline (wastes some egress when the plan changes), a faster model tier for the baseline
-  sections, and rebuilding only the sections a plan change touched. Parallel section writing needs
-  an owner revision of the durability rule ([plan-as-object.md](specs/system/plan-as-object.md)).
+- Baseline latency lever not taken: start the longlist's retrieval while the user reads the
+  baseline (wastes some egress when the plan changes). The baseline is written by one call from
+  the analysts' papers, so there are no sections to write side by side or to rebuild alone.
   Condition: none recorded.
-- No longlist chain fetches full text; chat answers from abstracts and says so. About half the
-  fetches failed in the pre-contract runs (52 of 74 on the obesity list), so the next step must plan
-  for missing full text. Condition: the options scoping assessment.
-- Direction of effect and outcome counts belong to the assessment. A reason may say an option "bears
-  on" an outcome, never that it moves it. A record carries one plan outcome. Condition: the options
-  scoping assessment.
-- What makes a setting comparable (income level, health system, federal structure) is not defined;
-  `tried_only` and the maturity rung compare by country only. Condition: the options scoping
-  assessment.
-- A written option summary at first open (about 10 to 20 seconds once per card). Condition: the
-  options scoping assessment.
+- What makes a setting comparable (income level, health system, federal structure) is not defined
+  as a rule; `tried_only` and the maturity rung compare by country only, and an assessment's `here`
+  paper reasons about it in words. Condition: none recorded.
 - Linked searches are inlined whole (plan, report body, coverage) on every Task Agent turn. Options
   for many links: a digest plus a read tool, or retrieval over the linked tasks' chunks and blocks.
   `runtime/inherit.py::linked_context` is the one seam. Condition: meta-analysis is contracted, or a
@@ -547,9 +566,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - The loop budgets (target size, ceiling, residual passes, records-per-document cap) are constants
   the user cannot see or set. Condition: none recorded.
 - The not-stated flag sits on 76 to 96% of memberships. Condition: an owner decision on its future.
-- A "burden" line on "What it would take". Condition: a test across a range of policy domains.
-- A legal-change line grounded in the baseline or a document (today it would rest on the model's
-  knowledge). Condition: none recorded.
 - On lists that mix rules and programmes, about two thirds of options carry a cost mark. A cap would
   be a quota. Condition: the owner reads the built screen.
 - An instance-of relation (a two-level longlist: a class of option and its implementations).
@@ -566,6 +582,34 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   it back.
 - The template sentence says "studies" ("3 moderate observational studies"), the one place the
   card's copy uses the word. Condition: an owner ruling.
+- Cost of a scoping task: about 18 US dollars for five assessed options at list prices (baseline
+  3.8, longlist 1.8, about 2.4 for each option, report 0.4), above the 10 to 13 first accepted; the
+  owner accepted it for this release. The analysts are the largest part: an option's analysts are
+  about 1.7 of its 2.4 US dollars, and a baseline's analysts were 3.4 of 5.9 on one run. Levers:
+  fewer analysts for an option, a cheaper model for the tool turns, a smaller document limit
+  (`BASELINE_READ_LIMIT`, 1,000; `OPTION_DOCUMENT_LIMIT`, 150). Condition: cost reduction is
+  picked up.
+- The count by scheme beside a chain step's balance (`options_scoping/assess/claims.py`,
+  `by_scheme`) counts a document under every scheme it names, so the count can run above the
+  documents placed: one weak placement on a document that names four schemes reads "4
+  supporting". The fix belongs in the shared balance rule that Theory of change also uses, with
+  the owner's word. Condition: the owner rules on the shared rule.
+- Considerations in the plan (cost, time, workforce) are not checked against an assessed option;
+  only preferences are (`option_preferences`). Condition: people ask whether an option fits their
+  limits.
+- "Rewrite the report" (`POST /tasks/{id}/report/rewrite`) has no cooldown and runs even when
+  nothing changed since the last report. Only a person who can edit the task can start it, and it
+  is one bounded walk. Condition: misuse, or cost per task is capped.
+- On a public task, a reader who is not signed in sees the plan's preferences in words
+  (`preference_checks`) and the search queries (`basis.lanes`) on an option's assessment, as the
+  longlist already shows the plan. Hiding them on the public read is a product choice. Condition:
+  the owner decides what a public scoping task shows.
+- An option page can be rewritten from stored evidence (`options_scoping/assess/page.py`,
+  `rewrite_page`, with a test), but no route calls it; the live checks used it from scripts.
+  Condition: people want a page rewritten without assessing the option again.
+- A compact encoding of the baseline writer's output (short keys, to save output tokens) was
+  considered and declined: streaming the writer's answer removed the need. Condition: the writer
+  call becomes too slow or too long again.
 
 ### Limits in the code
 
@@ -629,6 +673,63 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   Condition: the price envelope is decided; then a per-task cap.
 - `runtime/option_search.py`: No per-option reading counts before clustering: the option-search
   children do not publish document counts. Condition: none recorded.
+- `options_scoping/reads/tools.py`, `options_scoping/baseline/ledger.py`: The analysts' tools do
+  more database work than they need. `resolve_sources` runs one query for each document handle;
+  `read_lines` loads the whole document again on every call; one `search_text` call can load up to
+  200 whole documents (`SEARCH_DOCUMENT_LIMIT`). Levers: resolve handles in memory when the list of
+  held documents is already known, and a document cache for the life of one tool loop. Condition:
+  the tool calls show up in a step's time or in database load.
+- `options_scoping/baseline/analysts.py`, `options_scoping/assess/analysts.py`: The walk fails
+  when the analysts step fails after its retries (for example connection errors after timeouts). A
+  rerun reuses the papers already stored, but a person must start it. Condition: such failures are
+  seen on staging.
+- `options_scoping/assess/limits.py`: An option walk may run 90 minutes (`ASSESS_WALK_LIMIT_S`)
+  and a run waits at most eight of those for all its options (`ASSESS_WAIT_CEILING_S`). Both are
+  starting values, not measured. A cut-off walk stops before its next step; model calls already in
+  flight still finish and are paid for. Condition: staging timings of real assessments.
+- A cut-off option walk can, in a narrow race, store its own general failure reason before the
+  parent stores the time-limit reason (the in-memory "abandoned" mark is set before the walk row is
+  ended). And a failed step of a cut-off walk is still tried again, with its model calls, before
+  the check at commit rolls it back. Drop the in-memory shortcut from the check at commit, and
+  check for the cut-off before a retry. Condition: a wrong reason is seen, or the wasted calls
+  show in cost.
+- `options_scoping/assess/limits.py`: Options are assessed five at a time (`ASSESS_WIDTH`) across
+  the whole process, against one database connection pool (by default 5 connections plus 10
+  overflow). Each option walk can hold one step connection and up to four tool connections (its
+  four first analysts run side by side), so peak connections at width 5 are not measured. Until
+  they are, the width is the lever. Condition: before production; measure on staging.
+- `options_scoping/reads/first_read.py`: Option walks that run at the same time can each pay for a
+  first read of the same document: the check for an existing read runs before the model call, and
+  only the store is ordered by the document's row lock, so the row is kept once but the call is
+  made twice. Claim the document before the call. Condition: duplicate first-read calls show in
+  cost.
+- `options_scoping/assess/claims.py`: An option's chain is checked by Theory of change's
+  `check_graph` "as drawn"; the stricter form problems are stored with the chain, not enforced.
+  Condition: the theory of change built from an option needs the stricter form.
+- `options_scoping/assess/report.py`: The report's scope line (which options it compares, and what
+  was not assessed) is written by the model and not checked. Condition: a scope line is seen that
+  names the wrong options; then build it in code.
+- `options_scoping/reads/first_read.py`: A document whose first read fails twice is counted
+  (`failed`, with its title) and the walk goes on; there is no automatic second pass. The baseline's
+  basis counts only documents actually read, so the counts stay honest. Condition: failed reads
+  become common.
+- `options_scoping/reads/first_read_prompt.py`: A scheme named by a first read (`NamedScheme`)
+  carries no quote, yet it feeds the measures ledger. The `in_place` analyst corrects the ledger by
+  reading the documents' lines, which covers most of the risk. A quote on each scheme needs a change
+  to the first-read prompt (lead work). Condition: a ledger row is seen that rests on a named scheme
+  no line supports.
+- `options_scoping/baseline/ledger.py`: The ledger's `unsure` clause (why the model is not sure of a
+  row) is not stored on the measure: `baseline_measure` has no column for it. Only the part ledgers
+  kept for a rerun hold it. Condition: a reader or a later step wants it.
+- `options_scoping/baseline/measures.py`: There is no limit on how many measures a person adds at
+  the baseline check-in. Only a person who can edit the task can add one, at their own cost.
+  Condition: misuse, or a ledger too long for the later prompts.
+- `api/routers/baseline.py`: After a measure is added or changed, the route reads the whole baseline
+  again to return one row. Condition: the check-in feels slow on a long ledger; then a one-row read.
+- `api/longlist_actions.py`: "Add an option" marks the option's status against the measures inside
+  the request, with a database transaction open through the model call (`_mark_added_status`).
+  Split `mark_status` (read, call, write) or run it in the background. Condition: the add feels
+  slow, or the connection pool runs short.
 
 ### Work to do
 
@@ -644,17 +745,22 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Now** `_constraint_lists` and `_checks` build one list by undoing each other; a user requirement
   whose id matches a screen id is dropped silently. Build the list once. Condition: the next cleanup
   chore.
+- **Now** The planning step can store a wish about what the option achieves as a consideration, not
+  a preference. Seen on a live plan: "Prefer options that can show results within five years" was
+  stored as a consideration on time to effect. A consideration is never checked as met or not met,
+  so the assessment page gives no answer to it and the preference lines stay empty. Not fixed
+  because the plan prompt serves every scoping task and a wording fix can mistype other
+  constraints. Condition: the next change to the scoping plan prompt, with a check of constraint
+  kinds on several real questions.
 - **Now** `theme.py` imports private names from `longlist.py` (`_engine_stats`, `_forbidden_label`,
   `_key`). Make them public or move them. Condition: the next cleanup chore.
 - **Now** Template sentences are not length-checked (238 and 334 characters seen). Add a ceiling on
   the template's clauses. Condition: the next cleanup chore.
 - **Now** `suggest` writes its token use to a log line only, not to its summary. Condition: the next
   cleanup chore.
-- **Planned** (options scoping assessment) The shortlist call does not see a breach on a kept place,
-  so the note cannot mention it. One breach line in the card text (prompt-bearing). Condition: the
-  options scoping assessment.
-- **Planned** (options scoping assessment) The reasoned-guess path (a plan with a preference) has no
-  live test. Condition: the options scoping assessment.
+- **Now** One admission path for the three walk openers (`api/assessment_start.py`,
+  `api/longlist_start.py`, `api/toc_start.py`): the assessment opener repeats the longlist
+  opener's admission steps. Condition: the next change to one of them.
 
 ## Theory of change
 
@@ -666,8 +772,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   own slice; web search follows the Responses API move.
 - Full-text depth on a link and links to Evidence search tasks: see
   [theory-of-change/capability.md](specs/capabilities/theory-of-change/capability.md) (⏸ items).
-  Other contract seams: findings reuse, the cross-task duplicate gap, the Miro API, removing the
-  build flag, an upload retention rule, and how an older theory signals it may be out of date.
+  Other contract seams: findings reuse, the cross-task duplicate gap, the Miro API,
+  an upload retention rule, and how an older theory signals it may be out of date.
   Condition: none recorded.
 - `pa_changed` and `prior_version` are stored and never shown. Not built: Undo per automatic change,
   Undo all, Keep mine, Restore for a set-aside pathway, and the plan-change choice (Redraft or Keep
@@ -778,6 +884,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   proceeds silently. Resolve the id. Condition: the next cleanup chore.
 - **Now** Event-payload display strings are stored NUL-scrubbed only. Use `sanitize_prompt_field` on
   model-written display strings. Condition: the next cleanup chore.
+- **Now** `no_primary_parts` in the capability profile (`runtime/capability_registry.py`, read in
+  `api/routers/task_agent.py`) is dead configuration: no profile sets it since depth left the
+  scoping plan. Delete it. Condition: the next cleanup chore.
 
 ## Chat
 
@@ -854,6 +963,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `runtime/runner.py`: `component.started` commits before the component transaction, so a hard kill
   in that gap leaves the pair open on the `runs` row (the walk is still marked interrupted).
   Condition: that trail must be self-consistent.
+- `api/continuation.py` (`startup_sweep`): Starting the backend marks every running walk as
+  interrupted, so a restart (also a reload during `make dev`) ends a long scoping walk, and a person
+  must start it again. Condition: deploys or restarts during long walks become common; then walks
+  that resume from their last finished step.
 - `runtime/harness.py`: `_run_scope_component`, `_run_characterise` and `_run_synthesise` share
   about 30 lines of bookkeeping. Condition: a fourth node of this shape; then add a failure-payload
   hook.
@@ -902,7 +1015,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `longlist_authority`, `option_profile_potential_impact`, `option_profile_ambition`) were raised
   from no reasoning to `low` with no prompt change and no live comparison, as an accepted exception
   to [prompting.md](specs/system/prompting.md). Run the comparison (answers and cost at `none`
-  against `low`, on a judged set). Condition: the options scoping assessment reworks that area.
+  against `low`, on a judged set). Condition: none recorded (the assessment did not rework
+  these steps).
 - `extract_interventions` has a 35-second timeout on the `bedrock` route; on staging one answer
   genuinely needed longer and failed all its attempts (2 timeouts in 10,367 calls over 14 days).
   Re-size it by the rule of [ADR 0043](adr/0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md)
@@ -923,7 +1037,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   the planning stream covers a failure at request open only. The fix is to turn those errors into
   the SDK's connection and timeout errors in `core/openai_client.py`'s stream reader; it needs an
   `httpx` import there, which the zero-egress guard (`test_acquire_module_has_no_http_client`)
-  forbids. Condition: the owner allows that module to name `httpx` exception classes.
+  forbids. The options scoping writer resends its own call by matching the error's class name
+  (`options_scoping/reads/write.py::_stream_went_silent`); see
+  [stream-silence-is-a-raw-transport-error](knowledge/stream-silence-is-a-raw-transport-error.md).
+  Condition: the owner allows that module to name `httpx` exception classes.
 - A tool loop has no second try with rebuilt history when the provider rejects a request that
   carries earlier turns (a 400 is not retried, so the section or chat answer fails, and the trace
   shows the rebuilt messages, not what was sent). No request was rejected in the probes or the live
@@ -964,8 +1081,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   them beside the turn (the `carried` key in the turn dictionaries, `CarriedHistory` and its count
   matching then go); one helper for the two "try again before the first text" loops; one helper
   for the seven hand-opened trace generations, so request ids are recorded in one place; a neutral
-  home for the loop that chat and the section writer share, which sits under the section writer's
-  hash-pinned prompt file. Condition: the next change to either tool loop.
+  home for the loop that chat, the section writer and the options scoping analysts share
+  (`run_tool_loop`), which sits in the section writer's module
+  (`evidence_search/synthesis/synthesis_tools.py`). Condition: the next change to the tool loop.
 - `stream_options` is a dead request key (the send module drops it; six sites still pass it).
   Removing it changes the Theory of change request builder. Condition: its owner's next change.
 - Two comments in hash-pinned prompt files (`classify_prompt.py`, `iof_prompt.py`) name the SDK's
@@ -985,7 +1103,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   reasoning effort is set; `scripts/evals/screening/checks/run_screen.py` ignores its effort
   override; `scripts/feasibility_checks/options_scoping/run_checks_2_3.py` and
   `run_extra_checks.py` pass `timeout=` and `max_retries=` to `resolve_openai_client`, which takes
-  neither. Fix or delete each. Condition: the next use of one of them.
+  neither. Also `scripts/feasibility_checks/options_scoping/run_check_7_writing_mode.py` imports
+  the old baseline prompt module, which is deleted. Fix or delete each. Condition: the next use of
+  one of them.
 - **Now** Dependency direction: `core/tracing.py` imports Evidence search modules for its
   `*_score_summary` renderers (about 400 lines); the options scoping and API read models import each
   other. Move the renderers into their phase modules. Condition: the next cleanup chore.
@@ -1032,12 +1152,21 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Limits in the code
 
-- `core/liveness.py, api/longlist_start.py, api/locks.py`: One API instance and one worker process
-  per environment. The live tail, ticks, the liveness hub's memory, the planning turn lock and the
-  dispatch reservations (`_dispatching_tasks`, `_dispatch_lock`) are all process-local; a second
-  replica turns the live line off silently, and a request's `finally` can clear a newer reservation.
-  See [web-api.md](specs/system/web-api.md). Condition: the scaling task (LISTEN/NOTIFY or pub-sub,
-  reservations as database rows).
+- `api/contract/baseline.py`: The contract package imports the ledger's state and event values
+  from an options scoping prompt module (`ledger_prompt.py`), against the package's own note that
+  it depends on nothing but `pydantic` and the standard library (`api/contract/toc.py` already
+  imports from `theory_of_change`). Condition: a change to either module; then move the values to
+  a module both import.
+- `core/liveness.py, api/longlist_start.py, api/assessment_start.py, api/locks.py`: One API
+  instance and one worker process per environment. The live tail, ticks, the liveness hub's memory,
+  the planning turn lock and the dispatch reservations (`_dispatching_tasks`, `_dispatch_lock`) are
+  all process-local; a second replica turns the live line off silently, and a request's `finally`
+  can clear a newer reservation. The openers' fallback in the database sees only walks minted after
+  this process started (the assessment opener: also only within the last minute), so with two API
+  processes, or a process replaced mid-start, a second longlist or assessment run can be admitted
+  beside the first, and the second assessment start then fails the first run's rows. See
+  [web-api.md](specs/system/web-api.md). Condition: more than one API process (the scaling task:
+  LISTEN/NOTIFY or pub-sub, reservations as database rows).
 - `api/routers/tasks.py, api/routers/projects.py`: Tasks and projects page by offset over an order
   that moves while runs write, so a row can be skipped. See [web-api.md](specs/system/web-api.md)
   (the opaque `cursor` path). Condition: the scaling task, or cross-task listings.
@@ -1060,10 +1189,16 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `api/contract/check_ins.py`: `CheckInOut.bundle` is an open `dict`, so the generated client has no
   shape and `CheckInBundle.tsx` parses by hand. Condition: the bundle grammar settles; then a
   discriminated union per point.
-- `api/app.py`: The API has no request body size limit. The firewall cannot
-  add one: a web ACL on a load balancer reads only the first 8 KB of a body, and bodies over 8 KB
-  are normal here (chat, plan edits, theory of change imports). Condition: a later security slice;
-  then a limit in the server or a middleware.
+- `api/body_limit.py`: The theory of change upload path allows a 15,000,000-byte body, and the
+  framework reads and parses a body before the sign-in check. A request with no sign-in can
+  therefore make the API hold up to about 90 MB for a moment (the firewall's rate rule limits how
+  many). Condition: abuse of the path is seen, or the API's memory is cut; then a tighter firewall
+  rate rule for the path, or a token check in the limiter.
+- `api/contract/`: Four free-text fields have no maximum length: the task question, the project
+  description, the chat title and the free-text answer at a check-in. The request size limit
+  (`api/body_limit.py`, 1,000,000 bytes) bounds them. Proposed limits were 10,000, 4,000, 200 and
+  10,000 characters. Condition: a check of the longest stored values in production, and a decision
+  on a limit in the input boxes.
 - `api/routers/runs.py`: `create_run` drops its launch reservation after the 10-second wait for the
   run row, whether or not the worker has written it, so a slow insert can let a later start pass
   both capacity counts. Condition: none recorded; the fix keeps the reservation until the row shows
@@ -1109,13 +1244,26 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - Shortlist view: the route can turn a pick into "Added by you", but the view offers only Remove on
   a pick. A "Keep" control would expose it. Condition: an owner design call.
 - No leave-and-return telemetry (PostHog is the later answer) and no notification channel: the
-  application sends no email of its own, and Cognito, through SES (Simple Email Service), sends only
-  invitations and codes. See [ADR
+  application sends no email by itself (notifications, receipts). Email goes out only when a person
+  acts: Cognito, through SES (Simple Email Service), sends invitations and codes, and an operator
+  writes and sends an email on the ops pages ([ADR
+  0051](adr/0051-announcement-email-from-the-ops-server.md)). See [ADR
   0044](adr/0044-live-activity-streamed-sections-one-copy-source.md). Condition: a later task, or
-  the product needs its own mail (notifications, receipts).
+  the product needs mail of its own (notifications, receipts).
 
 ### Limits in the code
 
+- When the baseline's measure form closes while an unrelated reread of the baseline is under way,
+  focus can return to the row's pencil after the user has moved on. Restore focus only when it
+  rests on the page body or inside the list. Condition: a report of lost or stolen focus.
+- `frontend/src/views/longlist/assessmentPresentation.ts`: An option page's Markdown export writes
+  all schemes as one table (with a "Comparable because" column when there are relatives), with no
+  separate "Comparable policies" part as the page shows. The scoping report and the baseline share
+  one Show all / Hide all state for the task (`frontend/src/views/ArtefactOutline.tsx`). Condition:
+  the owner's polish pass.
+- `frontend/src/ui/brand/ChoiceRow.tsx`: a radio group built from `ChoiceRow` does not move the
+  choice with the arrow keys; each choice is its own button reached with Tab. Condition: an
+  accessibility pass on radio groups.
 - `frontend/src/views/ArtefactView.tsx`: The "Most relevant sources" cards have an authors slot, but
   citations carry no authorships on the wire. Condition: the cards need bylines; then join the
   reference list's authorships.
@@ -1227,15 +1375,115 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   caps and no per-user chat or planner turn limits. The next step is a usage table with spend per
   user ([ADR 0045](adr/0045-per-user-run-cap-task-quota-offboarding.md) § Alternatives). Condition:
   the task quota has run for a while.
-- Self-signup works for one email domain (`nesta.org.uk`). Condition: a second organisation wants
-  self-signup; adding a domain is `org domain add`, not a deploy.
+- Self-signup without an operator has two ways in: a listed email domain (one today,
+  `nesta.org.uk`; every address of the domain gets an account) and an invite link (one
+  organisation, its cohorts and 1 to 10 email domains, for a pilot where only some people of a
+  domain get access). Both work only where `self_signup.enabled` is true. Production keeps
+  it false. Condition for a second listed domain: an organisation wants every
+  address to get in; that is `org domain add`, not a deploy. Condition for production: a pilot
+  needs links there; that is a production config decision.
+- An invite link always has a domain rule; there is no link that any address can use, and the
+  public form has no visible code field. Condition: a pilot group has no common email domain.
+- The domains of an invite link do not change after it is made; an operator revokes the link and
+  makes a new one. Condition: operators do this often.
+- A people file gives every person the same organisation and cohorts; there is no column for
+  them. Condition: an operator must add people of several organisations in one go.
+- A listed domain has no default cohort; an operator adds the people to a cohort by hand.
+  Condition: every self-signup of a domain should land in one cohort.
+- Operators get no email when a request needs a check; they look at the Waitlist page.
+  Condition: requests wait too long because no one looks.
+- A made-up invite code can replace a valid one on a waiting request, because the public route
+  never reads a link ([ADR 0046](adr/0046-ops-service-ops-pages-self-signup-and-ops-database-login.md),
+  the invite-link amendment). A request in an unlisted domain then waits until an operator
+  approves it. Options: keep the first code only (a person whose link expired then cannot use a
+  new one), or let the sweep remember the last code that matched a link. Condition: it happens,
+  or links go to a group where this kind of mischief is likely.
+- The ops pages do not say when the sweep is off. Where `self_signup.enabled` is false
+  (production), an operator can still make an invite link, and a request that carries its code
+  shows "waiting for the next run" for good. Condition: before invite links are used on
+  production; then the list answer carries the switch and the pages say so.
+- A request the sweep refused for good (another organisation, deactivated, refused by Cognito) is
+  never tried again, also when the person sends a new, valid invite code. It shows as Check with
+  no invite line, and an operator decides. Condition: operators miss such requests.
+- A request from a listed domain that carries a dead code shows the link's reason ("revoked",
+  "expired") on the Waitlist page for the minute before the sweep gives it the listed-domain
+  account. Condition: it confuses an operator.
+- Delete organisation removes the organisation's invite links only when they are revoked and
+  have no uses. A link with a use is never deleted, because the request row points at it, so an
+  organisation whose link made an account cannot be deleted even after its people are gone.
+  Condition: an operator must delete such an organisation; then the request rows lose their link
+  reference first.
 - The domain table is edited from the ops CLI only (`org domain add` and `remove`), not from the
   ops pages: edits are rare and are a tenancy decision. Condition: the edits become routine.
 - The ops pages do not show the `ops_action` log; an operator queries the table. Condition:
   operators ask for a page.
+- Announcement email ([ADR 0051](adr/0051-announcement-email-from-the-ops-server.md)) is kept
+  small: one email, sent now, to people who have an account. Not built: a send at a later time,
+  saved templates, attachments, more than one picture, open and click tracking, email to people
+  without an account (the waitlist), "Send an email" in the People, Cohorts and Organisations row
+  menus, and a "What's new" panel in the product. Condition: operators ask for one of them; each
+  is its own change.
+- Bounces and complaints come only from the SES suppression list; there is no event stream for
+  bounces, deliveries and temporary failures, so "Sent" means SES accepted the email. Condition:
+  operators need delivery status, or the suppression list grows large (see the limit below).
+- Replies to an announcement go to a shared team inbox named as Reply-To, because no address at
+  the product domain receives email (see Infrastructure and deployment). Nobody replies from the
+  product's own addresses. Condition: the receiving part is approved and built.
+- A mail program without one-click unsubscribe may open the `List-Unsubscribe` address with a GET.
+  The public route (`api/routers/email_preferences.py`) accepts only POST, so it answers 405
+  (method not allowed). Not built: a GET that changes nothing and sends the browser on to the
+  `/unsubscribe` page. Condition: reports of people who could not unsubscribe from their mail
+  program.
 
 ### Limits in the code
 
+- `ops/sweep.py` (`_candidates`): the query that picks requests reads every waiting request on
+  each run and applies the domain, link and retry tests to all of them; no index serves the
+  waiting state or the email domain. It is fast for thousands of rows. Condition: the waitlist
+  holds tens of thousands of waiting requests, or a run takes seconds; then build the candidates
+  from the link branch and the listed-domain branch separately, with an index for each.
+- `ops/sweep.py` (`_candidates`) and `ops/commands.py` (`invite_request_reason`): the rule for
+  "this request can be redeemed" exists in SQL and in Python, and `api/routers/ops.py` holds a
+  third copy of "failed in the last 15 minutes" for the reason on the Waitlist page. A change to
+  one must change the others. Condition: the retry rule or the link rule changes.
+- `api/routers/ops.py` (`check_people_file`): the file check lives in the route module, so the
+  ops CLI cannot use it. Condition: a CLI import of people is wanted.
+- `api/routers/ops.py` (`create_person`): each person of a file run gets a full person answer
+  that the page does not read (a few small queries for each of up to 500 people). Condition: a
+  file run is slow.
+- `ops/commands.py` and the `invite_link` checks: the label length and the domain count are
+  plain numbers in the database checks and named constants in the commands. Condition: a limit
+  changes; then change both.
+- `ops/commands.py` (`create_invite_link`): a database error on the insert could carry the code
+  in its message and so reach a log line. Every check runs before the insert and a code clash has
+  a chance of about 1 in 31 to the power 12, so nothing reaches it today. Condition: a new
+  constraint on `invite_link`; then catch the integrity error and answer without detail.
+- `api/settings.py` (`public_site_url_from_env`): `PUBLIC_SITE_URL` is checked for its scheme
+  only, not its host or port. The infrastructure code is its only source. Condition: a person
+  sets it by hand.
+- `frontend/src/ops/views/InviteLinksView.tsx`: a domain refusal is recognised by the word
+  "domain" in the server's message, to mark and focus the field. Condition: the refusal words
+  change; then the server sends an error code for it.
+- `frontend/src/ops/OpsShell.tsx`: on a phone the tab row scrolls, but the active tab is not
+  scrolled into view. Condition: operators use the pages on a phone.
+- `backend/tests/ops/test_pa_ops_login.py` turns the cluster-wide `pa_ops` login on and off, so
+  two of its tests on different workers can fail with "tuple concurrently updated". It passes
+  alone and in most whole runs. Condition: it fails a CI run; then one worker group for the file.
+- `ops/commands.py` (`reissue_temporary_password`): `user reissue` on an account that has
+  signed in replaces the password but does not end sessions that are already open (a refresh
+  token lasts 30 days), and it writes no row in the ops action log; the operator's AWS identity
+  is in the command trace only. The command exists for addresses with no mailbox, where the
+  operator and the account holder work together. Condition: a reissue is used after a suspected
+  password leak, or an audit asks who reset whom; then one `AdminUserGlobalSignOut` call, as
+  `user reset-app` makes, and a log row.
+- `ops/cli.py` (`main`): the command line turns an `OpsError` into a `refused:` line, but a
+  Cognito error from the read that checks whether an account is enabled (`_is_enabled`, used by
+  `user create`, `user reset-app` and `user reissue`) reaches the operator as a Python
+  traceback. Nothing is changed in that case; the message is only hard to read. Condition: an
+  operator meets one; then one catch of the Cognito client error in `main`.
+- Shared test accounts have an address with no mailbox, so "Forgot password" cannot work for
+  them and an operator resets their password. An alias that forwards to a real mailbox would
+  remove the operator. Condition: these resets become frequent.
 - `runtime/inherit.py`, `options_scoping/longlist/longlist.py`, the label resolver and
   `api/read_models/repository.py`: only inherit and suggest check again that the owner can still
   read a linked source Task (`_sources_owner_reads`). The longlist build, the Task Agent context,
@@ -1276,17 +1524,104 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `frontend/src/ops/views/RequestsView.tsx`: Bulk approve sends one request per row, and each one
   reloads every ops list. Condition: operators handle tens of requests at a time; then a
   server-side bulk route (like `people/*`), or one reload after the loop.
+- `ops/announcements.py`: the sender is one background thread for each announcement, inside the
+  one ops process. One lock keeps all of them together at about 10 emails a second. There is no
+  supervisor and no shutdown hook. A database error ends the thread, and the rows still waiting
+  stay until the operator clicks "Send to the N still waiting" or the server restarts (start-up
+  resumes them). A stop during a send can leave one row "Not confirmed". The ceiling is about
+  1,000 recipients and one ops task. Condition: larger lists or a second ops task; then a queue
+  and a separate worker.
+- `ops/announcements.py`, `api/routers/ops_announcements.py`: the test send does not take the
+  10-a-second lock. It sends one email for each click of a trusted operator. Condition: the test
+  send is ever automated.
+- `ops/mail.py` (`SesMailer.suppressed`): the whole SES suppression list is read on every
+  recipient preview, every send and every result page. AWS allows that call once a second for the
+  account. Condition: thousands of entries, or several operators at once; then cache the list or
+  follow the SES event stream.
+- `api/routers/ops_announcements.py` (`list_announcements`): the list route returns every
+  announcement with its full text and has no paging; the compose page also calls it to read the
+  sender address. Condition: the history grows to hundreds of emails.
+- `ops/mail.py` and `frontend/src/ops/views/announcementParts.tsx`: the text-mark rules (bold,
+  italic, links) exist twice, in the server and in the preview. Tests on the same inputs keep them
+  in step, not one shared file of cases. Condition: a mark is added or a rule changes.
+- `ops/mail.py` (`_check`): the picture rule checks that the address starts with the site's
+  `/email-images/`, not that the upload route returned that exact address. The operator is
+  trusted and the text is escaped. Condition: the ops pages are opened to people who are not
+  trusted operators.
+- `frontend/src/ops/views/AnnouncementsView.tsx`, `AnnouncementView.tsx`: "You" in the Emails
+  tables is matched by display name, because the list answers carry a name and no user id. Two
+  operators with the same name both read "You". Condition: operators share a name; then add the
+  user id to the answers.
+- `core/uploads.py` and `api/app.py`: two places choose between an S3 bucket and the local
+  folder, `store_from_env` for task uploads and the ops start-up for announcement pictures. One
+  factory that takes the bucket name would serve both. Condition: a third bucket.
+- `pa_ops` holds a table-wide INSERT on `app_user` (from an older migration). It can therefore
+  create a new account that is already unsubscribed, or that has a chosen unsubscribe token. It
+  cannot change an existing person's choice. Condition: a pass that tightens the ops login's
+  grants.
+- Locally there is no stand-in mailer: an ops server without the sender settings answers 503 on
+  the routes that need SES (recipient preview, test, send, retry). The pages are tried against
+  the frontend mock instead. Condition: someone needs the real routes locally; then a mailer that
+  writes each email to a folder.
+- `frontend/src/ops/ui.tsx` (`TABLE_CLASS`): the ops tables are wider than a phone screen and
+  scroll sideways, so the last column starts off screen. Condition: operators use the ops pages
+  on a phone.
+- `api/routers/common.py`: the access rule for features (`feature_access_for`) and the quota rule
+  (`effective_limits`) sit in a module that describes itself as display helpers.
+  `ops/features.py` imports the rule from that router module, and `api/routers/ops_features.py`
+  imports helpers with a leading underscore from `api/routers/ops.py` and calls the route function
+  `list_organisations` as a helper. One module for the two rules, beside the other `api/*.py`
+  helpers, would fix the first two. Condition: the next change to either rule, or a third ops
+  router.
+- The feature keys are plain text (`str`) in the API contracts, so the frontend's lists of keys
+  are not type-checked against the backend; a test compares the display names with the keys in
+  `frontend/openapi-ops.json`. Typing the keys changes the generated types. Condition: a fourth
+  feature.
+- `frontend/src/ops/api.ts` (`inheritedFeature`): the Manage features page works out in the
+  browser what "Inherit" gives a person who has a setting of their own. It repeats the server's
+  rule, and it orders cohort names by the browser's rules while the server uses the database's,
+  so with two cohorts that both say on the page can name another cohort than the Current access
+  panel. The value is always the same. Condition: the rule changes, or an operator reports the
+  difference; then the server sends the inherited value (a new field).
+- `/me` reads `feature_default` twice and the Features page three times, and the Manage features
+  pages load the whole `GET /api/v1/ops/features` answer for the defaults and the order.
+  `set_features` (`ops/features.py`) deletes and inserts for each changed key, and repeats the
+  subject lookup and lock of `commands.set_quota`. Condition: `/me` shows in a latency measurement,
+  or settings for many people at once are built.
+- A save on the Manage features page or a quota page sends every field and has no version
+  check. When two operators have the same subject open, the second save puts back the first
+  operator's old values for the fields the second did not touch. The stored state and the
+  `ops_action` rows are correct and show it. Condition: operators outside the engineering team
+  work on the same subjects.
+- A save that changes nothing still writes an `ops_action` row ("on → on"), for features as for
+  quotas. Condition: the `ops_action` log gets a page and such rows get in the way.
+- `api/routers/ops.py` (`_bulk`): the bulk routes other than the features route run a user id
+  twice when the body repeats it, and no bulk route limits the length of an id (a very long
+  one fails the whole request at the audit index). Only operators can send these bodies.
+  Condition: a pass over the bulk routes.
+- `frontend/src/ops/views/QuotaView.tsx`: a field changed while a save runs is overwritten when
+  the save succeeds. The Manage features page keeps such a change. Condition: the quota page
+  is next changed.
+- The ops pages set features for one person, cohort or organisation at a time. Not built:
+  settings for several ticked people at once, and a Features column on the People table.
+  Condition: operators ask.
+- The starting defaults (`features_on` in `infra/pa_config.json`) are checked when the services
+  start, not when the stack is synthesised: a wrong key stops both services at deploy time. An
+  infra test pins both lists. The configuration also cannot say "nothing on". Condition: the list
+  is edited often, or an environment must start with every feature off.
 
 ### Work to do
 
-- **Planned** (production switch-on of the sign-in change, [ADR
+- **Planned** (production release of the sign-in change, [ADR
   0049](adr/0049-authenticator-app-mfa-branded-sign-in-page-own-sign-in-address.md)) Staging requires
   an authenticator-app code (MFA, multi-factor authentication) and has the branded sign-in page on
-  `auth.v3.policyatlas.uk`. Production has no `sign_in` block yet, so an admin account there still
-  reads every organisation's rows behind a password alone, an accepted risk ([ADR
-  0033](adr/0033-organisation-tenancy-and-global-admin-read.md)). Steps: `infra/DEPLOYMENT.md`
-  § Sign-in. Condition: the staging live checks pass, and before the first real organisation is
-  enrolled in production.
+  `auth.v3.policyatlas.uk`. The `prod` config has the same `sign_in` block (on
+  `auth.policyatlas.uk`), and production gets it at its next release. Until that release an admin
+  account there still reads every organisation's rows behind a password alone, an accepted risk
+  ([ADR 0033](adr/0033-organisation-tenancy-and-global-admin-read.md)). Before the release: record
+  the staging live checks in `docs/tasks/064d-mfa/verification.md` and send the user warning at
+  least one working day ahead. Steps: `infra/DEPLOYMENT.md` § Sign-in. Condition: the next
+  production release.
 - **Planned** (the rest of review finding M-13) Cognito threat protection: a leaked-password block
   and risk-based sign-in checks. It needs the Plus plan (about $0.02 per monthly active user, no
   free tier). Condition: a separate approval; the app codes already stop a stolen password alone.
@@ -1303,8 +1638,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - The `amazoncognito.com` sign-in address stays beside `auth.<domain_name>`. Condition: nothing
   links to it any more (check the CSP and the SSM parameter `/policy_atlas_v3/auth/hosted_domain`);
   then remove it in its own change.
-- **Planned** (the cohort follow-on task) Cohorts are built; their follow-ons are not: feature
-  versions per organisation or cohort, numbers per person and cohort (with Metabase and PostHog
+- **Planned** (the cohort follow-on task) Cohorts are built, and so is a feature that is on or off for a person, cohort
+  or organisation ([ADR 0052](adr/0052-feature-access-for-people-cohorts-and-organisations.md)).
+  Their follow-ons are not: versions of a feature per organisation or cohort, numbers per person and cohort (with Metabase and PostHog
   links), CSV (comma-separated values) import of a pilot with cohorts, and onboarding answers. The
   design is in the owner's explainer. Condition: that task starts.
 - **Now** Confirm on staging that `AdminUserGlobalSignOut` succeeds on an account that is already
@@ -1345,17 +1681,38 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   test, about half a day. Until then [DEPLOYMENT.md](../infra/DEPLOYMENT.md) § Security headers asks
   whoever adds a third-party library to rerun the manual pass. Condition: a library change breaks
   the policy unseen.
-- The ops pages and the API's own responses carry no Content Security Policy: the backend serves
-  both through the load balancer, not CloudFront. The ops host is limited to allowlisted addresses;
-  API responses are JSON, from which no page is built. Condition: the ops pages leave the
-  allowlist; then a small backend middleware that adds the headers on the ops host.
+- The API's own responses carry no Content Security Policy: the backend serves them through the
+  load balancer, not CloudFront. They are JSON, from which no page is built. Condition: the API
+  serves a page.
 - Sign-in tokens stay in `sessionStorage` with a 30-day refresh token (owner ruling, ADR 0048). A
   shorter refresh-token lifetime changes how often people sign in, which is a product decision;
   moving tokens out of `sessionStorage` is a larger change to the sign-in flow. Condition: a product
   decision on sign-in frequency.
+- No address at the product domain receives email. Receiving (an MX record, the DNS entry that
+  says which server takes a domain's mail; an SES receipt rule; a forwarder to the team) is
+  designed in the announcements task's contract but not approved or built. Until then a reply to
+  an announcement goes to the shared team inbox named as Reply-To. Condition: the owner approves
+  the receiving part.
+- The DMARC record (`infra/infra/components/email.py`; DMARC tells other mail servers what to do
+  with email that falsely claims to come from the domain) is `p=none` with no report address: it
+  blocks nothing and nobody receives reports. Condition: announcement email has run for a while
+  with no delivery problems; then a report address, and later `quarantine` or `reject`.
+- Announcement pictures that were added but never sent stay in the picture bucket: a sent email
+  must keep its picture, and the ops role may only add objects. An unsent picture is under 1 MB.
+  Condition: the bucket's size matters; then a clean-up of objects no announcement names.
 
 ### Limits in the code
 
+- `infra/infra/components/waf.py`: one general rate rule counts an address across the API, the
+  ops pages and Metabase together, and one `waf.mode` switch moves all three to block. A busy
+  Metabase dashboard from one office address uses the same allowance as the product, and a
+  managed rule that wrongly matches a Metabase query can only be undone by returning all three
+  hosts to count. The limit was measured on API traffic only. Condition: the count week shows
+  ops or Metabase traffic near the limit or matching a managed rule; then a rate rule, or a
+  mode, for each host.
+- `api/app.py`: the ops pages send a Content Security Policy but no `Referrer-Policy` or
+  `Permissions-Policy` header (the website gets both from CloudFront). The ops host is limited
+  to allowlisted addresses. Condition: the ops pages leave the allowlist.
 - `.github/workflows/deploy-production.yml`: Actions runs are serialised per environment, but a
   local recovery or bootstrap can still interleave with them (parallel Alembic runs). The runbook
   asks for human coordination. Condition: unattended local operations or a second deploy system;
@@ -1387,20 +1744,22 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Work to do
 
-- **Planned** (the firewall's block switch, [ADR
-  0047](adr/0047-waf-on-the-load-balancer-and-waitlist-captcha.md)) Both environments run the
-  firewall in count mode (`waf.mode: count`), and production's CAPTCHA is off (`waf.captcha:
-  false`), so production's waitlist has the rate rule and the honeypot only. After each
-  environment's count week and the deliberate pass, set `mode: block` in `infra/pa_config.json`,
-  deploy and repeat the pass ([DEPLOYMENT.md](../infra/DEPLOYMENT.md) § The firewall). Staging
-  first; production's CAPTCHA goes on after the staging live check. Condition: the staging live
-  check passes.
-- **Planned** (the Content Security Policy's enforce switch, [ADR
-  0048](adr/0048-content-security-policy-and-security-headers-on-cloudfront.md)) Both environments
-  send the policy in report-only mode (`csp_mode: "report-only"`). After each environment's manual
-  pass, set `csp_mode: "enforce"` in `infra/pa_config.json`, deploy and repeat the pass
-  ([DEPLOYMENT.md](../infra/DEPLOYMENT.md) § Security headers). Staging first. Condition: the staging
-  report-only pass has no unexplained line.
+- **Planned** (the firewall's block switch on production, [ADR
+  0047](adr/0047-waf-on-the-load-balancer-and-waitlist-captcha.md)) Staging blocks (`waf.mode:
+  block`). The `prod` config also sets `waf.mode: block`, so production's first release with the
+  firewall blocks at once, without a count week of its own: it relies on staging's. Do the
+  deliberate pass right after that release, and keep the emergency off switch at hand
+  ([DEPLOYMENT.md](../infra/DEPLOYMENT.md) § The firewall). The waitlist CAPTCHA goes on in the
+  same release (`waf.captcha: true`): submit the waitlist form once in that pass, with the puzzle
+  and its audio option. Condition: the staging pass in block mode shows no refused normal request.
+- **Planned** (the Content Security Policy's enforce switch on production, [ADR
+  0048](adr/0048-content-security-policy-and-security-headers-on-cloudfront.md)) Staging enforces
+  the policy (`csp_mode: "enforce"`), on the website and the ops pages. The `prod` config also
+  sets `csp_mode: "enforce"`, so production's first release with the policy enforces it at once,
+  without a report-only pass of its own: it relies on staging's. Do the manual pass on the website
+  and the ops pages right after that release; the rollback is `csp_mode: "report-only"` and a
+  deploy ([DEPLOYMENT.md](../infra/DEPLOYMENT.md) § Security headers). Condition: the staging
+  pass in enforce mode shows no Content Security Policy line apart from the deliberate one.
 - **Now** The dead-letter, NAT traffic and writer CPU-credit alarms have no notification action (no
   SNS, Simple Notification Service, topic), and the firewall has no alarms. Add one topic with an
   email subscription, then an alarm on `BlockedRequests` for the general rate rule and the managed
@@ -1445,8 +1804,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   (digital object identifier) and no Overton id, so every recall number is scholarly recall only.
   Label `overton_id` (the gap-map rows hold about 9,500 grey-literature studies), then add the
   `overton` arm. Condition: the owner's ground-truth expansion.
-- **Planned** (options scoping assessment) Shortlist recall as the eval measure: was the option the
-  assessment later finds best on the shortlist? Condition: the options scoping assessment.
+- Shortlist recall as an eval measure (was the best option on the shortlist?) is not built: the
+  report compares options and names no best one, so there is nothing to recall. Condition: the
+  report ranks options.
+- The options scoping evaluation set (`scripts/evals/options_scoping/`) covers one policy field
+  (UK childhood obesity) and two options, and has run only on a laptop. Add answer keys in more
+  fields, and run it on staging. Condition: the next change to the baseline or assessment prompts.
 - **Now** The replay tool: running `suggest --fresh` before `longlist --fresh` on a clone makes the
   clone's options count as seeds. Reset the clone per round for the option stages. Condition: the
   next cleanup chore.
@@ -1487,6 +1850,17 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   cross-language test. Add one. Condition: the next cleanup chore.
 - **Now** Theory of change write and upload routes lack the same-organisation colleague case. One
   parametrised matrix over the router's write routes. Condition: the next cleanup chore.
+- **Now** Six test files pin the number of tables (`test_embeddings`, `test_appraise`,
+  `test_classify`, `test_screen`, `test_acquire`, `test_ingest_full_text`), and the fast lane
+  leaves the last one out. One shared count, or one test. Condition: the next cleanup chore.
+- **Now** `tests/api/test_tasks_router.py`: several tests commit runs and scopes and do not
+  remove them. Only the screening rows have caused a failure in another file so far (and are
+  now removed). Condition: the next cleanup chore.
+- **Now** `scripts/ops_e2e_local.sh` has no feature section (a default, a setting on a cohort,
+  a refused and an accepted creation, the audit rows). Condition: the next cleanup chore.
+- The ops mock (`frontend/src/ops/mock`) gives fixed "people with access" counts that follow
+  only the default, so no frontend test sees a count change after a setting. The backend route
+  test covers the counts. Condition: the Features page gains logic that depends on the counts.
 - **Now** The mock API (`frontend/src/mock/api.ts`) has no public mode and covers project mutations
   only in part. Condition: the next cleanup chore.
 
@@ -1498,9 +1872,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `tests`). Add `scripts/` or move long-lived scripts under `backend/src/policy_atlas/ops/`.
   Condition: the next cleanup chore.
 - **Now** Stale text in pinned prompt files: `agent_prompt.py`'s docstring cites `planner_prompt.py`
-  and `planner_v5`; `baseline_prompt.py` names `synthesis_backend.py` as the shared core's home;
-  `task_agent_toc_prompt.py` says "Suggestions, above the canvas". Condition: the next deliberate
-  re-pin (lead-only).
+  and `planner_v5`; `task_agent_toc_prompt.py` says "Suggestions, above the canvas". Condition:
+  the next deliberate re-pin (lead-only).
 
 ## Proposed for removal
 
@@ -1532,8 +1905,8 @@ The owner rules on each. Delete an entry here when the owner agrees; move it bac
   after stage 1. Condition: none recorded.
 - **Drop?** Evaluations — Thumbs feedback as Langfuse scores (the gold-set seam). Condition: none
   recorded.
-- **Drop?** Evaluations — Gate sort and baseline template checks: mixed utterances against the gate
-  sort, and whether the reasoning label should show in the prose. Condition: none recorded.
+- **Drop?** Evaluations — Gate sort checks: mixed utterances against the gate sort. Condition:
+  none recorded.
 - **Drop?** Evaluations — Read the feature rule on the whole tuning set with a from-scratch replay
   (a clone with its option rows dropped). Condition: none recorded.
 - **Drop?** Evaluations — Upload `scripts/evals/search/results/cache/` (about 25 MB) to S3; today

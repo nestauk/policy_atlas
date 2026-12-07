@@ -42,6 +42,10 @@ STAGE_PRESENTATION: dict[StageKey, tuple[str, str]] = {
         "Clustering into options",
         "Sources grouped into options. Options may be combined or added.",
     ),
+    "longlist_status": (
+        "Checking what is in place",
+        "Each option against the measures already in place.",
+    ),
     "option_profile": (
         "Estimating what each option would take",
         "Cost, time, workforce and who decides, for each option.",
@@ -51,6 +55,21 @@ STAGE_PRESENTATION: dict[StageKey, tuple[str, str]] = {
     # Its own key, so the Evidence search's "select" blurb (a
     # ranking claim) never describes the shortlist proposal.
     "shortlist": ("Shortlisting", "Proposing options for close reading."),
+    # The baseline chain.
+    "baseline_search_plan": (
+        "Planning the searches",
+        "Searches for each department, nation and tier of government.",
+    ),
+    "first_read": ("Reading the documents", "Notes on every document that passed the screen."),
+    "measures_ledger": (
+        "Listing the measures",
+        "What governments have done, decided or announced, with dates.",
+    ),
+    "baseline_analysts": (
+        "Analysing",
+        "The problem, its causes, what is in place and what is contested.",
+    ),
+    "baseline_write": ("Writing the baseline", "Each sentence checked against its source."),
     # The theory of change. A fan-out of
     # item searches has its own key and its step's label, so the two read as
     # one row.
@@ -92,6 +111,40 @@ STAGE_PRESENTATION: dict[StageKey, tuple[str, str]] = {
     # One call writes the whole report in this pass: no claim check, no
     # section-by-section writing (decision 4).
     "toc_report": ("Writing the report", "The report, as it is written."),
+    # An assessment run: the option walks (one row for the fan-out and its
+    # count), then each option's own steps, then the report.
+    "option_assessments": (
+        "Assessing each option",
+        "One close reading for each option, a few at a time.",
+    ),
+    "assess_options": (
+        "Assessing each option",
+        "One close reading for each option, a few at a time.",
+    ),
+    "scoping_report": ("Writing the report", "The assessed options compared."),
+    "option_search_plan": (
+        "Planning the searches",
+        "Searches for the option's effects, schemes, setting, delivery, critics and relatives.",
+    ),
+    "option_screen": ("Screening", "Reading each abstract against the option."),
+    "scheme_ledger": (
+        "Listing the schemes",
+        "Each place and period where the option or a relative was tried.",
+    ),
+    "option_map": ("Mapping the evidence", "What the option's documents cover."),
+    "option_analysts": (
+        "Analysing",
+        "Six questions about the option, each answered from the documents.",
+    ),
+    "option_claims": (
+        "Weighing each step",
+        "Each step of how the option would work, against the evidence.",
+    ),
+    "page_write": ("Writing the page", "Each sentence checked against its source."),
+    "option_preferences": (
+        "Checking your preferences",
+        "The option against each preference in the plan.",
+    ),
 }
 
 #: The card row each stage belongs to (direction C). Stages with the same
@@ -114,10 +167,16 @@ STAGE_ROW: dict[StageKey, str] = {
     "option_searches": "option_searches",
     "extract_interventions": "extract_interventions",
     "longlist": "longlist",
+    "longlist_status": "longlist_status",
     "option_profile": "option_profile",
     "constrain": "constrain",
     "theme": "theme",
     "shortlist": "shortlist",
+    "baseline_search_plan": "baseline_search_plan",
+    "first_read": "first_read",
+    "measures_ledger": "measures_ledger",
+    "baseline_analysts": "baseline_analysts",
+    "baseline_write": "baseline_write",
     "toc_draft": "toc_draft",
     "toc_read": "toc_read",
     "toc_item_searches": "toc_item_searches",
@@ -134,6 +193,17 @@ STAGE_ROW: dict[StageKey, str] = {
     "toc_choose": "toc_choose",
     "toc_summarise": "toc_summarise",
     "toc_report": "toc_report",
+    "option_assessments": "assess_options",
+    "assess_options": "assess_options",
+    "scoping_report": "scoping_report",
+    "option_search_plan": "option_search_plan",
+    "option_screen": "option_screen",
+    "scheme_ledger": "scheme_ledger",
+    "option_map": "option_map",
+    "option_analysts": "option_analysts",
+    "option_claims": "option_claims",
+    "page_write": "page_write",
+    "option_preferences": "option_preferences",
 }
 
 #: The ``stage.completed.summary`` keys a done row shows, in order, each with
@@ -155,10 +225,16 @@ STAGE_COUNTS: dict[StageKey, tuple[tuple[str, str], ...]] = {
     "option_searches": (("total", "searches"), ("sources", "sources")),
     "extract_interventions": (("documents", "abstracts"),),
     "longlist": (("options", "options"),),
+    "longlist_status": (("marked", "marked"),),
     "option_profile": (("profiled", "profiled"),),
     "constrain": (("excluded", "excluded"),),
     "theme": (("themes", "themes"),),
     "shortlist": (("shortlisted", "shortlisted"),),
+    "baseline_search_plan": (("queries", "searches"),),
+    "first_read": (("read", "read"),),
+    "measures_ledger": (("measures", "measures"),),
+    "baseline_analysts": (("papers", "papers"),),
+    "baseline_write": (("section_count", "sections"),),
     # The counts the theory-of-change trace once worked out in
     # the browser ("test them", "kept") are summary keys of their own.
     "toc_draft": (("boxes", "boxes"), ("links", "connections"), ("pathways", "pathways")),
@@ -176,6 +252,17 @@ STAGE_COUNTS: dict[StageKey, tuple[tuple[str, str], ...]] = {
     "toc_choose": (("kept", "kept"), ("set_aside", "set aside")),
     "toc_summarise": (),
     "toc_report": (),
+    "option_assessments": (("total", "options"),),
+    "assess_options": (("assessed", "assessed"), ("failed", "failed")),
+    "scoping_report": (("written", "written"),),
+    "option_search_plan": (("queries", "searches"),),
+    "option_screen": (("relevant", "relevant"),),
+    "scheme_ledger": (("schemes", "schemes"),),
+    "option_map": (("themes", "themes"),),
+    "option_analysts": (("papers", "papers"),),
+    "option_claims": (("claims", "claims"),),
+    "page_write": (("section_count", "sections"),),
+    "option_preferences": (("checked", "checked"),),
 }
 
 #: The plain verb shown while a model call of this route step is in flight and
@@ -237,6 +324,7 @@ STEP_VERBS: dict[str, str] = {
     "longlist_distinct": "Checking the options are distinct",
     "longlist_authority": "Checking who can act",
     "longlist_shortlist": "Choosing the shortlist",
+    "longlist_status": "Checking what is in place",
     "shortlist_note": "Updating the shortlist note",
     "option_profile_line": "Estimating each option",
     "option_profile_potential_impact": "Judging potential impact",
@@ -244,6 +332,28 @@ STEP_VERBS: dict[str, str] = {
     "option_profile_setting": "Judging the setting",
     "option_profile_fold": "Folding duplicate options",
     "option_profile_place_sentences": "Describing the places",
+    "first_read": "Reading the documents",
+    "baseline_search_plan": "Planning the searches",
+    "measures_ledger_part": "Listing the measures",
+    "measures_ledger_merge": "Merging the list of measures",
+    "baseline_analyst": "Writing a working paper",
+    "baseline_write": "Writing the baseline",
+    "baseline_write_repair": "Correcting sentences that failed a check",
+    "option_search_plan": "Planning the searches",
+    "option_screen": "Screening the documents",
+    "scheme_ledger": "Listing the schemes",
+    "option_map": "Mapping the evidence",
+    "option_analyst": "Writing a working paper",
+    "option_chain_repair": "Correcting the chain",
+    "option_placement": "Weighing the documents on each step",
+    "page_write": "Writing the page",
+    "page_write_repair": "Correcting sentences that failed a check",
+    "page_write_summary_repair": "Correcting section summaries that failed a check",
+    "option_preferences": "Checking the preferences",
+    "scoping_report": "Writing the report",
+    "scoping_report_repair": "Correcting sentences that failed a check",
+    "scoping_report_summary_repair": "Correcting section summaries that failed a check",
+    "baseline_write_summary_repair": "Correcting section summaries that failed a check",
     # The theory of change: the trace's own words where it has them
     # (``TocTrace.tsx``), else one plain line per call.
     "task_agent_toc": "Drafting the plan",
@@ -302,6 +412,7 @@ ACTIVITY: dict[str, str] = {
     "ingest.progress": "collecting {done} of {total}",
     "extract.progress": "{done} of {total} read for findings",
     "extract_interventions.progress": "{done:,} of {total:,} abstracts read",
+    "first_read.progress": "{done:,} of {total:,} documents read",
     # batch stages: "batch n of M"
     "select.batches": "Ranking sources · batch {done} of {total}",
     "characterise.batches": "Assigning themes · batch {done} of {total}",
@@ -339,6 +450,8 @@ ACTIVITY: dict[str, str] = {
     "toc_searches.progress": "{done} of {total} searches done · {found:,} found",
     "toc_select.progress": "{done:,} of {total:,} read · {relevant:,} relevant",
     "toc_judge.progress": "{done:,} of {total:,} documents",
+    # An assessment run's option walks, from the fan-out to the wait's end
+    "option_assessments.progress": "{done} of {total} options done",
 }
 
 
@@ -372,10 +485,16 @@ STAGE_BY_REGISTRY: dict[str, StageKey] = {
     "option_searches": "option_searches",
     "extract_interventions": "extract_interventions",
     "longlist": "longlist",
+    "longlist_status": "longlist_status",
     "option_profile": "option_profile",
     "constrain": "constrain",
     "theme": "theme",
     "shortlist": "shortlist",
+    "baseline_search_plan": "baseline_search_plan",
+    "first_read": "first_read",
+    "measures_ledger": "measures_ledger",
+    "baseline_analysts": "baseline_analysts",
+    "baseline_write": "baseline_write",
     # Every theory-of-change step and fan-out by its own name. The
     # upload's read (``toc_read``) is the ``toc_draft`` component: the runner
     # stamps it on the payload (:func:`stage_for_payload`).
@@ -393,6 +512,17 @@ STAGE_BY_REGISTRY: dict[str, StageKey] = {
     "toc_choose": "toc_choose",
     "toc_summarise": "toc_summarise",
     "toc_report": "toc_report",
+    "option_assessments": "option_assessments",
+    "assess_options": "assess_options",
+    "scoping_report": "scoping_report",
+    "option_search_plan": "option_search_plan",
+    "option_screen": "option_screen",
+    "scheme_ledger": "scheme_ledger",
+    "option_map": "option_map",
+    "option_analysts": "option_analysts",
+    "option_claims": "option_claims",
+    "page_write": "page_write",
+    "option_preferences": "option_preferences",
 }
 
 
@@ -417,9 +547,9 @@ def stage_for_payload(payload: dict[str, Any]) -> StageKey | None:
     from policy_atlas.runtime.task_plan import canonical_steer_point, registry_component_for
 
     # The baseline gate's card is about the baseline, so its stage word is
-    # stated here rather than inherited from the component name (P11).
+    # stated here rather than inherited from the component name.
     if canonical_steer_point(payload.get("steer_point")) == BASELINE_CONFIRM:
-        return "synthesise"
+        return "baseline_write"
     component = payload.get("component")
     if not isinstance(component, str):
         return None

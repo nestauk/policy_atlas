@@ -464,10 +464,10 @@ Design a theory of change".
 
 ## Product surface
 
-- 🟡 **New task page.** "Theory of change" becomes available behind a build flag
-  (`VITE_THEORY_OF_CHANGE`). ✅ The backend also refuses to create the task kind unless the server
-  setting `POLICY_ATLAS_THEORY_OF_CHANGE=1` is on, so a merge exposes nothing by API alone (task 054
-  contract C15; ADR 0042).
+- ✅ **New task page.** "Theory of change" is a feature (ADR 0052, which replaces ADR 0042
+  decision 9): a person can choose it only when the feature is on for them, by the default or by a
+  setting on the person, a cohort or their organisation, set on the ops pages. The backend refuses
+  to create the task kind for anyone else, so the browser never decides access.
 - ✅ **No steering pauses.** The theory-of-change lattice is empty: no pause points and no
   steering-mode question; the check reports progress through the run events (contract C12).
 - ✅ **A plan change after the draft** offers **Redraft** (a new draft replaces the canvas; the old

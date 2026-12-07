@@ -5,12 +5,15 @@
             "domain_name": "v3.policyatlas.uk",
             "backend_subdomain": "api",
             "cognito_domain_prefix": "policy-atlas-v3",
-            "csp_mode": "report-only",
+            "csp_mode": "enforce",
             "email": {
                 "enabled": true,
                 "sender_domain": "v3.policyatlas.uk",
                 "from_address": "no-reply@v3.policyatlas.uk",
-                "from_name": "Policy Atlas"
+                "from_name": "Policy Atlas",
+                "announcements": true,
+                "pictures": true,
+                "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {
                 "cpu": 2048,
@@ -25,8 +28,8 @@
                 "db_pool_size": 15,
                 "db_max_overflow": 10,
                 "upload_bucket_name": "policy-atlas-v3-staging-uploads",
-                "theory_of_change": true,
-                "waf": {"enabled": true, "mode": "count", "captcha": true}
+                "features_on": ["evidence_search", "options_scoping", "theory_of_change"],
+                "waf": {"enabled": true, "mode": "block", "captcha": true}
             },
             "ops": {
                 "subdomain": "ops",
@@ -36,7 +39,7 @@
                 "allowed_cidrs_parameter_name": "/policy_atlas_v3/ops/allowed_cidrs"
             },
             "self_signup": {
-                "enabled": false,
+                "enabled": true,
                 "max_per_hour": 100
             },
             "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.v3.policyatlas.uk"}
@@ -49,12 +52,15 @@
             "domain_name": "policyatlas.uk",
             "backend_subdomain": "api",
             "cognito_domain_prefix": "policy-atlas-v3-prod",
-            "csp_mode": "report-only",
+            "csp_mode": "enforce",
             "email": {
-                "enabled": false,
+                "enabled": true,
                 "sender_domain": "policyatlas.uk",
                 "from_address": "no-reply@policyatlas.uk",
-                "from_name": "Policy Atlas"
+                "from_name": "Policy Atlas",
+                "announcements": true,
+                "pictures": true,
+                "reply_to": "policyatlas@nesta.org.uk"
             },
             "backend": {
                 "cpu": 2048,
@@ -69,20 +75,21 @@
                 "db_pool_size": 15,
                 "db_max_overflow": 10,
                 "upload_bucket_name": "policy-atlas-v3-prod-uploads",
-                "theory_of_change": false,
-                "waf": {"enabled": true, "mode": "count", "captcha": false}
+                "features_on": ["evidence_search"],
+                "waf": {"enabled": true, "mode": "block", "captcha": true}
             },
             "ops": {
                 "subdomain": "ops",
                 "cpu": 256,
                 "memory_limit_mib": 512,
-                "desired_count": 0,
+                "desired_count": 1,
                 "allowed_cidrs_parameter_name": "/policy_atlas_v3/ops/allowed_cidrs"
             },
             "self_signup": {
                 "enabled": false,
                 "max_per_hour": 5
-            }
+            },
+            "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.policyatlas.uk"}
         },
         "deploy_analytics": true
     }

@@ -122,6 +122,7 @@ TASK_AGENT = "runtime/task_agent.py"
 TASK_AGENT_SCOPING = "runtime/task_agent_scoping.py"
 SCOPING = "options_scoping/scoping_backend.py"
 TOC = "theory_of_change/backend.py"
+READS = "options_scoping/reads/reads_backend.py"
 TASK_AGENT_TOC = "runtime/task_agent_toc.py"
 
 # Every traced model call site, read from the code on 2026-11-03.
@@ -208,6 +209,35 @@ SITES: tuple[Site, ...] = (
     Site("option_profile:setting", "option_profile_setting", 60, SCOPING),
     Site("option_profile:fold", "option_profile_fold", 60, SCOPING),
     Site("option_profile:place_sentences", "option_profile_place_sentences", 60, SCOPING),
+    # The first read of one document (reads_backend.py first_read)
+    Site("first_read", "first_read", 120, READS),
+    # The baseline chain (reads_backend.py structured and analyst_turn)
+    Site("baseline_search_plan", "baseline_search_plan", 300, READS),
+    Site("measures_ledger_part", "measures_ledger_part", 240, READS),
+    Site("measures_ledger_merge", "measures_ledger_merge", 900, READS),
+    Site("baseline_analyst", "baseline_analyst", 480, READS),
+    # Streamed: its timeout bounds the wait between pieces, not the whole call.
+    Site("baseline_write", "baseline_write", 600, READS, exempt=True),
+    Site("baseline_write_repair", "baseline_write_repair", 180, READS),
+    # One option's assessment (reads_backend.py structured and analyst_turn)
+    Site("option_search_plan", "option_search_plan", 300, READS),
+    Site("option_screen", "option_screen", 120, READS),
+    Site("scheme_ledger", "scheme_ledger", 600, READS),
+    Site("option_map", "option_map", 600, READS),
+    Site("option_analyst", "option_analyst", 480, READS),
+    Site("option_chain_repair", "option_chain_repair", 300, READS),
+    Site("option_placement", "option_placement", 300, READS),
+    Site("page_write", "page_write", 600, READS, exempt=True),
+    Site("page_write_repair", "page_write_repair", 180, READS),
+    Site("page_write_summary_repair", "page_write_summary_repair", 180, READS),
+    Site("option_preferences", "option_preferences", 300, READS),
+    # The report over the assessed options (reads_backend.py structured)
+    Site("scoping_report", "scoping_report", 600, READS, exempt=True),
+    Site("scoping_report_repair", "scoping_report_repair", 180, READS),
+    Site("scoping_report_summary_repair", "scoping_report_summary_repair", 180, READS),
+    Site("baseline_write_summary_repair", "baseline_write_summary_repair", 180, READS),
+    # The longlist status (reads_backend.py structured)
+    Site("longlist_status", "longlist_status", 300, READS),
     # --- Theory of change: one client, the timeout read from the route file;
     # the observation is built as f"toc:{step without toc_}" in backend.py ---
     Site("toc:draft", "toc_draft", 300, TOC),

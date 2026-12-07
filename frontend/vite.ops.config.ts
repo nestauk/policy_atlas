@@ -36,6 +36,8 @@ const opsPage: Plugin = {
 export default defineConfig({
   ...base,
   plugins: [...(base.plugins ?? []), opsPage],
+  // `make dev-ops` runs the ops server on port 8001; the public API keeps 8000.
+  server: { proxy: { "/api": { target: "http://localhost:8001", changeOrigin: true } } },
   build: {
     ...base.build,
     outDir: OUT_DIR,

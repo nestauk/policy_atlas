@@ -4,13 +4,13 @@ import { useSourceDossier, useTocDocumentContext } from "../../api/queries";
 import { formatCount } from "../../lib/format";
 import { scrub } from "../../lib/scrub";
 import { DisclosureToggle } from "../../ui/brand/DisclosureToggle";
+import { SUPPORT_LABEL } from "../../ui/brand/EvidenceBalance";
 import { evidenceTypeLabel } from "../../ui/brand/evidence";
 import { referenceAuthorsShort, SOURCE_TITLE_LINK_CLASS } from "../../ui/brand/reference";
-import { SUPPORT_COLOUR, VERDICT_COLOUR, VERDICT_VAR, VerdictMark, VerdictSquare } from "../../ui/brand/verdictTones";
-import { Tooltip } from "../../ui/radix/Tooltip";
+import { SUPPORT_COLOUR, VERDICT_COLOUR, VerdictMark, VerdictSquare } from "../../ui/brand/verdictTones";
 import { CITATION_MARKER_CLASS, CitationProvenanceBlock, ProvenanceSheet, SourceDossier } from "../ArtefactView";
-import { evidenceBalance, figureGroups, figureHeadline, SUPPORT_LABEL, VERDICT_LABEL } from "./tocModel";
-import type { SourceType, Support, TocDocument, TocFigure, Verdict } from "./types";
+import { figureGroups, figureHeadline, VERDICT_LABEL } from "./tocModel";
+import type { SourceType, TocDocument, TocFigure, Verdict } from "./types";
 import { ExternalLink } from "../../ui/brand/ExternalLink";
 
 /**
@@ -28,53 +28,6 @@ const SOURCE_LABEL: Record<SourceType, string> = { academic: "Academic", policy:
  *  Line 2 grey square (§ 8). The surface sets the word's weight. */
 export function VerdictWords({ verdict, className }: { verdict: Verdict; className?: string }) {
   return <VerdictMark colour={VERDICT_COLOUR[verdict]} word={VERDICT_LABEL[verdict]} className={className} />;
-}
-
-/** Block colours: the verdict colours, weak support a lighter green. */
-const BLOCK: Record<Exclude<Support, "not_about">, { background: string; opacity?: number }> = {
-  refutes: { background: VERDICT_VAR.against },
-  mixed: { background: VERDICT_VAR.not_sure_mixed },
-  weak: { background: VERDICT_VAR.supported, opacity: 0.55 },
-  strong: { background: VERDICT_VAR.supported },
-};
-/** Pixels of block height per unit of weight (one strong, fully relevant study). */
-const PX_PER_WEIGHT = 40;
-
-/**
- * The evidence balance: four columns, Refutes to Strongly supports, each
- * document a block whose height is proportional to its weight. Hovering or
- * focusing a block shows its document as the document list shows it; clicking
- * it opens the document's citation, as the list does.
- */
-export function EvidenceBalance({ documents, detail, onOpen }: { documents: TocDocument[]; detail: (doc: TocDocument) => ReactNode; onOpen: (doc: TocDocument) => void }) {
-  const columns = evidenceBalance(documents);
-  return (
-    <div className="mt-2" role="group" aria-label={columns.map((col) => `${SUPPORT_LABEL[col.support]}: ${col.docs.length}`).join(", ")}>
-      <div className="grid grid-cols-4 items-end gap-2">
-        {columns.map((col) => (
-          <div key={col.support} data-testid={`balance-${col.support}`} className="flex min-h-16 flex-col-reverse gap-[3px] border-b-2 border-line-2 pb-[3px]">
-            {col.docs.map((doc, index) => (
-              <Tooltip key={index} content={detail(doc)} className="max-w-sm text-body text-ink">
-                <button
-                  type="button"
-                  data-testid="balance-block"
-                  aria-label={`Open document ${index + 1} in ${SUPPORT_LABEL[col.support]}`}
-                  onClick={() => onOpen(doc)}
-                  className="block w-full cursor-pointer outline-offset-2 hover:brightness-90"
-                  style={{ height: Math.max(4, Math.round(doc.weight * PX_PER_WEIGHT)), ...BLOCK[col.support] }}
-                />
-              </Tooltip>
-            ))}
-          </div>
-        ))}
-      </div>
-      <div className="mt-1 grid grid-cols-4 gap-2 text-center text-meta text-grey" aria-hidden="true">
-        {columns.map((col) => (
-          <span key={col.support}>{SUPPORT_LABEL[col.support]}</span>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 type ScoredDocument = Pick<TocDocument, "support" | "quality" | "relevance" | "relevance_reason"> &

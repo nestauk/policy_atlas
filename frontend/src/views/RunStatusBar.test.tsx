@@ -392,7 +392,7 @@ describe("RunStatusBar (task 058, owner rounds 7 and 8: the status bar returns, 
     const words = within(statusBar()).getByRole("button", { name: /^Open the Task Agent/ });
     expect(flat(words.textContent)).toMatch(/^Searching for each option/);
     expect(flat(words.textContent)).not.toMatch(/^Searching(?! for each option)/);
-    expect(within(statusBar()).getByRole("link", { name: "Longlist →" })).toHaveAttribute("href", "/tasks/t1/result");
+    expect(within(statusBar()).getByRole("link", { name: "Longlist →" })).toHaveAttribute("href", "/tasks/t1/result?view=longlist");
   });
 
   // Owner, round 11: the reconnecting line takes the bar's frame (after the

@@ -112,6 +112,24 @@ function renderLonglist(...args: Parameters<typeof renderClosedLonglist>) {
   return rendered;
 }
 
+describe("LonglistView — an option's assessment on its row", () => {
+  it("an option off the shortlist keeps Assessed and the way to its assessment", () => {
+    renderLonglist({}, (longlist) => {
+      for (const option of longlist.options!) {
+        if (option.option_id === MOCK_OPTION_ID_NO_IN_SCOPE) {
+          option.shortlist = null;
+          option.assessment = { state: "assessed", current: true, failure_reason: null };
+        }
+      }
+    });
+    expect(screen.getByText("Assessed")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Read the assessment" })).toHaveAttribute(
+      "href",
+      expect.stringContaining(`/options/${MOCK_OPTION_ID_NO_IN_SCOPE}`),
+    );
+  });
+});
+
 beforeEach(() => {
   publicLink = false;
   shortlistMutate.mockClear();
@@ -729,5 +747,43 @@ describe("LonglistView — the shortlist toggle on rows (task 055; round 10, fin
   it("disables every toggle while a walk runs", () => {
     renderLonglist({ active_run: { capability_run_id: "x", status: "running", started_at: "2026-10-27T00:00:00Z" } });
     for (const button of screen.getAllByRole("button", { name: /^(Add to|Remove from) shortlist$/ })) expect(button).toBeDisabled();
+  });
+});
+
+describe("LonglistView — each option against the measures in place", () => {
+  it("says the status after the description, then what would be new and where else it is in place", () => {
+    renderLonglist();
+    const row = screen.getByText("School-based mentoring").closest("li") as HTMLElement;
+    expect(within(row).getByText("In place in part:").parentElement).toHaveTextContent(
+      "In place in part: mentoring in some of the borough's secondary schools.",
+    );
+    expect(within(row).getByText("Would be new:").parentElement).toHaveTextContent(
+      "Would be new: Every secondary school in the borough would offer it.",
+    );
+    expect(within(row).getByText("Also in place in Scotland.")).toBeInTheDocument();
+    const announced = screen.getByText("Universal youth offer bundle").closest("li") as HTMLElement;
+    expect(within(announced).getByText("Announced for England:").parentElement).toHaveTextContent(
+      "Announced for England: foundation apprenticeships for 16 to 21 year olds, August 2025.",
+    );
+  });
+
+  it("puts an option already in place in its own group at the foot, shut at first, where it can still be shortlisted", async () => {
+    const user = userEvent.setup();
+    renderClosedLonglist({}, (longlist) => {
+      const option = (longlist.options ?? []).find((entry) => entry.option_id === MOCK_OPTION_ID_NO_IN_SCOPE);
+      if (option === undefined) throw new Error("fixture");
+      Object.assign(option, {
+        status: "in_place",
+        status_basis: { where: "England", date: "2019", phrase: null, home_government: "UK Government", measures: [] },
+      });
+    });
+    const group = screen.getByRole("button", { name: /^Already in place here 1 option$/ });
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("School-based mentoring")).not.toBeInTheDocument();
+    await user.click(group);
+    const row = screen.getByText("School-based mentoring").closest("li") as HTMLElement;
+    expect(within(row).getByText("In place in England since 2019.")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Add to shortlist" }));
+    expect(shortlistMutate).toHaveBeenCalledWith({ optionId: MOCK_OPTION_ID_NO_IN_SCOPE }, expect.anything());
   });
 });

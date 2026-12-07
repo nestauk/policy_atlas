@@ -9,6 +9,16 @@ describe("WaitlistForm length limits", () => {
     vi.restoreAllMocks();
   });
 
+  it("links to the Privacy notice in a new tab, with or without an invite link", () => {
+    for (const inviteCode of [null, "K7Q2M9XD3FHP"]) {
+      const { unmount } = render(<WaitlistForm inviteCode={inviteCode} />);
+      const link = screen.getByRole("link", { name: "Privacy notice" });
+      expect(link).toHaveAttribute("href", "/privacy");
+      expect(link).toHaveAttribute("target", "_blank");
+      unmount();
+    }
+  });
+
   it("describes an over-limit field as it is typed and keeps submit enabled", async () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -56,7 +66,7 @@ describe("WaitlistForm length limits", () => {
     await user.click(screen.getByRole("button", { name: /^submit$/i }));
 
     const confirmation = await screen.findByRole("status");
-    expect(confirmation).toHaveTextContent("you're on the list");
+    expect(confirmation).toHaveTextContent("Check your email in a few minutes");
     expect(confirmation).toHaveFocus();
     expect(screen.queryByRole("button", { name: /^submit$/i })).not.toBeInTheDocument();
   });

@@ -25,7 +25,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from policy_atlas.core.schema import CONTEXT_TYPES, EFFECT_DIRECTIONS
-from policy_atlas.evidence_search.synthesis.baseline_prompt import BASELINE_SECTION_PREAMBLE
 from policy_atlas.evidence_search.synthesis.summary_prompts import (
     ARTEFACT_SUMMARY_SYSTEM_PROMPT,
     BLOCK_SUMMARY_SYSTEM_PROMPT,
@@ -753,8 +752,7 @@ of the original rules.
 # --- Template-keyed section writer ("option 2").
 # One writer, one shared core; a short preamble per output kind. The Evidence
 # search report keeps its v10 text byte-for-byte (pinned by
-# test_section_system_prompt_report_is_byte_identical_to_v10); the baseline
-# preamble lives with its template in baseline_prompt.py. ---
+# test_section_system_prompt_report_is_byte_identical_to_v10). ---
 
 SECTION_REPORT_PREAMBLE = """\
 You are writing one section of an evidence report for senior policy makers in
@@ -929,7 +927,6 @@ Rules for every claim:
 
 SECTION_PREAMBLES: dict[str, str] = {
     "report": SECTION_REPORT_PREAMBLE,
-    "baseline": BASELINE_SECTION_PREAMBLE,
 }
 
 # The Evidence search report's assembled prompt (synthesise_section_v12; the

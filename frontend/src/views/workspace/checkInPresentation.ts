@@ -1,5 +1,4 @@
 import type { ResolvedDecision, StageEntry } from "../../store";
-import { SCOPING_DEPTH_LABEL, vocabLabel } from "./planVocabulary";
 
 /** Locked backend display names, keyed by the durable backend key the stream
  *  and check-in bundles carry. Shared by the journey pane's coverage card
@@ -138,13 +137,8 @@ export function decisionProse(decision: ResolvedDecision): string | null {
  *  Evidence search's card. */
 export const BASELINE_GATE_KIND = "baseline_confirm";
 
-/** An honest absence: a stub or degraded baseline carries no key-assumption
- *  section, and the card says so rather than quoting nothing. */
-export const BASELINE_KEY_ASSUMPTION_ABSENT = "The baseline records no key assumption.";
-
 /** The gate's own display copy, read off the check-in bundle. */
 export interface BaselineGateCard {
-  keyAssumption: string | null;
   settings: Array<{ label: string; value: string }>;
 }
 
@@ -155,7 +149,6 @@ const BASELINE_SETTING_LABELS: Array<[string, string]> = [
   ["target_unit", "Who or what should change"],
   ["where", "Where"],
   ["outcomes", "Outcomes"],
-  ["depth", "Depth"],
   // The server sends the label the user sees (`RISK_APPETITE_LABELS`).
   ["risk_appetite", "Risk appetite"],
 ];
@@ -167,26 +160,17 @@ const BASELINE_SETTING_LABELS: Array<[string, string]> = [
  *   bundle: The check-in's projected bundle, or null when it carries none.
  *
  * Returns:
- *   The quoted key assumption (null when the baseline had none) and the
- *   settings lines. `depth` renders through the plan's own depth vocabulary;
- *   an unknown depth key is omitted rather than shown raw.
+ *   The settings lines.
  */
 export function baselineGateCard(bundle: Record<string, unknown> | null): BaselineGateCard {
-  const keyAssumption = bundle?.["key_assumption"];
   const raw = bundle?.["settings"];
   const settings =
     raw !== null && typeof raw === "object" && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : {};
   return {
-    keyAssumption:
-      typeof keyAssumption === "string" && keyAssumption.trim() !== "" ? keyAssumption.trim() : null,
     settings: BASELINE_SETTING_LABELS.flatMap(([key, label]) => {
       const value = settings[key];
-      if (key === "depth") {
-        const depth = typeof value === "string" ? vocabLabel(SCOPING_DEPTH_LABEL, value) : null;
-        return depth === null ? [] : [{ label, value: depth }];
-      }
       if (Array.isArray(value)) {
         const items = value.filter((item): item is string => typeof item === "string" && item !== "");
         return items.length > 0 ? [{ label, value: items.join(" · ") }] : [];

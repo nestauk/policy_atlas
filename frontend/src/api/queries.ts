@@ -159,10 +159,10 @@ export function useApiClient() {
  * `staleTime: Infinity` is deliberate: the identity fields change only via
  * an ops action (enrol/de-enrol, admin grant/revoke) — never something this
  * app writes — so paying for a refetch on every navigation would buy
- * nothing. The only path an ops change reaches an open session is a fresh
- * load anyway, which starts a fresh `QueryClient` and re-fetches for free.
- * The one in-session change is `task_quota.used`, which is
- * why `useCreateTask` invalidates this query on success.
+ * nothing. An ops change reaches an open session at a fresh load, which
+ * starts a fresh `QueryClient` and re-fetches for free, or when the API
+ * refuses a task because its feature is off. The one in-session change is
+ * `task_quota.used`. `useCreateTask` invalidates this query in both cases.
  */
 export function useMe() {
   const client = useApiClient();
@@ -727,6 +727,41 @@ export function useOption(taskId: string, optionId: string) {
   });
 }
 
+/** `GET .../options/{option_id}/assessment` — an option's latest assessment:
+ *  its state, basis and page; null when it has none. Under the option's key,
+ *  so the run stream's child-walk refresh reaches it. */
+export function useOptionAssessment(taskId: string, optionId: string, options?: { enabled?: boolean }) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...queryKeys.taskRoot(taskId), "options", optionId, "assessment"] as const,
+    queryFn: async () => {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/options/{option_id}/assessment", {
+        params: { path: { task_id: taskId, option_id: optionId } },
+      });
+      if (response.status === 404) return null;
+      if (error) throw error;
+      return data ?? null;
+    },
+    enabled: Boolean(taskId) && Boolean(optionId) && (options?.enabled ?? true),
+  });
+}
+
+/** `GET /api/v1/tasks/{task_id}/report` — the task's report, or why there is none. */
+export function useTaskReport(taskId: string) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...queryKeys.taskRoot(taskId), "report"] as const,
+    queryFn: async () => {
+      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/report", {
+        params: { path: { task_id: taskId } },
+      });
+      if (error) throw error;
+      return data;
+    },
+    enabled: Boolean(taskId),
+  });
+}
+
 /** `GET /api/v1/tasks/{task_id}/options` — every option row of a scoping
  *  task with its own search's status, served from the end of the suggest
  *  stage while the longlist is still being built. An empty
@@ -762,6 +797,25 @@ export function useLonglist(taskId: string) {
         "/api/v1/tasks/{task_id}/longlist",
         { params: { path: { task_id: taskId } } },
       );
+      if (response.status === 404) return null;
+      if (error) throw error;
+      return data ?? null;
+    },
+    enabled: Boolean(taskId),
+  });
+}
+
+/** `GET /api/v1/tasks/{task_id}/baseline` — the baseline's stored measures
+ *  (removed ones included), drivers, powers and basis, and whether the
+ *  measures can be corrected now; null before a baseline is stored. */
+export function useBaseline(taskId: string) {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: [...queryKeys.taskRoot(taskId), "baseline"] as const,
+    queryFn: async () => {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/baseline", {
+        params: { path: { task_id: taskId } },
+      });
       if (response.status === 404) return null;
       if (error) throw error;
       return data ?? null;

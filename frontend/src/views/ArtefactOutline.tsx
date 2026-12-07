@@ -32,17 +32,20 @@ export interface OutlineSection {
  * render time.
  */
 export function sectionSummary(section: OutlineSection): { text: string } | null {
+  // A summary or a section that opens with a list shows its first item's words, not the marker.
+  const unmarked = (text: string) => text.trim().replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
   if (
     section.summary != null &&
     section.summary !== "" &&
     section.summary_status === "verified"
   ) {
-    return { text: section.summary };
+    return { text: unmarked(section.summary) };
   }
   const prose = section.blocks?.[0]?.prose ?? "";
   if (prose === "") return null;
-  const line = prose.split("\n").find((candidate) => candidate.trim() !== "") ?? "";
-  const sentence = /^.*?[.!?](?=\s|$)/.exec(line.trim())?.[0] ?? line.trim();
+  const first = prose.split("\n").find((candidate) => candidate.trim() !== "") ?? "";
+  const line = unmarked(first);
+  const sentence = /^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
   return sentence === "" ? null : { text: sentence };
 }
 
@@ -60,6 +63,10 @@ export const SECTION_EXPAND_LINK_CLASS = `${LINK_CLASS} print-hide shrink-0 text
  *  summary, Full report), `h2` on a page without parts (a baseline, the
  *  longlist) and for the end matter (References, the method). */
 export type SectionHeadingLevel = 2 | 3;
+
+/** The level of a sub-heading inside a section's prose: one under the
+ *  section's own heading. */
+export const SubheadingLevelContext = createContext<3 | 4>(4);
 
 /**
  * A collapsible section's heading: the GOV.UK
@@ -656,7 +663,11 @@ export function SectionDisclosure({
         <p className="mt-1.5 max-w-prose-measure text-lead text-grey max-md:text-body">{scrub(summary.text)}</p>
       )}
       {!expanded && <MobileDisclosureToggle expanded={false} onToggle={() => setOpen(true)} />}
-      {expanded && <div className="mt-3 space-y-4">{children}</div>}
+      {expanded && (
+        <SubheadingLevelContext.Provider value={level === 2 ? 3 : 4}>
+          <div className="mt-3 space-y-4">{children}</div>
+        </SubheadingLevelContext.Provider>
+      )}
       {expanded && collapsible && (
         <MobileDisclosureToggle expanded onToggle={() => setOpen(false)} />
       )}

@@ -35,9 +35,10 @@ from aws_cdk import (
 )
 from aws_cdk import Fn
 from infra.cognito_auth import CognitoAuth, sign_in_block
+from infra.components.email import Email
 from infra.components.ingest_worker import IngestWorker
 from infra.components.shared_alb import import_shared_alb
-from infra.components.security_headers import SecurityHeaders
+from infra.components.security_headers import SecurityHeaders, content_security_policy
 from infra.components.waf import ApiFirewall
 
 # How the API reads documents' full text: "in_process" parses them
@@ -51,6 +52,7 @@ class PolicyAtlasStack(Stack):
                  certificate: acm.ICertificate, env_name: str,
                  ops_allowlist_size: int = 1,
                  auth_certificate: acm.ICertificate | None = None,
+                 metabase_host: str | None = None,
                  **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
@@ -81,11 +83,13 @@ class PolicyAtlasStack(Stack):
         shared_alb = shared_alb_imports.load_balancer
         shared_listener = shared_alb_imports.listener
 
-        # The firewall in front of the API (ADR 0047). Reads backend.waf
-        # from pa_config.json; nothing from it reaches the container.
+        # The firewall in front of the API, the ops pages and Metabase
+        # (ADR 0047). Reads backend.waf from pa_config.json; nothing from it
+        # reaches the container. metabase_host is None where the analytics
+        # stack is not deployed.
         ApiFirewall(self, "ApiFirewall",
             load_balancer_arn=shared_alb.load_balancer_arn,
-            api_host=be_domain,
+            hosts=[be_domain, ops_domain, *([metabase_host] if metabase_host else [])],
             domain_name=domain_name,
             waf_config=be_config.get("waf"),
         )
@@ -121,10 +125,11 @@ class PolicyAtlasStack(Stack):
         # field to the app secret first, then switch the route in pa_config.json.
         model_route = be_config.get("model_route", "openai-direct")
         ingest_mode = be_config.get("ingest_mode")
-        # The API creates theory-of-change tasks only where this
-        # is "1". On in staging for colleagues to try; off in production until
-        # the capability is complete.
-        theory_of_change = "1" if be_config.get("theory_of_change") else "0"
+        # The features that start on for everyone (ADR 0052): all on staging,
+        # Evidence search only on production. An operator can change a default
+        # on the ops pages, and a stored default wins over this list. The API
+        # and the ops server get the same value, so both give the same answer.
+        features_on = ",".join(be_config["features_on"])
         if ingest_mode not in INGEST_MODES:
             raise ValueError(
                 f"backend.ingest_mode must be one of {INGEST_MODES} in pa_config.json, "
@@ -252,7 +257,7 @@ class PolicyAtlasStack(Stack):
                 "LANGFUSE_TRACING_ENVIRONMENT": env_name,
                 "POLICY_ATLAS_MODEL_ROUTE": model_route,
                 "POLICY_ATLAS_UPLOAD_BUCKET": uploads_bucket.bucket_name,
-                "POLICY_ATLAS_THEORY_OF_CHANGE": theory_of_change,
+                "POLICY_ATLAS_FEATURES_ON": features_on,
                 "POLICY_ATLAS_INGEST_MODE": ingest_mode,
                 "POLICY_ATLAS_INGEST_QUEUE_URL": ingest.queue.queue_url,
             },
@@ -369,6 +374,15 @@ class PolicyAtlasStack(Stack):
         )
 
         # --- Ops service ---
+        # The sign-in addresses the browser talks to; both sites' Content
+        # Security Policies list them.
+        cognito_hosted_domains = [
+            f"https://{pa_app_config['cognito_domain_prefix']}.auth."
+            f"{self.region}.amazoncognito.com"
+        ]
+        if auth_domain:
+            # ADR 0049: our own sign-in address, beside the prefix address.
+            cognito_hosted_domains.append(f"https://{auth_domain}")
         # This runs the same image as the public API, but with only the credentials
         # and permissions needed by the operator-facing application.
         ops_task_def = ecs.FargateTaskDefinition(
@@ -378,7 +392,7 @@ class PolicyAtlasStack(Stack):
             memory_limit_mib=ops_config["memory_limit_mib"],
             family="policy-atlas-v3-ops",
         )
-        ops_task_def.add_container(
+        ops_container = ops_task_def.add_container(
             "policy-atlas-ops-container",
             image=backend_image,
             cpu=ops_config["cpu"],
@@ -389,14 +403,29 @@ class PolicyAtlasStack(Stack):
                 "OIDC_JWKS_URL": auth.jwks_url,
                 "OIDC_CLIENT_ID": auth.client_id_value,
                 "APP_ORIGIN": f"https://{ops_domain}",
+                # The public site: the address of an invite link, and of the
+                # links and pictures in announcement email.
+                "PUBLIC_SITE_URL": f"https://{domain_name}",
                 "POLICY_ATLAS_SERVICE_ROLE": "ops",
                 "POLICY_ATLAS_SELF_SIGNUP": "1" if self_signup_config["enabled"] else "0",
                 "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR": str(self_signup_config["max_per_hour"]),
                 "OPS_UI_DIR": "/app/ops-ui",
-                # The same limits as the API, so the ops pages' resolved
-                # limits agree with /me.
+                # The ops pages' Content Security Policy (ADR 0048). The ops
+                # service sends it itself, because CloudFront does not serve
+                # these pages. csp_mode governs both sites.
+                "OPS_CONTENT_SECURITY_POLICY": content_security_policy(
+                    api_origin=None,
+                    cognito_region=self.region,
+                    cognito_hosted_domains=cognito_hosted_domains,
+                    waf_captcha=False,
+                    frame_ancestors="'none'",
+                ),
+                "OPS_CSP_MODE": pa_app_config.get("csp_mode") or "",
+                # The same limits and starting features as the API, so the
+                # ops pages' resolved limits and access agree with /me.
                 "RUNS_PER_USER": str(be_config["runs_per_user"]),
                 "TASK_QUOTA_PER_YEAR": str(be_config["task_quota_per_year"]),
+                "POLICY_ATLAS_FEATURES_ON": features_on,
                 "DB_POOL_SIZE": "5",
                 "DB_MAX_OVERFLOW": "5",
                 "FORWARDED_ALLOW_IPS": vpc.vpc_cidr_block,
@@ -502,13 +531,6 @@ class PolicyAtlasStack(Stack):
             frontend_bucket,
         )
         # Task 064c / ADR 0048: application security headers on every response.
-        cognito_hosted_domains = [
-            f"https://{pa_app_config['cognito_domain_prefix']}.auth."
-            f"{self.region}.amazoncognito.com"
-        ]
-        if auth_domain:
-            # ADR 0049: our own sign-in address, beside the prefix address.
-            cognito_hosted_domains.append(f"https://{auth_domain}")
         security_headers = SecurityHeaders(
             self,
             "SecurityHeaders",
@@ -581,6 +603,18 @@ class PolicyAtlasStack(Stack):
                     response_page_path="/index.html",
                 ),
             ],
+        )
+
+        # Announcement email from the ops server, and the DMARC record
+        # (components/email.py).
+        Email(self, "Email",
+            email_config=pa_app_config.get("email"),
+            hosted_zone=hosted_zone,
+            distribution=distribution,
+            response_headers_policy=security_headers,
+            ops_task_role=ops_task_def.task_role,
+            ops_container=ops_container,
+            public_api_url=f"https://{be_domain}",
         )
 
         r53.ARecord(self, "FrontendARecord",

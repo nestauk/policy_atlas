@@ -134,7 +134,6 @@ function fullScopingPlan(overrides: Partial<ScopingPlanDraft> = {}): ScopingPlan
     target_unit: { text: "16-24 year-olds at risk of becoming NEET", origin: "assumed" },
     where: { text: "United Kingdom", origin: "assumed" },
     outcomes: [{ text: "NEET rate at 6 months", origin: "from_your_question" }],
-    depth: "standard",
     constraints: [
       {
         text: "Only options a council can fund directly",
@@ -745,11 +744,10 @@ describe("PlanDocument — options scoping (task 044)", () => {
     expect(linkItem?.textContent).not.toContain("null");
   });
 
-  it("shows the depth screen label, never the internal key", () => {
-    mockUsePlan({ data: scopingPlanOut({ depth: "rapid" }) });
+  it("shows no depth setting", () => {
+    mockUsePlan({ data: scopingPlanOut() });
     renderPlan();
-    expect(screen.getByText("Rapid scoping")).toBeInTheDocument();
-    expect(screen.queryByText("rapid")).toBeNull();
+    expect(screen.queryByText("Depth")).toBeNull();
   });
 
   it("shows the check-ins steering words, never the internal key", () => {

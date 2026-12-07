@@ -15,7 +15,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "../../ui/radix/Popover"
 import { TOAST_CLASS } from "../../ui/radix/Toast";
 import { MENU_ITEM_CLASS } from "../DownloadMenu";
 import { canvasImage, downloadDrawio, downloadJson, downloadReferences, printReport } from "./exports";
-import { keptPathways, LAYER_LABEL, pathwayTitles } from "./tocModel";
+import { keptPathways, pathwayTitles } from "./tocModel";
+import { LAYER_LABEL } from "../../ui/brand/theoryOfChange";
 import type { BoxLayer, TocGraph } from "./types";
 
 /** A form field (DESIGN.md § Inputs): Paper, a Line 2 hairline, 12 by 10 px, Lead words, square. */

@@ -7,10 +7,17 @@ from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
+
+from policy_atlas.core.schema import FEATURE_KEYS
 
 #: Where full-text ingestion runs: ``in_process`` on the API's own
 #: threads (the default), or ``queued`` through the cloud queue and function.
 IngestMode = Literal["in_process", "queued"]
+
+
+#: The features that are on for everyone when no one has chosen otherwise.
+STARTING_FEATURES = frozenset({"evidence_search"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,9 +42,10 @@ class Settings:
         sse_heartbeat_seconds: Idle interval before an SSE keep-alive comment.
         db_pool_size: SQLAlchemy engine connection pool size.
         db_max_overflow: SQLAlchemy engine pool overflow above ``db_pool_size``.
-        theory_of_change_enabled: Whether new theory-of-change tasks may be
-            created (``POLICY_ATLAS_THEORY_OF_CHANGE=1``).
-            Off by default; existing ones stay readable either way.
+        features_on: The features that are on for everyone unless an operator
+            stored another default on the ops pages: the starting defaults
+            (``POLICY_ATLAS_FEATURES_ON``, keys separated by commas). Evidence
+            search only when unset, so a missing value never opens a feature.
         ingest_mode: Where full-text ingestion runs (``POLICY_ATLAS_INGEST_MODE``).
         ingest_queue_url: The SQS queue the documents go to in ``queued`` mode
             (``POLICY_ATLAS_INGEST_QUEUE_URL``); None in process.
@@ -49,6 +57,25 @@ class Settings:
             each hour (``POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR``).
         ops_ui_dir: Directory holding the operations single-page application
             (``OPS_UI_DIR``; ``/app/ops-ui`` by default).
+        ops_csp: The Content Security Policy (the header that tells a browser
+            where a page may load content from) for the operations pages
+            (``OPS_CONTENT_SECURITY_POLICY``; the infrastructure code builds
+            it). None sends no such policy.
+        ops_csp_enforced: Whether the browser blocks what ``ops_csp`` forbids
+            (``OPS_CSP_MODE=enforce``) or only reports it in its console.
+        announcement_from_address: The sender of announcement email, for example
+            ``Policy Atlas <updates@example.org>`` (``ANNOUNCEMENT_FROM_ADDRESS``).
+            The operations service sends no email without it.
+        announcement_reply_to: Where a reply to an announcement goes
+            (``ANNOUNCEMENT_REPLY_TO``).
+        public_site_url: The public site's address, no trailing slash
+            (``PUBLIC_SITE_URL``). Not ``app_origin``: on the operations service
+            that is the operations site. The operations service puts it in
+            front of an invite link and does not start without it.
+        public_api_url: The public API's address, no trailing slash
+            (``PUBLIC_API_URL``); the one-click unsubscribe header points there.
+        announcement_image_bucket: The storage bucket (Amazon S3) that holds
+            announcement pictures (``ANNOUNCEMENT_IMAGE_BUCKET``).
     """
 
     oidc_issuer: str
@@ -65,13 +92,20 @@ class Settings:
     sse_heartbeat_seconds: float = 15.0
     db_pool_size: int = 5
     db_max_overflow: int = 10
-    theory_of_change_enabled: bool = False
+    features_on: frozenset[str] = STARTING_FEATURES
     ingest_mode: IngestMode = "in_process"
     ingest_queue_url: str | None = None
     service_role: Literal["api", "ops"] = "api"
     self_signup_enabled: bool = False
     self_signup_max_per_hour: int = 100
     ops_ui_dir: Path | None = Path("/app/ops-ui")
+    ops_csp: str | None = None
+    ops_csp_enforced: bool = False
+    announcement_from_address: str | None = None
+    announcement_reply_to: str | None = None
+    public_site_url: str | None = None
+    public_api_url: str | None = None
+    announcement_image_bucket: str | None = None
 
 
 def load_settings() -> Settings:
@@ -103,6 +137,7 @@ def load_settings() -> Settings:
         raise RuntimeError("OIDC_JWKS_URL must be an HTTPS URL")
 
     ingest_mode = ingest_mode_from_env()
+    service_role = service_role_from_env()
 
     jwks_path = Path(jwks_path_value) if jwks_path_value is not None else None
     if jwks_path is not None and not jwks_path.is_file():
@@ -123,16 +158,84 @@ def load_settings() -> Settings:
         sse_heartbeat_seconds=_positive_float("SSE_HEARTBEAT_SECONDS", default=15.0),
         db_pool_size=_positive_int("DB_POOL_SIZE", default=5),
         db_max_overflow=_nonnegative_int("DB_MAX_OVERFLOW", default=10),
-        theory_of_change_enabled=_optional("POLICY_ATLAS_THEORY_OF_CHANGE") == "1",
+        features_on=features_on_from_env(),
         ingest_mode=ingest_mode,
         ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
-        service_role=service_role_from_env(),
+        service_role=service_role,
         self_signup_enabled=_optional("POLICY_ATLAS_SELF_SIGNUP") == "1",
         self_signup_max_per_hour=_positive_int(
             "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR", default=100
         ),
         ops_ui_dir=Path(_optional("OPS_UI_DIR") or "/app/ops-ui"),
+        ops_csp=_optional("OPS_CONTENT_SECURITY_POLICY"),
+        ops_csp_enforced=_optional("OPS_CSP_MODE") == "enforce",
+        announcement_from_address=_optional("ANNOUNCEMENT_FROM_ADDRESS"),
+        announcement_reply_to=_optional("ANNOUNCEMENT_REPLY_TO"),
+        public_site_url=public_site_url_from_env(required=service_role == "ops"),
+        public_api_url=_url("PUBLIC_API_URL"),
+        announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
     )
+
+
+def features_on_from_env() -> frozenset[str]:
+    """Read ``POLICY_ATLAS_FEATURES_ON``: the feature keys that start on, comma-separated.
+
+    An empty value counts as not set, so the configuration cannot say "nothing
+    on"; only a default stored on the ops pages can.
+
+    Returns:
+        The keys, or Evidence search alone when the variable is unset or empty.
+
+    Raises:
+        RuntimeError: A key is not one of ``FEATURE_KEYS``.
+    """
+    value = _optional("POLICY_ATLAS_FEATURES_ON")
+    keys = {key.strip() for key in (value or "").split(",") if key.strip()}
+    if not keys:
+        return STARTING_FEATURES
+    unknown = sorted(keys - set(FEATURE_KEYS))
+    if unknown:
+        raise RuntimeError(f"POLICY_ATLAS_FEATURES_ON names unknown features: {unknown}")
+    return frozenset(keys)
+
+
+def public_site_url_from_env(*, required: bool) -> str | None:
+    """Read ``PUBLIC_SITE_URL``: the public site's address, with no trailing slash.
+
+    The address is the scheme and host only, such as ``https://example.org``. A
+    local ``http://localhost`` or ``http://127.0.0.1`` (with a port) is allowed.
+
+    Args:
+        required: Whether a missing value stops the start (the operations
+            service, which builds invite links from it).
+
+    Returns:
+        The address, or ``None`` when it is not set and not required.
+
+    Raises:
+        RuntimeError: If it is required and missing, not https (outside
+            local), or has a path, query, fragment or user part.
+    """
+    value = _url("PUBLIC_SITE_URL")
+    if value is None:
+        if required:
+            raise RuntimeError("PUBLIC_SITE_URL environment variable is required")
+        return None
+    parts = urlsplit(value)
+    local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
+    if (
+        (parts.scheme != "https" and not local)
+        or not parts.hostname
+        or parts.username is not None
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or value.endswith(("?", "#"))
+    ):
+        raise RuntimeError(
+            "PUBLIC_SITE_URL must be an https address with no path, query or fragment"
+        )
+    return value
 
 
 def service_role_from_env() -> Literal["api", "ops"]:
@@ -205,6 +308,12 @@ def _optional(name: str) -> str | None:
         return None
     stripped = value.strip()
     return stripped or None
+
+
+def _url(name: str) -> str | None:
+    """Return an optional address with any trailing slash removed."""
+    value = _optional(name)
+    return value.rstrip("/") if value is not None else None
 
 
 def _positive_int(name: str, *, default: int) -> int:

@@ -427,6 +427,6 @@ def test_an_intent_record_s_purpose_is_closed(conn: Connection) -> None:
                 intent="baseline",
                 context={},
                 created_at=datetime.now(UTC),
-                purpose="assessment",
+                purpose="report",
             )
         )

@@ -6,6 +6,7 @@ import { createAuthMiddleware } from "../api/authMiddleware";
 import type { components, paths } from "../api/gen/types-ops";
 import { useAuth } from "../auth";
 import type { AuthApi } from "../auth/types";
+import { capabilityLabel } from "../lib/capabilities";
 
 export type Person = components["schemas"]["PersonOut"];
 export type LimitSource = components["schemas"]["LimitSourceOut"];
@@ -15,17 +16,72 @@ export type Requests = components["schemas"]["RequestsOut"];
 export type ActionResult = components["schemas"]["ActionResult"];
 export type Cohort = components["schemas"]["CohortOut"];
 export type CohortSave = components["schemas"]["CohortSave"];
+export type InviteLink = components["schemas"]["InviteLinkOut"];
+export type ImportRow = components["schemas"]["ImportRow"];
+export type ImportProblem = components["schemas"]["ImportProblem"];
+export type Audience = components["schemas"]["AudienceIn"];
+export type AnnouncementKind = components["schemas"]["AnnouncementTestIn"]["kind"];
+export type AnnouncementMessage = Omit<components["schemas"]["AnnouncementTestIn"], "kind">;
+export type RecipientPreview = components["schemas"]["AnnouncementRecipientsOut"];
+export type AnnouncementSummary = components["schemas"]["AnnouncementSummaryOut"];
+export type AnnouncementDetail = components["schemas"]["AnnouncementDetailOut"];
+export type AnnouncementResult = components["schemas"]["AnnouncementResultOut"];
+export type DraftFields = components["schemas"]["AnnouncementDraftIn"];
+export type AnnouncementDraft = components["schemas"]["AnnouncementDraftOut"];
+export type AnnouncementDraftSummary = components["schemas"]["AnnouncementDraftSummaryOut"];
+/** One subject's own setting for each feature: true on, false off, null inherit. */
+export type FeatureSettings = components["schemas"]["FeatureSettings"];
+export type FeatureKey = keyof FeatureSettings;
+export type Features = components["schemas"]["FeaturesOut"];
+export type FeatureSubject = components["schemas"]["FeatureSubjectOut"];
+
+/** No setting on any feature: the subject inherits each one. */
+export const noFeatures = (): FeatureSettings => ({ evidence_search: null, options_scoping: null, theory_of_change: null });
+
+/**
+ * What a person gets for one feature without a setting of their own, by the
+ * server's rule: their cohorts with a setting (on wins; the first by name
+ * gives the source), then their organisation, then the default.
+ *
+ * Args:
+ *   person: The person.
+ *   key: The feature.
+ *   cohorts: Every cohort; only the person's own are read.
+ *   org: The person's organisation, if any.
+ *   enabledByDefault: The feature's default.
+ *
+ * Returns:
+ *   Whether the feature is on, and where that answer came from.
+ */
+export function inheritedFeature(
+  person: Person,
+  key: FeatureKey,
+  cohorts: readonly Cohort[],
+  org: Organisation | undefined,
+  enabledByDefault: boolean,
+): { enabled: boolean; source: LimitSource } {
+  const set = cohorts
+    .filter((cohort) => person.cohorts.some((own) => own.cohort_id === cohort.cohort_id) && cohort.features[key] != null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const cohort = set.find((entry) => entry.features[key] === true) ?? set[0];
+  if (cohort !== undefined) return { enabled: cohort.features[key] === true, source: { kind: "cohort", name: cohort.name } };
+  const fromOrg = org?.features[key];
+  if (org !== undefined && fromOrg != null) return { enabled: fromOrg, source: { kind: "organisation", name: org.name } };
+  return { enabled: enabledByDefault, source: { kind: "default" } };
+}
 
 /** A refused or failed ops call: the HTTP status (0 for no answer) and the
- *  error envelope's code and message. */
+ *  error envelope's code, message and details. */
 export class OpsApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details: unknown;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -43,7 +99,7 @@ export function createOpsApiClient(auth: AuthApi) {
 
 export type OpsClient = ReturnType<typeof createOpsApiClient>;
 
-function useOpsClient(): OpsClient {
+export function useOpsClient(): OpsClient {
   const auth = useAuth();
   return useMemo(() => createOpsApiClient(auth), [auth]);
 }
@@ -59,8 +115,13 @@ export async function unwrap<T>(
     throw new OpsApiError(0, "network", "");
   }
   if (!result.response.ok || result.data === undefined) {
-    const body = result.error as { error?: { code?: string; message?: string } } | undefined;
-    throw new OpsApiError(result.response.status, body?.error?.code ?? "", body?.error?.message ?? "");
+    const body = result.error as { error?: { code?: string; message?: string; details?: unknown } } | undefined;
+    throw new OpsApiError(
+      result.response.status,
+      body?.error?.code ?? "",
+      body?.error?.message ?? "",
+      body?.error?.details,
+    );
   }
   return result.data;
 }
@@ -82,6 +143,10 @@ const PEOPLE = [...OPS, "people"] as const;
 const ORGANISATIONS = [...OPS, "organisations"] as const;
 const REQUESTS = [...OPS, "requests"] as const;
 const COHORTS = [...OPS, "cohorts"] as const;
+const ANNOUNCEMENTS = [...OPS, "announcements"] as const;
+const DRAFTS = [...OPS, "announcement-drafts"] as const;
+const FEATURES = [...OPS, "features"] as const;
+const INVITE_LINKS = [...OPS, "invite-links"] as const;
 
 export function usePeople() {
   const client = useOpsClient();
@@ -99,6 +164,11 @@ export function useOrganisations() {
 export function useCohorts() {
   const client = useOpsClient();
   return useQuery({ queryKey: COHORTS, queryFn: () => unwrap(client.GET("/api/v1/ops/cohorts")) });
+}
+
+export function useInviteLinks() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: INVITE_LINKS, queryFn: () => unwrap(client.GET("/api/v1/ops/invite-links")) });
 }
 
 /** Create a cohort (no id) or replace one's details. */
@@ -159,6 +229,138 @@ export function useOpsAction<V, R>(run: (client: OpsClient, variables: V) => Pro
   });
 }
 
+/** Refresh every ops list once, after a run of writes made without `useOpsAction`. */
+export function useRefreshOps() {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: OPS });
+}
+
+/** A call that changes no list (a preview, a test email, a picture upload), so nothing is refreshed after it. */
+export function useOpsCall<V, R>(run: (client: OpsClient, variables: V) => Promise<R>) {
+  const client = useOpsClient();
+  return useMutation({ mutationFn: (variables: V) => run(client, variables) });
+}
+
+export function useAnnouncements() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: ANNOUNCEMENTS, queryFn: () => unwrap(client.GET("/api/v1/ops/announcements")) });
+}
+
+/**
+ * One announcement and each person's result.
+ *
+ * Args:
+ *   id: The announcement.
+ *   refreshEvery: Given the latest answer, the milliseconds to the next read,
+ *     or false to stop reading.
+ */
+export function useAnnouncement(id: string, refreshEvery: (data: AnnouncementDetail | undefined) => number | false) {
+  const client = useOpsClient();
+  return useQuery({
+    queryKey: [...ANNOUNCEMENTS, id],
+    queryFn: () =>
+      unwrap(client.GET("/api/v1/ops/announcements/{announcement_id}", { params: { path: { announcement_id: id } } })),
+    refetchInterval: (query) => refreshEvery(query.state.data),
+  });
+}
+
+/** Who an announcement would go to; writes nothing. */
+export function useRecipientPreview() {
+  return useOpsCall((client, body: { kind: AnnouncementKind; audience: Audience }) =>
+    unwrap(client.POST("/api/v1/ops/announcements/recipients", { body })),
+  );
+}
+
+export function useSendTest() {
+  return useOpsCall((client, body: AnnouncementMessage & { kind: AnnouncementKind }) =>
+    unwrapEmpty(client.POST("/api/v1/ops/announcements/test", { body })),
+  );
+}
+
+export function useUploadImage() {
+  return useOpsCall((client, body: { content_type: "image/png" | "image/jpeg"; data_base64: string }) =>
+    unwrap(client.POST("/api/v1/ops/announcement-images", { body })),
+  );
+}
+
+/**
+ * Send: on 409 `recipients_changed` the error's `details` is the new preview;
+ * with a `draft_id` (and the `draft_version` the page last saw) the server
+ * deletes that draft with the send, or answers 409 `draft_changed` for an
+ * older version or `draft_gone`, and sends nothing.
+ */
+export function useSendAnnouncement() {
+  return useOpsAction(
+    (
+      client,
+      body: AnnouncementMessage & {
+        kind: AnnouncementKind;
+        audience: Audience;
+        fingerprint: string;
+        draft_id?: string | null;
+        draft_version?: number | null;
+      },
+    ) => unwrap(client.POST("/api/v1/ops/announcements", { body })),
+  );
+}
+
+/** The drafts every operator can see, most recently saved first. */
+export function useAnnouncementDrafts() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: DRAFTS, queryFn: () => unwrap(client.GET("/api/v1/ops/announcement-drafts")) });
+}
+
+/** One draft to open; read once, as the form then holds the text. */
+export function useAnnouncementDraft(id: string) {
+  const client = useOpsClient();
+  return useQuery({
+    queryKey: [...DRAFTS, id],
+    queryFn: () =>
+      unwrap(client.GET("/api/v1/ops/announcement-drafts/{draft_id}", { params: { path: { draft_id: id } } })),
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+/**
+ * The draft calls the compose page's autosave makes in its own order:
+ * create, save and delete (each with the version last seen) and read. A save
+ * or delete that finds someone else's newer version fails with 409
+ * `draft_changed`; one that finds the draft gone, with 404.
+ */
+export function useDraftCalls() {
+  const client = useOpsClient();
+  const queryClient = useQueryClient();
+  return useMemo(() => {
+    const path = (id: string) => ({ params: { path: { draft_id: id } } });
+    const listChanged = () => void queryClient.invalidateQueries({ queryKey: DRAFTS, exact: true });
+    return {
+      create: (body: DraftFields) =>
+        unwrap(client.POST("/api/v1/ops/announcement-drafts", { body })).finally(listChanged),
+      save: (id: string, body: DraftFields & { version: number }, keepalive = false) =>
+        unwrap(client.PUT("/api/v1/ops/announcement-drafts/{draft_id}", { ...path(id), body, keepalive })).finally(
+          listChanged,
+        ),
+      read: (id: string) => unwrap(client.GET("/api/v1/ops/announcement-drafts/{draft_id}", path(id))),
+      remove: (id: string, version: number) =>
+        unwrapEmpty(
+          client.DELETE("/api/v1/ops/announcement-drafts/{draft_id}", {
+            params: { path: { draft_id: id }, query: { version } },
+          }),
+        ).finally(listChanged),
+    };
+  }, [client, queryClient]);
+}
+
+export function useRetryAnnouncement() {
+  return useOpsAction((client, id: string) =>
+    unwrapEmpty(
+      client.POST("/api/v1/ops/announcements/{announcement_id}/retry", { params: { path: { announcement_id: id } } }),
+    ),
+  );
+}
+
 /** The bulk routes that take only the subjects. */
 export type BulkPath =
   | "/api/v1/ops/people/de-enrol"
@@ -200,6 +402,65 @@ export function useOrganisationQuota(orgId: string) {
     ),
   );
 }
+
+/** The features' defaults, counts and order, and every subject with a setting of its own. */
+export function useFeatures() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: FEATURES, queryFn: () => unwrap(client.GET("/api/v1/ops/features")) });
+}
+
+/**
+ * A write that answers with the whole Features page. The answer replaces the
+ * page's data at once, so a confirmed change shows before the lists refresh.
+ */
+function useFeaturesWrite<V>(run: (client: OpsClient, variables: V) => Promise<Features>) {
+  const client = useOpsClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: V) => run(client, variables),
+    onSuccess: (data) => queryClient.setQueryData(FEATURES, data),
+    // After a success the cache already holds the answer, so the features query is left as it is.
+    onSettled: (_data, error) =>
+      queryClient.invalidateQueries({
+        queryKey: OPS,
+        predicate: error === null ? (query) => query.queryKey[1] !== FEATURES[1] : undefined,
+      }),
+  });
+}
+
+export function useFeatureDefault() {
+  return useFeaturesWrite((client, { feature, enabled }: { feature: string; enabled: boolean }) =>
+    unwrap(client.POST("/api/v1/ops/features/{feature}/default", { params: { path: { feature } }, body: { enabled } })),
+  );
+}
+
+/** Save the order of the features on the product's New page: every key once. */
+export function useFeatureOrder() {
+  return useFeaturesWrite((client, features: string[]) =>
+    unwrap(client.POST("/api/v1/ops/features/order", { body: { features } })),
+  );
+}
+
+export function usePeopleFeatures() {
+  return useOpsAction((client, body: FeatureSettings & { user_ids: string[] }) =>
+    unwrap(client.POST("/api/v1/ops/people/features", { body })),
+  );
+}
+
+export function useCohortFeatures(cohortId: string) {
+  return useOpsAction((client, body: FeatureSettings) =>
+    unwrap(client.POST("/api/v1/ops/cohorts/{cohort_id}/features", { params: { path: { cohort_id: cohortId } }, body })),
+  );
+}
+
+export function useOrganisationFeatures(orgId: string) {
+  return useOpsAction((client, body: FeatureSettings) =>
+    unwrap(client.POST("/api/v1/ops/organisations/{org_id}/features", { params: { path: { org_id: orgId } }, body })),
+  );
+}
+
+/** A feature's name from a key the server sent; an unknown key shows as itself. */
+export const featureName = (key: string): string => capabilityLabel(key);
 
 /** Where a limit came from, in the pages' words: "this person", a name, "the default", "administrator". */
 export function sourceLabel(source: LimitSource): string {

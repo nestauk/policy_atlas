@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { apiBaseUrl } from "../../api/client";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
+import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
 import { SPLASH_PROSE } from "./splashTypography";
 import { useWafCaptcha } from "./wafCaptcha";
 
@@ -33,8 +34,21 @@ function overLimitMessage(length: number, max: number): string | null {
  * Submit stays enabled, so it can take focus and say what is wrong: a failed
  * submit moves focus to the first field with an error, and a successful one
  * moves it to the confirmation, which replaces the button.
+ *
+ * Args:
+ *   inviteCode: the code of the invite link the page was opened with, sent as
+ *     `invite_code`. The form says only that a link is in use, never whether
+ *     the code is valid.
+ *   onSignIn: what "Sign in" in the success message does; without it the
+ *     words are plain text.
  */
-export function WaitlistForm() {
+export function WaitlistForm({
+  inviteCode = null,
+  onSignIn,
+}: {
+  inviteCode?: string | null;
+  onSignIn?: () => void;
+}) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [organisation, setOrganisation] = useState("");
@@ -47,12 +61,6 @@ export function WaitlistForm() {
   const captchaBox = useRef<HTMLDivElement>(null);
   const captcha = useWafCaptcha(captchaBox);
   const captchaPending = captcha.configured && captcha.token === null;
-  const outcome = useRef<HTMLParagraphElement>(null);
-
-  // The confirmation replaces the Submit button, which held focus.
-  useEffect(() => {
-    if (status === "success") outcome.current?.focus();
-  }, [status]);
 
   const emailTrim = email.trim();
   const nameTrim = name.trim();
@@ -116,11 +124,11 @@ export function WaitlistForm() {
           organisation: orgTrim || null,
           role_or_reason: roleTrim,
           website: website || null,
+          ...(inviteCode !== null && { invite_code: inviteCode }),
         }),
       });
       if (response.status === 201) {
         setStatus("success");
-        setMessage("Thanks — you're on the list. We'll be in touch.");
         return;
       }
       // The firewall refused the token (expired): a 405 alone is the generic error.
@@ -143,6 +151,11 @@ export function WaitlistForm() {
 
   const done = status === "success";
   const disabled = done || status === "submitting";
+  // The confirmation replaces the Submit button, which held focus.
+  const successLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (done) successLine.current?.focus();
+  }, [done]);
 
   const emailOverMsg = overLimitMessage(email.length, WAITLIST_LIMITS.email);
   const nameOverMsg = overLimitMessage(name.length, WAITLIST_LIMITS.name);
@@ -156,6 +169,9 @@ export function WaitlistForm() {
       className="flex w-full flex-col gap-5"
       noValidate
     >
+      {inviteCode !== null && (
+        <p className={cn(SPLASH_PROSE, "text-grey")}>You are using an invite link.</p>
+      )}
       <Field
         id="waitlist-email"
         counting={emailOverMsg !== null}
@@ -266,6 +282,17 @@ export function WaitlistForm() {
         />
       </div>
 
+      {/* A new tab, so the typed answers and an invite code held in memory are not lost. */}
+      {!done && (
+        <p className={cn(SPLASH_PROSE, "text-grey")}>
+          Read the{" "}
+          <a href="/privacy" target="_blank" rel="noopener" className={PROSE_LINK_CLASS}>
+            Privacy notice
+          </a>{" "}
+          to see how we use your details.
+        </p>
+      )}
+
       {/* The firewall's puzzle, drawn by AWS. Empty until the first focus, when the
           negative margin cancels its flex gap so the form keeps its rhythm. */}
       {captcha.configured && !done && (
@@ -278,13 +305,27 @@ export function WaitlistForm() {
       )}
 
       {message !== null && (
-        <p
-          ref={outcome}
-          tabIndex={-1}
-          role={status === "error" ? "alert" : "status"}
-          className={cn(SPLASH_PROSE, "outline-hidden", status === "error" ? "text-red" : "text-navy")}
-        >
+        <p role="alert" className={cn(SPLASH_PROSE, "text-red")}>
           {message}
+        </p>
+      )}
+      {done && (
+        <p
+          ref={successLine}
+          tabIndex={-1}
+          role="status"
+          className={cn(SPLASH_PROSE, "text-navy outline-hidden")}
+        >
+          Thanks. Check your email in a few minutes. If nothing arrives, we are reviewing your
+          request and will get in touch. Already have an account? Use{" "}
+          {onSignIn === undefined ? (
+            "Sign in"
+          ) : (
+            <button type="button" onClick={onSignIn} className={cn(PROSE_LINK_CLASS, "cursor-pointer")}>
+              Sign in
+            </button>
+          )}
+          .
         </p>
       )}
       {!done && (

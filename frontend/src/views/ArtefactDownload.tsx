@@ -14,10 +14,13 @@ import {
 export function ArtefactDownload({
   artefact,
   question = null,
+  markdown,
 }: {
   artefact: Parameters<typeof artefactMarkdown>[0];
   /** The task's question, the page's title; null keeps the artefact's own. */
   question?: string | null;
+  /** The file's text, when the page builds its own (the baseline). */
+  markdown?: () => string;
 }) {
   return (
     <DownloadMenu
@@ -30,7 +33,7 @@ export function ArtefactDownload({
           onSelect: () =>
             triggerTextDownload(
               downloadFilename(artefact.title, "md"),
-              artefactMarkdown(artefact, question),
+              markdown?.() ?? artefactMarkdown(artefact, question),
               "text/markdown",
             ),
         },

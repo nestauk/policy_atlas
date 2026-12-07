@@ -35,6 +35,12 @@ export function countOf(n: number, one: string, many: string): string {
   return `${formatCount(n)} ${n === 1 ? one : many}`;
 }
 
+/** "a, b and c" */
+export function joinAnd(parts: readonly string[]): string {
+  if (parts.length <= 1) return parts[0] ?? "";
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
 /** The five task-level lifecycle tabs, in their fixed order. */
 export const LIFECYCLE_LABELS = {
   agent: "Agent",

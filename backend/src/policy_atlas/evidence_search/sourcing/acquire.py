@@ -28,6 +28,7 @@ from policy_atlas.core.embeddings import (
     EmbeddingBackend,
     StubEmbeddingBackend,
     embed_pending_chunks,
+    scope_embeds,
 )
 from policy_atlas.core.hashing import content_hash
 from policy_atlas.core.schema import (
@@ -625,6 +626,8 @@ def acquire_sources(
         backends: Configured backends, searched in list order (dedup outcomes
             are deterministic because the order is fixed).
         embedder: Optional embedding backend. Defaults to the deterministic stub.
+            Unused when the scope's context turns embedding off
+            (:data:`~policy_atlas.core.embeddings.NO_EMBEDDING_KEY`).
         executed_calls: Pre-executed call stream from the search strategy
             layer; no backend ``search`` method is called here.
         depth: Search-depth directive recorded in events and coverage.
@@ -1119,14 +1122,15 @@ def acquire_sources(
         )
     )
 
-    if embedder is None:
-        embedder = StubEmbeddingBackend()
-    embed_counts = embed_pending_chunks(
-        conn,
-        embedder=embedder,
-        task_id=task_id,
-        run_id=run_id,
-    )
+    # A scope with embedding off writes no vector at all.
+    embed_counts: dict[str, int] = {"off": 1}
+    if scope_embeds(context.context):
+        embed_counts = embed_pending_chunks(
+            conn,
+            embedder=embedder if embedder is not None else StubEmbeddingBackend(),
+            task_id=task_id,
+            run_id=run_id,
+        )
 
     return {
         **totals,

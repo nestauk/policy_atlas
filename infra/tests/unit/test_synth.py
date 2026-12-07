@@ -127,8 +127,8 @@ CERT_STACK = PaV3CertStack(
     env=CERT_ENV,
     cross_region_references=True,
 )
-# The staging config names our own sign-in address (ADR 0049), which needs its
-# certificate; CERT_STACK stays without one so its template matches production's.
+# Each config names our own sign-in address (ADR 0049), which needs its
+# certificate; CERT_STACK stays without one, as the saved sign-in baseline expects.
 AUTH_CERT_STACK = PaV3CertStack(
     APP,
     "PaV3CertStackAuth",
@@ -167,6 +167,10 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         env=ENV,
         env_name=ENV_NAME,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+        # As infra/app.py passes it where the analytics stack is deployed.
+        metabase_host=(
+            f"{METABASE_CONFIG['metabase_subdomain']}.{METABASE_CONFIG['domain_name']}"
+        ),
         cross_region_references=True,
     )
     # The same app stack pinned to each model route, to show the Bedrock key is
@@ -231,6 +235,31 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
+    # Announcement sending and picture hosting, whatever the committed
+    # environment says: both on, pictures only (the state after sending is
+    # rolled back), and both off. The website certificate comes from
+    # AUTH_CERT_STACK, so CERT_STACK keeps the exports the saved sign-in
+    # baseline holds.
+    EMAIL_SWITCH_APP_STACKS = {}
+    for announcements, pictures, stack_id in (
+        (True, True, "PaV3AppStackAnnouncements"),
+        (False, True, "PaV3AppStackPicturesOnly"),
+        (False, False, "PaV3AppStackEmailSwitchesOff"),
+    ):
+        switch_config = json.loads(json.dumps(PA_CONFIG))
+        switch_config["policy_atlas_config"]["email"]["announcements"] = announcements
+        switch_config["policy_atlas_config"]["email"]["pictures"] = pictures
+        EMAIL_SWITCH_APP_STACKS[(announcements, pictures)] = PolicyAtlasStack(
+            APP,
+            stack_id,
+            pa_config=switch_config,
+            certificate=AUTH_CERT_STACK.certificate,
+            auth_certificate=AUTH_CERT_STACK.auth_certificate,
+            env=ENV,
+            env_name=ENV_NAME,
+            ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            cross_region_references=True,
+        )
     enforce_config = json.loads(json.dumps(PA_CONFIG))
     enforce_config["policy_atlas_config"]["csp_mode"] = "enforce"
     ENFORCE_APP_STACK = PolicyAtlasStack(
@@ -263,6 +292,26 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         "PaV3AppStackProdCsp",
         pa_config=prod_config,
         certificate=CERT_STACK.certificate,
+        auth_certificate=AUTH_CERT_STACK.auth_certificate,
+        env=ENV,
+        env_name=ENV_NAME,
+        ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+        cross_region_references=True,
+    )
+    # An environment with no sign_in block, a report-only CSP, the default email
+    # sender and no CAPTCHA: the state the saved sign-in baseline was written from. It takes the website certificate
+    # from AUTH_CERT_STACK because one more reader of CERT_STACK would add an
+    # export to that stack's template, which the baseline also holds.
+    no_sign_in_config = json.loads(json.dumps(prod_config))
+    del no_sign_in_config["policy_atlas_config"]["sign_in"]
+    no_sign_in_config["policy_atlas_config"]["csp_mode"] = "report-only"
+    no_sign_in_config["policy_atlas_config"]["email"]["enabled"] = False
+    no_sign_in_config["policy_atlas_config"]["backend"]["waf"]["captcha"] = False
+    NO_SIGN_IN_APP_STACK = PolicyAtlasStack(
+        APP,
+        "PaV3AppStackNoSignIn",
+        pa_config=no_sign_in_config,
+        certificate=AUTH_CERT_STACK.certificate,
         env=ENV,
         env_name=ENV_NAME,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
@@ -290,9 +339,13 @@ OPENAI_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["openai-direct"]).to_
 IN_PROCESS_APP_TEMPLATE = Template.from_stack(IN_PROCESS_APP_STACK).to_json()
 EMAIL_APP_TEMPLATE = Template.from_stack(EMAIL_APP_STACK).to_json()
 NO_EMAIL_APP_TEMPLATE = Template.from_stack(NO_EMAIL_APP_STACK).to_json()
+ANNOUNCEMENTS_APP_TEMPLATE = Template.from_stack(EMAIL_SWITCH_APP_STACKS[(True, True)]).to_json()
+PICTURES_ONLY_APP_TEMPLATE = Template.from_stack(EMAIL_SWITCH_APP_STACKS[(False, True)]).to_json()
+EMAIL_SWITCHES_OFF_APP_TEMPLATE = Template.from_stack(EMAIL_SWITCH_APP_STACKS[(False, False)]).to_json()
 ENFORCE_APP_TEMPLATE = Template.from_stack(ENFORCE_APP_STACK).to_json()
 COUPLING_APP_TEMPLATE = Template.from_stack(COUPLING_APP_STACK).to_json()
 PROD_APP_TEMPLATE = Template.from_stack(PROD_APP_STACK).to_json()
+NO_SIGN_IN_APP_TEMPLATE = Template.from_stack(NO_SIGN_IN_APP_STACK).to_json()
 RENDERED_TEMPLATES = {
     stack_name: json.dumps(template, sort_keys=True)
     for stack_name, template in TEMPLATES.items()
@@ -1345,9 +1398,15 @@ def test_cognito_auth_uses_supplied_public_and_hosted_ui_domains():
     assert domain["Properties"]["Domain"] == "policy-atlas-production-test"
 
 
+def _distribution_config(template: dict) -> dict:
+    _, distribution = _resources(template, "AWS::CloudFront::Distribution")[0]
+    return distribution["Properties"]["DistributionConfig"]
+
+
 def test_cloudfront_uses_oac_with_spa_fallback_and_certificate():
     app_template = TEMPLATES["app"]
-    assert len(_resources(app_template, "AWS::CloudFront::OriginAccessControl")) == 1
+    # One origin access control each for the site bucket and the picture bucket.
+    assert len(_resources(app_template, "AWS::CloudFront::OriginAccessControl")) == 2
     assert not _resources(app_template, "AWS::CloudFront::CloudFrontOriginAccessIdentity")
 
     _, distribution = _resources(app_template, "AWS::CloudFront::Distribution")[0]
@@ -1357,8 +1416,14 @@ def test_cloudfront_uses_oac_with_spa_fallback_and_certificate():
     assert "PaV3CertStack" in json.dumps(
         config["ViewerCertificate"]["AcmCertificateArn"]
     )
+    assert [origin["DomainName"]["Fn::GetAtt"][0][:-8] for origin in config["Origins"]] == [
+        "FrontendBucket", "EmailImageBucket",
+    ]
     assert all("OriginAccessControlId" in origin for origin in config["Origins"])
-    # Task 064c: both web behaviours use the one custom headers policy.
+    assert [behavior["PathPattern"] for behavior in config["CacheBehaviors"]] == [
+        "/index.html", "/email-images/*",
+    ]
+    # Every behaviour uses the one custom headers policy.
     security_headers_policy_id = config["DefaultCacheBehavior"]["ResponseHeadersPolicyId"]
     assert security_headers_policy_id != "67f7725c-6f97-4210-82d7-5512b31e9d03"
     assert all(
@@ -1377,7 +1442,7 @@ def test_cloudfront_uses_oac_with_spa_fallback_and_certificate():
         (404, 200, "/index.html"),
     }
 
-    # Plain-HTTP requests are redirected to HTTPS on both behaviours, and the
+    # Plain-HTTP requests are redirected to HTTPS on every behaviour, and the
     # oldest accepted TLS version is pinned.
     assert config["DefaultCacheBehavior"]["ViewerProtocolPolicy"] == "redirect-to-https"
     assert all(
@@ -1386,10 +1451,17 @@ def test_cloudfront_uses_oac_with_spa_fallback_and_certificate():
     )
     assert config["ViewerCertificate"]["MinimumProtocolVersion"] == "TLSv1.2_2021"
 
-    index_behavior = config["CacheBehaviors"][0]
-    assert index_behavior["PathPattern"] == "/index.html"
-    index_policy = _resources(app_template, "AWS::CloudFront::CachePolicy")[0][1]
+    index_behavior = next(b for b in config["CacheBehaviors"] if b["PathPattern"] == "/index.html")
+    index_policy_id, index_policy = _resources(app_template, "AWS::CloudFront::CachePolicy")[0]
+    assert index_behavior["CachePolicyId"] == {"Ref": index_policy_id}
     assert index_policy["Properties"]["CachePolicyConfig"]["MaxTTL"] == 60
+
+    # With pictures switched off: only the site bucket's origin and behaviours.
+    off_template = EMAIL_SWITCHES_OFF_APP_TEMPLATE
+    assert len(_resources(off_template, "AWS::CloudFront::OriginAccessControl")) == 1
+    off_config = _distribution_config(off_template)
+    assert len(off_config["Origins"]) == 1
+    assert [behavior["PathPattern"] for behavior in off_config["CacheBehaviors"]] == ["/index.html"]
 
 
 def test_frontend_apex_and_www_have_a_and_aaaa_cloudfront_aliases():
@@ -1411,11 +1483,16 @@ def test_frontend_apex_and_www_have_a_and_aaaa_cloudfront_aliases():
     }
 
 
+def _bucket_deletion_policies(template: dict) -> dict[str, str]:
+    """Map each bucket's role (its logical id without the hash) to its deletion policy."""
+    return {
+        logical_id[:-8]: bucket["DeletionPolicy"]
+        for logical_id, bucket in _resources(template, "AWS::S3::Bucket")
+    }
+
+
 def test_frontend_and_fonts_buckets_are_private_and_fonts_are_destroyed():
     buckets = _resources(TEMPLATES["app"], "AWS::S3::Bucket")
-    # Frontend, fonts, and users' uploads (its own test in
-    # test_service_wiring checks it is retained, encrypted and HTTPS only).
-    assert len(buckets) == 3
     assert all(
         bucket["Properties"]["PublicAccessBlockConfiguration"] == {
             "BlockPublicAcls": True,
@@ -1425,8 +1502,20 @@ def test_frontend_and_fonts_buckets_are_private_and_fonts_are_destroyed():
         }
         for _, bucket in buckets
     )
-    fonts_bucket = next(bucket for logical_id, bucket in buckets if logical_id.startswith("FontsBucket"))
-    assert fonts_bucket["DeletionPolicy"] == "Delete"
+    # Users' uploads and announcement pictures have their own tests (in
+    # test_service_wiring and test_email); both are retained.
+    assert _bucket_deletion_policies(TEMPLATES["app"]) == {
+        "FrontendBucket": "Retain",
+        "FontsBucket": "Delete",
+        "UploadsBucket": "Retain",
+        "EmailImageBucket": "Retain",
+    }
+    # With pictures switched off there is no picture bucket.
+    assert _bucket_deletion_policies(EMAIL_SWITCHES_OFF_APP_TEMPLATE) == {
+        "FrontendBucket": "Retain",
+        "FontsBucket": "Delete",
+        "UploadsBucket": "Retain",
+    }
 
 
 def test_auth_and_deploy_ssm_exports_are_present():
@@ -1471,15 +1560,17 @@ def test_www_requests_are_redirected_to_the_apex():
     code = function["Properties"]["FunctionCode"]
     assert "www." in code and "301" in code
 
-    _, distribution = _resources(TEMPLATES["app"], "AWS::CloudFront::Distribution")[0]
-    config = distribution["Properties"]["DistributionConfig"]
-    behaviors = [config["DefaultCacheBehavior"], *config["CacheBehaviors"]]
-    for behavior in behaviors:
-        associations = behavior["FunctionAssociations"]
-        assert associations == [{
-            "EventType": "viewer-request",
-            "FunctionARN": {"Fn::GetAtt": [function_id, "FunctionARN"]},
-        }]
+    redirect = [{
+        "EventType": "viewer-request",
+        "FunctionARN": {"Fn::GetAtt": [function_id, "FunctionARN"]},
+    }]
+    # The site's pages redirect; announcement pictures are served on either host.
+    config = _distribution_config(TEMPLATES["app"])
+    associations = {
+        behavior.get("PathPattern", "default"): behavior.get("FunctionAssociations")
+        for behavior in [config["DefaultCacheBehavior"], *config["CacheBehaviors"]]
+    }
+    assert associations == {"default": redirect, "/index.html": redirect, "/email-images/*": None}
 
 
 def test_cert_stack_is_dns_validated_for_the_apex_and_www():
@@ -1494,3 +1585,21 @@ def test_cert_stack_uses_its_namespaced_cloudformation_id():
     manifest_path = Path(ASSEMBLY.directory) / "manifest.json"
     artifacts = json.loads(manifest_path.read_text())["artifacts"]
     assert "PaV3CertStack" in artifacts
+
+
+def _firewall_hosts(template: dict) -> list[str]:
+    _, acl = _resources(template, "AWS::WAFv2::WebACL")[0]
+    general = next(rule for rule in acl["Properties"]["Rules"] if rule["Name"] == "general-rate")
+    scope = general["Statement"]["RateBasedStatement"]["ScopeDownStatement"]
+    return [item["ByteMatchStatement"]["SearchString"] for item in scope["OrStatement"]["Statements"]]
+
+
+def test_firewall_covers_the_api_and_ops_hosts_and_metabase_where_it_is_deployed():
+    # The Metabase name is the one its own listener rule routes on.
+    assert _firewall_hosts(TEMPLATES["app"]) == [
+        "api.v3.policyatlas.uk", "ops.v3.policyatlas.uk", "metabase.v3.policyatlas.uk",
+    ]
+    # No `metabase_host`: an environment without the analytics stack.
+    assert _firewall_hosts(ENFORCE_APP_TEMPLATE) == [
+        "api.v3.policyatlas.uk", "ops.v3.policyatlas.uk",
+    ]
