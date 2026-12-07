@@ -1,7 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router";
 
+import { evidenceBalance, SUPPORT_LABEL } from "../../ui/brand/EvidenceBalance";
 import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
+import { VERDICT_VAR } from "../../ui/brand/verdictTones";
 import { ExternalNoticeLink, LegalList, LegalPage } from "../legal/LegalPage";
 
 /** One group of questions under a shared heading. */
@@ -251,6 +253,62 @@ function HierarchyDiagram() {
   );
 }
 
+/** An example link's documents on the balance: the weight of each is its
+ *  quality × relevance ÷ 9. Their verdict by the rule is "Supported". */
+const EXAMPLE_DOCUMENTS = [
+  { support: "strong", weight: 9 / 9 },
+  { support: "strong", weight: 6 / 9 },
+  { support: "strong", weight: 4 / 9 },
+  { support: "weak", weight: 6 / 9 },
+  { support: "weak", weight: 3 / 9 },
+  { support: "weak", weight: 2 / 9 },
+  { support: "mixed", weight: 4 / 9 },
+  { support: "refutes", weight: 3 / 9 },
+];
+
+/** The colours of the app's evidence balance, weak support a lighter green. */
+const BLOCK_STYLE = {
+  refutes: { background: VERDICT_VAR.against },
+  mixed: { background: VERDICT_VAR.not_sure_mixed },
+  weak: { background: VERDICT_VAR.supported, opacity: 0.55 },
+  strong: { background: VERDICT_VAR.supported },
+};
+
+/** A picture of the evidence balance that a theory of change shows for each
+ *  link: four columns, each document a block as tall as its weight. */
+function BalanceDiagram() {
+  const columns = evidenceBalance(EXAMPLE_DOCUMENTS);
+  return (
+    <figure className="my-2 bg-paper px-4 pt-4 pb-3">
+      <div className="grid grid-cols-4 items-end gap-2" aria-hidden="true">
+        {columns.map((column) => (
+          <div
+            key={column.support}
+            className="flex min-h-16 flex-col-reverse gap-[3px] border-b-2 border-line-2 pb-[3px]"
+          >
+            {column.docs.map((doc, index) => (
+              <div
+                key={index}
+                style={{ height: Math.round(doc.weight * 40), ...BLOCK_STYLE[column.support] }}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="mt-1 grid grid-cols-4 gap-2 text-center text-meta text-grey" aria-hidden="true">
+        {columns.map((column) => (
+          <span key={column.support}>{SUPPORT_LABEL[column.support]}</span>
+        ))}
+      </div>
+      <figcaption className="mt-3 text-meta text-grey">
+        The evidence balance for an example link. Each block is one document, and a taller block
+        has more weight. Here most of the weight supports the link and little refutes it, so the
+        verdict is “Supported”.
+      </figcaption>
+    </figure>
+  );
+}
+
 /**
  * Frequently asked questions at `/faq`: who makes Policy Atlas, what it does,
  * how each capability works and what happens to a person's data. Answers use
@@ -269,7 +327,7 @@ export function FaqView() {
           <p>
             You describe a policy problem. Policy Atlas searches millions of academic and policy
             documents, screens and appraises what it finds, and returns a structured, fully cited
-            output. Analysis that took weeks can take minutes.
+            output. Analysis that used to take weeks can now take minutes.
           </p>
         </Question>
 
@@ -331,7 +389,8 @@ export function FaqView() {
             </li>
           </LegalList>
           <p>
-            The{" "}
+            We&apos;re planning to build out further capabilities such as stakeholder mapping,
+            cost-benefit analyses and reviewing existing policy proposals. The{" "}
             <Link to="/whats-new" className={PROSE_LINK_CLASS}>
               What&apos;s new
             </Link>{" "}
@@ -343,8 +402,8 @@ export function FaqView() {
       <Group title="How it works">
         <Question title="How does an evidence search work?">
           <p>
-            An evidence search mirrors the steps of a systematic review. It follows established
-            frameworks:{" "}
+            An evidence search mirrors the steps of a systematic review. It is inspired by
+            established frameworks such as{" "}
             <ExternalNoticeLink href="https://training.cochrane.org/handbook/current/chapter-03">
               PICO
             </ExternalNoticeLink>{" "}
@@ -403,11 +462,11 @@ export function FaqView() {
           <p>
             Policy Atlas records the type of each document and places it on an evidence
             hierarchy. Study designs that give more confidence about cause and effect rank
-            higher, as on the{" "}
+            higher, similar to the{" "}
             <ExternalNoticeLink href="https://whatworksgrowth.org/resources/the-scientific-maryland-scale/">
               Maryland Scientific Methods Scale
             </ExternalNoticeLink>
-            . Systematic reviews and randomised controlled trials rank highest.
+            .
           </p>
           <HierarchyDiagram />
           <p>
@@ -419,24 +478,47 @@ export function FaqView() {
             evidence, and we are considering how to make the hierarchy more flexible to
             accommodate different preferences.
           </p>
-        </Question>
 
-        <Question title="What is the BEAM approach?">
+          <h4 className="pt-2 font-semibold text-navy">
+            Assessing evidence support for a theory of change
+          </h4>
           <p>
-            A theory of change needs more than a hierarchy: a strong study from another country
-            can say little about your setting. For each link in a theory, Policy Atlas uses a
-            simplified form of the Balance Evidence Assessment Method (BEAM), from{" "}
+            For a link in a theory of change, the question is different: does the evidence
+            support this step, for your population and place? A strong study from another setting
+            can say little about yours. So Policy Atlas combines the quality of each document
+            with its relevance. It uses a simplified form of the Balance Evidence Assessment
+            Method (BEAM), from{" "}
             <ExternalNoticeLink href="https://doi.org/10.1111/csp2.13024">
               Christie et al. (2023)
             </ExternalNoticeLink>
             .
           </p>
+          <LegalList>
+            <li>
+              <strong>Support.</strong> A model reads each document against the link and decides
+              if it strongly supports, weakly supports or refutes the link, or if it is mixed. It
+              must give a quote from the document.
+            </li>
+            <li>
+              <strong>Relevance</strong>, from 0 to 3: how many extra assumptions you need to
+              carry the finding to your population and place. More assumptions give a lower
+              score.
+            </li>
+            <li>
+              <strong>Quality</strong>, from 1 to 3, from the evidence hierarchy above: 3 for Very
+              strong and Strong, 2 for Moderate, 1 for the other bands.
+            </li>
+            <li>
+              <strong>Weight</strong> = quality × relevance ÷ 9. A document of the highest quality
+              and relevance weighs 1. A document with no relevance weighs nothing.
+            </li>
+          </LegalList>
+          <BalanceDiagram />
           <p>
-            Picture a balance. Each document is a block on the side that supports the link or on
-            the side that refutes it. The weight of the block comes from the quality of the
-            document and its relevance to your population and place. The balance gives one
-            verdict for the link, from “Confident” to “Not confident: evidence against”, or “Not
-            enough evidence”.
+            The verdict for the link comes from two numbers: the total weight of the evidence,
+            and the average support, in which heavier documents count for more. With little
+            weight, the verdict is “Not enough evidence”. With more, it is one of “Supported”,
+            “Leaning supports”, “Mixed”, “Leaning against” or “Evidence against”.
           </p>
         </Question>
 
@@ -447,12 +529,9 @@ export function FaqView() {
               Green Book
             </ExternalNoticeLink>{" "}
             describes it: a wide set of options, narrowed to a shortlist and compared with what
-            happens if current policy continues. It is not a full appraisal.
+            happens if current policy continues.
           </p>
           <StepDiagram caption="The six steps of options scoping." steps={SCOPING_STEPS} />
-          <p>
-            The run pauses after the baseline and at the shortlist, so the choices stay with you.
-          </p>
         </Question>
 
         <Question title="How does the theory of change capability work?">
@@ -467,13 +546,12 @@ export function FaqView() {
           <StepDiagram caption="The six steps of a theory of change." steps={TOC_STEPS} />
           <p>
             The result is a canvas that you can edit. Each link shows its evidence verdict and the
-            documents for and against it. The weakest important link is marked, because a theory
-            is only as strong as that link.
+            documents for and against it.
           </p>
         </Question>
       </Group>
 
-      <Group title="Trust and your data">
+      <Group title="Data, reliability and feedback">
         <Question title="Which AI models does it use, and what happens to my data?">
           <p>
             Policy Atlas uses the GPT-6 family of large language models from OpenAI (Luna, Terra
