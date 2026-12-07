@@ -73,7 +73,7 @@ const MONTHS: { month: string; items: { title: string; body: ReactNode }[] }[] =
     items: [
       {
         title: "Search finds more of the relevant evidence",
-        body: "We improved our evidence search performance by smarter use of citation graph data, so Policy Atlas finds more of the relevant publications.",
+        body: "We improved our evidence search performance by smarter use of citation graph data, so Policy Atlas finds more relevant and seminal publications.",
       },
     ],
   },
@@ -82,7 +82,7 @@ const MONTHS: { month: string; items: { title: string; body: ReactNode }[] }[] =
     items: [
       {
         title: "Policy Atlas v3 and Evidence search",
-        body: "New major version of Policy Atlas and evidence search capability: Policy Atlas plans an evidence search with you, finds, screens and appraises research papers and policy documents, and writes a report in which each claim has a verified citation.",
+        body: "New major version of Policy Atlas and evidence search capability: Policy Atlas plans an evidence search with you, finds, screens and appraises research papers and policy documents, and writes a report in which each claim has verified citations.",
       },
     ],
   },
@@ -101,7 +101,6 @@ export function WhatsNewView() {
       </p>
 
       <LegalSection title="Coming soon">
-        <p>We have started work on these capabilities and features.</p>
         <ul className="space-y-6">
           {COMING_SOON.map((item) => (
             <li key={item.title}>
