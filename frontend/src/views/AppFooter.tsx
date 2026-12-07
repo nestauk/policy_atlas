@@ -43,10 +43,7 @@ export function AppFooter({ className }: { className?: string } = {}) {
       </div>
       <div aria-hidden="true" className="my-4 mr-4 ml-16 hidden w-0.5 shrink-0 bg-white lg:block" />
       <div className="flex flex-wrap gap-x-8 gap-y-3 lg:flex-col lg:justify-center lg:py-4">
-        <ExternalLink
-          href="https://www.nesta.org.uk/task/policy-atlas-harnessing-ai-to-improve-policy-design/"
-          className={FOOTER_LINK}
-        >
+        <ExternalLink href="https://www.nesta.org.uk/project/policy-atlas/" className={FOOTER_LINK}>
           Policy Atlas project page
         </ExternalLink>
         <ExternalLink href="https://substack.com/@policyatlas1" className={FOOTER_LINK}>
