@@ -32,6 +32,7 @@ import { BaselineMeasures } from "./baseline/BaselineMeasures";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
 import { SearchPlan } from "./SearchPlan";
+import { track } from "../lib/analytics";
 import { formatDate } from "../lib/dates";
 import { errorCode } from "../lib/errors";
 import { useNow } from "../lib/freshness";
@@ -887,6 +888,10 @@ export function ClaimPanel({
   onOpenDossier: (title: string) => void;
 }) {
   if (claim === null) return null;
+  const openDossier = (sourceRef: string) => {
+    track("source_opened", { task_id: taskId, from: "claim" });
+    onOpenDossier(sourceRef);
+  };
   const hint = TYPE_HINT[claim.claim_type];
   const gap = claim.gap ?? null;
   const extras = (
@@ -935,7 +940,7 @@ export function ClaimPanel({
                 </p>
               )}
               {(item.sources?.length ?? 0) > 0 ? (
-                <ThemeItemSources sources={item.sources ?? []} onOpenDossier={onOpenDossier} />
+                <ThemeItemSources sources={item.sources ?? []} onOpenDossier={openDossier} />
               ) : typeof item.size === "number" ? (
                 <p className="mt-1 text-meta text-grey">
                   Identified across {item.size} sources
@@ -982,7 +987,7 @@ export function ClaimPanel({
           key={group[0].citation_id}
           taskId={taskId}
           citations={group}
-          onOpenDossier={onOpenDossier}
+          onOpenDossier={openDossier}
           live={claim.live === true}
         />
       ))}
@@ -1104,6 +1109,10 @@ function ClaimSpan({
   const renumbered = swap.arriving && before !== undefined && before !== citationNumbers.join(",");
   const first = (claim.citations ?? [])[0];
   const tier = claim.grounding_tier ?? null;
+  const open = () => {
+    track("claim_opened", { claim_type: claim.claim_type });
+    onOpen(claim);
+  };
   const tip =
     first !== undefined ? (
       <CitationTooltipBody
@@ -1150,7 +1159,7 @@ function ClaimSpan({
           block that could never wrap mid-line. */}
       <Tooltip content={tip}>
         <span
-          onClick={() => onOpen(claim)}
+          onClick={open}
           className={
             claim.claim_type === "citation"
               ? CITATION_SPAN_CLASS
@@ -1165,7 +1174,7 @@ function ClaimSpan({
           <button
             type="button"
             aria-label={markerName(claim.citations ?? [])}
-            onClick={() => onOpen(claim)}
+            onClick={open}
             className={renumbered ? `${CITATION_MARKER_CLASS} anim-swap-in` : CITATION_MARKER_CLASS}
           >
             [{citationNumbers.join(",")}]
@@ -1178,7 +1187,7 @@ function ClaimSpan({
         <Tooltip content={<span className="text-meta">{flaggedMessage(claim.flags)}</span>}>
           <button
             type="button"
-            onClick={() => onOpen(claim)}
+            onClick={open}
             aria-label={`${FLAGGED_MARK.word}: ${flaggedMessage(claim.flags)}`}
             className="citation-number ml-1.5 inline-flex cursor-pointer items-center gap-1 align-[1px] text-caption font-semibold text-grey transition-colors duration-150 hover:text-navy"
           >
@@ -1191,7 +1200,7 @@ function ClaimSpan({
         <Tooltip content={tip}>
           <button
             type="button"
-            onClick={() => onOpen(claim)}
+            onClick={open}
             className={`citation-number ml-1 cursor-pointer border px-1.5 align-[2px] text-caption font-semibold ${
               claim.claim_type === "gap"
                 ? "border-yellow/60 bg-yellow-tint/60 text-navy/80 hover:border-yellow"
@@ -3446,6 +3455,12 @@ export function ArtefactView() {
   // While a longlist walk runs the Result is the longlist being built,
   // before and after the longlist read first answers.
   const building = !isPublicView && isLonglistBuilding(task.data, stream.stages);
+  // The first step of the claim-checking funnel. `capability` says which
+  // kind of result the person started from (docs/posthog.md).
+  const capability = task.data?.capability;
+  useEffect(() => {
+    if (capability !== undefined) track("report_viewed", { task_id: taskId, capability });
+  }, [taskId, capability]);
   // A theory of change is public like the Result tab: the graph and its
   // evidence are on the public read leg.
   if (isToc(task.data)) return <TocResult taskId={taskId} />;

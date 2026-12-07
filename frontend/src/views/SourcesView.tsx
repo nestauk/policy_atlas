@@ -1427,7 +1427,19 @@ export function SourceDossierBody({
     // line and every sentence, Meta for the labels and the facts. No chips
     // and no bold below the title; the facts are ruled lists with their
     // labels at Meta Grey; the actions at the foot.
-    <div className="space-y-6 text-meta text-ink">
+    <div
+      className="space-y-6 text-meta text-ink"
+      // One handler for the dossier's three outbound links (the reference
+      // address, the read-depth word, "Open original"): a click on a link
+      // also reaches this parent.
+      // ponytail: counts left-clicks and Enter only; a middle-click or
+      // "Open in new tab" is not counted. Add onAuxClick if that matters.
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest("a[target='_blank']") !== null) {
+          track("source_original_opened", { source_id: source.source_id });
+        }
+      }}
+    >
       {/* The reference line as the report's References read it (the sheet
           header holds the title): authors (year), the venue, the address. */}
       {(reference.lead !== null || reference.venue !== null || reference.url !== null) && (

@@ -69,6 +69,18 @@ text of a button. Use named events for the numbers you care about.
 | `task_unshared` | API | A task stops being shared. | `audience`: `organisation` or `public`. |
 | `project_shared` | API | A project becomes shared with the organisation. | `audience`: `organisation`. |
 | `project_unshared` | API | A project becomes private. | `audience`: `organisation`. |
+| `report_viewed` | Browser | A person opens the Result tab of a task. | `task_id`. `capability`: `evidence_search`, `options_scoping` or `theory_of_change`. |
+| `claim_opened` | Browser | A person selects a claim in a report, and the "Evidence for this claim" sheet opens. | `claim_type`: for example `citation`, `gap`. |
+| `source_opened` | Browser | A person selects a source in the claim sheet, and the source dossier opens. | `task_id`. `from`: `claim`. |
+| `source_original_opened` | Browser | A person selects a link to the original document in a source dossier. | `source_id`. |
+
+The last four events are the steps of the claim-checking funnel, in that order. To split the
+funnel by the type of report, break it down by `capability`. Only `report_viewed` has that
+property, so set the **Attribution type** of the breakdown to "First touchpoint". PostHog then
+takes the value from the first step.
+
+`source_original_opened` does not count a middle-click or "Open link in new tab". The dossier
+opens from many pages, so the event is sent from each of them, not only after a claim.
 
 The API sends the share events only when the value changes. A request that is refused, or
 that repeats the current value, sends nothing.
@@ -162,6 +174,8 @@ The app has no experiment today. This section tells you how to make the first on
 | `frontend/src/main.tsx` | Calls `initAnalytics()` before the app shows. |
 | `frontend/src/App.tsx` | Tells PostHog who is signed in, and resets at sign-out. |
 | `frontend/src/views/DownloadMenu.tsx`, `SourcesView.tsx` | Send `file_downloaded`. |
+| `frontend/src/views/ArtefactView.tsx` | Sends `report_viewed`, `claim_opened` and `source_opened`. |
+| `frontend/src/views/SourcesView.tsx` | Sends `source_original_opened`. |
 | `backend/src/policy_atlas/api/app.py` | Starts PostHog in the API. |
 | `backend/src/policy_atlas/api/auth.py` | Tells PostHog which person made each API request. |
 | `backend/src/policy_atlas/api/analytics.py` | Has `capture_event`. |
