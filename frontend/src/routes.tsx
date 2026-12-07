@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, Outlet } from "react-router";
 
 import { AppShell } from "./views/AppShell";
 import { ArtefactView } from "./views/ArtefactView";
@@ -21,6 +21,7 @@ import { FaqView } from "./views/info/FaqView";
 import { WhatsNewView } from "./views/info/WhatsNewView";
 import { UnsubscribeView } from "./views/unsubscribe/UnsubscribeView";
 import { PublicTaskShell } from "./views/PublicTaskShell";
+import { SplashHeader } from "./views/splash/SplashHeader";
 import { SplashView } from "./views/splash/SplashView";
 import { NotFoundView } from "./ui/feedback/NotFoundView";
 import { RequireAuth } from "./routes/RequireAuth";
@@ -56,6 +57,16 @@ const sourcesChildren = [
   { path: "findings", element: <FindingsView /> },
 ];
 
+/** The signed-out information pages under the splash page's header. */
+function PublicPageLayout() {
+  return (
+    <div className="min-h-screen bg-ground">
+      <SplashHeader />
+      <Outlet />
+    </div>
+  );
+}
+
 /** Logged-out marketing + legal routes (no AppShell), plus the public task
  *  view: the same `/tasks/…` URLs render Result and Sources
  *  for a public Task; anything else under the task redirects to Result,
@@ -63,10 +74,15 @@ const sourcesChildren = [
  *  `PublicTaskShell`. */
 export const publicRouter = createBrowserRouter([
   { path: "/", element: <SplashView /> },
-  { path: "/privacy", element: <PrivacyView /> },
-  { path: "/terms", element: <TermsView /> },
-  { path: "/whats-new", element: <WhatsNewView /> },
-  { path: "/faq", element: <FaqView /> },
+  {
+    element: <PublicPageLayout />,
+    children: [
+      { path: "/privacy", element: <PrivacyView /> },
+      { path: "/terms", element: <TermsView /> },
+      { path: "/whats-new", element: <WhatsNewView /> },
+      { path: "/faq", element: <FaqView /> },
+    ],
+  },
   { path: "/unsubscribe", element: <UnsubscribeView /> },
   {
     path: "/tasks/:taskId",

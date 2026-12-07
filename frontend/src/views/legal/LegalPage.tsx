@@ -1,11 +1,14 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
+import { useOpenAtTop } from "../../lib/openAtTop";
 import { useDocumentTitle } from "../../lib/title";
 import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
 
 /**
  * Shared chrome for the public legal pages: a single prose column under
  * the app header, sized to the same measure as the rest of the product.
+ * The page opens at its top, also when the reader comes from a link at the
+ * foot of another page.
  */
 export function LegalPage({
   title,
@@ -17,9 +20,13 @@ export function LegalPage({
   children: ReactNode;
 }) {
   useDocumentTitle(title);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useOpenAtTop(titleRef, title);
   return (
     <main className="mx-auto w-full max-w-prose-measure px-6 py-10">
-      <h1 className="font-sans text-title font-extrabold text-navy">{title}</h1>
+      <h1 ref={titleRef} tabIndex={-1} className="font-sans text-title font-extrabold text-navy outline-none">
+        {title}
+      </h1>
       {updated !== undefined && <p className="mt-2 text-meta text-grey">Last updated: {updated}</p>}
       <div className="mt-8 space-y-8">{children}</div>
     </main>

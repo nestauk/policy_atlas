@@ -177,7 +177,7 @@ export function FaqView() {
             <Link to="/whats-new" className={PROSE_LINK_CLASS}>
               What&apos;s new
             </Link>{" "}
-            page lists each change and what comes next.
+            page lists the major updates and what is coming soon.
           </p>
         </Question>
       </Group>

@@ -1,21 +1,22 @@
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
+import { publicRouter } from "../../routes";
 import { FaqView } from "./FaqView";
 import { WhatsNewView } from "./WhatsNewView";
 
 describe("What's new", () => {
-  it("shows Coming next above the months, newest month first, and a feedback link", () => {
+  it("shows Coming soon above the months, newest month first, and a feedback link", () => {
     render(
       <MemoryRouter>
         <WhatsNewView />
       </MemoryRouter>,
     );
     const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(headings[0]).toBe("Coming next");
+    expect(headings[0]).toBe("Coming soon");
     expect(headings.indexOf("November 2026")).toBeLessThan(headings.indexOf("October 2026"));
-    expect(screen.getAllByText("Being tested").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Testing").length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: "Provide feedback here" })).toHaveAttribute(
       "href",
       expect.stringContaining("policyatlas@nesta.org.uk"),
@@ -35,5 +36,14 @@ describe("Frequently asked questions", () => {
     expect(screen.getByRole("link", { name: "OpenAlex" })).toHaveAttribute("href", "https://openalex.org/");
     expect(screen.getByRole("link", { name: "Overton" })).toHaveAttribute("href", "https://www.overton.io/");
     expect(screen.getByText("The six steps of an evidence search.")).toBeInTheDocument();
+  });
+});
+
+describe("A signed-out reader", () => {
+  it("sees the site header, with a link to the home page, above an information page", () => {
+    const router = createMemoryRouter(publicRouter.routes, { initialEntries: ["/faq"] });
+    render(<RouterProvider router={router} />);
+    expect(screen.getByRole("heading", { name: "Frequently asked questions" })).toHaveFocus();
+    expect(screen.getByRole("link", { name: "Policy Atlas" })).toHaveAttribute("href", "/");
   });
 });
