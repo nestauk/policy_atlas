@@ -44,7 +44,7 @@ export function LegalPage({
   if (contents === undefined) return page;
   return (
     <div className="mx-auto flex w-fit max-w-full md:pl-6">
-      <ContentsSidebar entries={contents} className="md:top-6 md:mt-10 md:max-h-[calc(100svh-3rem)]" />
+      <ContentsSidebar entries={contents} className="md:top-6 md:mt-10 md:max-h-[calc(100svh-3rem)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" />
       {page}
     </div>
   );

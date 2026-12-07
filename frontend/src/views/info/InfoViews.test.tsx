@@ -46,8 +46,7 @@ describe("Frequently asked questions", () => {
     const links = within(screen.getByRole("navigation", { name: "Contents" })).getAllByRole("link");
     expect(links).toHaveLength(container.querySelectorAll("h2, h3").length);
     for (const link of links) {
-      const target = container.querySelector(link.getAttribute("href") ?? "");
-      expect(target).toHaveTextContent(link.textContent ?? "");
+      expect(container.querySelector(link.getAttribute("href") ?? "")?.tagName).toMatch(/^H[23]$/);
     }
   });
 });

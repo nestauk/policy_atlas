@@ -317,26 +317,27 @@ function BalanceDiagram() {
 }
 
 /** The contents list: each group, then its questions, in page order. The
- *  titles must match the `Group` and `Question` titles below. */
+ *  titles must match the `Group` and `Question` titles below. A question has
+ *  a short label for the list, as a report section has. */
 const part = (title: string): SidebarEntry => ({ kind: "part", id: anchor(title), title });
-const question = (title: string): SidebarEntry => ({ id: anchor(title), title });
+const question = (title: string, label: string): SidebarEntry => ({ id: anchor(title), title: label });
 const CONTENTS: SidebarEntry[] = [
   part("About Policy Atlas"),
-  question("What is Policy Atlas?"),
-  question("Who is Nesta, and why is Nesta building this?"),
-  question("Who can use Policy Atlas?"),
-  question("What can it do today?"),
+  question("What is Policy Atlas?", "What it is"),
+  question("Who is Nesta, and why is Nesta building this?", "Who builds it and why"),
+  question("Who can use Policy Atlas?", "Who can use it"),
+  question("What can it do today?", "What it can do"),
   part("How it works"),
-  question("How does an evidence search work?"),
-  question("Where does the evidence come from?"),
-  question("How do I know that a claim is supported?"),
-  question("How does it judge the quality of the evidence?"),
-  question("How does options scoping work?"),
-  question("How does the theory of change capability work?"),
+  question("How does an evidence search work?", "Evidence search"),
+  question("Where does the evidence come from?", "Evidence sources"),
+  question("How do I know that a claim is supported?", "Claim checks"),
+  question("How does it judge the quality of the evidence?", "Evidence quality"),
+  question("How does options scoping work?", "Options scoping"),
+  question("How does the theory of change capability work?", "Theory of change"),
   part("Data, reliability and feedback"),
-  question("Which AI models does it use, and what happens to my data?"),
-  question("Can I rely on the outputs?"),
-  question("How do I give feedback or report a problem?"),
+  question("Which AI models does it use, and what happens to my data?", "AI models and your data"),
+  question("Can I rely on the outputs?", "Reliability"),
+  question("How do I give feedback or report a problem?", "Feedback"),
 ];
 
 /**
