@@ -1,15 +1,14 @@
 /**
  * The onboarding profile form (in-app feedback, element F).
  *
- * Five questions. Three are required: where the user works (an organisation
- * from a list, or typed text for "Other"), the user's role, and the uses of
- * Policy Atlas (one or more). The government profession and the research
- * panel are optional. The same form edits a completed profile from the
- * account menu.
+ * Five questions. Three are required: where the user works (typed text), the
+ * user's role, and the uses of Policy Atlas (one or more). The government
+ * profession and the research panel are optional. The same form edits a
+ * completed profile from the account menu.
  */
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent } from "react";
 
-import { useProfileDepartments, useSaveProfile, type UserProfile } from "../../api/feedback";
+import { useSaveProfile, type UserProfile } from "../../api/feedback";
 import {
   JOB_LABELS,
   PROFESSION_LABELS,
@@ -22,8 +21,6 @@ import { Select, type SelectOption } from "../../ui/brand/Select";
 import { ChoiceChip } from "../../ui/feedback/ChoiceChip";
 
 const JOBS = Object.keys(JOB_LABELS) as ProfileJob[];
-/** The value of the "Other" choice. No organisation has this name. */
-const OTHER = "__other__";
 /** The value of the choice that removes the profession. */
 const NO_PROFESSION = "__none__";
 const PROFESSION_OPTIONS: SelectOption<ProfileProfession | typeof NO_PROFESSION>[] = [
@@ -100,9 +97,6 @@ function TextQuestion({
  *   options: The choices, in order.
  *   onChange: Called with the picked value.
  *   placeholder: The words shown while no choice is chosen.
- *   disabled: True while the choices load.
- *   error: The message to show when the answer is missing. Undefined: none.
- *   children: A follow-up input, shown between the dropdown and the error.
  */
 function SelectQuestion<V extends string>({
   question,
@@ -111,9 +105,6 @@ function SelectQuestion<V extends string>({
   options,
   onChange,
   placeholder,
-  disabled = false,
-  error,
-  children,
 }: {
   question: string;
   optional?: boolean;
@@ -121,9 +112,6 @@ function SelectQuestion<V extends string>({
   options: ReadonlyArray<SelectOption<V>>;
   onChange: (value: V) => void;
   placeholder: string;
-  disabled?: boolean;
-  error?: string;
-  children?: ReactNode;
 }) {
   const id = useId();
   return (
@@ -139,15 +127,8 @@ function SelectQuestion<V extends string>({
         options={options}
         onChange={onChange}
         placeholder={placeholder}
-        disabled={disabled}
         className="mt-3 h-11 w-full"
       />
-      {children}
-      {error !== undefined && (
-        <p role="alert" className={ERROR_CLASS}>
-          {error}
-        </p>
-      )}
     </div>
   );
 }
@@ -177,14 +158,7 @@ export function ProfileForm({
   onSaved?: () => void;
 }) {
   const save = useSaveProfile();
-  const departments = useProfileDepartments();
-  const listed = departments.data ?? [];
   const [department, setDepartment] = useState(profile?.department ?? "");
-  const [otherPicked, setOtherPicked] = useState(false);
-  // A stored answer that is not in the list was typed for "Other". The list
-  // must be loaded before the form can know this.
-  const other =
-    otherPicked || (!departments.isPending && department !== "" && !listed.includes(department));
   const [role, setRole] = useState(profile?.role ?? "");
   const [profession, setProfession] = useState<ProfileProfession | null>(
     profile?.profession ?? null,
@@ -216,40 +190,13 @@ export function ProfileForm({
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-8">
-      <SelectQuestion
+      <TextQuestion
         question="Where do you work?"
-        value={other ? OTHER : department}
-        options={[
-          ...listed.map((name) => ({ value: name, label: name })),
-          { value: OTHER, label: "Other" },
-        ]}
-        onChange={(value) => {
-          setOtherPicked(value === OTHER);
-          setDepartment(value === OTHER ? "" : value);
-        }}
-        placeholder="Select where you work"
-        disabled={departments.isPending}
-        error={
-          attempted && departmentMissing
-            ? other
-              ? "Enter where you work."
-              : "Select where you work."
-            : undefined
-        }
-      >
-        {other && (
-          <input
-            type="text"
-            aria-label="Where you work"
-            value={department}
-            maxLength={TEXT_MAX}
-            autoComplete="organization"
-            aria-invalid={attempted && departmentMissing}
-            onChange={(event) => setDepartment(event.target.value)}
-            className={`mt-3 ${FIELD_CLASS}`}
-          />
-        )}
-      </SelectQuestion>
+        value={department}
+        onChange={setDepartment}
+        autoComplete="organization"
+        error={attempted && departmentMissing ? "Enter where you work." : undefined}
+      />
 
       <TextQuestion
         question="What is your role?"

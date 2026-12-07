@@ -8,8 +8,7 @@ from typing import get_args
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.contract import ProfileJob, ProfileProfession
-from policy_atlas.core.schema import PROFILE_JOBS, PROFILE_PROFESSIONS, organisation
-from tests.api.org_support import make_org
+from policy_atlas.core.schema import PROFILE_JOBS, PROFILE_PROFESSIONS
 from tests.api.resource_support import api_client
 
 ONBOARDING = frozenset({"onboarding"})
@@ -157,22 +156,8 @@ def test_the_api_and_the_database_accept_the_same_codes() -> None:
     assert get_args(ProfileJob) == PROFILE_JOBS
 
 
-def test_the_departments_are_the_organisation_names(tmp_path: Path, engine: Engine) -> None:
-    """The "Where do you work?" options come from the ``organisation`` table."""
-    with engine.begin() as conn:
-        org_ids = [make_org(conn, name="Office for Examples") for _ in range(2)]
-        names = set(
-            conn.scalars(
-                organisation.select()
-                .with_only_columns(organisation.c.name)
-                .where(organisation.c.org_id.in_(org_ids))
-            )
-        )
-    with api_client(tmp_path) as (client, owner, _other):
-        assert client.get(f"{URL}/departments", headers=owner).status_code == 404
+def test_no_route_lists_the_organisations(tmp_path: Path, engine: Engine) -> None:
+    """A user must not learn which organisations have accounts: the list route is gone."""
+    del engine
     with api_client(tmp_path, feedback_elements=ONBOARDING) as (client, owner, _other):
-        response = client.get(f"{URL}/departments", headers=owner)
-
-        assert response.status_code == 200, response.text
-        assert names <= set(response.json())
-        assert client.get(f"{URL}/departments").status_code == 401
+        assert client.get(f"{URL}/departments", headers=owner).status_code == 404

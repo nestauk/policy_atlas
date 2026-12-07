@@ -28,7 +28,7 @@ from policy_atlas.api.deps import (
     require_feedback,
 )
 from policy_atlas.api.identity import provision_user
-from policy_atlas.core.schema import organisation, user_profile
+from policy_atlas.core.schema import user_profile
 
 router = APIRouter(
     prefix="/api/v1/me/profile",
@@ -70,23 +70,6 @@ def get_profile(
     return _read_profile(conn, user.user_id)
 
 
-@router.get("/departments", response_model=list[str])
-def list_departments(conn: Annotated[Connection, Depends(get_conn)]) -> list[str]:
-    """Return the options of the "Where do you work?" list.
-
-    The options are the names in the ``organisation`` table, which ops manage.
-    Each signed-in user can read each name, whatever the user's own
-    organisation.
-
-    Args:
-        conn: Open database connection.
-
-    Returns:
-        The organisation names, in alphabetical order.
-    """
-    return list(conn.scalars(select(organisation.c.name).order_by(organisation.c.name)))
-
-
 @router.put("", response_model=UserProfileOut)
 def save_profile(
     payload: UserProfileIn,
@@ -101,7 +84,7 @@ def save_profile(
 
     The profile is mirrored to PostHog person properties: ``jobs`` and
     ``source``. Each holds codes. The workplace (``department``) and the
-    ``role`` can hold typed text and are not sent.
+    ``role`` hold typed text and are not sent.
 
     Args:
         payload: The validated answers.

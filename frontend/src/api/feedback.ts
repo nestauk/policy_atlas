@@ -56,19 +56,6 @@ export function useProfile(enabled = true) {
   });
 }
 
-/** `GET /api/v1/me/profile/departments`: the options of "Where do you work?". */
-export function useProfileDepartments() {
-  const client = useApiClient();
-  return useQuery({
-    queryKey: [...PROFILE_KEY, "departments"],
-    queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/me/profile/departments");
-      if (error) raise(error);
-      return data;
-    },
-  });
-}
-
 /** `PUT /api/v1/me/profile`: complete the profile, or edit a completed one. */
 export function useSaveProfile() {
   const client = useApiClient();

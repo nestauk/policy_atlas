@@ -432,7 +432,7 @@ export interface paths {
          *
          *     The profile is mirrored to PostHog person properties: ``jobs`` and
          *     ``source``. Each holds codes. The workplace (``department``) and the
-         *     ``role`` can hold typed text and are not sent.
+         *     ``role`` hold typed text and are not sent.
          *
          *     Args:
          *         payload: The validated answers.
@@ -444,36 +444,6 @@ export interface paths {
          *         The stored profile.
          */
         put: operations["save_profile_api_v1_me_profile_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/profile/departments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Departments
-         * @description Return the options of the "Where do you work?" list.
-         *
-         *     The options are the names in the ``organisation`` table, which ops manage.
-         *     Each signed-in user can read each name, whatever the user's own
-         *     organisation.
-         *
-         *     Args:
-         *         conn: Open database connection.
-         *
-         *     Returns:
-         *         The organisation names, in alphabetical order.
-         */
-        get: operations["list_departments_api_v1_me_profile_departments_get"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -10577,7 +10547,7 @@ export interface components {
         UserProfileIn: {
             /**
              * Department
-             * @description Where the user works: an organisation's name from the list, or the text typed for "Other".
+             * @description Where the user works, as typed. Free text.
              */
             department: string;
             /**
@@ -11273,26 +11243,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_departments_api_v1_me_profile_departments_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": string[];
                 };
             };
         };

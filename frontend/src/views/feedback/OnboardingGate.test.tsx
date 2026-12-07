@@ -22,7 +22,6 @@ vi.mock("../../api/feedback", () => ({
   },
   useSkipProfile: () => ({ mutate: state.skip, isPending: false }),
   useSaveProfile: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
-  useProfileDepartments: () => ({ data: [], isPending: false }),
 }));
 vi.mock("../../auth", () => ({
   useAuth: () => ({ user: { sub: "ada" }, signOut: state.signOut }),

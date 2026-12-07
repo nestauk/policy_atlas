@@ -16771,7 +16771,7 @@
         "description": "Inbound body for ``PUT /api/v1/me/profile``.\n\nThe first three questions (the workplace, the role and the uses) are\nrequired. ``profession`` and ``panel_opt_in`` are optional.",
         "properties": {
           "department": {
-            "description": "Where the user works: an organisation's name from the list, or the text typed for \"Other\".",
+            "description": "Where the user works, as typed. Free text.",
             "maxLength": 200,
             "minLength": 1,
             "title": "Department",
@@ -18081,7 +18081,7 @@
         ]
       },
       "put": {
-        "description": "Complete the caller's profile, or edit a completed one.\n\n``completed_at`` keeps the time of the first completion. A later edit\nreplaces the answers and leaves that time unchanged.\n\nThe profile is mirrored to PostHog person properties: ``jobs`` and\n``source``. Each holds codes. The workplace (``department``) and the\n``role`` can hold typed text and are not sent.\n\nArgs:\n    payload: The validated answers.\n    user: The authenticated caller.\n    conn: Open database connection.\n    analytics: The PostHog sender, or ``None`` when analytics is off.\n\nReturns:\n    The stored profile.",
+        "description": "Complete the caller's profile, or edit a completed one.\n\n``completed_at`` keeps the time of the first completion. A later edit\nreplaces the answers and leaves that time unchanged.\n\nThe profile is mirrored to PostHog person properties: ``jobs`` and\n``source``. Each holds codes. The workplace (``department``) and the\n``role`` hold typed text and are not sent.\n\nArgs:\n    payload: The validated answers.\n    user: The authenticated caller.\n    conn: Open database connection.\n    analytics: The PostHog sender, or ``None`` when analytics is off.\n\nReturns:\n    The stored profile.",
         "operationId": "save_profile_api_v1_me_profile_put",
         "requestBody": {
           "content": {
@@ -18121,37 +18121,6 @@
           }
         ],
         "summary": "Save Profile",
-        "tags": [
-          "profile"
-        ]
-      }
-    },
-    "/api/v1/me/profile/departments": {
-      "get": {
-        "description": "Return the options of the \"Where do you work?\" list.\n\nThe options are the names in the ``organisation`` table, which ops manage.\nEach signed-in user can read each name, whatever the user's own\norganisation.\n\nArgs:\n    conn: Open database connection.\n\nReturns:\n    The organisation names, in alphabetical order.",
-        "operationId": "list_departments_api_v1_me_profile_departments_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "title": "Response List Departments Api V1 Me Profile Departments Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "List Departments",
         "tags": [
           "profile"
         ]

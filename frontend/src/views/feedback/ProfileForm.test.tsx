@@ -7,10 +7,6 @@ import { ProfileForm } from "./ProfileForm";
 const saveState = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, isError: false }));
 vi.mock("../../api/feedback", () => ({
   useSaveProfile: () => saveState,
-  useProfileDepartments: () => ({
-    data: ["Department for Education", "HM Treasury"],
-    isPending: false,
-  }),
 }));
 
 /** Open a dropdown by its question and pick one choice. */
@@ -29,11 +25,7 @@ describe("ProfileForm", () => {
     const user = userEvent.setup();
     render(<ProfileForm submitLabel="Continue" />);
 
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByText("Select where you work.")).toBeInTheDocument();
-
-    await pick(user, "Where do you work?", "Other");
-    await user.type(screen.getByLabelText("Where you work"), "   ");
+    await user.type(screen.getByLabelText("Where do you work?"), "   ");
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(screen.getByText("Enter where you work.")).toBeInTheDocument();
@@ -46,9 +38,7 @@ describe("ProfileForm", () => {
     const user = userEvent.setup();
     render(<ProfileForm submitLabel="Continue" />);
 
-    // The workplace is not in the list, so the user types it.
-    await pick(user, "Where do you work?", "Other");
-    await user.type(screen.getByLabelText("Where you work"), " Nesta ");
+    await user.type(screen.getByLabelText("Where do you work?"), " Nesta ");
     await user.type(screen.getByLabelText("What is your role?"), "Data scientist");
     await pick(user, "Do you belong to a government profession?", /^Digital and Data/);
     await user.click(screen.getByRole("checkbox", { name: "Test claims in a policy proposal" }));
@@ -77,12 +67,12 @@ describe("ProfileForm", () => {
         name: /Can we contact you to take part in a 30 minute user research session\?/,
       }),
     ).toBeInTheDocument();
-    await pick(user, "Where do you work?", "HM Treasury");
+    await user.type(screen.getByLabelText("Where do you work?"), "HM Treasury");
     await user.type(screen.getByLabelText("What is your role?"), "Economist");
     await user.click(screen.getByRole("checkbox", { name: "I'm not sure yet" }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    // A listed workplace is saved by its name. The profession is optional too.
+    // The profession is optional too.
     expect(saveState.mutate.mock.calls[0][0]).toMatchObject({
       department: "HM Treasury",
       jobs: ["not_sure"],
@@ -119,10 +109,9 @@ describe("ProfileForm", () => {
       />,
     );
 
-    expect(screen.getByRole("combobox", { name: "Where do you work?" })).toHaveTextContent(
-      "HM Treasury",
-    );
-    expect(screen.queryByLabelText("Where you work")).not.toBeInTheDocument();
+    // The workplace is a text box: the form shows no list of organisations.
+    expect(screen.queryByRole("combobox", { name: "Where do you work?" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Where do you work?")).toHaveValue("HM Treasury");
     expect(screen.getByLabelText("What is your role?")).toHaveValue("Economist");
     expect(
       screen.getByRole("combobox", { name: "Do you belong to a government profession?" }),
@@ -133,7 +122,7 @@ describe("ProfileForm", () => {
     expect(screen.getByRole("button", { name: "Not now" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("shows a stored workplace that is not in the list as Other, and can remove a profession", async () => {
+  it("can remove a profession", async () => {
     const user = userEvent.setup();
     render(
       <ProfileForm
@@ -141,9 +130,6 @@ describe("ProfileForm", () => {
         profile={{ department: "Nesta", role: "Analyst", jobs: ["j1"], profession: "policy" }}
       />,
     );
-
-    expect(screen.getByRole("combobox", { name: "Where do you work?" })).toHaveTextContent("Other");
-    expect(screen.getByLabelText("Where you work")).toHaveValue("Nesta");
 
     await pick(user, "Do you belong to a government profession?", "No profession");
     await user.click(screen.getByRole("button", { name: "Save" }));

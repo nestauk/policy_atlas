@@ -3,10 +3,10 @@
 The profile lets user research cut feedback by where the user works, by role
 and by the uses of Policy Atlas. It is a profile, not a feedback event.
 
-The workplace is the name of an organisation that the user picked from a list
-(``GET /api/v1/me/profile/departments``), or the text that the user typed for
-"Other". The role is free text, stored as the user typed it. The uses and the
-government profession are stable codes. Their labels live in one frontend file
+The workplace and the role are free text, stored as the user typed them. No
+route offers a list of workplaces: the names of the organisations that have
+accounts are not shown to users. The uses and the government profession are
+stable codes. Their labels live in one frontend file
 (``frontend/src/lib/onboardingOptions.ts``) and are not stored, so a revised
 label does not change stored data.
 """
@@ -76,10 +76,7 @@ class UserProfileIn(BaseModel):
     department: str = Field(
         min_length=1,
         max_length=PROFILE_TEXT_MAX,
-        description=(
-            "Where the user works: an organisation's name from the list, or "
-            'the text typed for "Other".'
-        ),
+        description="Where the user works, as typed. Free text.",
     )
     role: str = Field(
         min_length=1,
