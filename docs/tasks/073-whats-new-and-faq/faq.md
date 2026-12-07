@@ -124,8 +124,12 @@ Diagram: the evidence hierarchy, five bands of evidence strength and the documen
 | Limited | Modelling and simulation; policy syntheses and guidance; qualitative and contextual evidence |
 | Weak | Expert opinion and commentary |
 
-A document type outside the hierarchy is shown as "Unrated". The grade comes from the title and
-abstract. It is not a full assessment of how well a study was done.
+The grading comes from assessing the title and abstract; it is not a full assessment of the study
+design. A document type outside the hierarchy is shown as "Unrated".
+
+The grade influences the report in two ways. It is one of the signals, with recency and access to
+the full text, that decide which documents the report draws on most. The writer also sees the
+grade of each document, so the report can say how strong the evidence behind a finding is.
 
 This is an initial categorisation. Different policy questions need different kinds of evidence,
 and we are considering how to make the hierarchy more flexible to accommodate different
@@ -133,34 +137,27 @@ preferences.
 
 #### Assessing evidence support for a theory of change
 
-For a link in a theory of change, the question is different: does the evidence support this step,
-for your population and place? A strong study from another setting can say little about yours. So
-Policy Atlas combines the quality of each document with its relevance. It uses a simplified form
-of the Balance Evidence Assessment Method (BEAM), from
+For a link in a theory of change, the question is: does the evidence support this step, for your
+population and place? Policy Atlas weights each document by its quality and its relevance, with a
+simplified form of the Balance Evidence Assessment Method (BEAM), from
 [Christie et al. (2023)](https://doi.org/10.1111/csp2.13024).
 
-- **Support.** A model reads each document against the link and decides if it strongly supports,
-  weakly supports or refutes the link, or if it is mixed. It must give a quote from the document.
-- **Relevance**, from 0 to 3: how many extra assumptions you need to carry the finding to your
-  population and place. More assumptions give a lower score.
-- **Quality**, from 1 to 3, from the evidence hierarchy above: 3 for Very strong and Strong, 2 for
-  Moderate, 1 for the other bands.
-- **Weight** = quality × relevance ÷ 9. A document of the highest quality and relevance weighs 1.
-  A document with no relevance weighs nothing.
+- **Support.** A model decides if the document strongly supports, weakly supports or refutes the
+  link, or is mixed, and gives a quote.
+- **Relevance**, from 0 to 3: how well the finding carries to your population and place.
+- **Quality**, from 1 to 3, from the evidence hierarchy above.
+- **Weight** = quality × relevance ÷ 9.
 
 Diagram: the evidence balance for an example link. It has four columns: Refutes, Mixed, Weakly
 supports and Strongly supports. Each block is one document, and a taller block has more weight.
-In the example most of the weight supports the link and little refutes it, so the verdict is
-"Supported".
+Here the verdict is "Supported".
 
 | Refutes | Mixed | Weakly supports | Strongly supports |
 |---|---|---|---|
 | 1 document (weight 0.33) | 1 document (0.44) | 3 documents (0.67, 0.33, 0.22) | 3 documents (1.00, 0.67, 0.44) |
 
-The verdict for the link comes from two numbers: the total weight of the evidence, and the average
-support, in which heavier documents count for more. With little weight, the verdict is "Not enough
-evidence". With more, it is one of "Supported", "Leaning supports", "Mixed", "Leaning against" or
-"Evidence against".
+The verdict for the link, from "Supported" to "Evidence against", comes from the total weight and
+the weighted average support. With little weight, it is "Not enough evidence".
 
 ### How does options scoping work?
 
@@ -174,10 +171,10 @@ Diagram: the six steps of options scoping.
 | Step | What happens | Model |
 |---|---|---|
 | 01 Plan | You describe the policy problem, the outcome you want and the place. The Agent drafts a plan with you. | GPT-6.1 Terra |
-| 02 Baseline | It describes what happens if current policy continues: the "do nothing" option that the others are compared with. | GPT-6.1 Sol |
-| 03 Longlist | It searches the evidence and groups the interventions it finds into a longlist of distinct options. | GPT-6.1 Sol |
+| 02 Baseline | It describes what happens if current policy continues: the "do nothing" option that the others are compared with. | GPT-6.1 Terra researches, GPT-6.1 Sol writes |
+| 03 Longlist | It searches the evidence and groups the interventions it finds into a longlist of distinct options. | GPT-6 Luna extracts, GPT-6.1 Sol groups |
 | 04 Shortlist | It proposes a shortlist that covers the range of choices. You decide which options stay. | GPT-6.1 Sol |
-| 05 Assess | For each option on the shortlist, it runs a deeper search: where it was tried, what happened and what it would take. | GPT-6.1 Terra |
+| 05 Assess | For each option on the shortlist, it runs a deeper search: where it was tried, what happened and what it would take. | GPT-6 Luna screens, GPT-6.1 Terra assesses |
 | 06 Report | It writes one report that compares the assessed options with the baseline. | GPT-6.1 Sol |
 
 ### How does the theory of change capability work?

@@ -4,13 +4,19 @@ import { Link } from "react-router";
 import { evidenceBalance, SUPPORT_LABEL } from "../../ui/brand/EvidenceBalance";
 import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
 import { VERDICT_VAR } from "../../ui/brand/verdictTones";
+import { useScrollWhenNavigated, type SidebarEntry } from "../ArtefactOutline";
 import { ExternalNoticeLink, LegalList, LegalPage } from "../legal/LegalPage";
+
+/** The id of a heading: the target of its entry in the contents list. */
+function anchor(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
 
 /** One group of questions under a shared heading. */
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-6">
-      <h2 className="border-b border-line-2 pb-2 font-sans text-heading font-semibold text-navy">
+      <h2 id={anchor(title)} className="border-b border-line-2 pb-2 font-sans text-heading font-semibold text-navy">
         {title}
       </h2>
       {children}
@@ -20,9 +26,11 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 /** One question and its answer. */
 function Question({ title, children }: { title: string; children: ReactNode }) {
+  const id = anchor(title);
+  useScrollWhenNavigated(id);
   return (
     <section className="space-y-3">
-      <h3 className="font-sans text-lead font-semibold text-navy">{title}</h3>
+      <h3 id={id} className="font-sans text-lead font-semibold text-navy">{title}</h3>
       <div className="space-y-3 text-body text-ink">{children}</div>
     </section>
   );
@@ -137,12 +145,12 @@ const SCOPING_STEPS: Step[] = [
   {
     name: "Baseline",
     text: "It describes what happens if current policy continues: the “do nothing” option that the others are compared with.",
-    model: SOL,
+    model: `${TERRA} researches, ${SOL} writes`,
   },
   {
     name: "Longlist",
     text: "It searches the evidence and groups the interventions it finds into a longlist of distinct options.",
-    model: SOL,
+    model: `${LUNA} extracts, ${SOL} groups`,
   },
   {
     name: "Shortlist",
@@ -152,7 +160,7 @@ const SCOPING_STEPS: Step[] = [
   {
     name: "Assess",
     text: "For each option on the shortlist, it runs a deeper search: where it was tried, what happened and what it would take.",
-    model: TERRA,
+    model: `${LUNA} screens, ${TERRA} assesses`,
   },
   {
     name: "Report",
@@ -279,7 +287,7 @@ const BLOCK_STYLE = {
 function BalanceDiagram() {
   const columns = evidenceBalance(EXAMPLE_DOCUMENTS);
   return (
-    <figure className="my-2 bg-paper px-4 pt-4 pb-3">
+    <figure className="my-2">
       <div className="grid grid-cols-4 items-end gap-2" aria-hidden="true">
         {columns.map((column) => (
           <div
@@ -302,12 +310,34 @@ function BalanceDiagram() {
       </div>
       <figcaption className="mt-3 text-meta text-grey">
         The evidence balance for an example link. Each block is one document, and a taller block
-        has more weight. Here most of the weight supports the link and little refutes it, so the
-        verdict is “Supported”.
+        has more weight. Here the verdict is “Supported”.
       </figcaption>
     </figure>
   );
 }
+
+/** The contents list: each group, then its questions, in page order. The
+ *  titles must match the `Group` and `Question` titles below. */
+const part = (title: string): SidebarEntry => ({ kind: "part", id: anchor(title), title });
+const question = (title: string): SidebarEntry => ({ id: anchor(title), title });
+const CONTENTS: SidebarEntry[] = [
+  part("About Policy Atlas"),
+  question("What is Policy Atlas?"),
+  question("Who is Nesta, and why is Nesta building this?"),
+  question("Who can use Policy Atlas?"),
+  question("What can it do today?"),
+  part("How it works"),
+  question("How does an evidence search work?"),
+  question("Where does the evidence come from?"),
+  question("How do I know that a claim is supported?"),
+  question("How does it judge the quality of the evidence?"),
+  question("How does options scoping work?"),
+  question("How does the theory of change capability work?"),
+  part("Data, reliability and feedback"),
+  question("Which AI models does it use, and what happens to my data?"),
+  question("Can I rely on the outputs?"),
+  question("How do I give feedback or report a problem?"),
+];
 
 /**
  * Frequently asked questions at `/faq`: who makes Policy Atlas, what it does,
@@ -316,7 +346,7 @@ function BalanceDiagram() {
  */
 export function FaqView() {
   return (
-    <LegalPage title="Frequently asked questions">
+    <LegalPage title="Frequently asked questions" contents={CONTENTS}>
       <Group title="About Policy Atlas">
         <Question title="What is Policy Atlas?">
           <p>
@@ -470,8 +500,14 @@ export function FaqView() {
           </p>
           <HierarchyDiagram />
           <p>
-            A document type outside the hierarchy is shown as “Unrated”. The grade comes from the
-            title and abstract. It is not a full assessment of how well a study was done.
+            The grading comes from assessing the title and abstract; it is not a full assessment
+            of the study design. A document type outside the hierarchy is shown as “Unrated”.
+          </p>
+          <p>
+            The grade influences the report in two ways. It is one of the signals, with recency
+            and access to the full text, that decide which documents the report draws on most.
+            The writer also sees the grade of each document, so the report can say how strong
+            the evidence behind a finding is.
           </p>
           <p>
             This is an initial categorisation. Different policy questions need different kinds of
@@ -483,10 +519,9 @@ export function FaqView() {
             Assessing evidence support for a theory of change
           </h4>
           <p>
-            For a link in a theory of change, the question is different: does the evidence
-            support this step, for your population and place? A strong study from another setting
-            can say little about yours. So Policy Atlas combines the quality of each document
-            with its relevance. It uses a simplified form of the Balance Evidence Assessment
+            For a link in a theory of change, the question is: does the evidence support this
+            step, for your population and place? Policy Atlas weights each document by its
+            quality and its relevance, with a simplified form of the Balance Evidence Assessment
             Method (BEAM), from{" "}
             <ExternalNoticeLink href="https://doi.org/10.1111/csp2.13024">
               Christie et al. (2023)
@@ -495,30 +530,25 @@ export function FaqView() {
           </p>
           <LegalList>
             <li>
-              <strong>Support.</strong> A model reads each document against the link and decides
-              if it strongly supports, weakly supports or refutes the link, or if it is mixed. It
-              must give a quote from the document.
+              <strong>Support.</strong> A model decides if the document strongly supports, weakly
+              supports or refutes the link, or is mixed, and gives a quote.
             </li>
             <li>
-              <strong>Relevance</strong>, from 0 to 3: how many extra assumptions you need to
-              carry the finding to your population and place. More assumptions give a lower
-              score.
+              <strong>Relevance</strong>, from 0 to 3: how well the finding carries to your
+              population and place.
             </li>
             <li>
-              <strong>Quality</strong>, from 1 to 3, from the evidence hierarchy above: 3 for Very
-              strong and Strong, 2 for Moderate, 1 for the other bands.
+              <strong>Quality</strong>, from 1 to 3, from the evidence hierarchy above.
             </li>
             <li>
-              <strong>Weight</strong> = quality × relevance ÷ 9. A document of the highest quality
-              and relevance weighs 1. A document with no relevance weighs nothing.
+              <strong>Weight</strong> = quality × relevance ÷ 9.
             </li>
           </LegalList>
           <BalanceDiagram />
           <p>
-            The verdict for the link comes from two numbers: the total weight of the evidence,
-            and the average support, in which heavier documents count for more. With little
-            weight, the verdict is “Not enough evidence”. With more, it is one of “Supported”,
-            “Leaning supports”, “Mixed”, “Leaning against” or “Evidence against”.
+            The verdict for the link, from “Supported” to “Evidence against”, comes from the
+            total weight and the weighted average support. With little weight, it is “Not enough
+            evidence”.
           </p>
         </Question>
 

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
@@ -36,6 +36,19 @@ describe("Frequently asked questions", () => {
     expect(screen.getByRole("link", { name: "OpenAlex" })).toHaveAttribute("href", "https://openalex.org/");
     expect(screen.getByRole("link", { name: "Overton" })).toHaveAttribute("href", "https://www.overton.io/");
     expect(screen.getByText("The six steps of an evidence search.")).toBeInTheDocument();
+  });
+  it("has a contents list in which every entry points at a heading on the page", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <FaqView />
+      </MemoryRouter>,
+    );
+    const links = within(screen.getByRole("navigation", { name: "Contents" })).getAllByRole("link");
+    expect(links).toHaveLength(container.querySelectorAll("h2, h3").length);
+    for (const link of links) {
+      const target = container.querySelector(link.getAttribute("href") ?? "");
+      expect(target).toHaveTextContent(link.textContent ?? "");
+    }
   });
 });
 
