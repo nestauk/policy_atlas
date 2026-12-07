@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { apiBaseUrl } from "../../api/client";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
+import { ExternalLink } from "../../ui/brand/ExternalLink";
 import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
 import { SPLASH_PROSE } from "./splashTypography";
 import { useWafCaptcha } from "./wafCaptcha";
@@ -286,9 +287,9 @@ export function WaitlistForm({
       {!done && (
         <p className={cn(SPLASH_PROSE, "text-grey")}>
           Read the{" "}
-          <a href="/privacy" target="_blank" rel="noopener" className={PROSE_LINK_CLASS}>
+          <ExternalLink href="/privacy" className={PROSE_LINK_CLASS}>
             Privacy notice
-          </a>{" "}
+          </ExternalLink>{" "}
           to see how we use your details.
         </p>
       )}

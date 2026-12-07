@@ -12,7 +12,7 @@ describe("WaitlistForm length limits", () => {
   it("links to the Privacy notice in a new tab, with or without an invite link", () => {
     for (const inviteCode of [null, "K7Q2M9XD3FHP"]) {
       const { unmount } = render(<WaitlistForm inviteCode={inviteCode} />);
-      const link = screen.getByRole("link", { name: "Privacy notice" });
+      const link = screen.getByRole("link", { name: /^Privacy notice\s*\(opens in new tab\)$/ });
       expect(link).toHaveAttribute("href", "/privacy");
       expect(link).toHaveAttribute("target", "_blank");
       unmount();

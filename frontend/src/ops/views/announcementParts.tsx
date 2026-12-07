@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 
 import { ToneSquare } from "../../ui/brand/EvidenceMarks";
+import { ExternalLink } from "../../ui/brand/ExternalLink";
 import type { ToneColour } from "../../ui/brand/evidence";
 import { NavLogo } from "../../ui/brand/Nav";
 import { Figures } from "../../lib/figures";
@@ -156,9 +157,9 @@ function inlineRuns(line: string): Run[] {
 function Line({ text }: { text: string }) {
   return inlineRuns(text).map((run, at) =>
     run.mark === "link" ? (
-      <a key={at} href={run.href} target="_blank" rel="noopener noreferrer" className="text-blue underline">
+      <ExternalLink key={at} href={run.href} className="text-blue underline">
         {run.text}
-      </a>
+      </ExternalLink>
     ) : run.mark === "bold" ? (
       <strong key={at}>{run.text}</strong>
     ) : run.mark === "italic" ? (
