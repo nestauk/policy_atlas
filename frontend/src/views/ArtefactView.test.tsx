@@ -19,6 +19,7 @@ import {
   ProvenanceSheet,
   ReferencesSection,
   ReportToBe,
+  selectableClaimCount,
   settlePlan,
   settleStep,
   showLiveArtefact,
@@ -1113,6 +1114,48 @@ describe("AnnotatedProse", () => {
     expect(spans[0]).toHaveTextContent("Plain");
     // The prose renders complete despite the dropped spans.
     expect(screen.getByText(/stays whole/)).toBeInTheDocument();
+  });
+});
+
+describe("selectableClaimCount", () => {
+  const claim = (id: string, span: number[] | null, claim_type: "citation" | "gap" | "reasoning" = "citation") => ({
+    claim_id: id,
+    claim_type,
+    text: "",
+    span,
+    citations: [],
+  });
+
+  it("counts each claim a reader can select one time, and no other", () => {
+    const count = selectableClaimCount([
+      {
+        title: "Findings",
+        role: "standard",
+        blocks: [
+          {
+            block_id: "b1",
+            prose: "Money talks loudly.",
+            claims: [
+              claim("spanned", [0, 5]),
+              claim("overlaps-the-first", [3, 11]), // not rendered
+              claim("unmarked", [12, 18], "reasoning"), // plain text
+              claim("own-line", null, "gap"),
+            ],
+          },
+          // The same claim again, in a second block.
+          { block_id: "b2", prose: "Money again.", claims: [claim("spanned", [0, 5])] },
+        ],
+        cards: [{ title: "Not shown", prose: "Hidden card.", claims: [claim("card-outside-case-studies", [0, 6])] }],
+      },
+      {
+        title: "Case studies",
+        role: "case_studies",
+        blocks: [{ block_id: "b3", prose: "Not shown.", claims: [claim("block-in-case-studies", [0, 3])] }],
+        cards: [{ title: "A scheme", prose: "It worked.", claims: [claim("card", [0, 2]), claim("card-no-span", null)] }],
+      },
+    ]);
+    // spanned, own-line, card.
+    expect(count).toBe(3);
   });
 });
 

@@ -1079,6 +1079,7 @@ function ClaimSpan({
   live?: boolean;
 }) {
   const swap = useContext(ReportSwapContext);
+  const { taskId } = useParams();
   // Dev-facing markings (source-check flags, connective reasoning) carry no
   // user-facing detail: their prose renders unmarked.
   if (UNMARKED_TYPES.has(claim.claim_type)) return <span>{scrub(text)}</span>;
@@ -1110,7 +1111,7 @@ function ClaimSpan({
   const first = (claim.citations ?? [])[0];
   const tier = claim.grounding_tier ?? null;
   const open = () => {
-    track("claim_opened", { claim_type: claim.claim_type });
+    track("claim_opened", { task_id: taskId, claim_id: claim.claim_id, claim_type: claim.claim_type });
     onOpen(claim);
   };
   const tip =
@@ -3565,6 +3566,42 @@ function committedClaim(sections: readonly SectionLike[] | undefined, claimId: s
   return null;
 }
 
+/**
+ * How many claims a reader can select in the committed report.
+ *
+ * It follows what the page renders. A case-studies section shows its cards
+ * (`CaseStudyCardProse`); each other section shows its blocks
+ * (`AnnotatedProse`). A claim with a span is a control only when
+ * `spanSegments` keeps it, a block's claim with no span has its own line, and
+ * the unmarked types are plain text. A claim id is counted one time.
+ *
+ * Args:
+ *   sections: The committed report's sections.
+ *
+ * Returns:
+ *   The number of different selectable claims.
+ */
+export function selectableClaimCount(sections: readonly SectionLike[]): number {
+  const ids = new Set<string>();
+  const add = (claim: ClaimLike) => {
+    if (!UNMARKED_TYPES.has(claim.claim_type)) ids.add(claim.claim_id);
+  };
+  const addSpanned = (prose: string, claims: ClaimLike[]) => {
+    for (const segment of spanSegments(prose, claims)) if (segment.kind === "claim") add(segment.claim);
+  };
+  for (const section of sections) {
+    if (section.role === "case_studies") {
+      for (const card of section.cards ?? []) addSpanned(card.prose, card.claims ?? []);
+      continue;
+    }
+    for (const block of section.blocks ?? []) {
+      addSpanned(block.prose, block.claims ?? []);
+      for (const claim of block.claims ?? []) if (claim.span == null) add(claim);
+    }
+  }
+  return ids.size;
+}
+
 /** The evidence base: A4 page frame, coverage snapshot, key-findings-first
  *  ordering, typed annotated prose, citation ladder, shared dossier
  *  (?source=… — deep-linkable, refresh-safe), and the live streaming state
@@ -3654,6 +3691,16 @@ function ArtefactReport() {
   // return to it.
   const claimParam = searchParams.get("claim");
   const committedSections = artefact.data?.sections as SectionLike[] | undefined;
+  // The bottom of "claims opened out of claims in the report"
+  // (docs/posthog.md). Evidence search only: a baseline is not counted.
+  const isEvidenceSearch = task.data?.capability === "evidence_search";
+  const claimCount = useMemo(
+    () => (isEvidenceSearch && committedSections !== undefined ? selectableClaimCount(committedSections) : null),
+    [isEvidenceSearch, committedSections],
+  );
+  useEffect(() => {
+    if (claimCount !== null) track("evidence_report_loaded", { task_id: taskId, claim_count: claimCount });
+  }, [taskId, claimCount]);
   const claimFromAddress =
     dossierSource === null && claimParam !== null ? committedClaim(committedSections, claimParam) : null;
   const shownClaim =
