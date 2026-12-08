@@ -27,9 +27,10 @@ function AppRouter() {
   // Tell PostHog who is signed in, so events and feature flags follow the
   // person and not the browser.
   const sub = auth.user?.sub ?? null;
+  const email = auth.user?.email;
   useEffect(() => {
-    if (status !== "loading") identifyUser(sub);
-  }, [status, sub]);
+    if (status !== "loading") identifyUser(sub, email);
+  }, [status, sub, email]);
 
   // Land on the stashed deep link after a sign-in round trip.
   // `OidcAuthProvider.onSigninCallback` restores it with

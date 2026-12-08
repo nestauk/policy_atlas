@@ -28,6 +28,16 @@ export function initAnalytics(): void {
     // PostHog must not fetch its add-on scripts (replay, surveys, toolbar).
     disable_external_dependency_loading: true,
     disable_session_recording: true,
+    // The three options below keep the promises of the privacy notice
+    // (frontend/src/views/legal/PrivacyView.tsx, sections 3 and 4).
+    // No cookie and no local storage. The cost: a visitor who is not signed in
+    // counts as a new person on each page load, and flags load again each time.
+    persistence: "memory",
+    // A click must not send the content of a person's work. The text of an
+    // element and its attributes (an `aria-label`, a link address) can hold a
+    // task name or a source title.
+    mask_all_text: true,
+    mask_all_element_attributes: true,
   });
   started = true;
 }
@@ -40,10 +50,13 @@ export function initAnalytics(): void {
  *     its own events with the same value (`_identify_posthog_user` in
  *     backend/src/policy_atlas/api/auth.py), so browser and API events land
  *     on one person.
+ *   email: The person's email address, when the sign-in gives one. PostHog
+ *     keeps it as a property of the person and shows the person by it. The
+ *     privacy notice says that we record it (PrivacyView.tsx, section 3).
  */
-export function identifyUser(sub: string | null): void {
+export function identifyUser(sub: string | null, email?: string): void {
   if (!started) return;
-  if (sub) posthog.identify(sub);
+  if (sub) posthog.identify(sub, email ? { email } : undefined);
   // Only after a real sign-out: a reset on every anonymous page load would
   // make each visit to a public page look like a new visitor.
   else if (posthog._isIdentified()) posthog.reset();

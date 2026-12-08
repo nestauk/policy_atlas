@@ -58,7 +58,8 @@ def configured_client() -> Posthog | None:
     host = os.environ.get("POSTHOG_HOST")
     if not token or not host:
         return None
-    client = Posthog(token, host=host, privacy_mode=False)
+    # Privacy mode, as in the API's client (``_configure_posthog`` in api/app.py).
+    client = Posthog(token, host=host, privacy_mode=True)
     _client = client
     if not _fallback_client_created:
         atexit.register(client.shutdown)
@@ -122,10 +123,19 @@ def call_kwargs() -> dict[str, Any]:
     return result
 
 
-def capture_tool_span(
-    name: str, input_state: Any, output_state: Any, latency_s: float
-) -> None:
-    """Record a local read-tool execution as a child span without affecting work."""
+def capture_tool_span(name: str, latency_s: float) -> None:
+    """Record a local read-tool execution as a child span without affecting work.
+
+    The span says which tool ran and for how long. It leaves out the tool's
+    arguments and its result: they hold search queries and source text, and the
+    privacy notice says that no content of a person's work goes to PostHog. The
+    client's ``privacy_mode`` does not cover an event that is built by hand, as
+    this one is.
+
+    Args:
+        name: The tool's name.
+        latency_s: How long the tool took, in seconds.
+    """
     client = configured_client()
     if client is None:
         return
@@ -139,8 +149,6 @@ def capture_tool_span(
                 "$ai_session_id": state.session_id,
                 "$ai_span_id": str(uuid.uuid4()),
                 "$ai_span_name": name,
-                "$ai_input_state": input_state,
-                "$ai_output_state": output_state,
                 "$ai_latency": latency_s,
             },
         )

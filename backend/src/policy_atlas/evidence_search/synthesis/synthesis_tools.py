@@ -48,9 +48,9 @@ from policy_atlas.core.embeddings import (
     validate_vector,
 )
 from policy_atlas.core.liveness import ACTIVITY_QUERY_MAX as ACTIVITY_QUERY_MAX
-from policy_atlas.core.posthog_ai import capture_tool_span
 from policy_atlas.core.liveness import normalise_query as normalise_query
 from policy_atlas.core.openai_client import CarriedTurn
+from policy_atlas.core.posthog_ai import capture_tool_span
 from policy_atlas.core.schema import (
     CONTEXT_TYPES,
     EFFECT_DIRECTIONS,
@@ -3615,12 +3615,7 @@ def run_tool_loop(
                     tool=tools[tool_name],
                     arguments=cast("dict[str, Any]", arguments),
                 )
-                capture_tool_span(
-                    tool_name,
-                    cast("dict[str, Any]", arguments),
-                    tool_result,
-                    time.monotonic() - started_at,
-                )
+                capture_tool_span(tool_name, time.monotonic() - started_at)
             except ToolValidationError as exc:
                 transcript.append({
                     "tool": tool_name,

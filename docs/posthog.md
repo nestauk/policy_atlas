@@ -16,7 +16,9 @@ feature with a flag, and run an A/B test.
 There are two senders. The browser sends page views, clicks and download events. The API sends
 events for actions that change data (for example, sharing a task). The two senders identify a
 person with the same value (the `sub` claim of the sign-in token), so PostHog shows one person
-with one timeline.
+with one timeline. The browser also gives PostHog the email address of the person, as a
+property of the person. PostHog shows the person by that address. The API cannot do this: the
+email address is not in the token that the API receives.
 
 ## Turn it on
 
@@ -51,11 +53,13 @@ PostHog also does not start in mock mode (`VITE_MOCK=1`) or in the unit tests.
 The browser SDK (the PostHog library, `posthog-js`) records these with no code from us:
 
 - `$pageview`: each page a person opens, with its address.
-- `$autocapture`: each click on a button, link or form control, with the text of the element.
+- `$autocapture`: each click on a button, link or form control. It records the type of the
+  element and its position in the page. It does not record the text or the attributes of the
+  element, because they can hold a task name (see "What is not recorded").
 - `$pageleave`: when a person leaves a page.
 
-Use these to answer "which pages" and "which buttons". In PostHog, open **Activity** to see
-the events arrive.
+Use these to answer "which pages". To count the use of one button, add a named event. In
+PostHog, open **Activity** to see the events arrive.
 
 ### Named events
 
@@ -94,6 +98,34 @@ that repeats the current value, sends nothing.
 
 The API sent some events before this change (for example `run_started` and `task_archived`).
 To find them all, search the backend for `capture_event(`.
+
+### Model calls, errors and logs
+
+The API also sends these:
+
+- **Model calls.** One event for each call to a model, and one for each tool that the model
+  uses. An event has the model name, the token counts, the time taken, and the task or
+  conversation. It does not have the prompt, the answer, or what a tool read or returned.
+- **Errors.** Each exception that the API does not handle, with its message and its stack
+  trace (the list of code lines that led to the error).
+- **Logs.** Two lines: the API is ready, and the API stops.
+
+### What is not recorded
+
+The privacy notice (`frontend/src/views/legal/PrivacyView.tsx`) says that we do not send the
+content of a person's work to PostHog, and that analytics does not use cookies or browser
+storage. These settings keep that promise. Do not remove one without a change to the notice.
+
+| Setting | Where | What it stops |
+| --- | --- | --- |
+| `persistence: "memory"` | `frontend/src/lib/analytics.ts` | The cookie and the local storage. The cost: a visitor who is not signed in counts as a new person on each page load, and flags load again on each page load. |
+| `mask_all_text: true` | `frontend/src/lib/analytics.ts` | The text of a clicked element. |
+| `mask_all_element_attributes: true` | `frontend/src/lib/analytics.ts` | The attributes of a clicked element (for example an `aria-label` or a link address). |
+| `privacy_mode=True` | `backend/src/policy_atlas/api/app.py`, `core/posthog_ai.py` | The prompt and the answer of each model call. |
+| No input or output in `capture_tool_span` | `backend/src/policy_atlas/core/posthog_ai.py` | What a tool read or returned. `privacy_mode` does not cover this event, because we build it by hand. |
+
+Page addresses hold identifiers and filter values only. Do not put text that a person typed
+in a page address: PostHog records the address of each page view.
 
 ### Add a named event
 
@@ -196,15 +228,20 @@ site's security policy stops the script that it needs.
 These four items are open. Do them before you put a PostHog token in a staging or production
 build.
 
-1. **The privacy notice.** The notice in `frontend/src/views/legal/PrivacyView.tsx` says that
-   we do not collect IP addresses or device information. The PostHog browser SDK collects
-   both by default. It also keeps an identifier in a cookie and in the browser's local
-   storage, and autocapture records the text of the element a person clicks, which can be the
-   name of a task. A person with authority over data protection must decide: change the
-   notice, or limit what PostHog collects, or both. Settings that limit collection are
-   "Discard client IP data" (in the PostHog project settings) and, in `analytics.ts`,
-   `mask_all_text: true` (no click text) and `persistence: "memory"` (no cookie and no local
-   storage; flags then load again on each page load).
+1. **The privacy notice.** The code keeps most of the promises of the notice (see "What is
+   not recorded"). Three points are open. They come from
+   `docs/tasks/069-privacy-notice/contract.md`, open points 1 and 3:
+   - The notice says that PostHog does not store the IP address. This is a setting in
+     PostHog, not in our code. In the production project, turn on "Discard client IP data".
+     Then check that PostHog keeps no location (country, city), and that events from the API
+     have no IP address.
+   - The notice says that the data is stored in the European Union. Production must use the
+     host `https://eu.i.posthog.com`.
+   - The notice says that the identifier of a signed-in person is the email address. The
+     browser sends the address that the sign-in gives. On staging, sign in and open the
+     person in PostHog. If the person has no `email` property, the sign-in token does not
+     have the address: add `scope="openid email"` to the provider in
+     `frontend/src/auth/OidcAuthProvider.tsx`.
 2. **The security policy of the site.** The deployed site only lets the browser talk to the
    addresses in `connect-src` (`infra/infra/components/security_headers.py`). The PostHog
    address is not in the list, so the browser will block PostHog. Add the address there.

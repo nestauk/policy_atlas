@@ -244,7 +244,9 @@ def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
         project_token,
         host=host,
         enable_exception_autocapture=True,
-        privacy_mode=False,
+        # The privacy notice says no content of a person's work goes to PostHog:
+        # model calls send their usage figures, not their prompts and answers.
+        privacy_mode=True,
     )
     app.state.posthog = client
     configure_posthog_client(client)
