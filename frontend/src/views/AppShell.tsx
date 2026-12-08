@@ -525,7 +525,10 @@ export function AppShell() {
             data-testid={footerInScrollPane ? "task-scroll-pane" : undefined}
             className={cn(
               "min-h-0 min-w-0 flex-1 outline-hidden",
-              inWorkspace ? "overflow-hidden" : "overflow-y-auto [scrollbar-gutter:stable]",
+              // Outside a task the document scrolls, not this pane: a scroll
+              // container here that never scrolls would hold a page's sticky
+              // contents list and take its scroll-to-section calls.
+              inWorkspace ? "overflow-hidden" : base !== null && "overflow-y-auto [scrollbar-gutter:stable]",
               // The pane is a flex column only to pin the footer with
               // `mt-auto`; children must never flex-shrink, or a view
               // root with an explicit min-height (Sources' `min-h-full`)
