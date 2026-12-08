@@ -21,6 +21,7 @@ import { FaqView } from "./views/info/FaqView";
 import { WhatsNewView } from "./views/info/WhatsNewView";
 import { UnsubscribeView } from "./views/unsubscribe/UnsubscribeView";
 import { PublicTaskShell } from "./views/PublicTaskShell";
+import { AppFooter } from "./views/AppFooter";
 import { SplashHeader } from "./views/splash/SplashHeader";
 import { SplashView } from "./views/splash/SplashView";
 import { NotFoundView } from "./ui/feedback/NotFoundView";
@@ -57,12 +58,14 @@ const sourcesChildren = [
   { path: "findings", element: <FindingsView /> },
 ];
 
-/** The signed-out information pages under the splash page's header. */
+/** The signed-out information pages, between the splash page's header and
+ *  the site footer. */
 function PublicPageLayout() {
   return (
-    <div className="min-h-screen bg-ground">
+    <div className="flex min-h-screen flex-col bg-ground">
       <SplashHeader />
       <Outlet />
+      <AppFooter />
     </div>
   );
 }
@@ -123,8 +126,6 @@ export const authenticatedRouter = createBrowserRouter([
           { path: "/terms", element: <TermsView /> },
           { path: "/whats-new", element: <WhatsNewView /> },
           { path: "/faq", element: <FaqView /> },
-  { path: "/whats-new", element: <WhatsNewView /> },
-  { path: "/faq", element: <FaqView /> },
 
           {
             path: "/tasks/:taskId",

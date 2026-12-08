@@ -1,8 +1,6 @@
-import type { ReactNode } from "react";
-import { Link } from "react-router";
-
 import { Chip } from "../../ui/brand/Chip";
 import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
+import { Tooltip, TooltipProvider } from "../../ui/radix/Tooltip";
 import { LegalPage, LegalSection } from "../legal/LegalPage";
 
 /** Where a reader sends feedback until the survey link exists. */
@@ -10,11 +8,17 @@ const FEEDBACK_HREF = "mailto:policyatlas@nesta.org.uk?subject=Policy%20Atlas%20
 
 /**
  * Work that has started but is not on for everyone, with no dates. When an
- * item is on for everyone, move it into `MONTHS`. "Testing" means a testing
- * group has it, "Prototyping" means we are trying out a first version, and
- * "Planned" means work has started.
+ * item is on for everyone, move it into `MONTHS`. `STATUS_MEANING` says what
+ * each status means; the page shows it when the reader points at the status
+ * or moves the keyboard focus to it.
  */
-const COMING_SOON: { title: string; status: "Testing" | "Prototyping" | "Planned"; body: string }[] = [
+const STATUS_MEANING = {
+  Testing: "We are testing a near-final version with users and making final changes.",
+  Prototyping: "We are developing and testing an early version with a small group of users.",
+  Planned: "We have decided to build this and will start soon.",
+};
+
+const COMING_SOON: { title: string; status: keyof typeof STATUS_MEANING; body: string }[] = [
   {
     title: "Theory of change",
     status: "Testing",
@@ -39,32 +43,27 @@ const COMING_SOON: { title: string; status: "Testing" | "Prototyping" | "Planned
 
 /**
  * The release record, newest month first, one month for each "What's new"
- * email. Major updates only: each item has a short title and one or two
- * sentences on what changed.
+ * email. Major updates only: each item has a short title, the version that
+ * brought it, and one or two sentences on what changed.
  */
-const MONTHS: { month: string; items: { title: string; body: ReactNode }[] }[] = [
+const MONTHS: { month: string; items: { title: string; version: string; body: string }[] }[] = [
   {
     month: "November 2026",
     items: [
       {
-        title: "Reduced latency",
+        title: "Amazon Bedrock for AI models",
+        version: "v3.2.1",
+        body: "We now use AI models through Amazon Bedrock, a service of Amazon Web Services, which will allow us to use the best models for Policy Atlas workflows. Bedrock inputs and outputs are not shared with model providers, and are not used to train base models.",
+      },
+      {
+        title: "Faster responses",
+        version: "v3.2.0",
         body: "The task agent responses and report writing feel much faster now.",
       },
       {
-        title: "Amazon Bedrock for AI models",
-        body: (
-          <>
-            We now use AI models through Amazon Bedrock, a service of Amazon Web Services. See the{" "}
-            <Link to="/privacy" className={PROSE_LINK_CLASS}>
-              privacy notice
-            </Link>{" "}
-            for further details.
-          </>
-        ),
-      },
-      {
-        title: "2FA (two-factor authentication)",
-        body: "We increased the security of Policy Atlas by adding 2FA: you sign in with your password and a code from an authenticator app.",
+        title: "Two-factor authentication",
+        version: "v3.1.4",
+        body: "We increased the security of Policy Atlas by adding two-factor authentication (2FA), whereby users sign in with their password and a code from an authenticator app.",
       },
     ],
   },
@@ -73,7 +72,8 @@ const MONTHS: { month: string; items: { title: string; body: ReactNode }[] }[] =
     items: [
       {
         title: "Search finds more of the relevant evidence",
-        body: "We improved our evidence search performance by smarter use of citation graph data, so Policy Atlas finds more relevant and seminal publications.",
+        version: "v3.1.2",
+        body: "We improved our evidence search performance through more effective use of paper citations, so that Policy Atlas finds more relevant and seminal publications.",
       },
     ],
   },
@@ -82,6 +82,7 @@ const MONTHS: { month: string; items: { title: string; body: ReactNode }[] }[] =
     items: [
       {
         title: "Policy Atlas v3 and Evidence search",
+        version: "v3.0.1",
         body: "New major version of Policy Atlas and evidence search capability: Policy Atlas plans an evidence search with you, finds, screens and appraises research papers and policy documents, and writes a report in which each claim has verified citations.",
       },
     ],
@@ -90,42 +91,56 @@ const MONTHS: { month: string; items: { title: string; body: ReactNode }[] }[] =
 
 /**
  * "What's new" at `/whats-new`: the record of major updates for users, with
- * a short "Coming soon" list above it. The monthly email points here. To
+ * a short "Features coming soon" list above it. The monthly email points here. To
  * change the page, edit the two lists above.
  */
 export function WhatsNewView() {
   return (
     <LegalPage title="What’s new">
       <p className="text-lead text-ink">
-        This page tracks major updates to Policy Atlas, along with features on the way.
+        This page tracks major updates and improvements to Policy Atlas, as well as upcoming
+        features.
       </p>
 
-      <LegalSection title="Coming soon">
+      <LegalSection title="Features coming soon">
+        <TooltipProvider delayDuration={200}>
         <ul className="space-y-6">
           {COMING_SOON.map((item) => (
             <li key={item.title}>
               <h3 className="flex flex-wrap items-center gap-x-3 gap-y-1 font-semibold text-navy">
                 {item.title}
-                <Chip tone="soft">{item.status}</Chip>
+                <Tooltip content={STATUS_MEANING[item.status]}>
+                  {/* A button, so a keyboard reader can focus it and open the words too. */}
+                  <button type="button" className="inline-flex cursor-help">
+                    <Chip tone="soft">{item.status}</Chip>
+                  </button>
+                </Tooltip>
               </h3>
               <p className="mt-1">{item.body}</p>
             </li>
           ))}
         </ul>
+        </TooltipProvider>
       </LegalSection>
 
-      {MONTHS.map(({ month, items }) => (
-        <LegalSection key={month} title={month}>
-          <ul className="space-y-6">
-            {items.map((item) => (
-              <li key={item.title}>
-                <h3 className="font-semibold text-navy">{item.title}</h3>
-                <p className="mt-1">{item.body}</p>
-              </li>
-            ))}
-          </ul>
-        </LegalSection>
-      ))}
+      <LegalSection title="Major updates and improvements">
+        {MONTHS.map(({ month, items }) => (
+          <section key={month} className="space-y-3 pt-3">
+            <h3 className="font-sans text-lead font-semibold text-navy">{month}</h3>
+            <ul className="space-y-6">
+              {items.map((item) => (
+                <li key={item.title}>
+                  <h4 className="flex flex-wrap items-baseline gap-x-3 font-semibold text-navy">
+                    {item.title}
+                    <span className="text-meta font-normal text-grey">{item.version}</span>
+                  </h4>
+                  <p className="mt-1">{item.body}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </LegalSection>
 
       <LegalSection title="Tell us what is missing">
         <p>
