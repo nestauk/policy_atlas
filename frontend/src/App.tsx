@@ -55,9 +55,11 @@ function AppRouter() {
 
   if (status === "loading") {
     return (
-      <p role="status" className="text-meta text-grey">
-        Loading…
-      </p>
+      <main>
+        <p role="status" className="text-meta text-grey">
+          Loading…
+        </p>
+      </main>
     );
   }
 

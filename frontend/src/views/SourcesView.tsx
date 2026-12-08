@@ -69,6 +69,7 @@ import "./sources.css";
 import { formatCount } from "../lib/format";
 import { LIST_CONTROL_CLASS, ListEmpty, ListError } from "../ui/brand/list/ListStates";
 import { ListFootRow, Pagination } from "../ui/brand/list/ListFoot";
+import { ExternalLink } from "../ui/brand/ExternalLink";
 
 const STATUS_FILTERS = [
   { key: "all", label: "All" },
@@ -496,7 +497,7 @@ export function SourcesView() {
           <ArrivalProvider settled={firstPaintDone} scopeKey={`${taskId}?${viewKey}`}>
           <Arrival arrivalId="sources-table">
             <div className="sources-frame">
-              <table role="table" className="sources-table">
+              <table role="table" aria-label="Sources" className="sources-table">
                 <SourcesColumns />
                 {header}
                 <tbody role="rowgroup">
@@ -1062,7 +1063,7 @@ function YearFilter({
   onChange: (from: number | undefined, to: number | undefined) => void;
 }) {
   const range = yearRangeLabel(from, to);
-  const field = "mt-1 h-10 w-full border border-line-2 bg-paper px-3 text-meta font-normal text-navy";
+  const field = "mt-1 h-10 w-full border border-navy bg-paper px-3 text-meta font-normal text-navy placeholder:text-grey";
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -1411,6 +1412,7 @@ export function SourceDossierBody({
   const href = source.url ? safeHref(source.url) : undefined;
   const reference = referenceParts(source);
   const depth = readDepthLabel(source);
+  const depthReason = depth === null ? null : readDepthHint(source);
   const details = [
     ["Publisher", source.publisher],
     ["Record type", source.record_type],
@@ -1462,12 +1464,19 @@ export function SourceDossierBody({
             <StrengthMark tier={source.appraisal_tier} squareClassName="sources-tone" />
           </DetailRow>
         )}
+        {/* The table shows these two reasons on hover only, out of the tab
+            order. Here they are the keyboard's and the touch screen's way to
+            the same words (DESIGN.md § "A value with a reason"). */}
+        {source.appraisal_tier && (
+          <DetailRow label="Why this strength" value={strengthHint(source.appraisal_tier, source.evidence_type)} prose />
+        )}
         {depth !== null && (
           <DetailRow label={STATUS_COLUMN_HEADER}>
             <DepthMark depth={depth} href={fullTextHref(source)} squareClassName="sources-tone" />
             {source.cited && <CitedMark />}
           </DetailRow>
         )}
+        {depthReason !== null && <DetailRow label="Why this status" value={depthReason} prose />}
         {source.year != null && <DetailRow label="Year" value={String(source.year)} />}
         <DetailRow label="Origin" value={source.origin} />
       </dl>
@@ -1553,9 +1562,9 @@ export function SourceDossierBody({
       )}
       {href && (
         <footer className="border-t border-line pt-4">
-          <a href={href} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
+          <ExternalLink href={href} className={buttonVariants({ variant: "outline", size: "sm" })}>
             Open original
-          </a>
+          </ExternalLink>
         </footer>
       )}
     </div>

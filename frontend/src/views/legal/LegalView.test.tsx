@@ -17,14 +17,14 @@ describe("Privacy notice", () => {
       "href",
       "mailto:dpo@nesta.org.uk",
     );
-    expect(screen.getByRole("link", { name: "Amazon Web Services privacy policy" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^Amazon Web Services privacy policy\s*\(opens in new tab\)$/ })).toHaveAttribute(
       "href",
       "https://aws.amazon.com/privacy/",
     );
     expect(screen.queryByText(/OpenAI:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Clerk/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Supabase/)).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "PostHog's privacy notice" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^PostHog's privacy notice\s*\(opens in new tab\)$/ })).toHaveAttribute(
       "href",
       "https://posthog.com/privacy",
     );
