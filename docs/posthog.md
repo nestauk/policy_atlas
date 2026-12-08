@@ -44,7 +44,24 @@ PostHog also does not start in mock mode (`VITE_MOCK=1`) or in the unit tests.
 
 ### On staging and production
 
-**This is not done.** Read "Before you turn it on for real people" at the end of this guide.
+PostHog is on in an environment when two things are true:
+
+1. `infra/pa_config.json` has `posthog_host` for that environment. The only value that the
+   stack accepts is `https://eu.i.posthog.com`, because the privacy notice says that the data
+   is stored in the European Union.
+2. The app secret (`policy_atlas_v3/app` in AWS Secrets Manager) has the field
+   `POSTHOG_PROJECT_TOKEN`.
+
+Add the token to the secret first. Then set the host and merge. The deploy reads the token
+before it changes anything, and stops if the field is missing.
+
+From these two values the deploy does three things. It gives the API its two `POSTHOG_*`
+variables. It gives the frontend build its two `VITE_POSTHOG_*` variables. It lets the browser
+talk to PostHog (`connect-src` in `infra/infra/components/security_headers.py`).
+
+Staging has the host. Production does not, so PostHog is off there: read "Before you turn it
+on for real people" at the end of this guide before you add it. The ingest function gets no
+PostHog values, so PostHog is off in it.
 
 ## What is recorded
 
@@ -227,31 +244,25 @@ site's security policy stops the script that it needs.
 
 ## Before you turn it on for real people
 
-These four items are open. Do them before you put a PostHog token in a staging or production
-build.
+These two items are open. Do the first before PostHog is on in an environment that real people
+use. Staging is such an environment, because people can sign up there.
 
 1. **The privacy notice.** The code keeps most of the promises of the notice (see "What is
    not recorded"). Three points are open. They come from
    `docs/tasks/069-privacy-notice/contract.md`, open points 1 and 3:
    - The notice says that PostHog does not store the IP address. This is a setting in
-     PostHog, not in our code. In the production project, turn on "Discard client IP data".
+     PostHog, not in our code. In each PostHog project (one for staging, one for production),
+     turn on "Discard client IP data".
      Then check that PostHog keeps no location (country, city), and that events from the API
      have no IP address.
-   - The notice says that the data is stored in the European Union. Production must use the
-     host `https://eu.i.posthog.com`.
+   - The notice says that the data is stored in the European Union. The stack accepts only
+     the host `https://eu.i.posthog.com`, so create each PostHog project in the EU cloud.
    - The notice says that the identifier of a signed-in person is the email address. The
      browser sends the address that the sign-in gives. On staging, sign in and open the
      person in PostHog. If the person has no `email` property, the sign-in token does not
      have the address: add `scope="openid email"` to the provider in
      `frontend/src/auth/OidcAuthProvider.tsx`.
-2. **The security policy of the site.** The deployed site only lets the browser talk to the
-   addresses in `connect-src` (`infra/infra/components/security_headers.py`). The PostHog
-   address is not in the list, so the browser will block PostHog. Add the address there.
-3. **The build.** `scripts/deploy.sh` must give `VITE_POSTHOG_PROJECT_TOKEN` and
-   `VITE_POSTHOG_HOST` to the frontend build. The API needs `POSTHOG_PROJECT_TOKEN` and
-   `POSTHOG_HOST` in its environment (`infra/infra/policy_atlas_stack.py`). Neither is set
-   today.
-4. **Ad blockers.** Many ad blockers stop requests to PostHog. For a person with an ad
+2. **Ad blockers.** Many ad blockers stop requests to PostHog. For a person with an ad
    blocker, the browser sends no events, and each flag uses its fallback. On production the
    fallback is "off". If this is a problem, PostHog can be reached through our own address
    (a *reverse proxy*).
