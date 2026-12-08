@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mockCoverage, mockEvidence, mockFunnel, mockLandscape, mockSourceDossiers } from "../mock/fixtures";
 import { createInitialRunStreamState, type RunStreamState, type StageEntry } from "../store";
+import { readDepthHint, strengthHint } from "../ui/brand/evidence";
 import { TooltipProvider } from "../ui/radix/Tooltip";
 import { SourceDossierBody, SourcesView } from "./SourcesView";
 import * as queries from "../api/queries";
@@ -797,15 +798,41 @@ describe("SourceDossierBody, one type scale (round 12)", () => {
       </TooltipProvider>,
     );
     const reference = screen.getByTestId("dossier-reference");
-    expect(reference.textContent).toMatch(/^Sampleton A, Mockford C \(2022\)\. BMJ Open\. doi\.org\/10\.1000\/example\.1$/);
+    expect(reference.textContent).toMatch(/^Sampleton A, Mockford C \(2022\)\. BMJ Open\. doi\.org\/10\.1000\/example\.1\s*\(opens in new tab\)$/);
     const facts = document.querySelector('dl[aria-label="About this source"]') as HTMLElement;
     expect(facts).not.toBeNull();
     const labels = within(facts).getAllByRole("term").map((term) => term.textContent);
-    expect(labels).toEqual(["Evidence type", "Why this type", "Strength", "Status", "Year", "Origin"]);
+    expect(labels).toEqual([
+      "Evidence type", "Why this type", "Strength", "Why this strength", "Status", "Why this status", "Year", "Origin",
+    ]);
     // The actions at the foot.
-    const open = screen.getByRole("link", { name: "Open original" });
+    const open = screen.getByRole("link", { name: /^Open original\s*\(opens in new tab\)$/ });
     expect(open.closest("footer")).not.toBeNull();
     expect(open).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  // The table shows these two reasons on hover only, out of the tab order.
+  // The dossier is the keyboard's and the touch screen's way to the same
+  // words (WCAG 2.1.1; DESIGN.md § "A value with a reason").
+  it("carries the strength's and the read depth's reasons in the table's own words", () => {
+    render(
+      <TooltipProvider>
+        <SourceDossierBody source={breakfast} findings={[]} findingsPending={false} />
+      </TooltipProvider>,
+    );
+    const facts = document.querySelector('dl[aria-label="About this source"]') as HTMLElement;
+    const reason = (label: string) => within(facts).getByText(label).nextElementSibling?.textContent;
+    expect(reason("Why this strength")).toBe(strengthHint(breakfast.appraisal_tier, breakfast.evidence_type));
+    expect(reason("Why this status")).toBe(readDepthHint(breakfast));
+  });
+
+  it("gives no reason for a source read in full, which has none in the table", () => {
+    render(
+      <MemoryRouter>
+        <SourceDossierBody source={{ ...mockEvidence[5], read_in_full: true }} findings={[]} findingsPending={false} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText("Why this status")).toBeNull();
   });
 
   it("says an AI description in its label, and keeps Cited with the Status", () => {

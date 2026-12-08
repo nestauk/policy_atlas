@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { apiBaseUrl } from "../../api/client";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
+import { ExternalLink } from "../../ui/brand/ExternalLink";
 import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
 import { SPLASH_PROSE } from "./splashTypography";
 import { useWafCaptcha } from "./wafCaptcha";
@@ -28,8 +29,12 @@ function overLimitMessage(length: number, max: number): string | null {
 /**
  * Request-access form — posts to the public waitlist endpoint.
  *
- * Length limits mirror the API contract. Over-limit fields show a live
- * warning and block submit until shortened (do not silently truncate).
+ * Length limits mirror the API contract. An over-limit field shows a warning
+ * as it is typed and counts as an error on submit (do not silently truncate).
+ *
+ * Submit stays enabled, so it can take focus and say what is wrong: a failed
+ * submit moves focus to the first field with an error, and a successful one
+ * moves it to the confirmation, which replaces the button.
  *
  * Args:
  *   inviteCode: the code of the invite link the page was opened with, sent as
@@ -79,13 +84,33 @@ export function WaitlistForm({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    // A control inside the puzzle may submit the form; that is not the visitor's submit.
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    if (submitter != null && captchaBox.current?.contains(submitter)) return;
     setAttempted(true);
     if (!canSubmit) {
-      // Field-level errors are enough — no duplicate form summary.
+      // Field-level errors are enough — no duplicate form summary. Focus goes
+      // to the first field with one; its description is the error.
       setMessage(null);
+      const firstInvalid =
+        emailOver || emailMissing || emailInvalid
+          ? "waitlist-email"
+          : nameOver || nameMissing
+            ? "waitlist-name"
+            : orgOver
+              ? "waitlist-org"
+              : "waitlist-role";
+      document.getElementById(firstInvalid)?.focus();
       return;
     }
-    if (captchaPending) return; // also covers a submit the widget might trigger
+    if (captchaPending) {
+      // When the puzzle did not load, its own message is already on the page.
+      if (!captcha.unavailable) {
+        setStatus("error");
+        setMessage("Solve the puzzle to continue");
+      }
+      return;
+    }
     setStatus("submitting");
     setMessage(null);
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -127,7 +152,7 @@ export function WaitlistForm({
 
   const done = status === "success";
   const disabled = done || status === "submitting";
-  // Focused once sent, so it scrolls into view and a screen reader reads it.
+  // The confirmation replaces the Submit button, which held focus.
   const successLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (done) successLine.current?.focus();
@@ -150,6 +175,7 @@ export function WaitlistForm({
       )}
       <Field
         id="waitlist-email"
+        counting={emailOverMsg !== null}
         label="Email"
         error={
           emailOverMsg ??
@@ -178,6 +204,7 @@ export function WaitlistForm({
 
       <Field
         id="waitlist-name"
+        counting={nameOverMsg !== null}
         label="Name"
         error={nameOverMsg ?? (attempted && nameMissing ? "Enter your name" : null)}
       >
@@ -199,6 +226,7 @@ export function WaitlistForm({
 
       <Field
         id="waitlist-org"
+        counting={orgOverMsg !== null}
         label="Organisation"
         labelExtra={<span className="font-normal text-grey">(optional)</span>}
         error={orgOverMsg}
@@ -220,6 +248,7 @@ export function WaitlistForm({
 
       <Field
         id="waitlist-role"
+        counting={roleOverMsg !== null}
         label="What would you like to use Policy Atlas for?"
         error={
           roleOverMsg ??
@@ -258,9 +287,9 @@ export function WaitlistForm({
       {!done && (
         <p className={cn(SPLASH_PROSE, "text-grey")}>
           Read the{" "}
-          <a href="/privacy" target="_blank" rel="noopener" className={PROSE_LINK_CLASS}>
+          <ExternalLink href="/privacy" className={PROSE_LINK_CLASS}>
             Privacy notice
-          </a>{" "}
+          </ExternalLink>{" "}
           to see how we use your details.
         </p>
       )}
@@ -277,7 +306,7 @@ export function WaitlistForm({
       )}
 
       {message !== null && (
-        <p role="status" className={cn(SPLASH_PROSE, "text-red")}>
+        <p role="alert" className={cn(SPLASH_PROSE, "text-red")}>
           {message}
         </p>
       )}
@@ -286,7 +315,7 @@ export function WaitlistForm({
           ref={successLine}
           tabIndex={-1}
           role="status"
-          className={cn(SPLASH_PROSE, "text-navy focus-visible:outline-none")}
+          className={cn(SPLASH_PROSE, "text-navy outline-hidden")}
         >
           Thanks. Check your email in a few minutes. If nothing arrives, we are reviewing your
           request and will get in touch. Already have an account? Use{" "}
@@ -304,7 +333,7 @@ export function WaitlistForm({
         <div>
           <Button
             type="submit"
-            disabled={status === "submitting" || lengthBlocked || captchaPending}
+            disabled={status === "submitting"}
             className="min-h-12 px-[22px] py-0 text-lead font-extrabold"
           >
             {status === "submitting" ? "Submitting…" : "Submit"}
@@ -317,8 +346,8 @@ export function WaitlistForm({
 
 function fieldClass(invalid: boolean): string {
   return cn(
-    `mt-1.5 w-full border bg-paper px-3 py-2.5 ${SPLASH_PROSE} text-navy outline-none focus:border-blue`,
-    invalid ? "border-red" : "border-line",
+    `mt-1.5 w-full border bg-paper px-3 py-2.5 ${SPLASH_PROSE} text-navy`,
+    invalid ? "border-red" : "border-navy",
   );
 }
 
@@ -327,12 +356,16 @@ function Field({
   label,
   labelExtra,
   error,
+  counting,
   children,
 }: {
   id: string;
   label: string;
   labelExtra?: ReactNode;
   error: string | null;
+  /** The error is the over-limit count, which changes with each key press:
+   *  it is the field's description, not an alert spoken on every key. */
+  counting: boolean;
   children: (describedBy: string | undefined, invalid: boolean) => ReactNode;
 }) {
   const uid = useId();
@@ -348,7 +381,7 @@ function Field({
       </label>
       {children(describedBy, invalid)}
       {error !== null ? (
-        <p id={errorId} role="alert" className={`mt-1.5 ${SPLASH_PROSE} text-red`}>
+        <p id={errorId} role={counting ? undefined : "alert"} className={`mt-1.5 ${SPLASH_PROSE} text-red`}>
           {error}
         </p>
       ) : null}

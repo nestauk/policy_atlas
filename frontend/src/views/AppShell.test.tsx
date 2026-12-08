@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppShell } from "./AppShell";
-import { SITE_DISCLAIMER } from "./AppFooter";
+import { NESTA_TAGLINE, SITE_DISCLAIMER } from "./AppFooter";
 import { PrivacyView } from "./legal/PrivacyView";
 import { TermsView } from "./legal/TermsView";
 import { useDocumentTitle } from "../lib/title";
@@ -695,6 +695,8 @@ describe("AppShell — global chrome", () => {
   it("shows the site footer with privacy and terms links on workspace-level pages", () => {
     renderShell("/new");
     expect(screen.getByRole("contentinfo")).toHaveTextContent(SITE_DISCLAIMER);
+    expect(screen.getByRole("contentinfo")).toHaveTextContent(NESTA_TAGLINE);
+    expect(screen.getByRole("img", { name: "Nesta" })).toHaveAttribute("src", "/brand/nesta-logo-white.svg");
     expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
     expect(screen.getByRole("link", { name: "Terms of use" })).toHaveAttribute("href", "/terms");
   });
@@ -967,5 +969,39 @@ describe("AppShell — round 14 (owner)", () => {
     const nav = screen.getByRole("navigation", { name: TASK.one });
     await user.click(within(nav).getByRole("link", { name: /^Share/ }));
     expect(screen.getByTestId("task-scroll-pane").scrollTop).toBe(0);
+  });
+});
+
+describe("AppShell — finding the page from the keyboard", () => {
+  beforeEach(() => {
+    taskState.isOwner = true;
+    taskState.capability = "evidence_search";
+  });
+
+  it("offers a skip link first, which moves focus to the page's pane", async () => {
+    const user = userEvent.setup();
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    await user.tab();
+    const skip = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skip).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("task-scroll-pane")).toHaveFocus();
+  });
+
+  it("moves focus to the page's pane after a route change", async () => {
+    const user = userEvent.setup();
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    const nav = screen.getByRole("navigation", { name: TASK.one });
+    await user.click(within(nav).getByRole("link", { name: /^Share/ }));
+    expect(screen.getByTestId("task-scroll-pane")).toHaveFocus();
+  });
+
+  it("marks Tasks as the current section on a task page and the current page on the list", () => {
+    const { unmount } = renderShell(`/tasks/${TASK_ID}/sources`);
+    const tasks = () => within(screen.getByRole("navigation", { name: "App" })).getByRole("link", { name: TASK.many });
+    expect(tasks()).toHaveAttribute("aria-current", "true");
+    unmount();
+    renderShell("/");
+    expect(tasks()).toHaveAttribute("aria-current", "page");
   });
 });

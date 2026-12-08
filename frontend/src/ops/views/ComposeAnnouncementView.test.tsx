@@ -199,10 +199,10 @@ describe("New email, bold, italic and links", () => {
     );
     expect(within(preview).getByText("the plan").tagName).toBe("STRONG");
     expect(within(preview).getByText("soon").tagName).toBe("EM");
-    expect(within(preview).getByRole("link", { name: "the map" })).toHaveAttribute("href", "https://policyatlas.example/map");
+    expect(within(preview).getByRole("link", { name: /^the map\s*\(opens in new tab\)$/ })).toHaveAttribute("href", "https://policyatlas.example/map");
     const item = within(preview).getByRole("listitem");
     expect(within(item).getByText("bold").tagName).toBe("STRONG");
-    expect(within(item).getByRole("link", { name: "a link" })).toHaveAttribute("href", "https://policyatlas.example/item");
+    expect(within(item).getByRole("link", { name: /^a link\s*\(opens in new tab\)$/ })).toHaveAttribute("href", "https://policyatlas.example/item");
   });
 
   it("keeps an unclosed mark, a mark with a space inside and a link that is not https as typed", async () => {
@@ -225,7 +225,7 @@ describe("New email, bold, italic and links", () => {
     const { preview } = await writeMessage('**<b>x</b>** [<i>y</i>](https://a.example/z) **"q" onclick="alert(1)"**');
     expect(within(preview).getByText("<b>x</b>").tagName).toBe("STRONG");
     expect(within(preview).getByText('"q" onclick="alert(1)"').tagName).toBe("STRONG");
-    expect(within(preview).getByRole("link", { name: "<i>y</i>" })).toHaveAttribute("href", "https://a.example/z");
+    expect(within(preview).getByRole("link", { name: /^<i>y<\/i>\s*\(opens in new tab\)$/ })).toHaveAttribute("href", "https://a.example/z");
     expect(preview.querySelector("i, [onclick]")).toBeNull();
   });
 

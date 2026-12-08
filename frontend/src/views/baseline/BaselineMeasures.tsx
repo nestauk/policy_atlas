@@ -269,6 +269,7 @@ function ValueWithReason({ text, reason, className }: { text: string; reason: st
   return (
     <Tooltip content={<span className="text-meta">{reason}</span>}>
       <span
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable so its tooltip, the reason, opens from the keyboard
         tabIndex={0}
         className={cn("cursor-help underline decoration-grey decoration-dotted underline-offset-[3px]", className)}
       >

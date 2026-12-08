@@ -466,7 +466,7 @@ export function AssessmentPage({
                 key={paragraph.block_id}
                 id={first && stepKey != null ? stepAnchor(stepKey) : undefined}
                 tabIndex={first ? -1 : undefined}
-                className="scroll-mt-6 outline-none"
+                className="scroll-mt-6 outline-hidden"
               >
                 <AnnotatedProse block={paragraph} onOpenClaim={setClaim} />
                 {first && step !== undefined && (
