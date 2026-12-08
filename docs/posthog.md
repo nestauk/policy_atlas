@@ -69,7 +69,8 @@ PostHog values, so PostHog is off in it.
 
 The browser SDK (the PostHog library, `posthog-js`) records these with no code from us:
 
-- `$pageview`: each page a person opens, with its address.
+- `$pageview`: each page a person opens, with its address. The page title is not sent, and
+  three values in an address are sent as `<masked>` (see "What is not recorded").
 - `$autocapture`: each click on a button, link or form control. It records the type of the
   element and its position in the page. It does not record the text or the attributes of the
   element, because they can hold a task name (see "What is not recorded").
@@ -139,8 +140,10 @@ storage. These settings keep that promise. Do not remove one without a change to
 | `persistence: "memory"` | `frontend/src/lib/analytics.ts` | The cookie and the local storage. The cost: a visitor who is not signed in counts as a new person on each page load, and flags load again on each page load. |
 | `mask_all_text: true` | `frontend/src/lib/analytics.ts` | The text of a clicked element. |
 | `mask_all_element_attributes: true` | `frontend/src/lib/analytics.ts` | The attributes of a clicked element (for example an `aria-label` or a link address). |
-| `privacy_mode=True` | `backend/src/policy_atlas/api/app.py`, `core/posthog_ai.py` | The prompt and the answer of each model call. |
-| `before_send=_remove_exception_messages` | `backend/src/policy_atlas/api/app.py` | The message of each exception, which can quote what a person typed. `privacy_mode` does not cover exceptions. |
+| `privacy_mode=True` | `backend/src/policy_atlas/api/app.py`, `core/posthog_ai.py` | The prompt and the answer of each model call. It is set in three places: the API's client, the worker's client, and the span processor for model calls made with `boto3` (the embeddings). |
+| `before_send=_before_send` | `backend/src/policy_atlas/api/app.py` | Two things. The message of each exception, which can quote what a person typed (`_remove_exception_messages`). The person's IP address, which PostHog's request middleware adds to each API event as `$ip`. `privacy_mode` covers neither. |
+| `property_denylist: ["title"]` | `frontend/src/lib/analytics.ts` | The page title, which holds the task name. |
+| `mask_personal_data_properties` with `custom_personal_data_properties` | `frontend/src/lib/analytics.ts` | Three values in a page address: the `token` of an unsubscribe link, and the `code` and `state` of a return from sign-in. The page removes them, but only after PostHog has read the address. If you add a secret to an address, add its name to this list. |
 | No input or output in `capture_tool_span` | `backend/src/policy_atlas/core/posthog_ai.py` | What a tool read or returned. `privacy_mode` does not cover this event, because we build it by hand. |
 
 Page addresses hold identifiers and filter values only. Do not put text that a person typed
@@ -253,8 +256,9 @@ use. Staging is such an environment, because people can sign up there.
    - The notice says that PostHog does not store the IP address. This is a setting in
      PostHog, not in our code. In each PostHog project (one for staging, one for production),
      turn on "Discard client IP data".
-     Then check that PostHog keeps no location (country, city), and that events from the API
-     have no IP address.
+     Then check that PostHog keeps no location (country, city). The setting is for events
+     from the browser: PostHog sees the address of each request that a browser makes. Events
+     from the API carry no IP address, because the API removes it.
    - The notice says that the data is stored in the European Union. The stack accepts only
      the host `https://eu.i.posthog.com`, so create each PostHog project in the EU cloud.
    - The notice says that the identifier of a signed-in person is the email address. The

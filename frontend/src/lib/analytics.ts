@@ -38,6 +38,14 @@ export function initAnalytics(): void {
     // task name or a source title.
     mask_all_text: true,
     mask_all_element_attributes: true,
+    // The page title holds the task name (`lib/title.tsx`), and PostHog sends
+    // the title with the first page view.
+    property_denylist: ["title"],
+    // The address can hold a secret that the page removes only after PostHog
+    // has read it: the token of an unsubscribe link, and the code and state of
+    // a return from sign-in. PostHog sends "<masked>" in their place.
+    mask_personal_data_properties: true,
+    custom_personal_data_properties: ["token", "code", "state"],
   });
   started = true;
 }

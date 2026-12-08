@@ -173,7 +173,11 @@ def configure_bedrock_observability() -> None:
         from posthog.ai.otel import PostHogSpanProcessor
 
         provider = TracerProvider(resource=Resource.create({SERVICE_NAME: "policy-atlas"}))
-        provider.add_span_processor(PostHogSpanProcessor(api_key=token, host=host))
+        # Privacy mode, as on the two PostHog clients: this processor does not
+        # take it from them.
+        provider.add_span_processor(
+            PostHogSpanProcessor(api_key=token, host=host, privacy_mode=True)
+        )
         trace.set_tracer_provider(provider)
         BotocoreInstrumentor().instrument()  # type: ignore[no-untyped-call]
         _bedrock_provider = provider

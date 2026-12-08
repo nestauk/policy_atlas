@@ -35,6 +35,21 @@ it("starts PostHog with no browser storage and with click text and attributes ma
   );
 });
 
+// The same promise, for what the browser library reads by itself: the page
+// title (a task name) and the address (an unsubscribe token, a sign-in code).
+it("starts PostHog with the page title dropped and the secrets of an address masked", async () => {
+  await startedAnalytics();
+
+  expect(posthog.init).toHaveBeenCalledWith(
+    "phc_test",
+    expect.objectContaining({
+      property_denylist: ["title"],
+      mask_personal_data_properties: true,
+      custom_personal_data_properties: ["token", "code", "state"],
+    }),
+  );
+});
+
 // The key stays the token `sub`, the one value the API also has, so browser
 // and API events land on one person. The email is a label on that person.
 it("identifies a signed-in person by `sub` and adds the email address as a person property", async () => {

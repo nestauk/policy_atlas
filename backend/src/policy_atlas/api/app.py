@@ -234,6 +234,23 @@ def _remove_exception_messages(event: dict[str, Any]) -> dict[str, Any]:
     return event
 
 
+def _before_send(event: dict[str, Any]) -> dict[str, Any]:
+    """Take out of one PostHog event what the privacy notice says PostHog does not get.
+
+    The request middleware adds the person's IP address to each API event as
+    ``$ip``, and the notice says PostHog does not store it. Without the property,
+    PostHog sees only the address of our own server.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with no ``$ip`` and no exception message.
+    """
+    event.get("properties", {}).pop("$ip", None)
+    return _remove_exception_messages(event)
+
+
 def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
     """Create and expose the process-scoped PostHog client when configured."""
     app.state.posthog = None
@@ -266,8 +283,9 @@ def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
         project_token,
         host=host,
         enable_exception_autocapture=True,
-        # privacy_mode covers model calls only, so exception messages need their own hook.
-        before_send=_remove_exception_messages,
+        # privacy_mode covers model calls only, so exception messages and the
+        # person's IP address need their own hook.
+        before_send=_before_send,
         # The privacy notice says no content of a person's work goes to PostHog:
         # model calls send their usage figures, not their prompts and answers.
         privacy_mode=True,
