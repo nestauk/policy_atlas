@@ -2,8 +2,8 @@
 
 The notice (``frontend/src/views/legal/PrivacyView.tsx``, section 3) says that the
 text of queries, uploaded files and generated results is never sent. These tests
-fail if a PostHog client is built without privacy mode, or if a tool span carries
-what a tool read or returned.
+fail if a PostHog client is built without privacy mode, if a tool span carries
+what a tool read or returned, or if an exception event carries its message.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
+from posthog import Posthog
 
 from policy_atlas.api import app as app_module
 from policy_atlas.api.settings import Settings
@@ -76,3 +77,38 @@ def test_the_api_client_runs_in_privacy_mode(monkeypatch: pytest.MonkeyPatch) ->
     client = cast(_RecordingClient, app_module._configure_posthog(FastAPI(), settings))
 
     assert client.init_kwargs["privacy_mode"] is True
+
+
+def test_the_api_client_sends_no_exception_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An exception event keeps its types and loses its messages, chained ones included."""
+    monkeypatch.setattr(posthog_ai, "_client", None)
+    monkeypatch.setattr(app_module, "Posthog", _RecordingClient)
+    monkeypatch.setattr(app_module, "configure_posthog_log_exporter", lambda token, host: True)
+    monkeypatch.setattr("atexit.register", lambda function: function)
+    settings = cast(
+        Settings,
+        SimpleNamespace(posthog_project_token="phc_test", posthog_host="http://127.0.0.1"),
+    )
+    api_client = cast(_RecordingClient, app_module._configure_posthog(FastAPI(), settings))
+    before_send = api_client.init_kwargs["before_send"]
+    events: list[dict[str, Any]] = []
+
+    def keep_and_drop(event: dict[str, Any]) -> None:
+        """Keep what the hook returns, and drop the event so that nothing is sent."""
+        events.append(before_send(event))
+
+    # A real client, so that the event has the shape the installed SDK gives it.
+    real_client = Posthog("phc_test", host="http://127.0.0.1", before_send=keep_and_drop)
+    try:
+        try:
+            int("what a person typed")
+        except ValueError as cause:
+            raise RuntimeError("could not save: what a person typed") from cause
+    except RuntimeError as error:
+        real_client.capture_exception(error)
+    real_client.shutdown()
+
+    (event,) = events
+    exceptions = event["properties"]["$exception_list"]
+    assert [exception["type"] for exception in exceptions] == ["RuntimeError", "ValueError"]
+    assert all("what a person typed" not in exception["value"] for exception in exceptions)

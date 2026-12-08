@@ -212,6 +212,28 @@ class ApiCapacity(Exception):
         self.message = message
 
 
+_REMOVED_EXCEPTION_MESSAGE = "[message removed]"
+
+
+def _remove_exception_messages(event: dict[str, Any]) -> dict[str, Any]:
+    """Replace the message of each exception in a PostHog ``$exception`` event.
+
+    A message can quote what a person typed (a rejected value, the parameters of a
+    failed database write), and the privacy notice says no content of a person's
+    work goes to PostHog. The exception type and the stack trace stay.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with each exception message replaced.
+    """
+    if event.get("event") == "$exception":
+        for exception in event["properties"].get("$exception_list", []):
+            exception["value"] = _REMOVED_EXCEPTION_MESSAGE
+    return event
+
+
 def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
     """Create and expose the process-scoped PostHog client when configured."""
     app.state.posthog = None
@@ -244,6 +266,8 @@ def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
         project_token,
         host=host,
         enable_exception_autocapture=True,
+        # privacy_mode covers model calls only, so exception messages need their own hook.
+        before_send=_remove_exception_messages,
         # The privacy notice says no content of a person's work goes to PostHog:
         # model calls send their usage figures, not their prompts and answers.
         privacy_mode=True,

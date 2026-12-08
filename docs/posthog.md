@@ -106,8 +106,9 @@ The API also sends these:
 - **Model calls.** One event for each call to a model, and one for each tool that the model
   uses. An event has the model name, the token counts, the time taken, and the task or
   conversation. It does not have the prompt, the answer, or what a tool read or returned.
-- **Errors.** Each exception that the API does not handle, with its message and its stack
-  trace (the list of code lines that led to the error).
+- **Errors.** Each exception that the API does not handle, with its type and its stack
+  trace (the list of code lines that led to the error). The message is removed (see "What
+  is not recorded"): read it in the API logs.
 - **Logs.** Two lines: the API is ready, and the API stops.
 
 ### What is not recorded
@@ -122,6 +123,7 @@ storage. These settings keep that promise. Do not remove one without a change to
 | `mask_all_text: true` | `frontend/src/lib/analytics.ts` | The text of a clicked element. |
 | `mask_all_element_attributes: true` | `frontend/src/lib/analytics.ts` | The attributes of a clicked element (for example an `aria-label` or a link address). |
 | `privacy_mode=True` | `backend/src/policy_atlas/api/app.py`, `core/posthog_ai.py` | The prompt and the answer of each model call. |
+| `before_send=_remove_exception_messages` | `backend/src/policy_atlas/api/app.py` | The message of each exception, which can quote what a person typed. `privacy_mode` does not cover exceptions. |
 | No input or output in `capture_tool_span` | `backend/src/policy_atlas/core/posthog_ai.py` | What a tool read or returned. `privacy_mode` does not cover this event, because we build it by hand. |
 
 Page addresses hold identifiers and filter values only. Do not put text that a person typed
