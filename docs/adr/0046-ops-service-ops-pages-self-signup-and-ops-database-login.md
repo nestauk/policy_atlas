@@ -306,3 +306,13 @@ link with no domain rule (an invitation could go to any address); one bulk-creat
 (500 Cognito calls would pass the load balancer's 60-second limit and lose the per-person
 outcome); a queue or a Lambda function in place of the 60-second loop (a new moving part
 for a wait of at most one minute).
+
+## Amendment (2026-12-08): self-signup on for production, off for staging
+
+Asked for by the owner (Karlis Kanders) on 2026-12-08. `self_signup.enabled` becomes true
+for production and false for staging. Staging had the switch on only to test the sweep and
+the invite links (task 071), and that test is done. The ordering rule of decision 7 holds:
+the firewall rate rule of task 064b is live on production. Production's
+`max_per_hour` goes from 5 to 100, the value staging ran with, so that a launch message to
+two teams does not leave people waiting for an hour. The listed domains are rows an operator adds with `org domain add`,
+not config.

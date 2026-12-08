@@ -121,6 +121,13 @@ def test_both_services_start_with_the_same_features_in_each_environment():
             assert environment["POLICY_ATLAS_FEATURES_ON"] == expected[env_name], (env_name, service)
 
 
+def test_the_self_signup_sweep_runs_on_production_only():
+    expected = {"staging": "0", "prod": "1"}
+    for env_name, template in (("staging", TEMPLATES["app"]), ("prod", PROD_APP_TEMPLATE)):
+        environment = _environment("policy-atlas-v3-ops", template)
+        assert environment["POLICY_ATLAS_SELF_SIGNUP"] == expected[env_name], env_name
+
+
 def _image_bucket_id(template: dict) -> str:
     """The logical id of the announcement picture bucket."""
     return next(
@@ -219,8 +226,8 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
         # The public site, from domain_name: invite-link addresses and announcement email.
         "PUBLIC_SITE_URL": "https://v3.policyatlas.uk",
         "POLICY_ATLAS_SERVICE_ROLE": "ops",
-        # Staging has self-signup on in the committed config; production has it off.
-        "POLICY_ATLAS_SELF_SIGNUP": "1",
+        # Staging has self-signup off in the committed config; production has it on.
+        "POLICY_ATLAS_SELF_SIGNUP": "0",
         "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR": "100",
         "OPS_UI_DIR": "/app/ops-ui",
         # No API origin and no CAPTCHA hosts: the ops pages call only their

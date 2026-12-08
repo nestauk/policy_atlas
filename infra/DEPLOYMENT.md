@@ -521,9 +521,10 @@ database role.
    Only the CLI can grant `is_ops`; no web page can. Until this step the pages
    run but nobody can use them.
 
-**Self-signup.** `self_signup.enabled` in `pa_config.json` is false by default
-(`max_per_hour` caps the invitations the sweep sends, and its failed attempts, per hour; an enrolment of an existing account sends nothing and is not capped). Before switching it on, make sure the
-Nesta organisation exists and has its domain:
+**Self-signup.** `self_signup.enabled` in `pa_config.json` is true on production
+and false on staging; staging had it on only to test it
+(`max_per_hour` caps the invitations the sweep sends, and its failed attempts, per hour; an enrolment of an existing account sends nothing and is not capped). Before switching it on in an environment, make sure each
+organisation exists and has its domain (one `org-domain-add` for each domain):
 
 ```bash
 export PA_OPS_ACCOUNT_STAGING=<account id>   # operator-asserted, never derived
