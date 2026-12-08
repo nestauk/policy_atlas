@@ -1429,6 +1429,7 @@ export function SourceDossierBody({
     // line and every sentence, Meta for the labels and the facts. No chips
     // and no bold below the title; the facts are ruled lists with their
     // labels at Meta Grey; the actions at the foot.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- delegation only: the links inside are the controls, and Enter on a link fires a click that reaches this handler
     <div
       className="space-y-6 text-meta text-ink"
       // One handler for the dossier's three outbound links (the reference
