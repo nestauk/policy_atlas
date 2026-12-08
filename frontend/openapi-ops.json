@@ -2412,8 +2412,16 @@
         "type": "object"
       },
       "RequestInvite": {
-        "description": "Why a waiting request that arrived through an invite link has no account yet.\n\nArgs:\n    label: The link's label; ``None`` when no link has the request's code.\n    reason: ``unknown_code``, ``wrong_domain``, ``expired``, ``full``,\n        ``revoked``, ``next_run`` (the sweep takes it at its next run) or\n        ``retry_wait`` (the last try failed; the sweep tries again in a few\n        minutes).",
+        "description": "Why a waiting request that arrived through an invite link has no account yet.\n\nArgs:\n    label: The link's label; ``None`` when no link has the request's code.\n    reason: ``unknown_code``, ``wrong_domain``, ``expired``, ``full``,\n        ``revoked``, ``next_run`` (the sweep takes it at its next run) or\n        ``retry_wait`` (the last try failed; the sweep tries again in a few\n        minutes).\n    org_id: The organisation the link puts a person in; ``None`` when no\n        link has the code. The approve dialog starts from it.\n    cohort_ids: The cohorts the link adds a person to.",
         "properties": {
+          "cohort_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Cohort Ids",
+            "type": "array"
+          },
           "label": {
             "anyOf": [
               {
@@ -2424,6 +2432,18 @@
               }
             ],
             "title": "Label"
+          },
+          "org_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org Id"
           },
           "reason": {
             "enum": [

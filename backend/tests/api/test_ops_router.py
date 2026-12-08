@@ -1609,20 +1609,23 @@ def test_a_label_only_edit_keeps_an_expired_links_stored_values(ops: Harness) ->
 
 
 def test_requests_list_says_why_a_request_with_a_code_has_no_account(ops: Harness) -> None:
-    """Each waiting request with a code shows the link's label and the reason, never the code."""
+    """Each waiting request with a code shows the link's label, organisation, cohorts and the
+    reason, never the code."""
     from policy_atlas.core import invite_code
     from policy_atlas.ops import commands
 
     domain = f"req-{uuid.uuid4().hex[:8]}.test"
     now = datetime.now(UTC)
     org_id = _seed_org(ops)
+    cohort_id = _seed_cohort(ops)
     with seeded(ops.engine) as conn:
         org = commands.Organisation(org_id=org_id, name="Requests org")
 
         def link(label: str, **values: Any) -> commands.InviteLink:
             made = values.pop("made", now)
             return commands.create_invite_link(
-                conn, label=label, org=org, cohorts=[], allowed_domains=[domain],
+                conn, label=label, org=org, cohorts=values.pop("cohorts", []),
+                allowed_domains=[domain],
                 max_uses=values.pop("max_uses", 5),
                 expires_at=values.pop("expires_at", made + timedelta(days=30)),
                 created_by="operator", now=made,
@@ -1631,7 +1634,8 @@ def test_requests_list_says_why_a_request_with_a_code_has_no_account(ops: Harnes
         active = link("Active")
         expired = link("Expired", made=now - timedelta(days=40),
                        expires_at=now - timedelta(days=1))
-        full = link("Full", max_uses=1)
+        full = link("Full", max_uses=1,
+                    cohorts=[commands.Cohort(cohort_id=cohort_id, name="Any")])
         revoked = link("Revoked")
         commands.revoke_invite_link(conn, invite_link_id=revoked.invite_link_id, now=now)
     _seed_request(ops, email=unique_email("used"), invite_link_id=full.invite_link_id,
@@ -1660,6 +1664,12 @@ def test_requests_list_says_why_a_request_with_a_code_has_no_account(ops: Harnes
     response = ops.client.get("/api/v1/ops/requests", headers=ops.actor.headers)
     assert response.status_code == 200, response.text
     items = {uuid.UUID(item["entry_id"]): item for item in response.json()["items"]}
+    # The approve dialog starts from the link's organisation and cohorts.
+    for expected in cases.values():
+        if expected is not None:
+            known = expected["label"] is not None
+            expected["org_id"] = str(org_id) if known else None
+            expected["cohort_ids"] = [str(cohort_id)] if expected["label"] == "Full" else []
     assert {entry_id: items[entry_id]["invite"] for entry_id in cases} == cases
     for code in (unknown, active.code, expired.code, full.code, revoked.code):
         assert code not in response.text and invite_code.display(code) not in response.text

@@ -318,12 +318,12 @@ export function WaitlistForm({
           className={cn(SPLASH_PROSE, "text-navy outline-hidden")}
         >
           Thanks. Check your email in a few minutes. If nothing arrives, we are reviewing your
-          request and will get in touch. Already have an account? Use{" "}
+          request and will get in touch. If you already have an account, use{" "}
           {onSignIn === undefined ? (
-            "Sign in"
+            "sign in"
           ) : (
             <button type="button" onClick={onSignIn} className={cn(PROSE_LINK_CLASS, "cursor-pointer")}>
-              Sign in
+              sign in
             </button>
           )}
           .

@@ -237,6 +237,16 @@ export function RequestsView() {
     setOrgId("");
     setCohortIds([]);
   };
+  /**
+   * Start the approve dialog from the request's invite link; the operator may change both.
+   * Not for a link that refused this person on purpose (wrong domain, revoked, expired).
+   */
+  const startChoice = (request: AccessRequest) => {
+    const invite = request.invite;
+    const refused = invite == null || ["wrong_domain", "revoked", "expired"].includes(invite.reason);
+    setOrgId(refused ? "" : (invite.org_id ?? ""));
+    setCohortIds(refused ? [] : (invite.cohort_ids ?? []));
+  };
   const openMany = () => {
     clearChoice();
     setApprovingMany(ticked);
@@ -387,7 +397,7 @@ export function RequestsView() {
                               size="sm"
                               onClick={() => {
                                 answered.current = false;
-                                clearChoice();
+                                startChoice(request);
                                 setApproving(request);
                               }}
                             >
@@ -421,7 +431,7 @@ export function RequestsView() {
                 <Button
                   onClick={() => {
                     answered.current = false;
-                    clearChoice();
+                    startChoice(viewing);
                     setApproving(viewing);
                     setViewing(null);
                   }}

@@ -943,9 +943,10 @@ def list_requests(
 def _invite_reasons(
     conn: Connection, rows: list[RowMapping]
 ) -> dict[uuid.UUID, RequestInvite]:
-    """For waiting requests that carry a code: the link's label and why it has no account yet.
+    """For waiting requests that carry a code: the link's label, organisation and cohorts,
+    and why it has no account yet.
 
-    Three reads for the whole page, never one for each request.
+    Four reads for the whole page, never one for each request.
     """
     if not rows:
         return {}
@@ -958,6 +959,16 @@ def _invite_reasons(
     uses = commands.invite_link_uses_by_id(
         conn, [link.invite_link_id for link in links.values()]
     )
+    cohort_ids: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for link_id, cohort_id in conn.execute(
+        select(invite_link_cohort.c.invite_link_id, cohort.c.cohort_id)
+        .join(cohort, cohort.c.cohort_id == invite_link_cohort.c.cohort_id)
+        .where(invite_link_cohort.c.invite_link_id.in_(
+            [link.invite_link_id for link in links.values()]
+        ))
+        .order_by(cohort.c.name)
+    ) if links else ():
+        cohort_ids.setdefault(link_id, []).append(cohort_id)
     now = _now()
     retrying = set(conn.execute(select(ops_action.c.target).where(
         ops_action.c.actor_user_id == "sweep", ops_action.c.action == "invite",
@@ -973,6 +984,8 @@ def _invite_reasons(
         )
         reasons[row["entry_id"]] = RequestInvite(
             label=link.label if link else None,
+            org_id=link.org_id if link else None,
+            cohort_ids=cohort_ids.get(link.invite_link_id, []) if link else [],
             reason="retry_wait" if reason == "next_run" and str(row["entry_id"]) in retrying
             else reason,
         )
