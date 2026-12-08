@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Protocol
 
@@ -69,8 +70,6 @@ def flush_posthog_logs() -> None:
     """Flush the dedicated log exporter during application shutdown."""
     if _log_provider is None:
         return
-    try:
+    # Log delivery must never interfere with process shutdown.
+    with contextlib.suppress(Exception):
         _log_provider.force_flush(timeout_millis=5_000)
-    except Exception:
-        # Log delivery must never interfere with process shutdown.
-        pass

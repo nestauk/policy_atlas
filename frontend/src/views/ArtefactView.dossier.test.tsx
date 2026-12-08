@@ -152,7 +152,7 @@ describe("SourceDossier outbound links", () => {
     renderDossier(SOURCE_ID);
     fireEvent.click(screen.getByText("Origin"));
     expect(track).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("link", { name: "Open original" }));
+    fireEvent.click(screen.getByRole("link", { name: /^Open original\s*\(opens in new tab\)$/ }));
     expect(track).toHaveBeenCalledWith("source_original_opened", { source_id: SOURCE_ID });
   });
 });
