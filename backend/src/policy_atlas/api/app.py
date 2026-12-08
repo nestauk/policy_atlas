@@ -20,6 +20,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from posthog import Posthog
+from posthog import contexts as posthog_contexts
 from posthog.integrations.asgi import PosthogASGIMiddleware
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -27,6 +28,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from policy_atlas.api import continuation
 from policy_atlas.api.auth import JwtAuthenticator
@@ -251,6 +253,38 @@ def _before_send(event: dict[str, Any]) -> dict[str, Any]:
     return _remove_exception_messages(event)
 
 
+class _NoClientIpMiddleware:
+    """Take the caller's IP address out of what PostHog knows about a request.
+
+    PostHog's request middleware keeps the caller's address with each request, as
+    the tag ``$ip``. ``_before_send`` removes it from an event. A model-call span
+    (``core/posthog_ai.py``) also copies the tags of the request, and it goes to
+    PostHog by a different route that ``_before_send`` does not see. This class
+    empties the tag for the whole request, and a span leaves out an empty tag.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Empty the ``$ip`` tag, then pass the request on unchanged."""
+        posthog_contexts.tag("$ip", "")
+        await self.app(scope, receive, send)
+
+
+def _add_posthog_middleware(app: FastAPI, client: Posthog) -> None:
+    """Give each request a PostHog context that does not hold the caller's IP address.
+
+    Args:
+        app: The application to add the two middlewares to.
+        client: The PostHog client that receives the events of a request.
+    """
+    # Starlette puts a later middleware outside an earlier one. So PostHog's
+    # middleware runs first and tags the request, and then ours empties ``$ip``.
+    app.add_middleware(_NoClientIpMiddleware)
+    app.add_middleware(PosthogASGIMiddleware, client=client)
+
+
 def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
     """Create and expose the process-scoped PostHog client when configured."""
     app.state.posthog = None
@@ -337,7 +371,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     app.add_middleware(BodyLimitMiddleware)
     posthog_client = _configure_posthog(app, app_settings)
     if posthog_client is not None:
-        app.add_middleware(PosthogASGIMiddleware, client=posthog_client)
+        _add_posthog_middleware(app, posthog_client)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[app_settings.app_origin],

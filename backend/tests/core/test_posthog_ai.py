@@ -4,7 +4,8 @@ The notice (``frontend/src/views/legal/PrivacyView.tsx``, section 3) says that t
 text of queries, uploaded files and generated results is never sent. These tests
 fail if a PostHog client or the Bedrock span processor is built without privacy
 mode, if a tool span carries what a tool read or returned, if an exception event
-carries its message, or if an API event carries the person's IP address.
+carries its message, or if an API event or a model-call span carries the person's
+IP address.
 """
 
 from __future__ import annotations
@@ -149,13 +150,56 @@ def test_an_api_event_carries_no_client_ip_address(monkeypatch: pytest.MonkeyPat
     assert "203.0.113.9" not in str(event)
 
 
-def test_the_bedrock_span_processor_runs_in_privacy_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Model calls made with boto3 reach PostHog through a span processor of their own."""
+def test_a_model_call_span_started_in_a_request_carries_no_client_ip_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A span copies what PostHog knows about the request; the caller's address is not there."""
+    import posthog.ai.otel.processor as otel_processor
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    # Keep the spans here in place of the network call to PostHog.
+    exporter = InMemorySpanExporter()
+    monkeypatch.setattr(otel_processor, "OTLPSpanExporter", lambda **kwargs: exporter)
+    provider = TracerProvider()
+    provider.add_span_processor(
+        otel_processor.PostHogSpanProcessor(api_key="phc_test", host="http://127.0.0.1")
+    )
+    real_client = Posthog("phc_test", host="http://127.0.0.1", before_send=lambda event: None)
+    app = FastAPI()
+    app_module._add_posthog_middleware(app, real_client)
+
+    @app.get("/probe")
+    async def probe() -> None:
+        # The name marks the span as a model call, as a Bedrock span is.
+        with provider.get_tracer("probe").start_as_current_span("gen_ai.probe"):
+            pass
+
+    TestClient(app).get("/probe", headers={"X-Forwarded-For": "203.0.113.9"})
+    provider.shutdown()
+    real_client.shutdown()
+
+    (span,) = exporter.get_finished_spans()
+    attributes = dict(span.attributes or {})
+    # The request details did reach the span; the address did not.
+    assert attributes["$request_path"] == "/probe"
+    assert "$ip" not in attributes
+    assert "203.0.113.9" not in str(attributes)
+
+
+def _configure_bedrock(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run the Bedrock set-up with PostHog on, and return what it built.
+
+    Returns:
+        The arguments of the span processor, and the arguments given to the boto3
+        instrumentor. The instrumentor itself does not run: it would change boto3
+        for the whole test process.
+    """
     import posthog.ai.otel as posthog_otel
-    from opentelemetry import trace
     from opentelemetry.instrumentation.botocore import BotocoreInstrumentor
 
     built: list[dict[str, Any]] = []
+    instrumented: list[dict[str, Any]] = []
     real_processor = posthog_otel.PostHogSpanProcessor
 
     def recording_processor(**kwargs: Any) -> Any:
@@ -168,12 +212,34 @@ def test_the_bedrock_span_processor_runs_in_privacy_mode(monkeypatch: pytest.Mon
     monkeypatch.setattr(posthog_ai, "_bedrock_instrumented", False)
     monkeypatch.setattr(posthog_ai, "_bedrock_provider", None)
     monkeypatch.setattr(posthog_otel, "PostHogSpanProcessor", recording_processor)
-    # Neither process-wide switch is under test: leave tracing and boto3 as they are.
-    monkeypatch.setattr(trace, "set_tracer_provider", lambda provider: None)
-    monkeypatch.setattr(BotocoreInstrumentor, "instrument", lambda self: None)
+    monkeypatch.setattr(
+        BotocoreInstrumentor, "instrument", lambda self, **kwargs: instrumented.append(kwargs)
+    )
 
     posthog_ai.configure_bedrock_observability()
     cast(Any, posthog_ai._bedrock_provider).shutdown()
 
-    (kwargs,) = built
-    assert kwargs["privacy_mode"] is True
+    (processor_kwargs,) = built
+    (instrument_kwargs,) = instrumented
+    return processor_kwargs, instrument_kwargs
+
+
+def test_the_bedrock_span_processor_runs_in_privacy_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Model calls made with boto3 reach PostHog through a span processor of their own."""
+    processor_kwargs, _ = _configure_bedrock(monkeypatch)
+
+    assert processor_kwargs["privacy_mode"] is True
+
+
+def test_bedrock_spans_go_to_posthog_when_another_tracer_is_already_global(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Langfuse takes the one global tracer provider first; PostHog must not need it."""
+    from opentelemetry import trace
+
+    global_provider = trace.get_tracer_provider()
+
+    _, instrument_kwargs = _configure_bedrock(monkeypatch)
+
+    assert instrument_kwargs["tracer_provider"] is posthog_ai._bedrock_provider
+    assert trace.get_tracer_provider() is global_provider

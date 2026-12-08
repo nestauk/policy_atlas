@@ -166,7 +166,6 @@ def configure_bedrock_observability() -> None:
     if not token or not host:
         return
     try:
-        from opentelemetry import trace
         from opentelemetry.instrumentation.botocore import BotocoreInstrumentor
         from opentelemetry.sdk.resources import SERVICE_NAME, Resource
         from opentelemetry.sdk.trace import TracerProvider
@@ -178,8 +177,12 @@ def configure_bedrock_observability() -> None:
         provider.add_span_processor(
             PostHogSpanProcessor(api_key=token, host=host, privacy_mode=True)
         )
-        trace.set_tracer_provider(provider)
-        BotocoreInstrumentor().instrument()  # type: ignore[no-untyped-call]
+        # The provider goes to the instrumentor directly. A process has one global
+        # provider, and Langfuse takes it first when the API starts: a second
+        # ``set_tracer_provider`` is refused, and the spans would go to Langfuse.
+        BotocoreInstrumentor().instrument(  # type: ignore[no-untyped-call]
+            tracer_provider=provider
+        )
         _bedrock_provider = provider
         _bedrock_instrumented = True
     except ImportError:
