@@ -527,13 +527,15 @@ and false on staging; staging had it on only to test it
 organisation exists and has its domain (one `org-domain-add` for each domain):
 
 ```bash
-export PA_OPS_ACCOUNT_STAGING=<account id>   # operator-asserted, never derived
-make org-create ENV=staging NAME=Nesta
-make org-domain-add ENV=staging DOMAIN=nesta.org.uk ORG=Nesta
+export PA_OPS_ACCOUNT_PROD=<account id>   # operator-asserted, never derived
+make org-create ENV=prod NAME=Nesta
+make org-domain-add ENV=prod DOMAIN=nesta.org.uk ORG=Nesta
 ```
 
 Then set `enabled` to true and deploy. On production, do this only after the
-WAF (web application firewall) rate rule from task 064b is live.
+WAF (web application firewall) rate rule from task 064b is live. The sweep also
+serves requests that were already waiting when it starts: look at the Requests
+page first and reject the ones that must not get an invitation.
 
 **Invite links.** An operator makes an invite link on the ops pages ("Invite
 links"): one organisation, optional cohorts, 1 to 10 email domains, a maximum

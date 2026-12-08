@@ -311,8 +311,13 @@ for a wait of at most one minute).
 
 Asked for by the owner (Karlis Kanders) on 2026-12-08. `self_signup.enabled` becomes true
 for production and false for staging. Staging had the switch on only to test the sweep and
-the invite links (task 071), and that test is done. The ordering rule of decision 7 holds:
-the firewall rate rule of task 064b is live on production. Production's
-`max_per_hour` goes from 5 to 100, the value staging ran with, so that a launch message to
-two teams does not leave people waiting for an hour. The listed domains are rows an operator adds with `org domain add`,
-not config.
+the invite links (task 071), and that test is done. The ordering rule of decision 7 is met in
+the committed config: production has the firewall on in block mode, with the rate rule of
+task 064b. Production's `max_per_hour` goes from 5 to 100, the value staging ran with, so
+that a launch message to two teams does not leave people waiting for an hour. The listed
+domains are rows an operator adds with `org domain add`, not config.
+
+When the switch goes on, the sweep also serves requests that were already waiting: every
+request of a listed domain that has no account and that no operator rejected, oldest first.
+An operator looks at the Requests page before the deploy and rejects the ones that must not
+get an invitation.
