@@ -1,5 +1,4 @@
 import { scrub } from "../../lib/scrub";
-import { cn } from "./cn";
 
 /**
  * One choice in a radio list (one shape for a choice): the
@@ -34,10 +33,7 @@ export function ChoiceRow({
     >
       <span
         aria-hidden="true"
-        className={cn(
-          "mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2",
-          selected ? "border-navy" : "border-navy/40",
-        )}
+        className="mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2 border-navy"
       >
         {selected ? <span className="size-2 rounded-full bg-navy" /> : null}
       </span>

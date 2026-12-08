@@ -101,7 +101,7 @@ export function UnsubscribeView() {
         <h1
           ref={headingRef}
           tabIndex={-1}
-          className="mt-6 font-sans text-heading font-bold text-navy outline-none"
+          className="mt-6 font-sans text-heading font-bold text-navy outline-hidden"
         >
           {heading}
         </h1>

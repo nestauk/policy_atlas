@@ -193,9 +193,10 @@ describe("WorkspaceView — the Agent tab is two columns (038 V8, owner ruling 2
     const footer = screen.getByRole("contentinfo", { hidden: true });
     expect(footer.closest("[aria-hidden]")).toHaveAttribute("aria-hidden", "true");
     expect(sidebar().compareDocumentPosition(footer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    // Under both columns: the footer is a child of <main>, not of the
-    // conversation column the sidebar sits beside.
-    expect(screen.getByRole("main").contains(footer)).toBe(true);
+    // Under both columns: the footer is outside the row the sidebar and the
+    // conversation share. It is outside <main> too (the conversation
+    // column), or it would not be the content info landmark.
+    expect(screen.getByRole("main").contains(footer)).toBe(false);
     expect(sidebar().parentElement?.contains(footer)).toBe(false);
   });
 

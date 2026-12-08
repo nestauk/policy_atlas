@@ -59,7 +59,7 @@
      "https://ops.policyatlas.uk/"
     ],
     "PreventUserExistenceErrors": "ENABLED",
-    "RefreshTokenValidity": 43200,
+    "RefreshTokenValidity": 20160,
     "SupportedIdentityProviders": [
      "COGNITO"
     ],

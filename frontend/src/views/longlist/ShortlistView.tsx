@@ -6,6 +6,7 @@ import { usePatchPlan, useStartAssessments, useSuggestMore } from "../../api/mut
 import { usePlan, useRuns, useTask } from "../../api/queries";
 import { actionFailedNotice, suggestConflictSentences } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
+import { useDocumentTitle } from "../../lib/title";
 import { ASSESS_LIMIT, ASSESSING_WORD, assessLabel, assessLimitLine, isAssessedNow, isAssessing } from "../../ui/brand/assessment";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
@@ -100,6 +101,7 @@ function numberOf(value: unknown): number | null {
  */
 export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: LonglistOut }) {
   const task = useTask(taskId);
+  useDocumentTitle(task.data?.name, "Shortlist");
   // The public link reads the shortlist; it changes nothing. The
   // plan and the runs are owner-only reads, so the public link never asks.
   const publicView = usePublicView();
@@ -257,7 +259,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
       {/* One header with the longlist's: "Shortlist" as the
           title, the plan's question under it in Lead Grey, no label over it. */}
       <header>
-        <h1 ref={titleRef} tabIndex={-1} className={cn(REPORT_TITLE_CLASS, "outline-none")}>
+        <h1 ref={titleRef} tabIndex={-1} className={cn(REPORT_TITLE_CLASS, "outline-hidden")}>
           Shortlist
         </h1>
         {question !== "Longlist" && (

@@ -25,9 +25,10 @@ export function tocAlertText(status: CheckStatus | undefined): string | null {
   return status === undefined ? null : (TOC_ALERT[status] ?? null);
 }
 
-/** Watch every task's walks and alert when one finishes or waits for the user. Mount once, in the app shell. */
+/** Watch the walks of the user's own tasks and alert when one finishes or waits for the user. Mount once, in the app shell. */
 export function useFinishAlerts(): void {
-  const tasks = useTasks(undefined, { background: true });
+  // Own tasks only: the default list also holds the organisation's tasks (every task, for an administrator).
+  const tasks = useTasks({ scope: "mine" }, { background: true });
   const client = useApiClient();
   const navigate = useNavigate();
   // The last status seen per task: a running or paused walk's, or null when none runs.

@@ -13,9 +13,11 @@ export function RequireAuth() {
 
   if (auth.status === "loading") {
     return (
-      <p role="status" className="text-meta text-grey">
-        Loading…
-      </p>
+      <main>
+        <p role="status" className="text-meta text-grey">
+          Loading…
+        </p>
+      </main>
     );
   }
 
