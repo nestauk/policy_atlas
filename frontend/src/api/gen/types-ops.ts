@@ -2087,10 +2087,17 @@ export interface components {
          *             ``revoked``, ``next_run`` (the sweep takes it at its next run) or
          *             ``retry_wait`` (the last try failed; the sweep tries again in a few
          *             minutes).
+         *         org_id: The organisation the link puts a person in; ``None`` when no
+         *             link has the code. The approve dialog starts from it.
+         *         cohort_ids: The cohorts the link adds a person to.
          */
         RequestInvite: {
+            /** Cohort Ids */
+            cohort_ids?: string[];
             /** Label */
             label?: string | null;
+            /** Org Id */
+            org_id?: string | null;
             /**
              * Reason
              * @enum {string}

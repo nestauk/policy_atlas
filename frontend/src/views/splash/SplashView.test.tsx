@@ -165,7 +165,7 @@ describe("SplashView Request access", () => {
     expect(body).not.toHaveProperty("invite_code");
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Thanks. Check your email in a few minutes. If nothing arrives, we are reviewing your " +
-        "request and will get in touch. Already have an account? Use Sign in.",
+        "request and will get in touch. If you already have an account, use sign in.",
     );
   });
 
@@ -201,7 +201,7 @@ describe("SplashView Request access", () => {
     await sendRequest();
     const success = await screen.findByRole("status");
     expect(success).toHaveFocus();
-    await userEvent.setup().click(within(success).getByRole("button", { name: "Sign in" }));
+    await userEvent.setup().click(within(success).getByRole("button", { name: "sign in" }));
     expect(await screen.findByText(/paste a dev-issuer token/i)).toBeInTheDocument();
   });
 });

@@ -26,8 +26,8 @@ first live smoke, both owner-approved fixes):
 - `history.replaceState` is invisible to react-router: post-callback return-to needs a
   router navigate (open seam, `docs/deferred.md` — includes the persistent-callback-
   error reauth-loop facet from the 026 review).
-- oidc sessionStorage sessions don't survive hard reloads, but Cognito's own cookie
-  makes the re-auth round-trip silent — it looks like a "signing in" flash, not a
-  logout.
+- The oidc sign-in is kept in `localStorage`: it lasts across tabs and a browser restart
+  until the 14-day refresh token runs out. Cognito's own sign-in cookie lasts about one
+  hour, so it does not keep a person signed in.
 - Cognito's classic hosted UI duplicates its login form for responsive layouts — UI
   automation needs `:visible` selectors.
