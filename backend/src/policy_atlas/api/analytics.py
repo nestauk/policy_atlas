@@ -20,4 +20,4 @@ def capture_event(
     try:
         posthog_client.capture(event, properties=properties)
     except Exception:
-        log.warning("posthog.capture_failed", event=event)
+        log.warning("posthog.capture_failed", event_name=event)

@@ -654,6 +654,33 @@ def test_share_changes_send_product_analytics_events(engine: Engine, tmp_path: P
     ]
 
 
+def test_a_change_still_succeeds_when_posthog_fails(engine: Engine, tmp_path: Path) -> None:
+    """Analytics is not part of the request: its failure must not undo the change."""
+
+    class _Broken:
+        def capture(self, event: str, *, properties: dict[str, Any] | None = None) -> None:
+            raise RuntimeError("PostHog is down")
+
+        def identify_context(self, distinct_id: str) -> None:
+            pass
+
+    with tenancy_client(tmp_path, count=1) as (client, (owner,)):
+        client.app.state.posthog = _Broken()  # type: ignore[attr-defined]
+        with seeded(engine) as conn:
+            org_id = make_org(conn)
+            ops_enrol(conn, user_id=owner.user_id, org_id=org_id, display_name="Owner")
+            row = make_task(
+                conn, owner_user_id=owner.user_id, org_id=org_id, visibility="private"
+            )
+
+        response = client.patch(
+            f"/api/v1/tasks/{row}", headers=owner.headers, json={"visibility": "org"}
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["visibility"] == "org"
+
+
 def test_setting_visibility_on_a_task_in_a_project_is_409(
     engine: Engine, tmp_path: Path
 ) -> None:
