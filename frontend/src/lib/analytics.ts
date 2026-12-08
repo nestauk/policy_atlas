@@ -12,6 +12,33 @@ import posthog from "posthog-js";
 
 let started = false;
 
+/**
+ * Cut each web address in a value down to its path.
+ *
+ * The part of an address after `?` or `#` can hold content of a person's work:
+ * a source title (`?source=`), a search query (`?query=`), a group label that
+ * the model wrote (`?group=`). PostHog reads the address of the page by itself
+ * and adds it to each event, so the cut is made on the whole event.
+ *
+ * Args:
+ *   value: A PostHog event, or one value inside it.
+ *
+ * Returns:
+ *   A copy in which each text value that is a web address stops before its
+ *   first `?` or `#`. Other values are not changed.
+ */
+function withoutQueries<T>(value: T): T {
+  if (typeof value === "string") {
+    return (/^https?:\/\//.test(value) ? value.replace(/[?#].*$/, "") : value) as T;
+  }
+  if (Array.isArray(value)) return value.map(withoutQueries) as T;
+  // Only plain objects: an event also holds a `Date`, which must stay as it is.
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutQueries(item)])) as T;
+  }
+  return value;
+}
+
 /** Start PostHog. Call once, before the app renders. */
 export function initAnalytics(): void {
   const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN;
@@ -46,6 +73,10 @@ export function initAnalytics(): void {
     // a return from sign-in. PostHog sends "<masked>" in their place.
     mask_personal_data_properties: true,
     custom_personal_data_properties: ["token", "code", "state"],
+    // The address can also hold content of a person's work, under parameter
+    // names that change as the app grows. So each event loses everything
+    // after the path of each address, whatever the parameter is called.
+    before_send: (event) => event && withoutQueries(event),
   });
   started = true;
 }
