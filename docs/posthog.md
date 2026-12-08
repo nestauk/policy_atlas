@@ -69,8 +69,9 @@ PostHog values, so PostHog is off in it.
 
 The browser SDK (the PostHog library, `posthog-js`) records these with no code from us:
 
-- `$pageview`: each page a person opens, with its address. The page title is not sent, and
-  three values in an address are sent as `<masked>` (see "What is not recorded").
+- `$pageview`: each page a person opens, with the path of its address. The page title is
+  not sent, and the part of an address after `?` or `#` is not sent (see "What is not
+  recorded").
 - `$autocapture`: each click on a button, link or form control. It records the type of the
   element and its position in the page. It does not record the text or the attributes of the
   element, because they can hold a task name (see "What is not recorded").
@@ -123,11 +124,15 @@ The API also sends these:
 
 - **Model calls.** One event for each call to a model, and one for each tool that the model
   uses. An event has the model name, the token counts, the time taken, and the task or
-  conversation. It does not have the prompt, the answer, or what a tool read or returned.
+  conversation. It also has fixed technical details: the settings of the call (for example
+  the maximum length of the answer), the list of tools that the product offers the model,
+  the address of the model service, and the status and the reason the call stopped. It does
+  not have the prompt, the answer, or what a tool read or returned.
 - **Errors.** Each exception that the API does not handle, with its type and its stack
   trace (the list of code lines that led to the error). The message is removed (see "What
   is not recorded"): read it in the API logs.
-- **Logs.** Two lines: the API is ready, and the API stops.
+- **Logs.** Three lines: the log link to PostHog is set up, the API is ready, and the API
+  stops.
 
 ### What is not recorded
 
@@ -142,12 +147,15 @@ storage. These settings keep that promise. Do not remove one without a change to
 | `mask_all_element_attributes: true` | `frontend/src/lib/analytics.ts` | The attributes of a clicked element (for example an `aria-label` or a link address). |
 | `privacy_mode=True` | `backend/src/policy_atlas/api/app.py`, `core/posthog_ai.py` | The prompt and the answer of each model call. It is set in three places: the API's client, the worker's client, and the span processor for model calls made with `boto3` (the embeddings). |
 | `before_send=_before_send` | `backend/src/policy_atlas/api/app.py` | Two things. The message of each exception, which can quote what a person typed (`_remove_exception_messages`). The person's IP address, which PostHog's request middleware adds to each API event as `$ip`. `privacy_mode` covers neither. |
+| `_NoClientIpMiddleware` | `backend/src/policy_atlas/api/app.py` | The person's IP address in a model-call span. A span for a model call made with `boto3` copies the request details by itself, and it does not pass through `_before_send`. This class empties `$ip` for the whole request. |
 | `property_denylist: ["title"]` | `frontend/src/lib/analytics.ts` | The page title, which holds the task name. |
 | `mask_personal_data_properties` with `custom_personal_data_properties` | `frontend/src/lib/analytics.ts` | Three values in a page address: the `token` of an unsubscribe link, and the `code` and `state` of a return from sign-in. The page removes them, but only after PostHog has read the address. If you add a secret to an address, add its name to this list. |
+| `before_send` with `withoutQueries` | `frontend/src/lib/analytics.ts` | The part of each address after `?` or `#`, in each event from the browser. It can hold content of a person's work: a source title (`?source=`), a search query (`?query=`), a group label (`?group=`). PostHog gets the path only, for example `/tasks/<id>/sources`. |
 | No input or output in `capture_tool_span` | `backend/src/policy_atlas/core/posthog_ai.py` | What a tool read or returned. `privacy_mode` does not cover this event, because we build it by hand. |
 
-Page addresses hold identifiers and filter values only. Do not put text that a person typed
-in a page address: PostHog records the address of each page view.
+PostHog records the path of each page address, and nothing after it. Keep the path free of
+content: it must hold identifiers only (a task id, a source id). The cost: PostHog cannot
+tell which filter or which tab of a page a person used. Use a named event for that.
 
 ### Add a named event
 
