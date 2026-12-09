@@ -718,6 +718,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   the check at commit rolls it back. Drop the in-memory shortcut from the check at commit, and
   check for the cut-off before a retry. Condition: a wrong reason is seen, or the wasted calls
   show in cost.
+- The option page's writer does not receive each working paper's list of what the analyst looked
+  for and did not find; about two gaps for each paper do not reach the page. A blind test of pages
+  written with the lists marked them a little better (21 heads against 15, 36 the same), from one
+  marker with no measure of its own variation. Condition: synthesis refinement, with a test that
+  measures the marker's variation.
 - `api/assessment_start.py`: When the hand-over of an admitted assessment to the executor fails,
   the rows that the admission wrote stay. A second start (the button or the chat's "assess") is
   then refused as "a run is active" until those rows are cleared. Condition: seen on staging.

@@ -18,7 +18,8 @@ a fresh conversation (§ Review findings).
 | Stopped | L2: the load test on event-log appends failed its pass rule (§ Phase 0, X3). It is a laptop measurement. SC4 is put back and ADR 0053 carries an amendment note. |
 | Not built, by owner ruling | C1 for the four other steps (plan § 0, R-7). |
 | Failed check, for the owner | A4, the content check for C1 to C5, failed its fixed rule. A blind reading then preferred the new papers in 16 of 23 pairs. C1 to C5 are in the branch (§ A4). |
-| Waiting for the owner | C1 to C5 after A4; T1 and T2 (the blind pairs are ready); the quota rule for L4, L6, L7, L8, V1, V2 (in the code at the new values, each in a commit that can be reverted alone); the 12 judge flips of A5; whether L2 is reopened on staging. |
+| Decided in the review | C1 to C5 stay (§ A4); neither T1a nor T2a is built (§ A6) |
+| Waiting for the owner | The quota rule for L4, L6, L7, L8, V1, V2 (in the code at the new values, each in a commit that can be reverted alone); the 12 judge flips of A5; whether L2 is reopened on staging. |
 | Not run in the build | A7, A8, A9: the live check on staging runs after the merge to `dev` (plan § 6, R-20). |
 
 ## Commands run
@@ -218,9 +219,15 @@ place 11 / 2 / 10; citations a writer can use 10 / 5 / 8; gaps stated 6 / 1 / 16
 **Where this leaves C1 to C5.** By the contract's stop rule, a change that fails its content
 check goes to the owner. The lead's reading: the new papers are at least as good; the failed
 overlap rule mostly measured run-to-run variation and the larger read limit; the old papers
-are a little ahead on figures and named cases. C1 to C5 are in the branch. **The owner has
-not ruled.** Group 3 can be reverted as a whole (plan § 7). The pairs are on disk for the
-owner to read blind.
+are a little ahead on figures and named cases. C1 to C5 are in the branch. Group 3 can be reverted as a
+whole (plan § 7).
+
+**Decision (9 December, by the lead; the owner left it to the lead): C1 to C5 stay.** The
+blind reading prefers the new papers (16 of 23, against a run-to-run preference in 8 of 11
+pairs of old against old), the options cost about 26% less, and the new papers do not get
+figures wrong more often. Two things to watch in the live check, because the evidence is
+thin there: the baseline's analysts (their run cost 15% more, cited fewer documents, and the
+bisect points to C1), and the count of figures and named cases in papers.
 
 ## A4b: the first-read replay (D3, C3)
 
@@ -284,8 +291,14 @@ code. A marker that did not know the labels compared each pair. 5.52 USD.
   besides the default, which the old code leaves out, so there were no stored checks.
 - Limits: one marker model, one pass for each pair, nine pairs for each test, no run to
   measure the marker's own variation.
-- **Status: the pairs are ready for the owner (two pairs for each test, blind, with a sealed
-  key). The owner has not decided.** T1a and T2a are not in the code; Phase 13 did not run.
+- **Decision (9 December, by the lead; the owner left it to the lead): neither variant is
+  built.** T1a: the page without the `here` paper was marked worse (31 against 17), most on
+  completeness (7 to 0) and accuracy (6 to 1), and its section on whether the option would
+  work in the place lost 17 of 74 conditions rows and 10 of 50 documents. The paper stays, and
+  SC10 is not applied. T2a: the variant was marked a little better (21 against 15, 36 the
+  same) with no clear gain in any count, from one marker with no measure of its own
+  variation. That is too little to justify a prompt change now; it has a `deferred.md` entry
+  for the synthesis refinement task. T1a and T2a are not in the code; Phase 13 did not run.
 
 ## End-to-end command
 
@@ -604,7 +617,7 @@ cherry-picked.
 
 Seams left open → [docs/deferred.md](../../deferred.md), written at step 8 from the list
 above and from the review's findings. Not written there, because the owner has not ruled:
-T1a and T2a, the quota-gated widths, C1 to C5.
+the quota-gated widths.
 
 ## Review findings
 
@@ -704,9 +717,9 @@ added: a line of guidance for the scoping judge, which is prompt work.
 
 ### Items for the owner (unchanged by the review, except the last three)
 
-1. C1 to C5 after the failed A4.
+1. C1 to C5 after the failed A4: decided, they stay (§ A4).
 2. The quota rule for L4, L6, L7, L8, V1 and V2.
-3. T1 and T2.
+3. T1 and T2: decided, neither variant is built (§ A6).
 4. The 12 judge flips of A5, and whether the scoping judge needs a line on the new fields.
 5. Whether L2 is reopened with a staging measurement (the retry log line now exists).
 6. The second-family review by Codex, when the spend cap allows it.
@@ -726,11 +739,11 @@ added: a line of guidance for the scoping judge, which is prompt work.
 | 8 | Partly: the lanes ran, with a Claude reader in place of Codex. The human deep review is step 9 |
 | 9 | Holds, with the gaps declined above (L7 placement call, V2) |
 | 11 | Holds |
-| 12 | **Not met**: A4 failed; with the owner |
+| 12 | **Not met**: A4 failed its fixed rule. C1 to C5 stay on the blind reading (§ A4) |
 | 13 | Holds |
 | 14, 15, 17 to 20 | Wait for the live check. Row 15 concerns L2, which stopped |
 | 16 | The replay is recorded; it was not run again after the pointer change |
 | 21 | Holds for the deterministic part; the flips are with the owner |
-| 22 | Waits for the owner; no T1a or T2a code is in the branch |
+| 22 | Holds: the decision is recorded (§ A6); no T1a or T2a code is in the branch |
 | 23 | The probe passed and every listed file holds the new id; the staging runs are A9 |
 | 24 to 28 | Hold |
