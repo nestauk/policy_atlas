@@ -75,7 +75,6 @@ from policy_atlas.options_scoping.reads.analyst import (
     Gate,
     leader_gates,
     run_analyst,
-    staggered_start,
 )
 from policy_atlas.options_scoping.reads.analyst_prompt import AnalystBrief, AnalystPaperWire
 from policy_atlas.options_scoping.reads.first_read import chosen_documents
@@ -548,18 +547,17 @@ def baseline_analysts_scope(
     def analyse(
         kind: BaselinePaperKind, text: AnalystBrief, gate: Gate = (None, None)
     ) -> AnalystResult:
-        with staggered_start(gate) as on_first_turn:
-            result = run_analyst(
-                step=BASELINE_ANALYST_STEP,
-                brief=text,
-                wire=baseline_paper_wire(kind),
-                tools=tools,
-                backend=backend,
-                prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
-                # Tools with their own connections need no shared one serialised.
-                lock=lock if connect is None else None,
-                on_first_turn=on_first_turn,
-            )
+        result = run_analyst(
+            step=BASELINE_ANALYST_STEP,
+            brief=text,
+            wire=baseline_paper_wire(kind),
+            tools=tools,
+            backend=backend,
+            prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
+            # Tools with their own connections need no shared one serialised.
+            lock=lock if connect is None else None,
+            gate=gate,
+        )
         # Stored, with its code part, the moment it is finished.
         with lock, write() as db:
             paper_id = store_paper(

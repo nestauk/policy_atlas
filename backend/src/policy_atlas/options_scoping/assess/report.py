@@ -42,6 +42,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from itertools import chain
 from typing import Any
 
 import structlog
@@ -69,6 +70,7 @@ from policy_atlas.options_scoping.assess.store import (
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
 from policy_atlas.options_scoping.baseline.text import (
     baseline_full_text,
+    block_ids,
     clean_text,
     fence,
     stored_baseline,
@@ -299,15 +301,12 @@ def scoping_report_scope(
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     short_ids = [f"O{index}" for index in range(1, len(scope.covered) + 1)]
     baseline = stored_baseline(conn, task_id)
-    earlier = [
-        uuid.UUID(spec["block_id"])
-        for specs in [
+    earlier = block_ids(
+        chain(
             baseline.blocks if baseline else [],
             *((row.sections or []) for _, row in scope.covered),
-        ]
-        for spec in specs
-        if isinstance(spec.get("block_id"), str)
-    ]
+        )
+    )
     messages = build_scoping_report_messages(
         question=plan.question,
         where=plan.where.text,

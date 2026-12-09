@@ -13,9 +13,8 @@ character count.
 from __future__ import annotations
 
 import json
-import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,19 +29,12 @@ from policy_atlas.core.schema import (
     runs,
     synthesis_result,
 )
+from policy_atlas.options_scoping.reads.handles import without_handles
 from policy_atlas.options_scoping.reads.write import cited_prose
 
 #: The driver's size when no document gives one.
 NO_SIZE_FOUND = "no size found"
 
-# A document handle (``D`` and eight hex digits), with an optional line part
-# such as `` L18-23`` or `` L18``.
-_HANDLE = r"\bD[0-9A-F]{8}\b(?:\s+L\d+(?:\s*[-\u2013\u2014]\s*L?\d+)?)?"
-# The spaces before a removed handle go with it, so no double space or space
-# before a full stop or comma is left; the rest of the text is not touched.
-_HANDLE_TOKENS = re.compile(
-    rf"[ \t]*(?:\[\s*{_HANDLE}(?:\s*[,;]\s*{_HANDLE})*\s*\]|{_HANDLE})"
-)
 
 
 @dataclass(frozen=True)
@@ -124,11 +116,21 @@ def _section(title: str, body: str) -> str:
     return fence("section", {"title": title}, body)
 
 
+def block_ids(specs: Iterable[Mapping[str, Any]]) -> list[uuid.UUID]:
+    """Return the block ids that a list of stored sections names, in order.
+
+    Args:
+        specs: Stored section entries; one without a text ``block_id`` is skipped.
+
+    Returns:
+        Each named block id.
+    """
+    return [uuid.UUID(spec["block_id"]) for spec in specs if isinstance(spec.get("block_id"), str)]
+
+
 def _sections(conn: Connection, specs: list[Mapping[str, Any]]) -> list[str]:
     """The key findings in full, then each other section's heading and summary."""
-    ids = [
-        uuid.UUID(spec["block_id"]) for spec in specs if isinstance(spec.get("block_id"), str)
-    ]
+    ids = block_ids(specs)
     stored = {
         str(row.block_id): row
         for row in conn.execute(
@@ -149,22 +151,6 @@ def _sections(conn: Connection, specs: list[Mapping[str, Any]]) -> list[str]:
             summary = clean_text(row.summary).strip() or "No summary was checked."
             out.append(_section(title, summary))
     return out
-
-
-def without_handles(text: str) -> str:
-    """Remove every document handle from a text, for a writer that may cite only its own documents.
-
-    A bracketed citation (one handle or several, each with an optional line
-    part) goes whole, as does a bare handle, each with the spaces before it, so
-    no double space or space before a full stop or comma is left.
-
-    Args:
-        text: The text.
-
-    Returns:
-        The text with no handle.
-    """
-    return _HANDLE_TOKENS.sub("", text)
 
 
 def _without_handles_in(value: Any) -> Any:

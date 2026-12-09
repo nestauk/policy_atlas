@@ -212,17 +212,6 @@ def chunks_for_range(document: DocumentText, line_from: int, line_to: int) -> li
     return [ChunkPart(cid, document.contents[cid][a:b]) for cid, (a, b) in spans.items()]
 
 
-def line_matcher(lines: Sequence[Line]) -> QuoteMatcher:
-    """Return a quote matcher over ``lines`` whose spans name line numbers.
-
-    One matcher serves every quote of one document: it returns the n-th place
-    for the n-th use of the same words, so two notes that quote a repeated
-    sentence get its two places.
-    """
-    # Each line is its own segment, so a match's spans name the lines it touches.
-    return QuoteMatcher(build_basis([(str(line.number), line.text) for line in lines]))
-
-
 def lines_quote(lines: Sequence[Line], line_from: int, line_to: int) -> str | None:
     """Return the words of lines ``line_from`` to ``line_to``, as one quote.
 
@@ -240,16 +229,12 @@ def lines_quote(lines: Sequence[Line], line_from: int, line_to: int) -> str | No
     return " ".join(" ".join(line.text for line in lines[line_from - 1 : line_to]).split())
 
 
-def quote_lines(
-    lines: Sequence[Line], quote: str, *, matcher: QuoteMatcher | None = None
-) -> tuple[int, int] | None:
+def quote_lines(lines: Sequence[Line], quote: str) -> tuple[int, int] | None:
     """Return the line range a quote is found on.
 
     Args:
         lines: The lines to search, such as a document's or the part of it sent.
         quote: The quoted words.
-        matcher: The document's :func:`line_matcher`, when several quotes of
-            one document are looked up; made from ``lines`` when not given.
 
     Returns:
         ``(line_from, line_to)`` of the lines the match touches, or ``None``
@@ -257,7 +242,9 @@ def quote_lines(
     """
     if not quote.strip():
         return None
-    match = (matcher or line_matcher(lines)).find(quote)
+    # Each line is its own segment, so a match's spans name the lines it touches.
+    basis = build_basis([(str(line.number), line.text) for line in lines])
+    match = QuoteMatcher(basis).find(quote)
     numbers = [int(span.chunk_id) for span in match.spans if span.chunk_id is not None]
     if match.status == "failed" or not numbers:
         return None
@@ -346,6 +333,33 @@ def load_documents(
         )
         for tss_id, (snap, kind) in picked.items()
     }
+
+
+def document_metadata(
+    conn: Connection, *, task_id: uuid.UUID, ids: list[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """Return each document's stored source metadata.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+        ids: The ``task_source_snapshot_id`` values.
+
+    Returns:
+        The metadata of each document found, by id.
+    """
+    if not ids:
+        return {}
+    rows = conn.execute(
+        select(task_source_snapshot.c.task_source_snapshot_id, source_snapshot.c.metadata)
+        .join(
+            source_snapshot,
+            source_snapshot.c.source_snapshot_id == task_source_snapshot.c.source_snapshot_id,
+        )
+        .where(task_source_snapshot.c.task_id == task_id)
+        .where(task_source_snapshot.c.task_source_snapshot_id.in_(ids))
+    ).all()
+    return {row.task_source_snapshot_id: dict(row.metadata or {}) for row in rows}
 
 
 def load_document(

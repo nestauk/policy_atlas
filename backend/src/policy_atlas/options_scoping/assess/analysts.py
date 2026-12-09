@@ -66,7 +66,6 @@ from policy_atlas.options_scoping.reads.analyst import (
     Gate,
     leader_gates,
     run_analyst,
-    staggered_start,
 )
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
@@ -203,16 +202,15 @@ def option_analysts_scope(
     lock = threading.Lock()
 
     def analyse(kind: OptionPaperKind, other_papers: str, gate: Gate) -> None:
-        with staggered_start(gate) as on_first_turn:
-            result = run_analyst(
-                step=OPTION_ANALYST_STEP,
-                brief=build_option_analyst_brief(kind=kind, other_papers=other_papers, **inputs),
-                wire=option_paper_wire(kind),
-                tools=tools,
-                backend=backend,
-                prompt_version=OPTION_ANALYST_PROMPT_VERSION,
-                on_first_turn=on_first_turn,
-            )
+        result = run_analyst(
+            step=OPTION_ANALYST_STEP,
+            brief=build_option_analyst_brief(kind=kind, other_papers=other_papers, **inputs),
+            wire=option_paper_wire(kind),
+            tools=tools,
+            backend=backend,
+            prompt_version=OPTION_ANALYST_PROMPT_VERSION,
+            gate=gate,
+        )
         # Stored the moment it is finished.
         with connect() as db:
             store_paper(

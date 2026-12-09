@@ -66,6 +66,7 @@ from policy_atlas.options_scoping.assess.store import (
 )
 from policy_atlas.options_scoping.baseline.text import (
     baseline_full_text,
+    block_ids,
     clean_text,
     stored_baseline,
 )
@@ -195,11 +196,7 @@ def _write_page(
         for key, heading in OPTION_PAGE_SECTIONS
     ]
     baseline = stored_baseline(conn, task_id)
-    baseline_blocks = [
-        uuid.UUID(spec["block_id"])
-        for spec in (baseline.blocks if baseline else [])
-        if isinstance(spec.get("block_id"), str)
-    ]
+    baseline_blocks = block_ids(baseline.blocks if baseline else [])
     messages = build_option_page_messages(
         question=plan.question,
         where=where,

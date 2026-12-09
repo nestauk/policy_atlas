@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import inspect
 import threading
-from collections.abc import Callable, Hashable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Hashable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -135,7 +135,7 @@ def run_analyst[P: AnalystPaperWire](
     lock: threading.Lock | None = None,
     tool_call_limit: int = ANALYST_TOOL_CALLS,
     turn_limit: int = ANALYST_TURNS,
-    on_first_turn: Callable[[], None] | None = None,
+    gate: Gate = (None, None),
 ) -> AnalystResult:
     """Run one analyst to its paper.
 
@@ -151,7 +151,11 @@ def run_analyst[P: AnalystPaperWire](
             database connection.
         tool_call_limit: Tool calls before the paper is asked for without tools.
         turn_limit: Model turns, the last of which asks for the paper.
-        on_first_turn: Called once, when the first model turn has returned.
+        gate: The paper's gate from :func:`leader_gates`. A follower waits
+            for its leader's first model turn, at most :data:`FOLLOWER_WAIT_S`
+            seconds, then starts anyway. A leader sets its event once a model
+            turn has returned, and again when its run ends, so a leader that
+            fails before its first turn still frees the others.
 
     Returns:
         The paper and its accounting.
@@ -160,65 +164,70 @@ def run_analyst[P: AnalystPaperWire](
         RuntimeError: If the loop ends without a paper (the backend broke the
             loop's protocol), or a call failed after the client's retries.
     """
-    opening = build_analyst_messages(brief=brief)
-    carried = CarriedHistory()
-    ran_out = False
-    mapping = {name: loop_tool(method, lock) for name, method in tools.as_mapping().items()}
+    wait, lead = gate
+    if wait is not None:
+        wait.wait(timeout=FOLLOWER_WAIT_S)
+    try:
+        opening = build_analyst_messages(brief=brief)
+        carried = CarriedHistory()
+        ran_out = False
+        mapping = {name: loop_tool(method, lock) for name, method in tools.as_mapping().items()}
 
-    turns_back = 0
+        def turn_fn(transcript: list[ToolExchange], *, force_emit: bool) -> Any:
+            nonlocal ran_out
+            carried.catch_up(transcript)
+            forced = force_emit or len(transcript) >= tool_call_limit
+            ran_out = ran_out or forced
+            turn, usage = backend.analyst_turn(
+                step=step,
+                opening=opening,
+                transcript=list(transcript),
+                wire=wire,
+                final_message=ANALYST_LAST_TURN if forced else None,
+                prompt_version=prompt_version,
+                **carried.kwargs(),
+            )
+            carried.expect(turn.get("carried"), calls=len(turn["tool_calls"]))
+            if lead is not None:
+                lead.set()
+            emitted = {"emission": turn["paper"], "tool_calls": turn["tool_calls"], "malformed": 0}
+            return emitted, usage
 
-    def turn_fn(transcript: list[ToolExchange], *, force_emit: bool) -> Any:
-        nonlocal ran_out, turns_back
-        carried.catch_up(transcript)
-        forced = force_emit or len(transcript) >= tool_call_limit
-        ran_out = ran_out or forced
-        turn, usage = backend.analyst_turn(
+        loop = run_tool_loop(
+            turn_fn,
+            tools=mapping,
+            turn_cap=turn_limit,
+            emit_label="emit_paper",
+            calls_per_turn=ANALYST_CALLS_PER_TURN,
+        )
+        emission = loop["emission"]
+        if not isinstance(emission, AnalystPaperWire):
+            raise RuntimeError(f"the {step} loop ended without a paper")
+        paper = wire.model_validate(emission.model_dump())
+        if ran_out:
+            paper = paper.model_copy(
+                update={"paper_markdown": f"{paper.paper_markdown}\n\n{RAN_OUT_PARAGRAPH}"}
+            )
+        result = AnalystResult(
+            paper=paper,
+            tool_calls_ran_out=ran_out,
+            tool_calls=len(loop["transcript"]),
+            tool_call_counts=loop["tool_call_counts"],
+            rejected_tool_calls=loop["rejected_tool_calls"],
+            turns=loop["turns_used"],
+            usage_totals=loop["usage_totals"],
+        )
+        log.info(
+            "analyst.paper",
             step=step,
-            opening=opening,
-            transcript=list(transcript),
-            wire=wire,
-            final_message=ANALYST_LAST_TURN if forced else None,
-            prompt_version=prompt_version,
-            **carried.kwargs(),
+            tool_calls=result.tool_calls,
+            ran_out=ran_out,
+            turns=result.turns,
         )
-        carried.expect(turn.get("carried"), calls=len(turn["tool_calls"]))
-        if on_first_turn is not None and not turns_back:
-            on_first_turn()
-        turns_back += 1
-        return {"emission": turn["paper"], "tool_calls": turn["tool_calls"], "malformed": 0}, usage
-
-    loop = run_tool_loop(
-        turn_fn,
-        tools=mapping,
-        turn_cap=turn_limit,
-        emit_label="emit_paper",
-        calls_per_turn=ANALYST_CALLS_PER_TURN,
-    )
-    emission = loop["emission"]
-    if not isinstance(emission, AnalystPaperWire):
-        raise RuntimeError(f"the {step} loop ended without a paper")
-    paper = wire.model_validate(emission.model_dump())
-    if ran_out:
-        paper = paper.model_copy(
-            update={"paper_markdown": f"{paper.paper_markdown}\n\n{RAN_OUT_PARAGRAPH}"}
-        )
-    result = AnalystResult(
-        paper=paper,
-        tool_calls_ran_out=ran_out,
-        tool_calls=len(loop["transcript"]),
-        tool_call_counts=loop["tool_call_counts"],
-        rejected_tool_calls=loop["rejected_tool_calls"],
-        turns=loop["turns_used"],
-        usage_totals=loop["usage_totals"],
-    )
-    log.info(
-        "analyst.paper",
-        step=step,
-        tool_calls=result.tool_calls,
-        ran_out=ran_out,
-        turns=result.turns,
-    )
-    return result
+        return result
+    finally:
+        if lead is not None:
+            lead.set()
 
 
 #: Seconds a follower waits for its leader's first turn before it starts anyway.
@@ -245,7 +254,7 @@ def leader_gates[K: Hashable](
         group_of: The group of a paper.
 
     Returns:
-        Each paper's gate, for :func:`staggered_start`.
+        Each paper's gate, for :func:`run_analyst`.
     """
     leaders: dict[Hashable, threading.Event] = {}
     gates: dict[K, Gate] = {}
@@ -257,27 +266,3 @@ def leader_gates[K: Hashable](
             leaders[group] = threading.Event()
             gates[kind] = (None, leaders[group])
     return gates
-
-
-@contextmanager
-def staggered_start(gate: Gate) -> Iterator[Callable[[], None] | None]:
-    """Wait for this paper's leader, then yield the callback for its own first turn.
-
-    A follower waits at most :data:`FOLLOWER_WAIT_S` seconds, then starts
-    anyway. A leader's event is also set when its run ends, so a leader that
-    fails before its first turn still frees the others.
-
-    Args:
-        gate: The paper's gate from :func:`leader_gates`.
-
-    Yields:
-        The ``on_first_turn`` callback for :func:`run_analyst`, or ``None``.
-    """
-    wait, lead = gate
-    if wait is not None:
-        wait.wait(timeout=FOLLOWER_WAIT_S)
-    try:
-        yield lead.set if lead is not None else None
-    finally:
-        if lead is not None:
-            lead.set()

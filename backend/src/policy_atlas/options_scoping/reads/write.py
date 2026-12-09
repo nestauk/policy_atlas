@@ -96,6 +96,7 @@ from policy_atlas.options_scoping.reads.lines import (
     ChunkPart,
     DocumentText,
     chunks_for_range,
+    document_metadata,
     load_document,
     render_lines,
 )
@@ -210,16 +211,10 @@ class WriteFailed(RuntimeError):
 def numbers_in(text: str) -> list[str]:
     """The figures a sentence states, normalised for the number check.
 
-    Only a number that carries a quantity is a figure. These are not, and are
-    not checked: a calendar year standing alone (four digits from 1900 to 2099
-    with no thousands comma, no decimal part, no currency sign before it and no
-    percent sign or scale word after it: ``in 2019``, ``2008-2012``) and a year
-    range (``2016/17``, ``2022-23``); a day of the month next to a month name
-    (``1 April 2018``, ``April 1``); an age or age band (``aged 4 to 5``,
-    ``10-11-year-olds``, ``under 18s``, ``aged 16+``); a clock time (``9pm``,
-    ``5.30pm``, ``17:30``). Percentages, money, counts (``2,019 pupils``),
-    decimals and ratios stay figures. A count from 1900 to 2099 written with
-    no comma (``2000 pupils``) reads as a year and is not checked.
+    Only a number that carries a quantity is a figure. A number that carries
+    none (each pattern of ``_NOT_FIGURES``: years, days of the month, ages,
+    clock times) is not a figure and is not checked. Percentages, money,
+    counts (``2,019 pupils``), decimals and ratios stay figures.
 
     Normalisation: thousands commas are removed (``12,500`` is ``12500``); a
     percent sign or a currency sign is not part of the number (``12%`` checks
@@ -686,9 +681,6 @@ def _envelope(
     intent: str,
     heading: str,
 ) -> dict[str, Any]:
-    # Imported here: first_read imports the baseline text, which imports this module.
-    from policy_atlas.options_scoping.reads.first_read import document_metadata
-
     contents: dict[uuid.UUID, str] = {}
     owners: dict[uuid.UUID, uuid.UUID] = {}
     for s in judged:

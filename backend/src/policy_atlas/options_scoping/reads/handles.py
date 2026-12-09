@@ -28,7 +28,15 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core.schema import task_source_snapshot
 
 _HEX_DIGITS = 8
-_HANDLE = re.compile(rf"^D([0-9A-F]{{{_HEX_DIGITS}}})$", re.IGNORECASE)
+_HEX = rf"[0-9A-F]{{{_HEX_DIGITS}}}"
+_HANDLE = re.compile(rf"^D({_HEX})$", re.IGNORECASE)
+# A handle in running text, with an optional line part such as `` L18-23`` or `` L18``.
+_CITED = rf"\bD{_HEX}\b(?:\s+L\d+(?:\s*[-\u2013\u2014]\s*L?\d+)?)?"
+# The spaces before a removed handle go with it, so no double space or space
+# before a full stop or comma is left; the rest of the text is not touched.
+_HANDLE_TOKENS = re.compile(
+    rf"[ \t]*(?:\[\s*{_CITED}(?:\s*[,;]\s*{_CITED})*\s*\]|{_CITED})"
+)
 
 
 def document_handle(task_source_snapshot_id: uuid.UUID) -> str:
@@ -76,3 +84,19 @@ def resolve_handle(
         query = query.where(tss.c.task_source_snapshot_id.in_(list(held)))
     found = conn.execute(query).scalars().all()
     return found[0] if len(found) == 1 else None
+
+
+def without_handles(text: str) -> str:
+    """Remove every document handle from a text, for a writer that may cite only its own documents.
+
+    A bracketed citation (one handle or several, each with an optional line
+    part) goes whole, as does a bare handle, each with the spaces before it, so
+    no double space or space before a full stop or comma is left.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The text with no handle.
+    """
+    return _HANDLE_TOKENS.sub("", text)

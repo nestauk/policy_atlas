@@ -66,6 +66,7 @@ from policy_atlas.options_scoping.reads.limits import (
 from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
     DocumentText,
+    document_metadata,
     lines_quote,
     load_documents,
     render_lines,
@@ -100,13 +101,27 @@ class _Tally:
     """What the reads came to, for one summary."""
 
     read: int = 0
-    failed: int = 0
     raced: int = 0
     empty: int = 0
     cut: int = 0
     notes_out_of_range: int = 0
-    failed_documents: list[str] = field(default_factory=list)
+    #: Each failed document's title, by its id.
+    failed_documents: dict[uuid.UUID, str] = field(default_factory=dict)
     usage: UsageAccumulator = field(default_factory=UsageAccumulator)
+
+    @property
+    def failed(self) -> int:
+        return len(self.failed_documents)
+
+    def merge(self, other: _Tally) -> None:
+        """Add another tally's counts to this one."""
+        self.read += other.read
+        self.raced += other.raced
+        self.empty += other.empty
+        self.cut += other.cut
+        self.notes_out_of_range += other.notes_out_of_range
+        self.failed_documents.update(other.failed_documents)
+        self.usage.add_payload(other.usage.payload())
 
 
 def chosen_documents(
@@ -164,33 +179,6 @@ def _already_read(conn: Connection, *, task_id: uuid.UUID, ids: list[uuid.UUID])
             .where(document_read.c.task_source_snapshot_id.in_(ids))
         ).scalars()
     )
-
-
-def document_metadata(
-    conn: Connection, *, task_id: uuid.UUID, ids: list[uuid.UUID]
-) -> dict[uuid.UUID, dict[str, Any]]:
-    """Return each document's stored source metadata.
-
-    Args:
-        conn: Open connection.
-        task_id: The task.
-        ids: The ``task_source_snapshot_id`` values.
-
-    Returns:
-        The metadata of each document found, by id.
-    """
-    if not ids:
-        return {}
-    rows = conn.execute(
-        select(task_source_snapshot.c.task_source_snapshot_id, source_snapshot.c.metadata)
-        .join(
-            source_snapshot,
-            source_snapshot.c.source_snapshot_id == task_source_snapshot.c.source_snapshot_id,
-        )
-        .where(task_source_snapshot.c.task_id == task_id)
-        .where(task_source_snapshot.c.task_source_snapshot_id.in_(ids))
-    ).all()
-    return {row.task_source_snapshot_id: dict(row.metadata or {}) for row in rows}
 
 
 def _text(value: Any, absent: str) -> str:
@@ -277,8 +265,7 @@ def first_read_scope(
             continue
         if tss_id in failed_early:
             # Its read failed while the fetch stage ran: no second try in this walk.
-            tally.failed += 1
-            tally.failed_documents.append(failed_early[tss_id])
+            tally.failed_documents[tss_id] = failed_early[tss_id]
             continue
         todo.append(tss_id)
     jobs = _jobs(conn, task_id=task_id, todo=todo, plan=plan, focus=focus, tally=tally)
@@ -317,7 +304,7 @@ def first_read_scope(
         "read": tally.read,
         "already_read": len(done) + tally.raced,
         "failed": tally.failed,
-        "failed_documents": sorted(tally.failed_documents),
+        "failed_documents": sorted(tally.failed_documents.values()),
         "empty": tally.empty,
         "cut": tally.cut,
         "notes_out_of_range": tally.notes_out_of_range,
@@ -411,8 +398,7 @@ def _settle(
     for call_usage in outcome.usages:
         tally.usage.add(call_usage)
     if outcome.value is None:
-        tally.failed += 1
-        tally.failed_documents.append(job.title)
+        tally.failed_documents[job.tss_id] = job.title
         log.warning("first_read.document_failed", task_source_snapshot_id=str(job.tss_id))
         return
     content = _content(job, outcome.value)
@@ -494,8 +480,8 @@ class LandedFirstReader:
         self._chosen = chosen
         self._capability_run_id = capability_run_id
         self._handed: set[uuid.UUID] = set()
+        # Each load and read counts into a tally of its own, merged in under the lock.
         self._tally = _Tally()
-        self._failed_titles: dict[uuid.UUID, str] = {}
         self._lock = threading.Lock()
         self._inbox: queue_module.SimpleQueue[list[uuid.UUID] | None] = (
             queue_module.SimpleQueue()
@@ -512,36 +498,42 @@ class LandedFirstReader:
         )
         self._thread.start()
 
+    def _count(self, tally: _Tally) -> None:
+        with self._lock:
+            self._tally.merge(tally)
+
     def _loop(self) -> None:
         while (ids := self._inbox.get()) is not None:
+            tally = _Tally()
             try:
-                with self._connect() as db, self._lock:
+                with self._connect() as db:
                     jobs = _jobs(
                         db, task_id=self._task_id, todo=ids, plan=self._plan,
-                        focus=self._focus, tally=self._tally,
+                        focus=self._focus, tally=tally,
                     )
                 for job in jobs:
                     tracing.submit_with_context(self._pool, self._read, job)
             except Exception:  # noqa: BLE001 - the step reads them later
                 log.warning("first_read.landed_load_failed", count=len(ids), exc_info=True)
+            finally:
+                self._count(tally)
 
     def _read(self, job: _Job) -> None:
+        tally = _Tally()
         try:
             outcome = _call(self._backend, job.messages)
-            with self._lock:
-                before = self._tally.failed
-                _settle(
-                    job, outcome, self._tally, task_id=self._task_id,
-                    capability_run_id=self._capability_run_id, store=self._connect,
-                )
-                if self._tally.failed > before:
-                    self._failed_titles[job.tss_id] = job.title
+            _settle(
+                job, outcome, tally, task_id=self._task_id,
+                capability_run_id=self._capability_run_id, store=self._connect,
+            )
         except Exception:  # noqa: BLE001 - a store failure leaves it to the step
             log.warning(
                 "first_read.landed_store_failed",
                 task_source_snapshot_id=str(job.tss_id),
                 exc_info=True,
             )
+        finally:
+            self._count(tally)
 
     def hand(self, task_source_snapshot_ids: set[uuid.UUID]) -> None:
         """Queue the chosen documents not handed over before.
@@ -554,11 +546,14 @@ class LandedFirstReader:
             self._handed.update(new)
             self._inbox.put(new)
 
-    def stop(self) -> None:
-        """Stop loading, drop the calls not started, and wait for those running."""
+    def _close(self, *, cancel: bool) -> None:
         self._inbox.put(None)
         self._thread.join()
-        self._pool.shutdown(wait=True, cancel_futures=True)
+        self._pool.shutdown(wait=True, cancel_futures=cancel)
+
+    def stop(self) -> None:
+        """Stop loading, drop the calls not started, and wait for those running."""
+        self._close(cancel=True)
 
     def finish(self) -> dict[str, Any]:
         """Wait for every read handed over and return the counts.
@@ -570,16 +565,14 @@ class LandedFirstReader:
             does not try again), ``empty``, ``cut``, ``notes_out_of_range`` and
             ``usage_totals``.
         """
-        self._inbox.put(None)
-        self._thread.join()
-        self._pool.shutdown(wait=True)
+        self._close(cancel=False)
         tally = self._tally
         counts = {
             "read": tally.read,
             "already_read": tally.raced,
             "failed": tally.failed,
-            "failed_documents": sorted(tally.failed_documents),
-            "failed_ids": {str(k): v for k, v in self._failed_titles.items()},
+            "failed_documents": sorted(tally.failed_documents.values()),
+            "failed_ids": {str(k): v for k, v in tally.failed_documents.items()},
             "empty": tally.empty,
             "cut": tally.cut,
             "notes_out_of_range": tally.notes_out_of_range,

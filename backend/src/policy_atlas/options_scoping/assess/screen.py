@@ -81,9 +81,10 @@ from policy_atlas.options_scoping.assess.store import assessment_for_step, store
 from policy_atlas.options_scoping.baseline.text import stored_baseline
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
-from policy_atlas.options_scoping.reads.first_read import chosen_documents, document_metadata
+from policy_atlas.options_scoping.reads.first_read import chosen_documents
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT, FIRST_READ_WIDTH
+from policy_atlas.options_scoping.reads.lines import document_metadata
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 
@@ -398,9 +399,10 @@ def option_screen_scope(
 
     todo = [tss_id for tss_id in todo if tss_id in decisions]
     for tss_id in todo:
-        decisions[tss_id].pop("from_baseline", None)
         if tss_id in carried:
             decisions[tss_id]["from_baseline"] = True
+        else:
+            decisions[tss_id].pop("from_baseline", None)
     now = datetime.now(UTC)
     rows = [
         {
