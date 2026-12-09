@@ -187,10 +187,11 @@ Catalogue (data; id, year, publisher kind, text held, card):
 """
 
 #: The four first papers, for the last analyst; after the shared part.
-BASELINE_ANALYST_COLLEAGUES_TEMPLATE = "YOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}"
+# Each part opens with a line break: the provider joins the parts with nothing between.
+BASELINE_ANALYST_COLLEAGUES_TEMPLATE = "\nYOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}\n"
 
 #: The paper's own question; it ends each brief.
-BASELINE_ANALYST_OWN_TEMPLATE = "YOUR QUESTION: {paper_question}"
+BASELINE_ANALYST_OWN_TEMPLATE = "\nYOUR QUESTION: {paper_question}"
 
 
 def build_baseline_analyst_brief(

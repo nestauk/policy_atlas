@@ -238,10 +238,11 @@ for these again):
 """
 
 #: The four first papers, for the last two analysts; after the shared part.
-OPTION_ANALYST_COLLEAGUES_TEMPLATE = "YOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}"
+# Each part opens with a line break: the provider joins the parts with nothing between.
+OPTION_ANALYST_COLLEAGUES_TEMPLATE = "\nYOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}\n"
 
 #: The paper's own question; it ends each brief.
-OPTION_ANALYST_OWN_TEMPLATE = "YOUR QUESTION: {paper_question}"
+OPTION_ANALYST_OWN_TEMPLATE = "\nYOUR QUESTION: {paper_question}"
 
 
 def build_option_analyst_brief(

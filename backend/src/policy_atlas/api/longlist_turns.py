@@ -116,6 +116,8 @@ SHORTLIST_CHANGED_PREFIX = "The shortlist has changed since I asked."
 ASSESS_STARTED_REPLY = "The assessment has started."
 #: The confirm button's title and the recorded action's label for *assess*.
 ASSESS_TITLE = "Assess the shortlist"
+#: What a pending assess is called inside a sentence ("to assess the shortlist").
+ASSESS_LABEL = "the shortlist"
 
 _VERB_PHRASE: dict[str, str] = {
     "add": "add",
@@ -756,7 +758,7 @@ def _assess_pending(places: list[Any]) -> PendingAction:
     return PendingAction(
         verb="assess",
         option_id=None,
-        label=ASSESS_TITLE,
+        label=ASSESS_LABEL,
         option_ids=tuple(row.option_id for row in places),
         names=tuple(row.name for row in places),
     )

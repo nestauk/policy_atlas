@@ -50,7 +50,7 @@
  {
   "body": {
    "input": [
-    "system:27fb83017b00cc12",
+    "system:b4afa4a849734258",
     "user:2452fbb6227fc1f4"
    ],
    "max_output_tokens": 1024,
@@ -59,7 +59,7 @@
     "effort": "medium"
    },
    "store": false,
-   "text": "30facc2d973bfc68"
+   "text": "8fcc8f5a1fe6e0ed"
   },
   "path": "/openai/v1/responses",
   "step": "agent_longlist_sort",
@@ -1146,7 +1146,7 @@
    ],
    "input": [
     "system:a7b935882bfe0095",
-    "user:c2217a34f191d089"
+    "user:25958e24b4fe7fc9"
    ],
    "max_output_tokens": 16000,
    "model": "global.openai.gpt-6.1-terra",

@@ -672,7 +672,7 @@ def test_the_last_papers_put_a_second_breakpoint_after_the_colleagues_papers(
     assert shared == _user_parts(status)[0]
     assert "The status paper." in colleagues["text"]
     assert "prompt_cache_breakpoint" in colleagues
-    assert own["text"].startswith("YOUR QUESTION: ")
+    assert own["text"].lstrip().startswith("YOUR QUESTION: ")
     assert "prompt_cache_breakpoint" not in own
 
 
