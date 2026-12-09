@@ -36,6 +36,7 @@ from policy_atlas.api.deps import (
     get_agent_backend,
     get_chat_backend,
     get_chat_embedding_backend,
+    get_executor,
     get_runner_backends,
     get_task_agent_backend,
 )
@@ -48,6 +49,7 @@ from policy_atlas.core.schema import (
     evidence_scope,
     longlist_result,
     option,
+    option_assessment,
     runs,
     source_appraisal_result,
     source_classification_result,
@@ -59,6 +61,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.evidence_search.assess.appraise import DEFAULT_RUBRIC_VERSION
 from policy_atlas.evidence_search.synthesis.synthesis_tools import _ChunkScopeFilters
+from policy_atlas.options_scoping.assess.limits import ASSESS_LIMIT
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.runtime import option_search
 from policy_atlas.runtime.agent_backend import StubAgentBackend
@@ -80,7 +83,9 @@ from tests.api.test_longlist_routes import (
     _decisions,
     _org_build,
 )
+from tests.api.test_longlist_start import RecordingExecutor
 from tests.helpers import now, seed_ingested_full_text, seed_walk
+from tests.options_scoping.test_assessment_walks import _extra_options, _shortlist
 from tests.options_scoping.test_longlist import RCT
 from tests.runtime.test_option_search import (
     _design,
@@ -927,6 +932,190 @@ def test_a_parentless_option_search_never_closes_the_conversation(engine: Engine
         assert thread == "active"
     finally:
         _cleanup(engine, task_id)
+
+
+# --- assess: proposed, then started through the button's admission -------------------
+
+
+def _assess_overrides(
+    holder: _Holder, executor: RecordingExecutor
+) -> dict[Callable[..., object], Callable[..., object]]:
+    return {**_overrides(holder), get_executor: lambda: executor}
+
+
+def _assessment_rows(engine: Engine, task_id: uuid.UUID) -> int:
+    with engine.connect() as conn:
+        return len(
+            conn.execute(
+                select(option_assessment.c.option_assessment_id).where(
+                    option_assessment.c.task_id == task_id
+                )
+            ).all()
+        )
+
+
+def test_assess_is_proposed_and_starts_nothing(engine: Engine, tmp_path: Path) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    executor = RecordingExecutor()
+    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        places = _shortlist(engine, built, "Mentoring", "Youth guarantee")
+        proposed = _turn(client, owner.headers, built.task_id, "Assess these")
+        assert proposed.status_code == 200, proposed.text
+        body = proposed.json()
+        assert body["reply"] == (
+            "Assess the 2 options on the shortlist: Mentoring; Youth guarantee? "
+            "Confirm to start the assessment."
+        )
+        assert body["kind"] == "reply" and body["action"] is None
+        assert body["part"]["id"] == "longlist_action"
+        assert executor.submitted == []
+        assert _assessment_rows(engine, built.task_id) == 0
+        pending = _latest_row(engine, built.task_id).task_agent_state["pending"]
+        assert pending["verb"] == "assess"
+        assert pending["option_ids"] == [str(option_id) for option_id in places]
+
+
+def test_assess_with_no_shortlisted_option_says_so_and_stores_nothing(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    executor = RecordingExecutor()
+    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built)
+        response = _turn(client, owner.headers, built.task_id, "Assess these")
+        assert response.json()["reply"] == longlist_turns.NOTHING_TO_ASSESS_REPLY
+        assert _latest_row(engine, built.task_id).task_agent_state is None
+        assert executor.submitted == []
+
+
+@pytest.mark.parametrize("confirm", ["button", "assent"])
+def test_a_confirmed_assess_starts_one_assessment_walk_and_a_retry_starts_none(
+    engine: Engine, tmp_path: Path, confirm: str
+) -> None:
+    holder = _Holder()
+    executor = RecordingExecutor()
+    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        holder.agent = _agent(_sort("assess"), _assent())
+        proposed = _turn(client, owner.headers, built.task_id, "Start the assessment")
+        assert proposed.json()["reply"] == (
+            "Assess Mentoring? Confirm to start the assessment."
+        )
+        words = _CONFIRM if confirm == "button" else "Yes, go ahead"
+        applied = _turn(client, owner.headers, built.task_id, words)
+        assert applied.status_code == 200, applied.text
+        body = applied.json()
+        assert body["kind"] == "action"
+        assert body["reply"] == "The assessment has started."
+        assert len(executor.submitted) == 1
+        assert body["action"]["verb"] == "assess"
+        assert body["action"]["capability_run_id"] == str(
+            executor.submitted[0]["capability_run_id"]
+        )
+        # The same rows the button's admission writes: one queued assessment.
+        assert _assessment_rows(engine, built.task_id) == 1
+        assert _latest_row(engine, built.task_id).task_agent_state is None
+        # Reloaded, the stored turn names the walk it opened.
+        assert _latest_row(engine, built.task_id).response["action"]["capability_run_id"] == str(
+            executor.submitted[0]["capability_run_id"]
+        )
+
+        retried = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert retried.status_code == 409, retried.text
+        assert retried.json()["error"]["code"] == "run_active"
+        assert len(executor.submitted) == 1
+        end_walks(engine, built.task_id)
+
+
+def test_a_question_between_proposal_and_confirmation_leaves_assess_waiting(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder()
+    executor = RecordingExecutor()
+    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        holder.agent = _agent(_sort("assess"), _sort("question"))
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        asked = _turn(client, owner.headers, built.task_id, "What happens when I assess?")
+        assert asked.json()["kind"] == "answer"
+        assert executor.submitted == []
+        assert _latest_row(engine, built.task_id).task_agent_state["pending"]["verb"] == "assess"
+        applied = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert applied.json()["kind"] == "action"
+        assert len(executor.submitted) == 1
+        end_walks(engine, built.task_id)
+
+
+def test_a_shortlist_changed_since_the_proposal_is_proposed_again(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    executor = RecordingExecutor()
+    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        places = _shortlist(engine, built, "Mentoring", "Youth guarantee")
+        again = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        body = again.json()
+        assert body["reply"] == (
+            "The shortlist has changed since I asked. Assess the 2 options on the "
+            "shortlist: Mentoring; Youth guarantee? Confirm to start the assessment."
+        )
+        assert body["part"]["id"] == "longlist_action"
+        assert executor.submitted == []
+        pending = _latest_row(engine, built.task_id).task_agent_state["pending"]
+        assert pending["option_ids"] == [str(option_id) for option_id in places]
+
+
+def test_a_refused_assessment_becomes_a_reply_and_starts_nothing(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    executor = RecordingExecutor()
+    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built)
+        _extra_options(engine, built, ASSESS_LIMIT + 1)
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        refused = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        body = refused.json()
+        assert body["kind"] == "reply"
+        assert body["reply"].startswith(f"At most {ASSESS_LIMIT} options can be assessed at once")
+        assert executor.submitted == []
+        assert _assessment_rows(engine, built.task_id) == 0
+        stored = _latest_row(engine, built.task_id)
+        assert stored.reply == body["reply"]
+        assert stored.task_agent_state["pending"]["verb"] == "assess"
+
+
+def test_the_sort_keeps_an_assess_verdict() -> None:
+    surface = longlist_turns.LonglistSurface(options=())
+    agent = _agent(_sort("assess"))
+    sort = longlist_turns.sort_turn(agent, utterance="Assess these", surface=surface, pending=None)
+    assert sort.kind == "assess"
 
 
 # --- the fences -------------------------------------------------------------------------

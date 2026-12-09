@@ -9663,27 +9663,26 @@ export interface components {
          * @description The longlist verb a Task Agent turn applied, once the user confirmed it.
          *
          *     Args:
-         *         verb: ``add``, ``exclude`` or ``include_again``.
-         *         option_id: The option the verb applied to (the new option, for ``add``).
-         *         label: That option's name.
-         *         capability_run_id: The option search ``add`` opened (a walk with no
-         *             parent), so the thread can follow it. Absent for the other verbs.
+         *         verb: ``add``, ``exclude``, ``include_again`` or ``assess``.
+         *         option_id: The option the verb applied to (the new option, for
+         *             ``add``); absent for ``assess``, which covers the shortlist.
+         *         label: That option's name; for ``assess``, the action's title.
+         *         capability_run_id: The walk the verb opened, so the thread can follow
+         *             it: ``add``'s option search (a walk with no parent), or
+         *             ``assess``'s assessment. Absent for the other verbs.
          */
         TurnActionOut: {
             /** Capability Run Id */
             capability_run_id?: string | null;
             /** Label */
             label: string;
-            /**
-             * Option Id
-             * Format: uuid
-             */
-            option_id: string;
+            /** Option Id */
+            option_id?: string | null;
             /**
              * Verb
              * @enum {string}
              */
-            verb: "add" | "exclude" | "include_again";
+            verb: "add" | "exclude" | "include_again" | "assess";
         };
         /**
          * TurnDecisionOut
