@@ -1389,6 +1389,9 @@ PoolEntry = tuple[dict[str, Any], str, str]
 Fetch = Callable[[int], list[dict[str, Any]]]
 """A bound provider call: give it the page size, get the records."""
 
+# One call's records, then the backend's page count and filter-dropped count for it.
+_Fetched = tuple[list[dict[str, Any]], int | None, int | None]
+
 
 def _search_fetch(backend: acquire.SearchBackendBase, query: str, wire: dict[str, str]) -> Fetch:
     return lambda size: backend.search(query, wire_params=wire, max_results=size)
@@ -1473,7 +1476,7 @@ class _Pass:
         self,
         backend: acquire.SearchBackendBase,
         spec: _CallSpec,
-        fetched: list[dict[str, Any]] | BaseException,
+        fetched: _Fetched | BaseException,
     ) -> ExecutedCall:
         """Turn one fetch outcome into the executed call and record it.
 
@@ -1481,9 +1484,8 @@ class _Pass:
         retries underneath. ``spec.keep`` is a local filter
         applied to the returned records; what it drops is counted on the call
         as ``post_filter_excluded``, beside anything the backend itself
-        excluded. The backend's per-request fields (``last_post_filter_excluded``,
-        ``last_pages``) are read here, so a call that needs them must run
-        through ``execute``, never ``execute_batch``.
+        excluded. The backend's own counts come with the outcome
+        (``_fetch_counted``), so calls made side by side keep their own.
         """
         if isinstance(fetched, BaseException):
             call = ExecutedCall(
@@ -1497,14 +1499,10 @@ class _Pass:
                 error=str(fetched),
             )
         else:
+            fetched_records, pages, excluded = fetched
             # Copies: a backend may hand back the same record objects on every
             # call (the fixtures do), and the pool bookkeeping is by object.
-            records = [dict(record) for record in fetched[: spec.max_records]]
-            excluded = (
-                getattr(backend, "last_post_filter_excluded", None)
-                if spec.verb == "search"
-                else None
-            )
+            records = [dict(record) for record in fetched_records[: spec.max_records]]
             if spec.keep is not None:
                 kept = [record for record in records if spec.keep(record)]
                 excluded = (excluded or 0) + len(records) - len(kept)
@@ -1519,7 +1517,7 @@ class _Pass:
                 status="ok",
                 error=None,
                 post_filter_excluded=excluded,
-                pages=getattr(backend, "last_pages", None) if spec.verb == "search" else None,
+                pages=pages,
             )
         self.executed.append(call)
         for record in call.records:
@@ -1552,12 +1550,27 @@ class _Pass:
             live.counted(backend_name, kept)
         return fetched
 
+    def _fetch_counted(self, backend: acquire.SearchBackendBase, spec: _CallSpec) -> _Fetched:
+        """Run one call's fetch and read the backend's counts for it in the same thread.
+
+        A search backend keeps its page and filter counts per thread, so calls
+        running side by side never read each other's counts.
+        """
+        fetched = self._fetch(backend.name, spec)
+        if spec.verb != "search":
+            return fetched, None, None
+        return (
+            fetched,
+            getattr(backend, "last_pages", None),
+            getattr(backend, "last_post_filter_excluded", None),
+        )
+
     def execute(self, backend: acquire.SearchBackendBase, spec: _CallSpec) -> ExecutedCall | None:
         """Make one logical call now, or skip it when the backend's budget is spent."""
         if not self._reserve(backend):
             return None
         try:
-            fetched: list[dict[str, Any]] | BaseException = self._fetch(backend.name, spec)
+            fetched: _Fetched | BaseException = self._fetch_counted(backend, spec)
         except Exception as exc:
             fetched = exc
         return self._finish(backend, spec, fetched)
@@ -1575,10 +1588,10 @@ class _Pass:
         rate within its interval whatever the thread count.
         """
         admitted = [spec for spec in specs if self._reserve(backend)]
-        outcomes: list[list[dict[str, Any]] | BaseException] = []
+        outcomes: list[_Fetched | BaseException] = []
         with ThreadPoolExecutor(max_workers=SEARCH_CONCURRENCY) as executor:
             futures = [
-                tracing.submit_with_context(executor, self._fetch, backend.name, spec)
+                tracing.submit_with_context(executor, self._fetch_counted, backend, spec)
                 for spec in admitted
             ]
             for future in futures:
@@ -2018,21 +2031,25 @@ def _overton_leg(
         ]
     )
     per_text = -(-pool.OVERTON_DOCS // max(1, len(texts) if planned is not None else 3))
-    searches: list[ExecutedCall] = []
-    for text, origin, text_wire in texts:
-        call = search.execute(
+    # Sent side by side; the backend's pacing still spaces the requests.
+    searches = [
+        call
+        for call in search.execute_batch(
             backend,
-            _CallSpec(
-                verb="search",
-                query=text,
-                origin=origin,
-                wire_params=text_wire,
-                max_records=per_text,
-                fetch=_overton_fetch(backend, validated, text_wire)(text),
-            ),
+            [
+                _CallSpec(
+                    verb="search",
+                    query=text,
+                    origin=origin,
+                    wire_params=text_wire,
+                    max_records=per_text,
+                    fetch=_overton_fetch(backend, validated, text_wire)(text),
+                )
+                for text, origin, text_wire in texts
+            ],
         )
-        if call is not None:
-            searches.append(call)
+        if call is not None
+    ]
     if planned is not None:
         summary.planned_dropped = len(texts) - len(searches)
     summary.zero_result_queries = sum(

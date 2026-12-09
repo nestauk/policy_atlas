@@ -12,8 +12,8 @@ step, and one left with only form problems is stored with them recorded.
 
 Then each step's documents (the held ones its ``documents`` name, best screen
 worth first, at most :data:`PLACEMENT_DOCUMENT_LIMIT`) are placed against it,
-one call for each step, side by side under ``READ_SLOTS``. A placement's quote
-must be found in its document by the shared ``QuoteMatcher``, else it is
+one call for each step, side by side, at most ``FIRST_READ_WIDTH`` at once.
+A placement's quote must be found in its document by the shared ``QuoteMatcher``, else it is
 removed and counted (a ``not_about`` placement needs none). The balance of a
 step is Theory of change's ``link_verdict``, called unchanged, with each
 document's stored appraisal. Beside it, a count by scheme: the schemes whose
@@ -71,7 +71,7 @@ from policy_atlas.options_scoping.baseline.ledger import resolve_sources
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
 from policy_atlas.options_scoping.reads.handles import document_handle
-from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
+from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.lines import load_documents, quote_lines
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.theory_of_change.check.grade import (
@@ -442,14 +442,13 @@ def option_claims_scope(
         )
 
         def once() -> UsageResult[OptionPlacementWire]:
-            with READ_SLOTS:
-                return backend.structured(
-                    step=OPTION_PLACEMENT_STEP,
-                    messages=messages,
-                    wire=OptionPlacementWire,
-                    max_output_tokens=OPTION_PLACEMENT_MAX_OUTPUT_TOKENS,
-                    prompt_version=OPTION_PLACEMENT_PROMPT_VERSION,
-                )
+            return backend.structured(
+                step=OPTION_PLACEMENT_STEP,
+                messages=messages,
+                wire=OptionPlacementWire,
+                max_output_tokens=OPTION_PLACEMENT_MAX_OUTPUT_TOKENS,
+                prompt_version=OPTION_PLACEMENT_PROMPT_VERSION,
+            )
 
         return call_with_retry(
             OPTION_PLACEMENT_STEP, once, lambda wire: wire, event="option_placement"

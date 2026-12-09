@@ -820,3 +820,85 @@ def test_the_cooldown_wait_stops_before_the_documents_deadline() -> None:
     fetcher.release_body(2)
     # 8 s to the deadline, less the 5 s margin: rest 3 s, not the full 10 s
     assert clock.sleeps == [pytest.approx(3.0)]
+
+
+_XML = b'<?xml version="1.0"?><article/>'
+
+
+def _times_out(times: int) -> Callable[[httpx.Request], httpx.Response]:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] <= times:
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, content=_XML)
+
+    return handler
+
+
+def test_europe_pmc_is_tried_once_more_after_a_timeout() -> None:
+    fetcher, requests, _ = _fetcher(_times_out(1))
+
+    assert fetcher.fetch_europe_pmc_xml("PMC1") == _XML
+    assert len(requests) == 2
+    fetcher.release_body(len(_XML))
+
+
+def test_europe_pmc_gives_up_after_a_second_timeout() -> None:
+    fetcher, requests, _ = _fetcher(_times_out(2))
+
+    assert fetcher.fetch_europe_pmc_xml("PMC1") is None
+    assert len(requests) == 2
+
+
+def test_europe_pmc_is_not_tried_again_when_the_deadline_leaves_no_room() -> None:
+    fetcher, requests, clock = _fetcher(_times_out(1))
+    # Another 30 s try would end past the deadline less its 5 s margin.
+    token = FETCH_DEADLINE.set(clock.now + 30.0)
+    try:
+        assert fetcher.fetch_europe_pmc_xml("PMC1") is None
+    finally:
+        FETCH_DEADLINE.reset(token)
+    assert len(requests) == 1
+
+
+def test_a_refusal_logs_status_final_host_and_header_names_only() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "example.com":
+            return httpx.Response(302, headers={"location": "https://publisher.example.org/a"})
+        return httpx.Response(
+            403,
+            headers={"set-cookie": "session=SECRET-COOKIE", "x-request-token": "SECRET-TOKEN"},
+            content=b"Forbidden",
+        )
+
+    fetcher, _, _ = _fetcher(handler)
+    with capture_logs() as logs:
+        result = fetcher.fetch("https://example.com/doc")
+
+    assert result.error == "blocked_by_host"
+    refused = [line for line in logs if line["event"] == "fetch_live.refused"]
+    assert len(refused) == 1
+    assert refused[0]["status_code"] == 403
+    assert refused[0]["host"] == "publisher.example.org"
+    assert {"set-cookie", "x-request-token"} <= set(refused[0]["header_names"])
+    assert "SECRET" not in repr(refused[0])
+
+
+def test_a_refusal_logs_at_most_forty_header_names_each_cut_short() -> None:
+    headers = {f"x-{i:03d}-" + "a" * 200: "v" for i in range(100)}
+    fetcher, _, _ = _fetcher(lambda _request: httpx.Response(403, headers=headers))
+    with capture_logs() as logs:
+        fetcher.fetch("https://example.com/doc")
+
+    (refused,) = [line for line in logs if line["event"] == "fetch_live.refused"]
+    assert len(refused["header_names"]) == 40
+    assert all(len(name) <= 64 for name in refused["header_names"])
+
+
+def test_europe_pmc_is_not_tried_again_after_a_refusal() -> None:
+    fetcher, requests, _ = _fetcher(lambda _request: httpx.Response(403))
+
+    assert fetcher.fetch_europe_pmc_xml("PMC1") is None
+    assert len(requests) == 1

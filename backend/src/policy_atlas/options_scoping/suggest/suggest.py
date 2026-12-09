@@ -10,7 +10,8 @@ baseline's short form and each linked Evidence search report
   section named), up to :data:`SUGGEST_BOUND`;
 - each of the plan's own options (*Options you already have in mind*),
   ``origin="added_by_you"``, with the design ``option_design_v1`` proposed
-  back when the plan version was approved.
+  back when the plan version was approved, minted with an *added by you*
+  shortlist place (``shortlist_state="added_by_you"``).
 
 The report is context for the model, never a source of records: nothing
 here writes a profile record, a membership or anything else from report
@@ -52,7 +53,7 @@ from policy_atlas.core.schema import (
     runs,
     task_plan,
 )
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import DESIGN_TEXT_MAX, OptionDesign
 from policy_atlas.options_scoping.suggest.suggest_prompt import (
@@ -292,6 +293,8 @@ def _mint(
             outcomes=list(entrant.design.outcomes_served),
             origin=entrant.origin,
             state="included",
+            # An option the user named at planning holds its place from the start.
+            shortlist_state="added_by_you" if entrant.origin == "added_by_you" else None,
             secondary_lever_types=[],
             created_by_run_id=run_id,
             created_at=now,

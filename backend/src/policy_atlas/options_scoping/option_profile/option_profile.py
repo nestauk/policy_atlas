@@ -16,7 +16,7 @@ task's options that are not merged, included or not, in the order
   with the place-stripped plan and the baseline. An invalid or failed typing
   leaves the option's columns as they are and carries its runner-up and its
   lever reason forward from the latest earlier result.
-- **The ten profile calls**, each over the WHOLE list, in a
+- **The eleven profile calls**, each over the WHOLE list, in a
   thread pool of :data:`OPTION_PROFILE_MAX_CONCURRENT`: one per line of
   "What it would take" (:data:`~policy_atlas.runtime.scoping_plan.PROFILE_LINE_KEYS`),
   the ambition and the delivery setting. Each reads the same option list:
@@ -57,7 +57,7 @@ into the row's ``coverage``.
 after the first pool has returned and before any write: per option on the
 stored coverage that has evaluating documents, one call on the mini model
 (:meth:`~policy_atlas.options_scoping.scoping_backend.LonglistBackend.place_sentences`),
-the calls in a pool of :data:`OPTION_PROFILE_MAX_CONCURRENT`, each tried once
+the calls in a pool of :data:`PLACE_SENTENCES_MAX_CONCURRENT`, each tried once
 more. The input, the template and the trace check are code
 (:mod:`.place_sentences`). A failed call, a sentence over the ceiling or one
 that fails the trace check falls back to the template; nothing in the wave
@@ -97,7 +97,7 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.coverage import (
     FOLD_FIELDS,
@@ -170,9 +170,11 @@ log = structlog.get_logger()
 
 #: Typing batches in flight at once.
 TYPING_MAX_CONCURRENT = 4
-#: The ten profile calls and the two folding calls in flight at once: all
+#: The eleven profile calls and the two folding calls in flight at once: all
 #: of them.
-OPTION_PROFILE_MAX_CONCURRENT = 12
+OPTION_PROFILE_MAX_CONCURRENT = 13
+#: Place-sentence calls (one per option) in flight at once.
+PLACE_SENTENCES_MAX_CONCURRENT = 24
 #: Member records each option carries into the profile calls.
 OPTION_PROFILE_RECORDS_MAX = 5
 #: Design features each of those records carries.
@@ -1031,7 +1033,7 @@ def option_profile_scope(
         else []
     )
 
-    # The ten profile calls, the two folding calls and the typing batches,
+    # The eleven profile calls, the two folding calls and the typing batches,
     # at one time.
     usage = UsageAccumulator()
     with ThreadPoolExecutor(max_workers=OPTION_PROFILE_MAX_CONCURRENT) as pool:
@@ -1342,7 +1344,7 @@ def _place_sentence_wave(
     Per option, its evaluating documents grouped by place
     (:func:`~.place_sentences.group_places`, the Where country first); one call
     per option with at least one, in a pool of
-    :data:`OPTION_PROFILE_MAX_CONCURRENT`, each tried once more. Per place:
+    :data:`PLACE_SENTENCES_MAX_CONCURRENT`, each tried once more. Per place:
     the answer's sentence, stripped, when it is within
     :data:`~.place_sentences_prompt.PLACE_SENTENCE_MAX_CHARS` and passes the
     trace check; else the template. A place the answer leaves out (or answers
@@ -1415,7 +1417,7 @@ def _place_sentence_wave(
     if places_total:
         publish_places(None)
 
-    with ThreadPoolExecutor(max_workers=OPTION_PROFILE_MAX_CONCURRENT) as pool:
+    with ThreadPoolExecutor(max_workers=PLACE_SENTENCES_MAX_CONCURRENT) as pool:
         futures = {}
         for o in called:
             future = tracing.submit_with_context(

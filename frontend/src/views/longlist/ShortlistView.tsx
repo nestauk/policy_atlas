@@ -33,6 +33,7 @@ import { NOTE_REVIEWING_WORDS, useNoteRefresh, useRefreshShortlistNote } from ".
 import { ActionLine } from "../workspace/ActionLine";
 import { formatCount } from "../../lib/format";
 import { AssessmentLine, AssessProgress } from "./assessmentParts";
+import { OptionStatusLines } from "./OptionStatusLines";
 
 type LonglistOut = components["schemas"]["LonglistOut"];
 type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
@@ -91,12 +92,12 @@ function numberOf(value: unknown): number | null {
 
 /**
  * The Shortlist: its own Result view beside Baseline and Longlist. The question as the
- * title; the places in two groups, each with the option's description and,
- * for a pick, Policy Atlas's reason; the not-covered note at the foot of
+ * title; the places in two groups, each with the option's description, its
+ * status against the measures in place and, for a pick, Policy Atlas's reason; the not-covered note at the foot of
  * the picks; the risk appetite over Suggest more, the two controls that
  * re-propose, with a way back to the longlist beside it; Assess as the
- * page's one primary at its end, its reason in words under it while it is
- * off. Adding places happens on the longlist, where
+ * page's one primary at its end, off while a run is active. Adding places
+ * happens on the longlist, where
  * every row and card carries Add to shortlist.
  */
 export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: LonglistOut }) {
@@ -157,7 +158,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const assessOver = Math.max(0, placed.length - ASSESS_LIMIT);
   // No Assess while the shortlist is empty: there is nothing to assess.
   const showAssess = assessing || toAssess.length > 0;
-  const assessOff = assessing ? null : assessOver > 0 ? assessLimitLine(assessOver) : walkActive ? "A walk is running." : null;
+  const assessOff = assessing ? null : assessOver > 0 ? assessLimitLine(assessOver) : null;
   const startAssessRun = () => startAssess.mutate();
 
   const provenance = shortlist.provenance ?? {};
@@ -168,10 +169,11 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
     footerLines.push(`Policy Atlas read ${formatCount(linesTotal - linesCut)} of ${formatCount(linesTotal)} document lines`);
   }
 
-  // A stale shortlist re-proposes, so it needs no open option. Why Suggest
-  // more is off is said in words under it, never only in a tooltip.
+  // A stale shortlist re-proposes, so it needs no open option. While a run is
+  // active both controls are off and the page's run status says why; otherwise
+  // why Suggest more is off is said in words under it, never only in a tooltip.
   const canSuggest = hasOpenOption || shortlist.stale;
-  const suggestOff = walkActive ? "A walk is running." : !canSuggest ? "Nothing left to propose." : null;
+  const suggestOff = !walkActive && !canSuggest ? "Nothing left to propose." : null;
   const hasNote = shortlist.note != null && shortlist.note !== "";
   // The note kept current: rewritten on opening when
   // stale, and once 3 s after the last change on the page if still stale.
@@ -211,6 +213,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
             {option.description !== "" && (
               <p className="mt-1.5 max-w-[62ch] text-body text-ink">{scrub(option.description)}</p>
             )}
+            <OptionStatusLines option={option} muted={option.state === "excluded"} className="mt-1.5" />
             <p className="mt-1.5 text-meta text-grey">
               <span className="font-semibold text-navy">{scrub(leverLabel(option))}</span>
               {footing !== null && (
@@ -399,14 +402,15 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
         </p>
       )}
 
-      {/* The page's one primary; while it is off its reason is a line of
-          words under it, not a tooltip. After a run with nothing new to
-          assess it goes. */}
+      {/* The page's one primary; while too many options hold a place, that
+          reason is a line of words under it, not a tooltip. While a run is
+          active it is off and the run status says why. After a run with
+          nothing new to assess it goes. */}
       {!publicView && showAssess && (
         <div className="mt-10 border-t border-line pt-6">
           <Button
             variant="primary"
-            disabled={assessing || assessOff !== null}
+            disabled={assessing || walkActive || assessOff !== null}
             aria-describedby={assessOff !== null ? "shortlist-assess-off" : undefined}
             onClick={startAssessRun}
           >

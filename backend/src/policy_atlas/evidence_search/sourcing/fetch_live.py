@@ -27,10 +27,12 @@ from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     EUROPE_PMC_FULL_TEXT_URL,
     EUROPE_PMC_HOST,
     FETCH_DEADLINE,
+    FETCH_TIMEOUT_S,
     DocumentFetcher,
     FetchResult,
     FixtureFetcher,
     _redact_url,
+    no_room_before_deadline,
 )
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     normalise_pmcid as normalise_pmcid,  # re-exported: callers import it from here
@@ -38,7 +40,6 @@ from policy_atlas.evidence_search.sourcing.ingest_full_text import (
 
 log = structlog.get_logger()
 
-FETCH_TIMEOUT_S = 30.0
 REDIRECT_HOP_CAP = 5
 MAX_DOCUMENT_BYTES = 25_000_000
 # JATS articles are small (well under 5 MB); a lower cap bounds how far expat's
@@ -363,6 +364,10 @@ class LiveDocumentFetcher:
         document fetch and a per-host slot for ``www.ebi.ac.uk`` (at most
         ``PER_HOST_MAX_CONCURRENCY`` at once, starts at least
         ``PER_HOST_MIN_INTERVAL_S`` apart), with the usual ``FETCH_TIMEOUT_S``.
+        A request that timed out is sent once more, only when another
+        ``FETCH_TIMEOUT_S`` still ends before the document's deadline (less
+        ``DEADLINE_MARGIN_S``); with no deadline set, the per-request timeout
+        alone bounds it.
         The ingest pipeline finds this method by duck typing: the fixture
         fetcher has none, so fixture replay never contacts Europe PMC.
 
@@ -373,16 +378,26 @@ class LiveDocumentFetcher:
             The XML bytes, or ``None`` when Europe PMC has no usable full text
             (see ``fetch_europe_pmc_xml``).
         """
-        # A fresh pinned-IP transport per call: the client below closes its
-        # transport on exit, so the pooled one behind ``self._client`` must not
-        # be handed over. A test transport is passed through (zero egress).
-        transport = (
-            self._transport
-            if self._transport is not None
-            else _PinnedIPTransport(self._resolver)
-        )
-        with self._global_semaphore, self._host_slot(EUROPE_PMC_HOST):
-            body = fetch_europe_pmc_xml(pmcid, timeout=FETCH_TIMEOUT_S, transport=transport)
+        for attempt in range(2):
+            # A fresh pinned-IP transport per call: the client below closes its
+            # transport on exit, so the pooled one behind ``self._client`` must not
+            # be handed over. A test transport is passed through (zero egress).
+            transport = (
+                self._transport
+                if self._transport is not None
+                else _PinnedIPTransport(self._resolver)
+            )
+            with self._global_semaphore, self._host_slot(EUROPE_PMC_HOST):
+                body, timed_out = _europe_pmc_attempt(
+                    pmcid, timeout=FETCH_TIMEOUT_S, transport=transport
+                )
+            if (
+                not timed_out
+                or attempt == 1
+                or no_room_before_deadline(self._clock(), FETCH_TIMEOUT_S)
+            ):
+                break
+            log.warning("europe_pmc.retry", pmcid=pmcid, reason="timeout")
         if body is not None:
             # On the shared in-flight byte budget like every other body; the ingest
             # loop releases it through ``release_body`` once the parser has it.
@@ -540,8 +555,7 @@ class LiveDocumentFetcher:
         Returns:
             True after sleeping; False when the retry is given up for the deadline.
         """
-        deadline = FETCH_DEADLINE.get()
-        if deadline is not None and self._clock() + wait_s > deadline - DEADLINE_MARGIN_S:
+        if no_room_before_deadline(self._clock(), wait_s):
             log.warning("fetch_live.retry_past_deadline", url=_redact_url(url), wait_s=wait_s)
             return False
         self._sleep(wait_s)
@@ -596,8 +610,10 @@ class LiveDocumentFetcher:
             )
             return _RetryableStatus(status_code, retry_after_s)
         if status_code in {401, 402}:
+            _log_refusal(url, response)
             return FetchResult(status="error", error="paywall")
         if status_code == 403:
+            _log_refusal(url, response)
             body_result = self._read_capped_body(response)
             if isinstance(body_result, FetchResult):
                 return body_result
@@ -620,6 +636,7 @@ class LiveDocumentFetcher:
             return FetchResult(status="error", error="empty")
         content_type = _classify_content(response.headers.get("content-type"), body)
         if content_type == "text/html" and _has_paywall_marker(body):
+            _log_refusal(url, response)
             self._release_accounted_bytes(len(body))
             return FetchResult(status="error", error="paywall")
         return FetchResult(status="ok", content_type=content_type, body=body)
@@ -889,6 +906,18 @@ def _unwraps_blocked_url(exc: BaseException) -> bool:
     return False
 
 
+def _log_refusal(url: str, response: httpx.Response) -> None:
+    """Log a host's refusal: its HTTP status, the host that answered, and the
+    names of its response headers. Never a header value (a cookie or a token).
+    The host chooses the names, so at most 40 are kept, each cut to 64 characters."""
+    log.info(
+        "fetch_live.refused",
+        status_code=response.status_code,
+        host=urlsplit(url).hostname,
+        header_names=sorted({name[:64] for name in response.headers})[:40],
+    )
+
+
 def _is_timeout_error(exc: Exception) -> bool:
     return isinstance(
         exc,
@@ -957,9 +986,16 @@ def fetch_europe_pmc_xml(
         full text for it (404 and other non-200 answers), the answer is not XML,
         it is too large, or the request fails. Never raises for these outcomes.
     """
+    return _europe_pmc_attempt(pmcid, timeout=timeout, transport=transport)[0]
+
+
+def _europe_pmc_attempt(
+    pmcid: str, *, timeout: float, transport: httpx.BaseTransport | None
+) -> tuple[bytes | None, bool]:
+    """One Europe PMC request: the XML (or ``None``) and whether it timed out."""
     if not isinstance(pmcid, str) or normalise_pmcid(pmcid) != pmcid:
         log.warning("europe_pmc.invalid_pmcid")
-        return None
+        return None, False
     url = EUROPE_PMC_FULL_TEXT_URL.format(pmcid=pmcid)
     try:
         with httpx.Client(
@@ -975,21 +1011,21 @@ def fetch_europe_pmc_xml(
         ) as client, client.stream("GET", url) as response:
             if response.status_code != 200:
                 log.info("europe_pmc.no_full_text", pmcid=pmcid, status_code=response.status_code)
-                return None
+                return None, False
             if _encoding_refused(response):
                 log.warning("europe_pmc.fetch_error", pmcid=pmcid, exc_type="content_encoding")
-                return None
+                return None, False
             body = _read_capped(response)
     except Exception as exc:  # network failures are per-document outcomes, not crashes
         log.warning("europe_pmc.fetch_error", pmcid=pmcid, exc_type=type(exc).__name__)
-        return None
+        return None, _is_timeout_error(exc)
     if body is None:
         log.warning("europe_pmc.too_large", pmcid=pmcid)
-        return None
+        return None, False
     if not _looks_like_xml(body):
         log.info("europe_pmc.not_xml", pmcid=pmcid)
-        return None
-    return body
+        return None, False
+    return body, False
 
 
 def _encoding_refused(response: httpx.Response) -> bool:

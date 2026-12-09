@@ -1238,6 +1238,27 @@ def test_javascript_wall_is_blocked_by_host_not_full_text() -> None:
     assert parse_and_segment(real, "text/html", thin_min=200)["status"] == "ok"
 
 
+def test_a_script_only_stub_page_is_a_refusal_not_empty() -> None:
+    """A publisher's redirect page holds a script and no readable text: the host
+    keeps a bot out, so it is ``blocked_by_host``. A page with no text and no
+    script stays ``empty``."""
+    stub = (
+        b"<html><head><title>Redirecting</title>"
+        b"<script>window.location.replace(document.getElementById('r').value)</script>"
+        b"</head><body><input type='hidden' id='r' value='/science/article/pii/S1'>"
+        b"</body></html>"
+    )
+    assert parse_and_segment(stub, "text/html", thin_min=200) == {
+        "status": "error",
+        "reason": "blocked_by_host",
+    }
+    blank = b"<html><head><title></title></head><body></body></html>"
+    assert parse_and_segment(blank, "text/html", thin_min=200) == {
+        "status": "error",
+        "reason": "empty",
+    }
+
+
 def test_licence_guard() -> None:
     manifest = json.loads(
         (Path(__file__).resolve().parents[2] / "data" / "fulltext_manifest.json").read_text()
@@ -1470,16 +1491,98 @@ def test_idempotency_and_retry(conn: Connection) -> None:
 
     assert second["already_ingested"] == 2
     assert second["ingested"] == 0
-    assert second["fetch_failed"] == 1
+    # The missing file (not_found) is a lasting failure: not tried again.
+    assert second["lasting_failed"] == 1
+    assert second["fetch_failed"] == 0
     assert second["parse_failed"] == 1
-    assert second["by_reason"] == {"not_found": 1, "thin_text": 1}
+    assert second["by_reason"] == {"thin_text": 1}
     assert (
         second["eligible"]
-        == second["ingested"] + second["already_ingested"]
+        == second["ingested"] + second["already_ingested"] + second["lasting_failed"]
         + second["fetch_failed"] + second["parse_failed"]
     )
     n_ft_after = _full_text_snapshot_count(conn, task_id)
     assert n_ft_after == n_ft_before  # no new full-text snapshots on retry
+
+
+def test_a_rerun_does_not_queue_a_lasting_fetch_failure_but_queues_a_passing_one(
+    conn: Connection,
+) -> None:
+    task_id, run_id, scope_id = seed_small_corpus(conn)
+    run_ingest(conn, task_id, run_id, scope_id)
+    failed = dict(list(
+        conn.execute(
+            select(
+                task_source_snapshot.c.full_text_error,
+                task_source_snapshot.c.task_source_snapshot_id,
+            ).where(task_source_snapshot.c.task_id == task_id)
+            .where(task_source_snapshot.c.full_text_error.is_not(None))
+        ).tuples())
+    )
+    missing, timed_out = failed["not_found"], failed["thin_text"]
+    # A timeout is a passing reason: the next run tries the document again.
+    conn.execute(
+        task_source_snapshot.update()
+        .where(task_source_snapshot.c.task_source_snapshot_id == timed_out)
+        .values(full_text_status="fetch_failed", full_text_error="timeout")
+    )
+
+    run_id_2 = seed_run(conn, task_id)
+    second = run_ingest(conn, task_id, run_id_2, scope_id)
+
+    assert second["attempted"] == 1
+    assert second["lasting_failed"] == 1
+    stamped = dict(list(
+        conn.execute(
+            select(
+                task_source_snapshot.c.task_source_snapshot_id,
+                task_source_snapshot.c.ingested_by_run_id,
+            ).where(task_source_snapshot.c.task_source_snapshot_id.in_([missing, timed_out]))
+        ).tuples())
+    )
+    assert stamped[missing] == run_id  # never queued by the rerun
+    assert stamped[timed_out] == run_id_2  # queued and sent again
+
+
+class _NoXmlFetcher(_ScriptedFetcher):
+    """Scripted URLs plus a Europe PMC hook that always gives no XML."""
+
+    def fetch_europe_pmc_xml(self, pmcid: str) -> bytes | None:
+        return None
+
+
+def test_a_rerun_queues_a_document_whose_europe_pmc_fetch_gave_nothing(
+    conn: Connection,
+) -> None:
+    landing = "https://doi.org/10.99999/missing-landing"
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    tss_id = _seed_relevant_acquired(
+        conn, task_id, run_id, scope_id,
+        {
+            "backend": "openalex",
+            "provider_fields": {
+                "ids": {"pmcid": "PMC5264339"},
+                "primary_location": {"landing_page_url": landing},
+            },
+        },
+    )
+    fetcher = _NoXmlFetcher(
+        {landing: ingest_full_text.FetchResult(status="error", error="not_found")}
+    )
+    first = run_ingest(conn, task_id, run_id, scope_id, fetcher=fetcher)
+    assert first["fetch_failed"] == 1
+
+    run_id_2 = seed_run(conn, task_id)
+    second = run_ingest(conn, task_id, run_id_2, scope_id, fetcher=fetcher)
+
+    assert second["lasting_failed"] == 0
+    assert second["attempted"] == 1
+    assert conn.execute(
+        select(task_source_snapshot.c.ingested_by_run_id).where(
+            task_source_snapshot.c.task_source_snapshot_id == tss_id
+        )
+    ).scalar_one() == run_id_2
 
 
 def test_harness_roundtrip_and_events(conn: Connection) -> None:

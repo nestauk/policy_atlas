@@ -1,8 +1,12 @@
 """Event-log append/read-back — ordering and per-task isolation."""
 
+from typing import Any, cast
+
 import pytest
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql import Select
+from structlog.testing import capture_logs
 
 from policy_atlas.core import events
 from tests.helpers import seed_task_and_run
@@ -60,3 +64,56 @@ def test_sequence_is_per_task(conn: Connection) -> None:
     log2 = events.read(conn, pid2)
     assert [e["sequence"] for e in log1] == [1, 2]
     assert [e["sequence"] for e in log2] == [1]
+
+
+class _StaleFirstMax:
+    """A connection whose first sequence read is one behind, as when a competing
+    writer commits between the read and the insert."""
+
+    def __init__(self, conn: Connection) -> None:
+        self._conn = conn
+        self._stale = True
+
+    def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        result = self._conn.execute(statement, *args, **kwargs)
+        if self._stale and isinstance(statement, Select):
+            self._stale = False
+            behind = int(result.scalar_one()) - 1
+
+            class _Behind:
+                def scalar_one(self) -> int:
+                    return behind
+
+            return _Behind()
+        return result
+
+    def begin_nested(self) -> Any:
+        return self._conn.begin_nested()
+
+
+def test_an_append_that_collides_once_logs_one_retry_and_a_clean_one_logs_nothing(
+    conn: Connection,
+) -> None:
+    pid, rid = seed_task_and_run(conn)
+    with capture_logs() as clean:
+        events.append(conn, task_id=pid, run_id=rid, event_type="run.started", payload={})
+    with capture_logs() as retried:
+        events.append(
+            cast("Connection", _StaleFirstMax(conn)),
+            task_id=pid,
+            run_id=rid,
+            event_type="run.completed",
+            payload={"secret": "x"},
+        )
+
+    assert [e["event"] for e in clean] == []
+    assert retried == [
+        {
+            "event": "event_log.append_retried",
+            "log_level": "info",
+            "retries": 1,
+            "task_id": str(pid),
+            "event_type": "run.completed",
+        }
+    ]
+    assert [e["sequence"] for e in events.read(conn, pid)] == [1, 2]

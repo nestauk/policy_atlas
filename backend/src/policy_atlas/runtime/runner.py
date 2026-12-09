@@ -95,6 +95,7 @@ from policy_atlas.runtime.capability_registry import (
     expect_task_plan,
     lattice_for,
     purpose_of_scope,
+    spec_for,
 )
 from policy_atlas.runtime.continuation_state import ContinuationState, ResumeDecision
 from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
@@ -2183,11 +2184,10 @@ def _handle_after_component_boundary(
     authored_options = observation.authored_options
     # FIX 2: a watch triage that PROMOTES escalates an otherwise-non-pausing
     # attended boundary to a generic-floor pause (the m6 rule / "watch-escalated
-    # substance"). Unattended never pauses (mode table), so a promotion there is
+    # substance"). Unattended never pauses (mode table), and an Options scoping
+    # walk raises none of these pauses (ADR 0053), so a promotion there is
     # recorded only. A promotion cannot add a pause where one already happens.
-    promoted_escalation = (
-        observation.promoted and not should_pause and state.plan.steering_mode != "unattended"
-    )
+    promoted_escalation = _promotion_pauses(observation, should_pause=should_pause, state=state)
     if not should_pause and not promoted_escalation:
         # FIX 1: a fired non-lattice floor trigger that did not pause (Unattended)
         # still flows to the collation so review sees it (the floor is never silent).
@@ -2388,9 +2388,7 @@ def _handle_before_component_boundary(
             anomalous=anomalous,
         )
     authored_options = observation.authored_options
-    promoted_escalation = (
-        observation.promoted and not should_pause and state.plan.steering_mode != "unattended"
-    )
+    promoted_escalation = _promotion_pauses(observation, should_pause=should_pause, state=state)
     if not should_pause and not promoted_escalation:
         if triggers:
             flagged_events.append(_trigger_fired_flag(point, triggers))
@@ -2490,7 +2488,8 @@ def _evaluate_boundary(
     payload either way. A non-lattice after_component boundary that carries its own
     floor classes (:data:`FLOOR_BOUNDARY_FOR_COMPONENT`) reads them here:
     when they fire it pauses (attended) or flows them to the watch/collation only
-    (Unattended), with no steer point. A boundary that fires nothing pauses only
+    (Unattended, and an Options scoping walk outside Frequent), with no steer
+    point. A boundary that fires nothing pauses only
     when it is a Frequent generic pause (present in the static pause set).
     """
     name = lattice_name_for(point, state.lattice)
@@ -2526,6 +2525,11 @@ def _evaluate_boundary(
             # generic non-lattice floor menu.
             if state.plan.steering_mode == "unattended":
                 return (False, None, floor)
+            # A capability whose floor triggers do not pause (ADR 0053) flags the
+            # fired floor as under Unattended; only a Frequent walk keeps its
+            # generic pause at the boundary.
+            if not spec_for(state.capability).floor_triggers_pause:
+                return (point in state.pause_points, None, floor)
             return (True, None, floor)
     if point in state.pause_points:
         return (True, None, None)
@@ -5099,6 +5103,22 @@ def _standing_flag(component: str, steer_point: str, *, rule: str, action: str) 
         "rule": rule,
         "action": action,
     }
+
+
+def _promotion_pauses(
+    observation: _WatchObservation, *, should_pause: bool, state: _SteeringState
+) -> bool:
+    """True when the watch's promotion turns a non-pausing boundary into a pause.
+
+    Neither an Unattended walk nor a walk whose capability's floor triggers do
+    not pause (Options scoping) pauses on a promotion; the watch still records it.
+    """
+    return (
+        observation.promoted
+        and not should_pause
+        and state.plan.steering_mode != "unattended"
+        and spec_for(state.capability).floor_triggers_pause
+    )
 
 
 def _trigger_fired_flag(point: PausePoint, triggers: list[dict[str, Any]]) -> dict[str, Any]:

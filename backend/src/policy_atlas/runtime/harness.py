@@ -108,7 +108,8 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
 )
 from policy_atlas.options_scoping.assess.analysts import option_analysts_scope
 from policy_atlas.options_scoping.assess.claims import option_claims_scope
-from policy_atlas.options_scoping.assess.first_read import chain_first_read_scope
+from policy_atlas.options_scoping.assess.first_read import chain_first_read_scope, landed_reader
+from policy_atlas.options_scoping.assess.limits import SCOPING_EXTRACT_MAX_CONCURRENT
 from policy_atlas.options_scoping.assess.map import option_map_scope
 from policy_atlas.options_scoping.assess.options import assess_options_scope
 from policy_atlas.options_scoping.assess.page import page_write_scope
@@ -149,7 +150,6 @@ from policy_atlas.theory_of_change.check import figures as toc_figures
 from policy_atlas.theory_of_change.draft import toc_draft_scope
 
 log = structlog.get_logger()
-
 
 def safe_error(exc: BaseException) -> str:
     """Return the text a failed component may persist to the event log.
@@ -309,13 +309,39 @@ def _run_appraise(state: HarnessState) -> HarnessState:
 
 
 def _run_ingest_full_text(state: HarnessState) -> HarnessState:
-    sources_fn = functools.partial(
-        ingest_full_text_sources,
-        fetcher=state["document_fetcher"],
-        embedder=state["embedding_backend"],
-        queue=state["ingest_queue"],
-        connect=state["ingest_connect"],
-    )
+    connect = state["ingest_connect"]
+    reads_backend = state["reads_backend"]
+
+    def sources_fn(
+        conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID, context: IngestFullTextContext
+    ) -> dict[str, Any]:
+        # An Options scoping walk (no embedding) starts its first read as documents land.
+        reader = (
+            landed_reader(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                context=ScopeContext(
+                    scope_id=context.scope_id, intent=context.intent, context=context.context
+                ),
+                backend=reads_backend,
+                connect=connect,
+            )
+            if connect is not None
+            else None
+        )
+        return ingest_full_text_sources(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            context=context,
+            fetcher=state["document_fetcher"],
+            embedder=state["embedding_backend"],
+            queue=state["ingest_queue"],
+            connect=connect,
+            reader=reader,
+        )
+
     return _run_scope_component(state, IngestFullTextContext, sources_fn)
 
 
@@ -474,6 +500,7 @@ def _extract_interventions_scope(
         interventions_context=_scope_tagging_context(
             conn, task_id=task_id, scope_id=context.scope_id
         ),
+        max_concurrent=SCOPING_EXTRACT_MAX_CONCURRENT,
     )
 
 

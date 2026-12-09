@@ -1,8 +1,8 @@
 """The ``option_preferences`` step: the option against the plan's preferences; then ``assessed``.
 
-The plan's preferences are numbered as the longlist's constrain step numbers
-them (``pref-1``, ``pref-2`` ...: the plan's preferences in order, the default
-transferability preference left out). One call checks them against the
+The plan's preferences are numbered ``pref-1``, ``pref-2`` ... in the plan's
+order, the default transferability preference included: the longlist's
+constrain step leaves it out, so it is checked here. One call checks them against the
 ``takes`` and ``here`` papers and the page's ratings. Each is stored on
 ``option_assessment.preference_checks`` as ``{id, preference, result,
 reason}``; an id the plan did not give is dropped, and a preference the answer
@@ -82,7 +82,7 @@ def option_preferences_scope(
     del connect
     row = assessment_for_step(conn, task_id=task_id, context=context)
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    _, preferences = _constraint_lists(plan)
+    _, preferences = _constraint_lists(plan, with_transferability=True)
     usage = UsageAccumulator()
     checks: list[dict[str, Any]] = []
     if preferences:

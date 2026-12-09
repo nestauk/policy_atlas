@@ -87,6 +87,7 @@ OA_SELECT: tuple[str, ...] = (
     "type",
     "primary_location",
     "best_oa_location",
+    "locations",
     "open_access",
     "topics",
     "primary_topic",
@@ -227,7 +228,7 @@ class _TransportMixin:
         response.raise_for_status()
         return response.json()
 
-    def _wait_rate_limit(self, *, min_interval_s: float | None = None) -> None:
+    def _wait_rate_limit(self) -> None:
         """Sleep until ``_min_interval_s`` has passed since the last request.
 
         Shared by both backends so neither can burst past its provider's rate
@@ -235,7 +236,7 @@ class _TransportMixin:
         ignored pacing would arrive during exactly the overload that caused the
         failure.
         """
-        interval_s = self._min_interval_s if min_interval_s is None else min_interval_s
+        interval_s = self._min_interval_s
         if interval_s <= 0:
             return
         now = _monotonic()
@@ -265,7 +266,7 @@ class _TransportMixin:
         params: dict[str, str],
         *,
         overton_retry_wait: bool = False,
-        min_interval_s: float | None = None,
+        shared_pacer: "_SharedPacer | None" = None,
     ) -> Any:
         host = _host_from_url(url)
         cache_ttl_s = _search_cache_ttl_s()
@@ -277,13 +278,18 @@ class _TransportMixin:
 
         attempts = 0
         while True:
+            paced_at = time.perf_counter()
+            if shared_pacer is not None:
+                shared_pacer.wait()
             with self._pace_lock:
-                self._wait_rate_limit(min_interval_s=min_interval_s)
+                self._wait_rate_limit()
                 self.http_calls += 1
+            sent_at = time.perf_counter()
             try:
                 data = self._fetch(url, dict(params))
             except Exception as exc:
                 redacted = _redacted_error(exc, host)
+                _log_request(host, sent_at, redacted.status_code, sent_at - paced_at)
                 retryable = _is_retryable_error(exc, redacted)
                 if attempts + 1 >= RETRY_MAX_ATTEMPTS or not retryable:
                     log.warning(
@@ -309,9 +315,41 @@ class _TransportMixin:
                 attempts += 1
                 continue
 
+            # A fetch that returns has passed ``raise_for_status``: the provider answered 200.
+            _log_request(host, sent_at, 200, sent_at - paced_at)
             if cache_key is not None and _cacheable_payload(data):
                 _search_cache_set(cache_key, data)
             return data
+
+
+def _log_request(host: str, sent_at: float, status_code: int | None, pacing_wait_s: float) -> None:
+    """Write one line for one search request: never the path, query, params or key."""
+    log.info(
+        "search.http_request",
+        host=host,
+        ms=round((time.perf_counter() - sent_at) * 1000),
+        status_code=status_code,
+        pacing_wait_ms=round(pacing_wait_s * 1000),
+    )
+
+
+class _SharedPacer(_TransportMixin):
+    """The pacing of ``_TransportMixin`` alone, kept once for the whole process."""
+
+    def __init__(self, min_interval_s: float) -> None:
+        self._min_interval_s = min_interval_s
+        self._last_request_at = None
+        self._pace_lock = threading.Lock()
+
+    def wait(self) -> None:
+        """Sleep until the interval has passed since the last request of any caller."""
+        with self._pace_lock:
+            self._wait_rate_limit()
+
+
+# OpenAlex limits semantic search per key, not per backend object: every backend
+# bundle in the process waits on this one pacer.
+_OPENALEX_SEMANTIC_PACER = _SharedPacer(OPENALEX_SEMANTIC_MIN_INTERVAL_S)
 
 
 class OpenAlexLiveBackend(_TransportMixin):
@@ -416,7 +454,7 @@ class OpenAlexLiveBackend(_TransportMixin):
         data = self._request_json(
             f"{OPENALEX_HOST}/works",
             params,
-            min_interval_s=OPENALEX_SEMANTIC_MIN_INTERVAL_S,
+            shared_pacer=_OPENALEX_SEMANTIC_PACER,
         )
         return _results_array(data, _host_from_url(OPENALEX_HOST))[:limit]
 
@@ -609,9 +647,28 @@ class OvertonLiveBackend(_TransportMixin):
 
     def __init__(self, api_key: str, *, fetch: _Fetch | None = None):
         self._api_key = api_key
-        self.last_post_filter_excluded: int | None = None
-        self.last_pages: int | None = None
+        # Per thread: the search loop sends several searches at once and reads
+        # each search's counts in the thread that ran it.
+        self._last = threading.local()
         self._init_transport(fetch)
+
+    @property
+    def last_pages(self) -> int | None:
+        """Pages fetched by this thread's last search."""
+        return cast(int | None, getattr(self._last, "pages", None))
+
+    @last_pages.setter
+    def last_pages(self, value: int | None) -> None:
+        self._last.pages = value
+
+    @property
+    def last_post_filter_excluded(self) -> int | None:
+        """Records the source-country filter dropped in this thread's last search."""
+        return cast(int | None, getattr(self._last, "excluded", None))
+
+    @last_post_filter_excluded.setter
+    def last_post_filter_excluded(self, value: int | None) -> None:
+        self._last.excluded = value
 
     def search(
         self,
@@ -701,7 +758,7 @@ class OvertonLiveBackend(_TransportMixin):
             else:
                 data = self._request_json(next_url, {}, overton_retry_wait=True)
             response = _json_object(data, _host_from_url(OVERTON_HOST))
-            self.last_pages += 1
+            self.last_pages = (self.last_pages or 0) + 1
             page_results = _results_array(response, _host_from_url(OVERTON_HOST))
             if source_country_post_filter is None:
                 remaining = limit - len(records)

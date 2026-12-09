@@ -19,11 +19,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.core.embeddings import ConnectFactory
-from policy_atlas.core.schema import option, option_assessment, scoping_paper
+from policy_atlas.core.schema import option, option_assessment, scoping_paper, task_plan
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.shortlist.shortlist_note import PLACE_STATES
 
@@ -268,6 +268,42 @@ def shortlisted_options(conn: Connection, task_id: uuid.UUID) -> list[Any]:
             .where(option.c.shortlist_state.in_(PLACE_STATES))
             .order_by(option.c.shortlist_state, option.c.name, option.c.option_id)
         )
+    )
+
+
+def shortlist_awaits_review(conn: Connection, task_id: uuid.UUID) -> bool:
+    """Whether the shortlist waits for its owner, in one statement.
+
+    True when an option holds a place on the shortlist, no assessment row
+    exists, and the current plan is not unattended (an unattended plan moves
+    on to its assessment by itself). The caller has already checked the
+    task's kind, its longlist, its active walk and how its latest walk ended.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+
+    Returns:
+        Whether the shortlist waits for its owner.
+    """
+    holds_place = exists().where(
+        option.c.task_id == task_id,
+        option.c.merged_into_option_id.is_(None),
+        option.c.shortlist_state.in_(PLACE_STATES),
+    )
+    assessed = exists().where(option_assessment.c.task_id == task_id)
+    steering_mode = (
+        select(task_plan.c.payload["steering_mode"].astext)
+        .where(task_plan.c.task_id == task_id)
+        .where(task_plan.c.status == "approved")
+        .order_by(task_plan.c.version.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return bool(
+        conn.execute(
+            select(holds_place & ~assessed & steering_mode.is_distinct_from("unattended"))
+        ).scalar()
     )
 
 

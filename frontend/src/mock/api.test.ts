@@ -774,17 +774,31 @@ describe("mock API", () => {
       expect(filled.shortlist).toEqual({ state: "proposed", reason: "Mock reason: names a fact on the card." });
     });
 
+    const addOption = async (text: string) =>
+      (await (
+        await mockFetch(`${base}/options`, { method: "POST", body: JSON.stringify({ text }) })
+      ).json()) as { option: { option_id: string; shortlist: { state: string; reason: string | null } | null } };
+
+    it("an added option holds an added-by-you place at once and no place moves", async () => {
+      resetMockScenario();
+      const before = await longlist();
+      const { option } = await addOption("Option A");
+      expect(option.shortlist).toEqual({ state: "added_by_you", reason: null });
+      const after = await longlist();
+      expect(after.options.find((entry) => entry.option_id === option.option_id)!.shortlist?.state).toBe("added_by_you");
+      for (const earlier of before.options) {
+        expect(after.options.find((entry) => entry.option_id === earlier.option_id)!.shortlist).toEqual(earlier.shortlist);
+      }
+      resetMockScenario();
+    });
+
     it("suggest still adds one place when five or more places are held", async () => {
       resetMockScenario();
       const added: string[] = [];
-      for (const text of ["Option A", "Option B", "Option C", "Option D"]) {
-        const body = (await (
-          await mockFetch(`${base}/options`, { method: "POST", body: JSON.stringify({ text }) })
-        ).json()) as { option: { option_id: string } };
-        added.push(body.option.option_id);
-      }
-      // Two places in the fixture plus three added by you: five held, one open.
-      for (const id of added.slice(0, 3)) await post(`/options/${id}/shortlist`);
+      for (const text of ["Option A", "Option B", "Option C", "Option D"]) added.push((await addOption(text)).option.option_id);
+      // Two places in the fixture plus four added by you; taking the last one
+      // off leaves five held and that one open.
+      await post(`/options/${added[3]}/unshortlist`);
       const response = await post("/shortlist/suggest");
       expect(response.status).toBe(202);
       const after = await longlist();

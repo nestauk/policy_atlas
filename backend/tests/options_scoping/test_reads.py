@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,10 +15,21 @@ from openai.types.chat import ChatCompletionMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.core import events, liveness
+from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
 from policy_atlas.core.inference import StubEchoProvider
 from policy_atlas.core.openai_client import AnswerCutOff
 from policy_atlas.core.schema import chunk, document_read, source_snapshot, task_source_snapshot
+from policy_atlas.core.usage import TokenUsage
+from policy_atlas.evidence_search.sourcing import ingest_full_text as ingest_full_text_module
+from policy_atlas.evidence_search.sourcing.ingest_full_text import (
+    IngestFullTextContext,
+    ingest_full_text_sources,
+)
+from policy_atlas.evidence_search.sourcing.ingest_queue import SendResult
+from policy_atlas.options_scoping.assess.first_read import landed_reader
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.reads import first_read as first_read_module
 from policy_atlas.options_scoping.reads.first_read import chosen_documents, first_read_scope
 from policy_atlas.options_scoping.reads.first_read_prompt import FirstReadWire, ReadNote
 from policy_atlas.options_scoping.reads.handles import document_handle, resolve_handle
@@ -209,37 +224,33 @@ def _wire(notes: list[ReadNote]) -> FirstReadWire:
         kind="statistics_or_audit",
         publisher_kind="government",
         schemes=[],
-        data_years="2023",
         notes=notes,
         outline=[],
-        not_covered="Costs.",
     )
 
 
-def _note(quote: str) -> ReadNote:
+def _note(line_from: int, line_to: int) -> ReadNote:
     return ReadNote(
-        topic="problem", note="A note.", basis="measured", quote=quote, line_from=1, line_to=1
+        topic="problem", note="A note.", basis="measured", line_from=line_from, line_to=line_to
     )
 
 
 # --- the first read -----------------------------------------------------------
 
 
-def test_a_note_whose_quote_is_not_in_the_text_is_removed_and_counted(conn: Connection) -> None:
+def test_a_note_whose_range_runs_past_the_text_is_dropped_and_counted(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
     tss_id = _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
-    backend = StubReadsBackend(
-        lambda _messages: _wire(
-            [_note("Fares rose by 12 percent"), _note("Fares fell by half")]
-        )
-    )
+    backend = StubReadsBackend(lambda _messages: _wire([_note(1, 1), _note(1, 2), _note(2, 1)]))
 
     summary = _first_read(conn, task_id, walk, backend)
 
     (row,) = _reads(conn, task_id, "first_read")
-    assert [note["quote"] for note in row.content["notes"]] == ["Fares rose by 12 percent"]
-    assert row.content["quotes_removed"] == 1
-    assert summary["quotes_removed"] == 1
+    assert [note["quote"] for note in row.content["notes"]] == [
+        "Fares rose by 12 percent in 2023."
+    ]
+    assert row.content["notes_out_of_range"] == 2
+    assert summary["notes_out_of_range"] == 2
     card = conn.execute(
         select(task_source_snapshot.c.card).where(
             task_source_snapshot.c.task_source_snapshot_id == tss_id
@@ -248,29 +259,34 @@ def test_a_note_whose_quote_is_not_in_the_text_is_removed_and_counted(conn: Conn
     assert card == "A council report on bus fares."
 
 
-def test_a_note_is_stored_with_the_lines_its_quote_is_found_on(conn: Connection) -> None:
+def test_a_note_is_stored_with_the_quote_taken_from_its_lines(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
-    _document_row(conn, task_id, walk, ["Bus use fell.", "Fares rose by 12 percent in 2023."])
-    backend = StubReadsBackend(lambda _messages: _wire([_note("Fares rose by 12 percent")]))
+    _document_row(
+        conn, task_id, walk, ["Bus use fell.", "Fares rose by  12 percent\nin 2023.", "End."]
+    )
+    backend = StubReadsBackend(lambda _messages: _wire([_note(2, 3)]))
 
     _first_read(conn, task_id, walk, backend)
 
     (row,) = _reads(conn, task_id, "first_read")
     (note,) = row.content["notes"]
-    assert (note["line_from"], note["line_to"]) == (2, 2)
+    assert (note["line_from"], note["line_to"]) == (2, 3)
+    assert note["quote"] == "Fares rose by 12 percent in 2023."
 
 
-def test_two_notes_that_quote_a_repeated_sentence_get_its_two_places(conn: Connection) -> None:
+def test_a_note_pointing_to_more_than_eight_lines_keeps_its_range_and_quotes_the_first_eight(
+    conn: Connection,
+) -> None:
     task_id, walk = _scoping_walk(conn)
-    _document_row(conn, task_id, walk, ["Fares rose.", "Bus use fell.", "Fares rose."])
-    backend = StubReadsBackend(
-        lambda _messages: _wire([_note("Fares rose."), _note("Fares rose.")])
-    )
+    _document_row(conn, task_id, walk, [f"Line {i}." for i in range(1, 13)])
+    backend = StubReadsBackend(lambda _messages: _wire([_note(2, 12)]))
 
     _first_read(conn, task_id, walk, backend)
 
     (row,) = _reads(conn, task_id, "first_read")
-    assert [(n["line_from"], n["line_to"]) for n in row.content["notes"]] == [(1, 1), (3, 3)]
+    (note,) = row.content["notes"]
+    assert (note["line_from"], note["line_to"]) == (2, 12)
+    assert note["quote"] == " ".join(f"Line {i}." for i in range(2, 10))
 
 
 def test_a_second_run_makes_no_second_first_read(conn: Connection) -> None:
@@ -427,6 +443,304 @@ def test_document_text_holding_template_braces_reaches_the_model_unchanged(
     assert "The {title} {{report}}" in messages[-1]["content"]
 
 
+# --- the first read as documents land -----------------------------------------
+
+
+class _LandingQueue:
+    """A queue whose documents land one at a time, one at each poll wait.
+
+    Landing writes a final status on its own committed transaction, as a fetch
+    worker does. ``at_wait`` runs a check before the n-th wait's landing.
+    """
+
+    stage_deadline_s = 600.0
+
+    def __init__(self, engine: Engine, order: list[uuid.UUID]) -> None:
+        self.engine = engine
+        self.order = order
+        self.waits = 0
+        self.at_wait: dict[int, Any] = {}
+
+    def send(self, messages: Any) -> SendResult:
+        return SendResult(sent=[m["link_row_id"] for m in messages])
+
+    def clock(self) -> float:
+        return float(self.waits)
+
+    def sleep(self, _seconds: float) -> None:
+        self.waits += 1
+        if self.waits in self.at_wait:
+            self.at_wait[self.waits]()
+        if self.waits <= len(self.order):
+            with self.engine.begin() as c:
+                c.execute(
+                    task_source_snapshot.update()
+                    .where(
+                        task_source_snapshot.c.task_source_snapshot_id
+                        == self.order[self.waits - 1]
+                    )
+                    .values(full_text_status="fetch_failed", full_text_error="paywall")
+                )
+
+
+class _PricedReads(StubReadsBackend):
+    """The stub reads backend, with a token count on each first read."""
+
+    def first_read(self, messages: list[ChatCompletionMessageParam]) -> Any:
+        wire, _ = super().first_read(messages)
+        return wire, TokenUsage(prompt=100, completion=10, total=110)
+
+
+def _landing_walk(engine: Engine, n: int) -> tuple[uuid.UUID, Any, list[uuid.UUID]]:
+    """A committed baseline walk with no embedding and ``n`` screened-in documents."""
+    with engine.begin() as conn:
+        task_id, _ = seed_task_and_run(conn)
+        walk = seed_walk(
+            conn,
+            task_id,
+            purpose="baseline",
+            plan_payload=scoping_plan().model_dump(mode="json"),
+            context={NO_EMBEDDING_KEY: True},
+            with_run=True,
+        )
+        docs = [
+            _document_row(conn, task_id, walk, [f"Document {i}: fares rose by {i} percent."])
+            for i in range(n)
+        ]
+    return task_id, walk, docs
+
+
+def _ingest_with_reader(
+    engine: Engine, task_id: uuid.UUID, walk: Any, queue: _LandingQueue, backend: Any
+) -> dict[str, Any]:
+    context = ScopeContext(
+        scope_id=walk.scope_id, intent="baseline", context={NO_EMBEDDING_KEY: True}
+    )
+    with engine.connect() as conn:
+        reader = landed_reader(
+            conn, task_id=task_id, run_id=walk.run_id, context=context, backend=backend,
+            connect=engine.begin,
+        )
+        summary = ingest_full_text_sources(
+            conn,
+            task_id=task_id,
+            run_id=walk.run_id,
+            context=IngestFullTextContext(
+                scope_id=walk.scope_id, intent="baseline", context=context.context
+            ),
+            fetcher=None,  # type: ignore[arg-type]  # the queue never fetches
+            queue=queue,
+            connect=engine.begin,
+            poll_interval_s=1.0,
+            clock=queue.clock,
+            sleep=queue.sleep,
+            reader=reader,
+        )
+        conn.commit()
+    return summary
+
+
+def _wait_for_read(engine: Engine, task_id: uuid.UUID, tss_id: uuid.UUID) -> bool:
+    for _ in range(200):
+        with engine.connect() as conn:
+            rows = _reads(conn, task_id, "first_read")
+        if any(row.task_source_snapshot_id == tss_id for row in rows):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_landed_document_is_read_before_the_fetch_stage_returns(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+        queue = _LandingQueue(engine, docs)
+        seen: list[bool] = []
+        # The first document lands at the first wait; at the second wait the
+        # second has not landed and the stage is still polling.
+        queue.at_wait[2] = lambda: seen.append(_wait_for_read(engine, task_id, docs[0]))
+
+        summary = _ingest_with_reader(engine, task_id, walk, queue, StubReadsBackend())
+
+        assert seen == [True]
+        assert summary["first_read"]["read"] == 2
+        assert summary["fetch_failed"] == 2
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_failed_fetch_stage_drops_the_reads_still_waiting(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id: uuid.UUID | None = None
+    release = threading.Event()
+    three_submitted = threading.Event()
+    failed = threading.Event()
+    submitted: list[object] = []
+    calls_after_failure: list[bool] = []
+
+    class _Pool(ThreadPoolExecutor):
+        # Cancels the waiting reads before the running one may finish, so no
+        # worker can pick up a waiting read in between.
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+            submitted.append(fn)
+            if len(submitted) == 3:
+                three_submitted.set()
+            return super().submit(fn, *args, **kwargs)
+
+        def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+            super().shutdown(wait=False, cancel_futures=cancel_futures)
+            release.set()
+            super().shutdown(wait=wait)
+
+    monkeypatch.setattr(first_read_module, "FIRST_READ_WIDTH", 1)
+    monkeypatch.setattr(first_read_module, "ThreadPoolExecutor", _Pool)
+
+    def answer(_messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        calls_after_failure.append(failed.is_set())
+        assert release.wait(30)
+        return _wire([])
+
+    def fail_the_stage() -> None:
+        assert three_submitted.wait(30)
+        failed.set()
+        raise RuntimeError("the fetch stage failed")
+
+    try:
+        task_id, walk, docs = _landing_walk(engine, 4)
+        queue = _LandingQueue(engine, docs)
+        # Three documents have landed and been handed over; one read runs, two wait.
+        queue.at_wait[4] = fail_the_stage
+
+        with pytest.raises(RuntimeError, match="the fetch stage failed"):
+            _ingest_with_reader(engine, task_id, walk, queue, StubReadsBackend(answer))
+
+        assert calls_after_failure == [False]
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_the_landed_reader_publishes_no_progress_line_of_its_own(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id: uuid.UUID | None = None
+    lines: list[str] = []
+    monkeypatch.setattr(
+        liveness, "publish_progress", lambda **kwargs: lines.append(kwargs["activity"])
+    )
+    monkeypatch.setattr(
+        ingest_full_text_module, "publish_progress", lambda **kwargs: lines.append("ingest")
+    )
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        summary = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), StubReadsBackend()
+        )
+
+        assert summary["first_read"]["read"] == 2
+        assert lines and set(lines) == {"ingest"}
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_after_early_reads_the_step_reads_each_document_once_and_counts_them_read(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+        backend = StubReadsBackend()
+        _ingest_with_reader(engine, task_id, walk, _LandingQueue(engine, docs), backend)
+
+        with engine.connect() as conn:
+            summary = _first_read(conn, task_id, walk, backend)
+            rows = _reads(conn, task_id, "first_read")
+
+        assert sorted(r.task_source_snapshot_id for r in rows) == sorted(docs)
+        assert (summary["read"], summary["already_read"]) == (0, 2)
+        assert len(backend.calls) == 2
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_the_fetch_stage_summary_carries_the_early_reads_usage(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        summary = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), _PricedReads()
+        )
+
+        assert summary["usage_totals"]["prompt"] == 200
+        assert summary["usage_totals"]["total"] == 220
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_document_whose_early_read_failed_is_not_read_again_by_the_step(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+            if "Document 0" in str(messages[-1]["content"]):
+                raise RuntimeError("provider down")
+            return _wire([])
+
+        stage = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), StubReadsBackend(answer)
+        )
+        with engine.begin() as conn:  # as the runner records the stage's end
+            events.append(
+                conn, task_id=task_id, run_id=walk.run_id, event_type="component.completed",
+                payload={"component": "ingest_full_text", **stage},
+            )
+        backend = StubReadsBackend()
+        with engine.connect() as conn:
+            summary = _first_read(conn, task_id, walk, backend)
+
+        assert stage["first_read"]["failed"] == 1
+        assert backend.calls == []
+        assert (summary["read"], summary["already_read"], summary["failed"]) == (0, 1, 1)
+        assert summary["failed_documents"] == ["A document"]
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_reader_error_leaves_the_fetch_stage_counts_and_statuses_unchanged(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id: uuid.UUID | None = None
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the reader's load failed")
+
+    monkeypatch.setattr(first_read_module, "load_documents", broken)
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        summary = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), StubReadsBackend()
+        )
+
+        assert (summary["eligible"], summary["attempted"]) == (2, 2)
+        assert (summary["fetch_failed"], summary["by_reason"]) == (2, {"paywall": 2})
+        assert summary["first_read"]["read"] == 0
+        with engine.connect() as conn:
+            statuses = conn.execute(
+                select(task_source_snapshot.c.full_text_status).where(
+                    task_source_snapshot.c.task_source_snapshot_id.in_(docs)
+                )
+            ).scalars().all()
+        assert statuses == ["fetch_failed", "fetch_failed"]
+    finally:
+        _cleanup(engine, task_id)
+
+
 # --- the tools ----------------------------------------------------------------
 
 
@@ -485,6 +799,53 @@ def test_search_finds_a_phrase_across_a_line_break_with_the_lines_around_it(
     assert hit["lines"] == "1| Intro.\n2| The bus\n3| fare cap held.\n4| End."
 
 
+def test_two_search_hits_five_lines_apart_give_an_analyst_one_window_with_every_line_once(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    lines = [f"Line {n}." for n in range(1, 13)]
+    lines[2], lines[7] = "The fare cap.", "A fare rise."
+    own = _document_row(conn, task_id, walk, ["\n".join(lines)])
+
+    result = _tools(conn, task_id, {own}).search_text("fare")
+
+    (hit,) = result["hits"]
+    assert result["total"] == 2
+    assert (hit["line"], hit["also_at"]) == (3, [8])
+    assert hit["lines"] == "\n".join(f"{n}| {lines[n - 1]}" for n in range(1, 11))
+
+
+def test_search_hits_five_lines_apart_stay_two_windows_for_chat(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    lines = [f"Line {n}." for n in range(1, 13)]
+    lines[2], lines[7] = "The fare cap.", "A fare rise."
+    own = _document_row(conn, task_id, walk, ["\n".join(lines)])
+    tools = replace(_tools(conn, task_id, {own}), purpose="chat")
+
+    result = tools.search_text("fare")
+
+    assert [hit["line"] for hit in result["hits"]] == [3, 8]
+
+
+def test_notes_give_an_analyst_the_quotes_without_the_card_and_chat_the_card(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    _first_read(conn, task_id, walk, StubReadsBackend())
+    analyst = _tools(conn, task_id, {own})
+
+    for_analyst = analyst.document_notes(document_handle(own))
+    for_chat = replace(analyst, purpose="chat").document_notes(document_handle(own))
+
+    assert "card" not in for_analyst
+    assert [note["quote"] for note in for_analyst["notes"]] == [
+        "Fares rose by 12 percent in 2023."
+    ]
+    assert for_chat["card"] == "Stub card."
+    assert for_chat["notes"] == for_analyst["notes"]
+
+
 def test_search_refuses_too_few_letters_and_too_many_words(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
     own = _document_row(conn, task_id, walk, ["The bus fare cap held."])
@@ -492,6 +853,21 @@ def test_search_refuses_too_few_letters_and_too_many_words(conn: Connection) -> 
 
     assert "error" in tools.search_text("e")
     assert "error" in tools.search_text("a b c d e f g h i")
+
+
+def test_the_notes_tool_gives_a_first_read_note_with_the_quote_from_its_lines(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["Bus use fell.", "Fares rose\nby 12 percent."])
+    _first_read(conn, task_id, walk, StubReadsBackend(lambda _messages: _wire([_note(2, 3)])))
+
+    notes = _tools(conn, task_id, {own}).document_notes(document_handle(own))
+
+    (note,) = notes["notes"]
+    assert (note["quote"], note["line_from"], note["line_to"]) == (
+        "Fares rose by 12 percent.", 2, 3
+    )
 
 
 def test_notes_of_a_document_with_no_first_read_are_its_numbered_abstract(

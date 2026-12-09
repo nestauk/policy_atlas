@@ -411,7 +411,7 @@ _FIRST_LINE = re.compile(r"^(\d+)\| (.+)$", re.MULTILINE)
 
 
 def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
-    """A first read whose one note quotes the first numbered line it was sent."""
+    """A first read whose one note points to the first numbered line it was sent."""
     content = str(messages[-1].get("content", ""))
     first = _FIRST_LINE.search(content.split("THE TEXT, with line numbers (data):", 1)[-1])
     notes = (
@@ -420,7 +420,6 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
                 topic="problem",
                 note="Stub note.",
                 basis="measured",
-                quote=" ".join(first.group(2).split()[:40]),
                 line_from=int(first.group(1)),
                 line_to=int(first.group(1)),
             )
@@ -434,10 +433,8 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
         kind="other",
         publisher_kind="other",
         schemes=[],
-        data_years=None,
         notes=notes,
         outline=[OutlinePart(line_from=1, line_to=last, holds="Stub outline.")],
-        not_covered="Stub.",
     )
 
 
@@ -447,9 +444,6 @@ def _stub_paper[P: AnalystPaperWire](wire: type[P]) -> P:
         "paper_markdown": "Stub paper.",
         "how_sure": "Stub.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
     for name, field in wire.model_fields.items():
         origin = get_origin(field.annotation)

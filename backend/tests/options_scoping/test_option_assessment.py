@@ -7,13 +7,20 @@ its own records and the stub reads backend, then reads the stored rows.
 
 from __future__ import annotations
 
+import json
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+import openai
 import pytest
+from openai.lib._parsing._completions import type_to_response_format_param
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -22,12 +29,15 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api.deps import get_executor, get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
+    capability_run,
     chunk,
     chunk_embedding,
     document_read,
     option,
     option_assessment,
+    runs,
     scoping_paper,
+    source_screening_result,
     source_snapshot,
     task_source_snapshot,
 )
@@ -36,14 +46,29 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
     OPTION_FIRST_PAPERS,
     OPTION_PAPER_QUESTIONS,
     HappenedPaperWire,
+    OptionPaperKind,
+    build_option_analyst_brief,
+    option_paper_wire,
 )
+from policy_atlas.options_scoping.assess.inputs import held_documents
 from policy_atlas.options_scoping.assess.limits import OPTION_LANE_SEARCH_LIMIT
 from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
+from policy_atlas.options_scoping.assess.placement_prompt import (
+    Placement,
+    build_option_placement_messages,
+)
 from policy_atlas.options_scoping.assess.scheme_ledger_prompt import SchemeLedgerWire
 from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
 from policy_atlas.options_scoping.assess.search_plan import planned_groups
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
-from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend, _data_after
+from policy_atlas.options_scoping.reads.analyst_prompt import build_analyst_messages
+from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
+from policy_atlas.options_scoping.reads.reads_backend import (
+    OpenAIReadsBackend,
+    StubReadsBackend,
+    _data_after,
+)
+from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.runner import RunnerBackends
 from tests.api.org_support import tenancy_client
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
@@ -51,7 +76,14 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _Built, _org_build
-from tests.helpers import oa_record, seed_baseline
+from tests.helpers import (
+    oa_record,
+    seed_baseline,
+    seed_ingested_full_text,
+    seed_screening_result,
+    seed_source,
+    structured_response,
+)
 from tests.options_scoping.test_assessment_walks import _assess, _shortlist
 
 #: The record each lane's stub query finds; ``against`` finds one the screen drops.
@@ -166,14 +198,16 @@ def _map(messages: list[ChatCompletionMessageParam]) -> BaseModel:
     )
 
 
+def _brief_text(opening: list[Any]) -> str:
+    """An analyst's user message, its text parts joined."""
+    return "".join(part["text"] for part in opening[-1]["content"])
+
+
 def _paper_fields(kind: str) -> dict[str, Any]:
     return {
         "paper_markdown": f"The {kind} paper.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
 
 
@@ -190,7 +224,7 @@ class _Analysts(StubReadsBackend):
         self.briefs: dict[str, list[str]] = {}
 
     def analyst_turn(self, **kwargs: Any) -> Any:
-        brief = str(kwargs["opening"][-1]["content"])
+        brief = _brief_text(kwargs["opening"])
         kind = next(
             k for k, q in OPTION_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
         )
@@ -507,6 +541,179 @@ def test_a_failed_screen_batch_keeps_its_documents(
     assert row.basis["held"] == 3
 
 
+def _baseline_documents(
+    engine: Engine, seeded: dict[str, uuid.UUID] | None = None
+) -> Callable[[_Built, uuid.UUID], None]:
+    """Seed a baseline whose screen kept three documents: two held in full, one not.
+
+    ``seeded`` receives each document's row by title.
+    """
+
+    def before(built: _Built, option_id: uuid.UUID) -> None:
+        with engine.begin() as conn:
+            seed_baseline(
+                conn, task_id=built.task_id, scope_id=built.scope_id, run_id=built.run_id
+            )
+            scope_id = conn.execute(
+                select(capability_run.c.evidence_scope_id)
+                .join(runs, runs.c.capability_run_id == capability_run.c.capability_run_id)
+                .where(runs.c.run_id == built.run_id)
+            ).scalar_one()
+            for title, in_full in (
+                ("Baseline paper kept", True),
+                ("Dropped baseline paper", True),
+                ("Baseline paper with an abstract only", False),
+            ):
+                _, tss_id = seed_source(
+                    conn,
+                    built.task_id,
+                    {"title": title, "abstract": "An abstract.", "backend": "openalex"},
+                )
+                seed_screening_result(conn, built.task_id, built.run_id, scope_id, tss_id)
+                if seeded is not None:
+                    seeded[title] = tss_id
+                if in_full:
+                    seed_ingested_full_text(conn, tss_id=tss_id, chunks=["Full text."])
+                    conn.execute(
+                        document_read.insert().values(
+                            document_read_id=uuid.uuid4(),
+                            task_id=built.task_id,
+                            task_source_snapshot_id=tss_id,
+                            purpose="first_read",
+                            step="first_read",
+                            prompt_version="first_read_v1",
+                            line_policy="lines_v1",
+                            content={"notes": []},
+                            created_at=datetime.now(UTC),
+                        )
+                    )
+
+    return before
+
+
+def _screen_drops_dropped(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    """Keep every document whose title does not start with "Dropped"."""
+    documents = _data_after(messages, "the lane\nthat found it):")
+    return OptionScreenWire.model_validate(
+        {
+            "decisions": [
+                {
+                    "id": item["id"],
+                    "keep": not str(item["title"]).startswith("Dropped"),
+                    "about": "option",
+                    "worth": 3,
+                    "why": "Stub.",
+                }
+                for item in documents
+            ]
+        }
+    )
+
+
+def _option_screen_rows(engine: Engine, scope_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    with engine.connect() as conn:
+        return {
+            row.task_source_snapshot_id: row.status
+            for row in conn.execute(
+                select(
+                    source_screening_result.c.task_source_snapshot_id,
+                    source_screening_result.c.status,
+                )
+                .where(source_screening_result.c.evidence_scope_id == scope_id)
+                .where(source_screening_result.c.screen_stage == 1)
+            )
+        }
+
+
+def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_option(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    built, option_id = _run(
+        engine,
+        tmp_path,
+        walk_executor,
+        _Analysts(answers={"option_screen": _screen_drops_dropped}),
+        before=_baseline_documents(engine),
+    )
+
+    (row,) = _assessments(engine, option_id)
+    documents = _documents(engine, built.task_id)
+    kept = documents["Baseline paper kept"]
+    dropped = documents["Dropped baseline paper"]
+    abstract_only = documents["Baseline paper with an abstract only"]
+    screen_rows = _option_screen_rows(engine, row.evidence_scope_id)
+    with engine.connect() as conn:
+        held = held_documents(conn, task_id=built.task_id, scope_id=row.evidence_scope_id)
+        first_reads = conn.execute(
+            select(func.count())
+            .select_from(document_read)
+            .where(document_read.c.task_source_snapshot_id == kept)
+            .where(document_read.c.purpose == "first_read")
+        ).scalar_one()
+
+    assert screen_rows[kept] == "relevant"
+    assert kept in held
+    assert row.basis["documents"][str(kept)]["from_baseline"] is True
+    assert first_reads == 1
+    assert screen_rows[dropped] == "not_relevant"
+    assert dropped not in held
+    assert abstract_only not in screen_rows
+    assert str(abstract_only) not in row.basis["documents"]
+    assert row.basis["documents_found"] == 3
+    assert row.basis["held_from_baseline"] == 1
+
+
+def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    def broken(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        raise RuntimeError("the screen call failed")
+
+    built, option_id = _run(
+        engine,
+        tmp_path,
+        walk_executor,
+        _Analysts(answers={"option_screen": broken}),
+        before=_baseline_documents(engine),
+    )
+
+    (row,) = _assessments(engine, option_id)
+    documents = _documents(engine, built.task_id)
+    with engine.connect() as conn:
+        held = set(held_documents(conn, task_id=built.task_id, scope_id=row.evidence_scope_id))
+    assert documents["A review of effects"] in held
+    assert documents["Dropped paper"] in held
+    assert documents["Baseline paper kept"] not in held
+    assert documents["Dropped baseline paper"] not in held
+    assert row.basis["held"] == 3
+    assert row.basis["held_from_baseline"] == 0
+
+
+def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    screened = threading.Event()
+
+    def screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        screened.set()
+        return _screen(messages)
+
+    walk = threading.Thread(
+        target=_run,
+        args=(engine, tmp_path, walk_executor, _Analysts(answers={"option_screen": screen})),
+    )
+    for _ in range(FIRST_READ_WIDTH):
+        READ_SLOTS.acquire()
+    try:
+        walk.start()
+        assert screened.wait(timeout=120)
+    finally:
+        for _ in range(FIRST_READ_WIDTH):
+            READ_SLOTS.release()
+        walk.join(timeout=300)
+    assert not walk.is_alive()
+
+
 # --- the ledger and the map ---------------------------------------------------------
 
 
@@ -535,6 +742,190 @@ def test_the_map_is_stored_without_handles_no_document_has(
 
 
 # --- the papers ---------------------------------------------------------------------
+
+
+def test_the_here_and_impact_papers_share_the_status_papers_response_format() -> None:
+    status = type_to_response_format_param(option_paper_wire("status"))
+
+    for kind in ("here", "impact"):
+        assert type_to_response_format_param(option_paper_wire(kind)) == status
+    assert "rows" not in OPTION_PAPER_QUESTIONS["here"]
+
+
+_BRIEF_INPUTS: dict[str, str] = {
+    "question": "What reduces rough sleeping?",
+    "where": "England",
+    "today": "2026-11-30",
+    "option": "Housing First.",
+    "mechanism": "Homes first.",
+    "status": "Not yet checked.",
+    "baseline": "No baseline sections.",
+    "counts": "1 documents held.",
+    "ledger_json": "{}",
+    "map_json": "{}",
+}
+
+
+def _first_turn_body(
+    monkeypatch: pytest.MonkeyPatch, kind: OptionPaperKind, other_papers: str = ""
+) -> dict[str, Any]:
+    """The request body of one option paper's first turn, as sent to the provider."""
+    sent: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=structured_response(_paper_fields(kind)).to_dict())
+
+    monkeypatch.setattr(
+        "policy_atlas.core.openai_client.OpenAI",
+        lambda **kwargs: openai.OpenAI(
+            **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handle))
+        ),
+    )
+    brief = build_option_analyst_brief(kind=kind, other_papers=other_papers, **_BRIEF_INPUTS)
+    OpenAIReadsBackend(api_key="throwaway").analyst_turn(
+        step="option_analyst",
+        opening=build_analyst_messages(brief=brief),
+        transcript=[],
+        wire=option_paper_wire(kind),
+        final_message=None,
+        prompt_version="v1",
+    )
+    (body,) = sent
+    return body
+
+
+def _user_parts(body: dict[str, Any]) -> list[dict[str, Any]]:
+    (user,) = [item for item in body["input"] if item.get("role") == "user"]
+    parts: list[dict[str, Any]] = user["content"]
+    return parts
+
+
+def _before_user(body: dict[str, Any]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = body["input"]
+    return items[: next(i for i, item in enumerate(items) if item.get("role") == "user")]
+
+
+def test_two_papers_of_one_format_send_the_same_start_up_to_its_breakpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    status = _first_turn_body(monkeypatch, "status")
+    views = _first_turn_body(monkeypatch, "views")
+
+    shared = _user_parts(status)[0]
+    assert "prompt_cache_breakpoint" in shared
+    assert _user_parts(views)[0] == shared
+    assert _before_user(status) == _before_user(views)
+    assert (status["text"], status["tools"]) == (views["text"], views["tools"])
+    assert _user_parts(status)[-1] != _user_parts(views)[-1]
+    assert "prompt_cache_breakpoint" not in _user_parts(status)[-1]
+
+
+@pytest.mark.parametrize("kind", ["here", "impact"])
+def test_the_last_papers_put_a_second_breakpoint_after_the_colleagues_papers(
+    monkeypatch: pytest.MonkeyPatch, kind: OptionPaperKind
+) -> None:
+    status = _first_turn_body(monkeypatch, "status")
+    last = _first_turn_body(monkeypatch, kind, other_papers="QUESTION: Q?\n\nThe status paper.")
+
+    shared, colleagues, own = _user_parts(last)
+    assert shared == _user_parts(status)[0]
+    assert "The status paper." in colleagues["text"]
+    assert "prompt_cache_breakpoint" in colleagues
+    assert own["text"].lstrip().startswith("YOUR QUESTION: ")
+    assert "prompt_cache_breakpoint" not in own
+
+
+class _Staggered(_Analysts):
+    """Analysts that log each paper's first call; the ``status`` leader's first turn
+    returns only once ``happened`` has started."""
+
+    def __init__(self, failing: str | None = None) -> None:
+        super().__init__(failing=failing)
+        self.log: list[tuple[str, float]] = []
+        self.happened_started = threading.Event()
+
+    def analyst_turn(self, **kwargs: Any) -> Any:
+        brief = _brief_text(kwargs["opening"])
+        kind = next(
+            k for k, q in OPTION_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
+        )
+        if not kwargs["transcript"]:
+            with self._lock:
+                self.log.append((f"{kind} starts", time.monotonic()))
+            if kind == "happened":
+                self.happened_started.set()
+            if kind == "status" and self.failing != "status":
+                assert self.happened_started.wait(timeout=20)
+                with self._lock:
+                    self.log.append(("status returns", time.monotonic()))
+        return super().analyst_turn(**kwargs)
+
+
+def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_once(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    backend = _Staggered()
+    _run(engine, tmp_path, walk_executor, backend)
+
+    order = [event for event, _ in backend.log]
+    returned = order.index("status returns")
+    assert order.index("happened starts") < returned
+    assert order.index("views starts") > returned
+    assert order.index("takes starts") > returned
+
+
+def test_a_leader_that_fails_still_frees_its_followers(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("policy_atlas.options_scoping.reads.analyst.FOLLOWER_WAIT_S", 300.0)
+    backend = _Staggered(failing="status")
+    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+
+    at: dict[str, float] = {}
+    for event, when in backend.log:
+        at.setdefault(event, when)  # the first attempt of each
+    assert at["views starts"] - at["status starts"] < 60
+    assert at["takes starts"] - at["status starts"] < 60
+    (row,) = _assessments(engine, option_id)
+    assert {"views", "takes"} <= set(_papers(engine, row.option_assessment_id))
+
+
+def _map_with_every_document_core(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    mapped = _map(messages).model_dump()
+    catalogue = _data_after(messages, "notes cover):")
+    mapped["core"] = [{"id": entry["id"], "why": "Stub."} for entry in catalogue]
+    return OptionMapWire.model_validate(mapped)
+
+
+def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_returns_them(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    backend = _Analysts(answers={"option_map": _map_with_every_document_core})
+    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+
+    (row,) = _assessments(engine, option_id)
+    core = [entry["id"] for entry in row.map["core"]]
+    assert core
+    with engine.connect() as conn:
+        tools = DocumentTools(
+            db=conn,
+            task_id=row.task_id,
+            held=frozenset(_documents(engine, row.task_id).values()),
+            purpose="analyst",
+            step="option_analyst",
+            prompt_version="v1",
+        )
+        expected = [
+            json.dumps(tools.document_notes(handle), ensure_ascii=False, sort_keys=True)
+            for handle in core
+        ]
+    shared = {opening[-1]["content"][0]["text"] for _, opening, _ in backend.analyst_calls}
+    (text,) = shared  # one shared part for all six papers
+    assert "Notes of the core documents" in text
+    for notes in expected:
+        assert f"\n{notes}\n" in text
 
 
 def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
@@ -618,3 +1009,20 @@ def test_an_option_assessment_writes_no_embedding(
         ).scalar_one()
     assert len(_documents(engine, built.task_id)) >= 3
     assert vectors == 0
+
+
+# --- the claims step ----------------------------------------------------------------
+
+
+def test_the_placement_call_asks_for_the_documents_own_words_and_keeps_the_support_words() -> (
+    None
+):
+    messages = build_option_placement_messages(option="o", step="s", documents_json="[]")
+    system = str(messages[0]["content"])
+    fields = Placement.model_json_schema()["properties"]
+
+    assert "The quote is the document's own words" in system
+    assert "never from a note's summary" in system
+    assert "the document's own words" in fields["quote"]["description"]
+    for word in ("strong:", "weak:", "mixed:", "refutes:", "not_about:"):
+        assert word in fields["support"]["description"]
