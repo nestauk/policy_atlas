@@ -472,7 +472,7 @@ def test_a_rating_is_refused_when_it_breaks_the_rules_of_its_output(
 
         def status(target_id: str = seeded["target_id"], **overrides: Any) -> int:
             body = _rating(seeded["task_id"], target_type, target_id, **overrides)
-            return client.post(URL, headers=owner, json=body).status_code
+            return int(client.post(URL, headers=owner, json=body).status_code)
 
         assert status(reasons=[seeded["foreign_reason"]]) == 422
         assert status(rating="up", reasons=[seeded["reason"]]) == 422

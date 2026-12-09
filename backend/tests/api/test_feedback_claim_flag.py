@@ -318,7 +318,7 @@ def test_a_rating_obeys_the_rules_of_its_type_of_output(tmp_path: Path, engine: 
 
         def status(**overrides: Any) -> int:
             body = _rating(seeded, claim, **overrides)
-            return client.post(URL, headers=owner, json=body).status_code
+            return int(client.post(URL, headers=owner, json=body).status_code)
 
         assert status(rating="down", reasons=["other"]) == 422
         assert status(rating="up", reasons=["other"]) == 422
