@@ -4,6 +4,7 @@
  * given evidence.
  */
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -70,6 +71,20 @@ describe("the action row in a link's panel", () => {
     expect(screen.queryByRole("button", { name: "Report link" })).not.toBeInTheDocument();
     // Always visible, with its words: not the hover form.
     expect(screen.getByRole("button", { name: "Copy link" })).toHaveTextContent("Copy");
+  });
+
+  it("copies the full reference of each source of the evidence, not the title alone", async () => {
+    // `userEvent.setup()` gives the test page a clipboard.
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    renderLink(3);
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+
+    const copied = writeText.mock.calls[0][0];
+    expect(copied).toContain(
+      "Sources:\nSmith, Jones (2022). Household purchases after the Transport for London advertising restriction. https://example.org/doc-2\n" +
+        "Smith, Jones (2021). Children's exposure after Chile's Law 20.606. https://example.org/doc-1",
+    );
   });
 
   it("is not on a link that is still being checked", () => {

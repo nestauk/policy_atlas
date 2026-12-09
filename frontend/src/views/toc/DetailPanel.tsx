@@ -11,7 +11,7 @@ import { useExpandForPrint } from "../../ui/brand/Disclosure";
 import { DisclosureToggle } from "../../ui/brand/DisclosureToggle";
 import { EvidenceBalance } from "../../ui/brand/EvidenceBalance";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
-import { SOURCE_TITLE_LINK_CLASS } from "../../ui/brand/reference";
+import { referenceCitation, SOURCE_TITLE_LINK_CLASS } from "../../ui/brand/reference";
 import { CRITICAL_NAME, CriticalIcon, LAYER_LABEL } from "../../ui/brand/theoryOfChange";
 import { Collapse } from "../../ui/motion/Collapse";
 import { Tooltip } from "../../ui/radix/Tooltip";
@@ -363,8 +363,10 @@ function LinkDetail({
                   link.evidence_sentence,
                   ...(sentenceCitations.length > 0
                     ? [
+                        // Each source as the References list it: the names, the year, the title, the address.
                         `${sentenceCitations.length === 1 ? "Source:" : "Sources:"}\n${sentenceCitations
-                          .map((citation) => citation.title)
+                          .map((citation) => cited[citation.n - 1])
+                          .map((doc) => referenceCitation({ ...doc, authorships: doc.authors.map((name) => ({ name })) }))
                           .join("\n")}`,
                       ]
                     : []),
