@@ -33,6 +33,7 @@ import { NOTE_REVIEWING_WORDS, useNoteRefresh, useRefreshShortlistNote } from ".
 import { ActionLine } from "../workspace/ActionLine";
 import { formatCount } from "../../lib/format";
 import { AssessmentLine, AssessProgress } from "./assessmentParts";
+import { OptionStatusLines } from "./OptionStatusLines";
 
 type LonglistOut = components["schemas"]["LonglistOut"];
 type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
@@ -91,8 +92,8 @@ function numberOf(value: unknown): number | null {
 
 /**
  * The Shortlist: its own Result view beside Baseline and Longlist. The question as the
- * title; the places in two groups, each with the option's description and,
- * for a pick, Policy Atlas's reason; the not-covered note at the foot of
+ * title; the places in two groups, each with the option's description, its
+ * status against the measures in place and, for a pick, Policy Atlas's reason; the not-covered note at the foot of
  * the picks; the risk appetite over Suggest more, the two controls that
  * re-propose, with a way back to the longlist beside it; Assess as the
  * page's one primary at its end, off while a run is active. Adding places
@@ -212,6 +213,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
             {option.description !== "" && (
               <p className="mt-1.5 max-w-[62ch] text-body text-ink">{scrub(option.description)}</p>
             )}
+            <OptionStatusLines option={option} muted={option.state === "excluded"} className="mt-1.5" />
             <p className="mt-1.5 text-meta text-grey">
               <span className="font-semibold text-navy">{scrub(leverLabel(option))}</span>
               {footing !== null && (

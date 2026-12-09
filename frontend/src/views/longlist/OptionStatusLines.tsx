@@ -6,7 +6,7 @@ type StatusFields = Parameters<typeof optionStatusLines>[0];
 
 /**
  * An option's status against the measures already in place, after its
- * description, on the longlist row and the option card: the status line,
+ * description, on the longlist row, the shortlist row and the option card: the status line,
  * what would be new, and where else it is in place. Plain Body words with
  * the lead words in Navy; no tone, since a status is not a verdict on the
  * option.
