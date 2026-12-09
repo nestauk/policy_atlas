@@ -171,7 +171,10 @@ def resolve_paper(raw_input: str, lookup: PaperLookup | None) -> ResolvedPaper |
     found_doi = _DOI.search(text)
     if found_doi is not None:
         doi = normalize_doi(found_doi.group(0).rstrip(".,;)"))
-        records = lookup.lookup_dois([doi]) if lookup is not None and doi is not None else []
+        if doi is None:
+            # Does not occur for a match of ``_DOI``; it narrows the type.
+            return None
+        records = lookup.lookup_dois([doi]) if lookup is not None else []
         if records:
             return _paper_from_record(records[0], EXACT_MATCH_CONFIDENCE)
         return ResolvedPaper(None, doi, None, EXACT_MATCH_CONFIDENCE)
@@ -306,13 +309,16 @@ def run_membership(
     screens = _effective_screens(conn, task_id)
     selection = _latest_selection(conn, task_id)
 
-    def screened(status_is_relevant: bool, stage: int | None = None) -> frozenset[uuid.UUID]:
-        """Return the documents whose effective screening row matches."""
+    def screened(status: str, stage: int | None = None) -> frozenset[uuid.UUID]:
+        """Return the documents whose effective screening row has this status.
+
+        A ``failed`` or ``excluded_retracted`` row is in no set: the screen
+        made no judgement on that document.
+        """
         return frozenset(
             document_id
             for document_id, row in screens.items()
-            if (row.status == "relevant") == status_is_relevant
-            and (stage is None or row.screen_stage == stage)
+            if row.status == status and (stage is None or row.screen_stage == stage)
         )
 
     return RunMembership(
@@ -322,9 +328,9 @@ def run_membership(
             if {row.source_snapshot_id, row.full_text_snapshot_id} & cited_snapshots
         ),
         selected=frozenset(_selected_ids(selection["selected"]) if selection is not None else ()),
-        screened_in=screened(True),
-        screened_out_s2=screened(False, 2),
-        screened_out_s1=screened(False, 1),
+        screened_in=screened("relevant"),
+        screened_out_s2=screened("not_relevant", 2),
+        screened_out_s1=screened("not_relevant", 1),
         acquired=frozenset(row.task_source_snapshot_id for row in documents),
     )
 

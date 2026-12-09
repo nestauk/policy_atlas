@@ -1323,7 +1323,10 @@ function SourceValueSheet({
               {relevant ? (
                 <CitationFlag taskId={taskId} sourceId={item.source_id} title={item.title} surface="sources_all" disagreeOnly />
               ) : (
-                <ScreeningOverrideButton taskId={taskId} sourceId={item.source_id} title={item.title} />
+                // A retracted paper was not a judgement of the screen, so there is nothing to disagree with.
+                item.screen_status === "not_relevant" && (
+                  <ScreeningOverrideButton taskId={taskId} sourceId={item.source_id} title={item.title} />
+                )
               )}
             </>
           )}

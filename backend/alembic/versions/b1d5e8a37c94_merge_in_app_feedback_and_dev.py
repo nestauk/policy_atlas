@@ -23,8 +23,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    pass
+    """Do nothing: this revision only joins two heads."""
 
 
 def downgrade() -> None:
-    pass
+    """Do nothing: this revision only joins two heads."""

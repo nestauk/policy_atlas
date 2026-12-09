@@ -11,6 +11,7 @@ const SKIPPED = { completed_at: null, skipped_once_at: "2026-11-17T09:00:00Z" };
 
 const state = vi.hoisted(() => ({
   profile: undefined as { completed_at: string | null; skipped_once_at: string | null } | undefined,
+  pending: false,
   useProfile: vi.fn(),
   skip: vi.fn(),
   signOut: vi.fn(),
@@ -18,7 +19,7 @@ const state = vi.hoisted(() => ({
 vi.mock("../../api/feedback", () => ({
   useProfile: () => {
     state.useProfile();
-    return { data: state.profile };
+    return { data: state.profile, isPending: state.pending };
   },
   useSkipProfile: () => ({ mutate: state.skip, isPending: false }),
   useSaveProfile: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
@@ -40,6 +41,7 @@ function renderGate(path = "/") {
 beforeEach(() => {
   vi.stubEnv("VITE_FEEDBACK", "onboarding");
   state.profile = NEW;
+  state.pending = false;
   state.useProfile.mockReset();
   state.skip.mockReset();
 });
@@ -53,6 +55,16 @@ describe("OnboardingGate", () => {
 
     expect(screen.getByText("The app")).toBeInTheDocument();
     expect(state.useProfile).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing while the profile loads, so the app does not flash before the form", () => {
+    state.profile = undefined;
+    state.pending = true;
+
+    renderGate();
+
+    expect(screen.queryByText("The app")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Before you start" })).not.toBeInTheDocument();
   });
 
   it("at first access shows the form in place of the app, with one skip", () => {

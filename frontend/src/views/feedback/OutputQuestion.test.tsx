@@ -30,7 +30,16 @@ vi.mock("../../api/feedback", () => ({
   },
   useMarkFollowUpsShown: () => ({ mutate: state.shown }),
   useFeedback: (_taskId: string, kind: string) => ({ data: state.records[kind] ?? [] }),
-  useSubmitFeedback: () => ({ mutate: state.submit, isPending: false, isError: false }),
+  useSubmitFeedback: () => ({
+    // As the real hook: `onSuccess` runs when the save succeeded.
+    mutate: (body: unknown, options?: { onSuccess?: () => void }) => {
+      state.submit(body);
+      options?.onSuccess?.();
+    },
+    isPending: false,
+    isSuccess: true,
+    isError: false,
+  }),
 }));
 vi.mock("../../auth", () => ({ useAuth: () => ({ user: { sub: "ada" } }) }));
 

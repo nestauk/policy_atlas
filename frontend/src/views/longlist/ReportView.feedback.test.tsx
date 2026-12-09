@@ -27,7 +27,16 @@ vi.mock("../../lib/feedback", () => ({ feedbackEnabled: (element: string) => sta
 vi.mock("../publicView", () => ({ usePublicView: () => state.publicView }));
 vi.mock("../../api/feedback", () => ({
   useFeedback: () => ({ data: [] }),
-  useSubmitFeedback: () => ({ mutate: state.submit, isPending: false, isError: false }),
+  useSubmitFeedback: () => ({
+    // As the real hook: `onSuccess` runs when the save succeeded.
+    mutate: (body: unknown, options?: { onSuccess?: () => void }) => {
+      state.submit(body);
+      options?.onSuccess?.();
+    },
+    isPending: false,
+    isSuccess: true,
+    isError: false,
+  }),
   useFollowUps: () => ({ data: state.due, isPending: false }),
   useMarkFollowUpsShown: () => ({ mutate: state.shown }),
 }));

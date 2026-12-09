@@ -31,7 +31,13 @@ RUN_FINISHED_EVENTS = {
 def capture_event(
     request: Request, event: str, *, properties: dict[str, Any] | None = None
 ) -> None:
-    """Queue a request-context event without affecting the API response."""
+    """Queue a request-context event without affecting the API response.
+
+    Args:
+        request: The request, whose app holds the PostHog client.
+        event: The event name.
+        properties: The event's properties, if any.
+    """
     posthog_client = getattr(request.app.state, "posthog", None)
     if posthog_client is None:
         return

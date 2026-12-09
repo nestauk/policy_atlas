@@ -286,7 +286,15 @@ def _add_posthog_middleware(app: FastAPI, client: Posthog) -> None:
 
 
 def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
-    """Create and expose the process-scoped PostHog client when configured."""
+    """Create and expose the process-scoped PostHog client when configured.
+
+    Args:
+        app: The application. ``app.state.posthog`` gets the client, or ``None``.
+        settings: The application settings (the PostHog token and host).
+
+    Returns:
+        The client, or ``None`` when the token or the host is not set.
+    """
     app.state.posthog = None
     project_token = settings.posthog_project_token
     host = settings.posthog_host

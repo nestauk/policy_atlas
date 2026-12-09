@@ -624,7 +624,9 @@ def _screening_override(conn: Connection, body: ScreeningOverrideIn, user_id: st
     # ponytail: reads every effective screening row of the task for one
     # document. Filter the helper's query by document if a click is slow.
     screen = _effective_screens(conn, body.task_id).get(body.source_id)
-    if screen is None or screen.status == "relevant":
+    # Only a "not relevant" judgement can be disagreed with: a failed screen
+    # and a retracted paper are not judgements of the model.
+    if screen is None or screen.status != "not_relevant":
         raise HTTPException(status_code=422, detail="this document was not screened out")
     stage = f"s{screen.screen_stage}"
     return _Prepared(
@@ -1145,6 +1147,7 @@ def submit_feedback(
         _require_element(settings, _rating_element(body.target_type))
     elif not isinstance(body, UseIntentIn):
         _require_element(settings, ELEMENT_OF_KIND[body.kind])
+    pending_retry: uuid.UUID | None = None
     for attempt in range(SUBMIT_ATTEMPTS):
         try:
             with engine.begin() as conn:
@@ -1163,9 +1166,11 @@ def submit_feedback(
                         if found.resolution is None or found.resolution.failure_stage is not None:
                             return found
                         # Still pending (OpenAlex was down, or the first
-                        # resolver is slow): this submit is the retry.
-                        _resolve_within_budget(engine, langfuse, lookup, earlier)
-                        return _read_feedback(conn, earlier, user.user_id)
+                        # resolver is slow): this submit is the retry. It runs
+                        # after this transaction, so that the wait for the
+                        # resolver does not hold a database connection.
+                        pending_retry = earlier
+                        break
                 recorded = record_feedback(
                     conn,
                     user_id=user.user_id,
@@ -1192,6 +1197,11 @@ def submit_feedback(
             # the second. The retry finds the first one's row and replaces it.
             if attempt == SUBMIT_ATTEMPTS - 1:
                 raise
+
+    if pending_retry is not None:
+        _resolve_within_budget(engine, langfuse, lookup, pending_retry)
+        with engine.connect() as conn:
+            return _read_feedback(conn, pending_retry, user.user_id)
 
     # PostHog gets the kind and the surface only. No payload, so no free text.
     capture_event(

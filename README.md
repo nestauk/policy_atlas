@@ -74,7 +74,7 @@ target.
 
 ## How the work is organised
 
-[AGENTS.md](AGENTS.md) holds the rules for people and coding agents. Each piece of engineering
+[CLAUDE.md](CLAUDE.md) holds the rules for people and coding agents. Each piece of engineering
 work is a task with its records in `docs/tasks/<task-id>/`. The task-cycle skills in
 `.claude/skills/` (start at [task-cycle](.claude/skills/task-cycle/SKILL.md)) give the steps
 from contract to merge. [docs/agentic-ops/](docs/agentic-ops/harness.md) describes the agent

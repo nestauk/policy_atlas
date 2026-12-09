@@ -172,8 +172,8 @@ export function UseIntentPrompt({
   const records = useFeedback(taskId, question.kind);
   const submit = useSubmitFeedback(taskId);
   const [open, setOpen] = useState(false);
-  // What this visit sent last. It stands in for the stored record until the
-  // record is read again, so that a fast "close" cannot overwrite an answer.
+  // What this visit saved last. It stands in for the stored record until the
+  // record is read again.
   const [sent, setSent] = useState<Sent | null>(null);
   // The answer that the user chose, while its second step is open.
   const [chosen, setChosen] = useState<string | null>(null);
@@ -228,16 +228,21 @@ export function UseIntentPrompt({
       artefactId,
       shownAt: isIntent ? markShown(userId, targetId, new Date()) : undefined,
     };
-    submit.mutate(answerBody(question, output, answer, second));
-    setSent({ answer, chips: second?.chips ?? [] });
+    // The answer counts as recorded only after the save: a failed save must
+    // not show as a stored answer.
+    submit.mutate(answerBody(question, output, answer, second), {
+      onSuccess: () => setSent({ answer, chips: second?.chips ?? [] }),
+    });
   };
   const close = () => {
     setOpen(false);
     setChosen(null);
   };
   // "Not now", Escape or a click outside. Only the first one is new to record.
+  // An answer that was chosen, or that is being saved, is not a dismissal: a
+  // fast "close" must not overwrite it.
   const dismiss = () => {
-    if (current === undefined) send(DISMISSED);
+    if (current === undefined && chosen === null && !submit.isPending) send(DISMISSED);
     close();
   };
   const choose = (answer: string) => {
@@ -305,9 +310,12 @@ export function UseIntentPrompt({
             )}
             {chosen !== null && step === undefined ? (
               <>
-                <p role="status" className="mt-4 text-body text-navy">
-                  Thank you. Your answer is saved.
-                </p>
+                {submit.isSuccess && (
+                  <p role="status" className="mt-4 text-body text-navy">
+                    Thank you. Your answer is saved.
+                  </p>
+                )}
+                {error}
                 <div className="mt-3 flex gap-2">
                   <Button variant="outline" className="min-h-11" onClick={close}>
                     Close

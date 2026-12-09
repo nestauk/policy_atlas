@@ -210,7 +210,7 @@ def fixture_run(conn: Connection) -> dict[str, Any]:
     """A task whose run holds one document at each stage of the pipeline."""
     task_id, run_id = seed_task_and_run(conn)
     walk = seed_walk(conn, task_id, capability="evidence_search")
-    names = ("cited", "selected", "screened_in", "out_s2", "out_s1", "acquired")
+    names = ("cited", "selected", "screened_in", "out_s2", "out_s1", "failed", "acquired")
     documents = {name: _document(conn, task_id, name) for name in names}
 
     def screen(name: str, status: str, stage: int) -> None:
@@ -228,6 +228,8 @@ def fixture_run(conn: Connection) -> dict[str, Any]:
         screen(name, "relevant", 1)
     screen("out_s2", "not_relevant", 2)
     screen("out_s1", "not_relevant", 1)
+    # A screen that failed made no judgement: the document is not "screened out".
+    screen("failed", "failed", 1)
     conn.execute(
         selection_result.insert().values(
             selection_result_id=uuid.uuid4(),
@@ -261,6 +263,7 @@ def fixture_run(conn: Connection) -> dict[str, Any]:
         ("screened_in", "not_selected"),
         ("out_s2", "screened_out_s2"),
         ("out_s1", "screened_out_s1"),
+        ("failed", "acquired_only"),
         ("acquired", "acquired_only"),
     ],
 )

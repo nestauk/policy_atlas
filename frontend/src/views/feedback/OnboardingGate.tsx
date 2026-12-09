@@ -42,7 +42,12 @@ function ActiveGate({ children }: { children: ReactNode }) {
   const [skipped, setSkipped] = useState(() => skippedThisSession(userId));
 
   const gate = profileGate(profile.data, skipped);
-  if (gate === "pass" || UNGATED_PATHS.has(location.pathname)) return <>{children}</>;
+  if (UNGATED_PATHS.has(location.pathname)) return <>{children}</>;
+  // Nothing shows while the first read is in progress: the app must not show
+  // for a moment and then give way to the form. A read that failed is not
+  // pending, so it does not block the app.
+  if (profile.isPending) return null;
+  if (gate === "pass") return <>{children}</>;
 
   const onSkip = () =>
     skip.mutate(undefined, {

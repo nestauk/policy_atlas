@@ -22,7 +22,7 @@ what every phase respects: the tier, the conversation map, the hard gates, the e
 | Build | [`task-cycle-build`](../task-cycle-build/SKILL.md) | 5–6: implement · simplify · verify | B |
 | Review | [`task-cycle-review`](../task-cycle-review/SKILL.md) | 7–10: review stack · PR · merge · close-out | C |
 
-Boundaries: [AGENTS.md](../../../AGENTS.md). Rationale:
+Boundaries: [CLAUDE.md](../../../CLAUDE.md). Rationale:
 [advanced-agentic-engineering-manual.md](../../../docs/agentic-ops/references/advanced-agentic-engineering-manual.md).
 Recurring lessons: [failure-log.md](../../../docs/agentic-ops/failure-log.md); when in
 doubt, the failure log wins over convenience.

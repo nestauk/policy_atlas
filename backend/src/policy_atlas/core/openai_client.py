@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -949,7 +950,12 @@ class TextStream:
     def close(self) -> None:
         """Cancel the underlying stream (safe from another thread)."""
         self._closed = True
-        self._stream.close()
+        # With PostHog on, the stream is PostHog's wrapper: a generator around the
+        # SDK stream. A generator that another thread is reading refuses ``close``
+        # with ValueError, but the wrapper closes the SDK stream all the same, and
+        # that is what ends the read.
+        with suppress(ValueError):
+            self._stream.close()
 
 
 def send_turn(client: Any, *, label: str, **request: Any) -> ModelTurn:

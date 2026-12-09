@@ -7,13 +7,15 @@ and each test sees the exact request body the SDK sent, with its timeout.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+import threading
+from collections.abc import Callable, Generator, Iterator
 from typing import Any, cast
 
 import httpx
 import openai
 import pytest
 from openai.types.responses.response import IncompleteDetails
+from posthog.ai.stream import _StreamWrapper
 from pydantic import BaseModel
 from structlog.testing import capture_logs
 
@@ -22,6 +24,7 @@ from policy_atlas.core.openai_client import (
     AnswerCutOff,
     ModelRefusal,
     ModelTurn,
+    TextStream,
     ToolCall,
     parse_structured,
     send_turn,
@@ -435,6 +438,44 @@ def test_close_stops_a_stream_quietly() -> None:
     assert next(pieces) == "a"
     stream.close()
     assert list(pieces) == []
+
+
+def test_close_from_another_thread_ends_a_posthog_wrapped_stream() -> None:
+    """With PostHog on, the stream is PostHog's generator wrapper; cancel must still work.
+
+    The reader is inside the generator when ``close`` comes from this thread.
+    Python refuses to close a running generator (ValueError); the SDK stream
+    must be closed all the same, and ``close`` must not raise.
+    """
+    reading = threading.Event()
+    closed = threading.Event()
+
+    class _SdkStream:
+        def __iter__(self) -> Iterator[Any]:
+            reading.set()
+            closed.wait(timeout=5)
+            return iter(())
+
+        def close(self) -> None:
+            closed.set()
+
+    sdk_stream = _SdkStream()
+
+    def tracked() -> Generator[Any, None, None]:
+        yield from sdk_stream
+
+    stream = TextStream(_StreamWrapper(tracked(), stream=sdk_stream), label="test")
+    pieces: list[str] = []
+    reader = threading.Thread(target=lambda: pieces.extend(stream))
+    reader.start()
+    assert reading.wait(timeout=5)
+
+    stream.close()
+    reader.join(timeout=5)
+
+    assert closed.is_set()
+    assert not reader.is_alive()
+    assert pieces == []
 
 
 def test_a_failed_answer_raises_a_provider_error_with_its_message() -> None:

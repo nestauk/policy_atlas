@@ -72,11 +72,16 @@ def _seed_run(engine: Engine, task_id: str) -> dict[str, str]:
         )
         _, kept_id = seed_source(conn, task_uuid, {"title": "A kept paper"})
         seed_screening_result(conn, task_uuid, screen_run, walk.scope_id, kept_id, "relevant")
+        _, retracted_id = seed_source(conn, task_uuid, {"title": "A retracted paper"})
+        seed_screening_result(
+            conn, task_uuid, screen_run, walk.scope_id, retracted_id, "excluded_retracted"
+        )
     return {
         "task_id": task_id,
         "run_id": str(walk.walk_id),
         "source_id": str(source_id),
         "kept_id": str(kept_id),
+        "retracted_id": str(retracted_id),
     }
 
 
@@ -284,7 +289,11 @@ def test_a_screening_override_is_stored_and_mirrored(tmp_path: Path, engine: Eng
 
 
 def test_an_override_is_only_for_a_screened_out_document(tmp_path: Path, engine: Engine) -> None:
-    """A document that screening kept, or that is not in the task, cannot be overridden."""
+    """Only a "not relevant" judgement can be overridden.
+
+    A document that screening kept, a retracted one (no judgement of the model)
+    and one that is not in the task are refused.
+    """
     with missing_paper_client(tmp_path, None) as (client, owner, _other, langfuse):
         seeded = _seed_run(engine, create_task(client, owner))
         body = {
@@ -294,9 +303,13 @@ def test_an_override_is_only_for_a_screened_out_document(tmp_path: Path, engine:
         }
 
         kept = client.post(URL, headers=owner, json={**body, "source_id": seeded["kept_id"]})
+        retracted = client.post(
+            URL, headers=owner, json={**body, "source_id": seeded["retracted_id"]}
+        )
         unknown = client.post(URL, headers=owner, json={**body, "source_id": str(uuid.uuid4())})
 
         assert kept.status_code == 422, kept.text
+        assert retracted.status_code == 422, retracted.text
         assert unknown.status_code == 404
         assert langfuse.scores == []
 

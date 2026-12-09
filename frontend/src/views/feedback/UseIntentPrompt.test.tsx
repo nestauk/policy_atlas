@@ -10,10 +10,20 @@ type Stored = { target_id: string; payload: { use_intent: string; change_reasons
 const state = vi.hoisted(() => ({
   records: [] as Stored[] | undefined,
   submit: vi.fn(),
+  fails: false,
 }));
 vi.mock("../../api/feedback", () => ({
   useFeedback: () => ({ data: state.records }),
-  useSubmitFeedback: () => ({ mutate: state.submit, isPending: false, isError: false }),
+  useSubmitFeedback: () => ({
+    // As the real hook: `onSuccess` runs only when the save succeeded.
+    mutate: (body: unknown, options?: { onSuccess?: () => void }) => {
+      state.submit(body);
+      if (!state.fails) options?.onSuccess?.();
+    },
+    isPending: false,
+    isSuccess: !state.fails,
+    isError: state.fails,
+  }),
 }));
 vi.mock("../../auth", () => ({ useAuth: () => ({ user: { sub: "ada" } }) }));
 
@@ -51,6 +61,7 @@ function reachConclusions() {
 beforeEach(() => {
   state.records = [];
   state.submit.mockReset();
+  state.fails = false;
   observers = [];
   vi.stubGlobal(
     "IntersectionObserver",
@@ -126,6 +137,22 @@ describe("UseIntentPrompt", () => {
     expect(state.submit).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: CORNER })).toBeInTheDocument();
+  });
+
+  it("does not say that the answer is saved when the save failed", async () => {
+    const user = userEvent.setup();
+    state.fails = true;
+    renderPrompt();
+    reachConclusions();
+
+    await user.click(screen.getByRole("button", { name: "Yes, as it is" }));
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("We could not save your answer.");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByRole("button", { name: CORNER })).not.toBeInTheDocument();
   });
 
   it.each(["Yes, as it is", "Yes, with edits", "No"])(
