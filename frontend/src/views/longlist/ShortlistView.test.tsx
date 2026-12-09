@@ -249,14 +249,20 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(button).toHaveAccessibleDescription("Nothing left to propose.");
   });
 
-  it("Suggest more is disabled while a walk runs", async () => {
+  it("Suggest more and Assess are disabled while a run is active, with no line of their own", async () => {
     await openShortlist(
       { active_run: { capability_run_id: "x", status: "running", started_at: "2026-10-27T00:00:00Z" } },
       (longlist) => open(longlist, MOCK_OPTION_ID_NO_IN_SCOPE, null),
     );
-    const button = screen.getByRole("button", { name: "Suggest more" });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription("A walk is running.");
+    // The page's run status says why; the controls carry no reason of their own.
+    for (const button of [
+      screen.getByRole("button", { name: "Suggest more" }),
+      screen.getByRole("button", { name: /^Assess/ }),
+    ]) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription("");
+    }
+    expect(screen.queryByText("A walk is running.")).not.toBeInTheDocument();
   });
 
   it("Suggest more posts once when an included option is left", async () => {
