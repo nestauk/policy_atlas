@@ -47,6 +47,7 @@ import {
 } from "../ArtefactView";
 import { ReferencesMissingPaper } from "../feedback/MissingPaper";
 import { OutputRating } from "../feedback/OutputRating";
+import { TrackEvent } from "../feedback/TrackEvent";
 import { ReportPage } from "../reportPage";
 import { SearchPlan } from "../SearchPlan";
 import {
@@ -667,6 +668,7 @@ export function AssessmentPage({
     <ReportPage entries={assessmentEntries(assessment)}>
       <header className="mb-8">
         {header}
+        <TrackEvent key={optionId} event="assessment_opened" taskId={taskId} />
         {assessment.headline != null && assessment.headline !== "" && (
           <p className={cn("mt-3 max-w-prose-measure", REPORT_BODY_CLASS)}>
             {scrub(assessment.headline)}

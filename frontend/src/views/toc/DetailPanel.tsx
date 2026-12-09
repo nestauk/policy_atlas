@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { formatCount } from "../../lib/format";
 import { scrub } from "../../lib/scrub";
 import { OutputRating } from "../feedback/OutputRating";
+import { TrackEvent } from "../feedback/TrackEvent";
 import { BulletList } from "../../ui/brand/BulletList";
 import { CloseButton } from "../../ui/brand/CloseButton";
 import { cn } from "../../ui/brand/cn";
@@ -236,6 +237,7 @@ function LinkDetail({
   const codes = link.code !== null && source !== null && target !== null ? `${link.code} · ${source} → ${target}` : null;
   return (
     <>
+      <TrackEvent event="toc_link_opened" taskId={taskId} />
       <p className="text-meta text-grey">
         {link.critical && (
           <span className="mr-1">

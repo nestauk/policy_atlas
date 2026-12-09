@@ -15,6 +15,9 @@ const state = vi.hoisted(() => ({
   submit: vi.fn(),
   retract: vi.fn(),
 }));
+const track = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/analytics", () => ({ track }));
+
 vi.mock("../../api/feedback", () => ({
   useFeedback: () => ({ data: state.ratings }),
   useSubmitFeedback: () => ({ mutate: state.submit, isPending: false, isError: false }),
@@ -48,6 +51,7 @@ beforeEach(() => {
   state.ratings = [];
   state.submit.mockReset();
   state.retract.mockReset();
+  track.mockReset();
 });
 
 describe("OutputActions", () => {
@@ -60,6 +64,8 @@ describe("OutputActions", () => {
 
     expect(writeText).toHaveBeenCalledWith("A claim.");
     expect(await screen.findByRole("status")).toHaveTextContent("Copied");
+    // The event names the type of output and the task. It has no text.
+    expect(track.mock.calls).toEqual([["output_copied", { task_id: "task-1", output_type: "claim" }]]);
   });
 
   it("saves a thumb on the first click, then the optional note", async () => {
@@ -177,6 +183,17 @@ describe("OutputActions", () => {
         reasons: ["wrong_number"],
         note: null,
       });
+    });
+
+    it("sends the copy event with its own type of output and no text", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+      renderQuiet();
+
+      await user.click(screen.getByRole("button", { name: "Copy finding" }));
+
+      await screen.findByRole("status");
+      expect(track.mock.calls).toEqual([["output_copied", { task_id: "task-1", output_type: "finding" }]]);
     });
 
     it("has no Report button and no words, and the keyboard reaches it", async () => {

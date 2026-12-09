@@ -6,6 +6,7 @@ import type { components } from "../api/gen/types";
 import { useApiClient, useFindings, useGroups, useTask } from "../api/queries";
 import { HighlightedContext } from "./ArtefactView";
 import { OutputRating } from "./feedback/OutputRating";
+import { track } from "../lib/analytics";
 import { errorCode } from "../lib/errors";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
@@ -538,9 +539,10 @@ export function FindingsView() {
                       finding={finding}
                       showKind={showKind}
                       expanded={open === finding.finding_id}
-                      onToggle={() =>
-                        setOpen(open === finding.finding_id ? null : finding.finding_id)
-                      }
+                      onToggle={() => {
+                        if (open !== finding.finding_id) track("finding_opened", { task_id: taskId });
+                        setOpen(open === finding.finding_id ? null : finding.finding_id);
+                      }}
                       taskId={taskId}
                     />
                   </Fragment>

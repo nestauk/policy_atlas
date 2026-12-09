@@ -24,6 +24,7 @@ import {
   useSubmitFeedback,
   type FeedbackBody,
 } from "../../api/feedback";
+import { track } from "../../lib/analytics";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { ChoiceChip } from "../../ui/feedback/ChoiceChip";
@@ -216,6 +217,8 @@ export function OutputActions({
     // No clipboard (a page that is not served over HTTPS): nothing happens.
     void navigator.clipboard?.writeText(copyText).then(
       () => {
+        // Which type of output was copied, and never the text.
+        track("output_copied", { task_id: taskId, output_type: target.type });
         setCopied(true);
         setTimeout(() => setCopied(false), COPIED_MS);
       },
