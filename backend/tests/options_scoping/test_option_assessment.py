@@ -7,6 +7,7 @@ its own records and the stub reads backend, then reads the stored rows.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +44,7 @@ from policy_atlas.options_scoping.assess.scheme_ledger_prompt import SchemeLedge
 from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
 from policy_atlas.options_scoping.assess.search_plan import planned_groups
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
+from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend, _data_after
 from policy_atlas.runtime.runner import RunnerBackends
 from tests.api.org_support import tenancy_client
@@ -505,6 +507,31 @@ def test_a_failed_screen_batch_keeps_its_documents(
     assert len(decisions) == 3
     assert all(item["keep"] is True and item["screened"] is False for item in decisions)
     assert row.basis["held"] == 3
+
+
+def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    screened = threading.Event()
+
+    def screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        screened.set()
+        return _screen(messages)
+
+    walk = threading.Thread(
+        target=_run,
+        args=(engine, tmp_path, walk_executor, _Analysts(answers={"option_screen": screen})),
+    )
+    for _ in range(FIRST_READ_WIDTH):
+        READ_SLOTS.acquire()
+    try:
+        walk.start()
+        assert screened.wait(timeout=120)
+    finally:
+        for _ in range(FIRST_READ_WIDTH):
+            READ_SLOTS.release()
+        walk.join(timeout=300)
+    assert not walk.is_alive()
 
 
 # --- the ledger and the map ---------------------------------------------------------

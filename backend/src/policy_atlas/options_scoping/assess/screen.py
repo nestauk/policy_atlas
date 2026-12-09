@@ -3,7 +3,7 @@
 Every document the walk's searches found (acquired, or already held by the
 task and seen again) is screened for this option, its title and abstract in
 batches of :data:`~policy_atlas.options_scoping.assess.limits.OPTION_SCREEN_BATCH`,
-side by side under the shared ``READ_SLOTS``. A document with no abstract is
+side by side, at most ``FIRST_READ_WIDTH`` at once for this walk. A document with no abstract is
 screened on its title.
 
 Each decision is stored twice:
@@ -73,7 +73,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
 from policy_atlas.options_scoping.reads.first_read import document_metadata
 from policy_atlas.options_scoping.reads.handles import document_handle
-from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
+from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 
@@ -172,14 +172,13 @@ def _screen_batch(
     backend: ReadsBackend, messages: list[Any], handles: set[str]
 ) -> CallOutcome[dict[str, ScreenDecision]]:
     def once() -> UsageResult[OptionScreenWire]:
-        with READ_SLOTS:
-            return backend.structured(
-                step=OPTION_SCREEN_STEP,
-                messages=messages,
-                wire=OptionScreenWire,
-                max_output_tokens=OPTION_SCREEN_MAX_OUTPUT_TOKENS,
-                prompt_version=OPTION_SCREEN_PROMPT_VERSION,
-            )
+        return backend.structured(
+            step=OPTION_SCREEN_STEP,
+            messages=messages,
+            wire=OptionScreenWire,
+            max_output_tokens=OPTION_SCREEN_MAX_OUTPUT_TOKENS,
+            prompt_version=OPTION_SCREEN_PROMPT_VERSION,
+        )
 
     def every_document(wire: OptionScreenWire) -> dict[str, ScreenDecision] | None:
         by_handle = {decision.id.strip().upper(): decision for decision in wire.decisions}
