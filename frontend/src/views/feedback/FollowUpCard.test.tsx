@@ -112,9 +112,9 @@ describe("FollowUpCard", () => {
       note: "In the spring briefing",
     });
     // The row left, and the next due follow-up took the free place.
-    expect(rowNames()).toEqual(["Task 1", "Task 3", "Task 4"]);
+    expect(rowNames()).toEqual(["Task 1", "Task 3"]);
     expect(state.shown).toHaveBeenLastCalledWith(
-      [1, 3, 4].map((n) => ({ target_type: "report", target_id: `report-${n}` })),
+      [1, 3].map((n) => ({ target_type: "report", target_id: `report-${n}` })),
     );
   });
 
@@ -146,11 +146,12 @@ describe("FollowUpCard", () => {
     render(<FollowUpCard />);
 
     await user.click(within(row("Task 1")).getByRole("button", { name: "Yes, with edits" }));
-    await user.click(screen.getByRole("button", { name: "Skip" }));
+    // Each other row has a "Skip" of its own.
+    await user.click(within(row("Task 1")).getByRole("button", { name: "Skip" }));
 
     expect(state.submit).toHaveBeenCalledOnce();
     expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ use_outcome: "with_edits" }));
-    expect(rowNames()).toEqual(["Task 2", "Task 3", "Task 4"]);
+    expect(rowNames()).toEqual(["Task 2", "Task 3"]);
   });
 
   it("confirms Not yet with no second step, and the row leaves on Close", async () => {
@@ -166,18 +167,18 @@ describe("FollowUpCard", () => {
     await user.click(within(row("Task 1")).getByRole("button", { name: "Close" }));
 
     expect(state.submit).toHaveBeenCalledOnce();
-    expect(rowNames()).toEqual(["Task 2", "Task 3", "Task 4"]);
+    expect(rowNames()).toEqual(["Task 2", "Task 3"]);
   });
 
-  it("records Not now as dismissed, and the row leaves at once", async () => {
+  it("records Skip as dismissed, and the row leaves at once: an older one does not take its place", async () => {
     const user = userEvent.setup();
     render(<FollowUpCard />);
 
-    await user.click(within(row("Task 3")).getByRole("button", { name: "Not now" }));
+    await user.click(within(row("Task 3")).getByRole("button", { name: "Skip" }));
 
     expect(state.submit).toHaveBeenCalledOnce();
     expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ use_outcome: "dismissed" }));
-    expect(rowNames()).toEqual(["Task 1", "Task 2", "Task 4"]);
+    expect(rowNames()).toEqual(["Task 1", "Task 2"]);
   });
 
   it("answers about the task for a theory of change, which has no report", async () => {

@@ -3,8 +3,8 @@
  * professions, in one file.
  *
  * The API stores the codes, not the labels, so a label can change here with
- * no change to stored data. The J1 to J7 labels will be revised after user
- * testing. The type check fails if a use or a profession has no label.
+ * no change to stored data. The labels and their order were revised on
+ * 2026-12-09, after review: the codes j1 to j7 keep the meaning that they had. The type check fails if a use or a profession has no label.
  */
 import type { components } from "../api/gen/types";
 
@@ -13,15 +13,15 @@ export type ProfileProfession = NonNullable<components["schemas"]["UserProfileIn
 
 /** "What will you mainly use Policy Atlas for?": the uses, in display order. */
 export const JOB_LABELS: Readonly<Record<ProfileJob, string>> = {
-  j1: "Build or defend a spending bid",
-  j2: "Pressure-test someone else's bid or numbers",
-  j3: "Test claims in a policy proposal",
-  j4: "Turn evidence into briefing, fast",
-  j5: "Bring in international evidence and ideas",
-  j6: "Compare interventions across countries",
+  j3: "Check the evidence behind a policy proposal",
+  j4: "Write a briefing or submission",
+  j5: "Find evidence from other countries to inform policy options",
+  j6: "Compare policy interventions across countries to scope policy options",
   j7: "Get up to speed on a new policy area",
+  j1: "Prepare or defend a spending bid or business case",
+  j2: "Review or assess a spending bid or business case",
   other: "Something else",
-  not_sure: "I'm not sure yet",
+  not_sure: "Not sure yet",
 };
 
 /*

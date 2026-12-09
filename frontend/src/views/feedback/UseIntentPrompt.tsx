@@ -37,7 +37,8 @@ import { portalContainer } from "../../ui/radix/portal";
 import { SHEET_SCRIM_CLASS } from "../../ui/radix/Sheet";
 import { answerBody, type Question, type SecondStep } from "./questions";
 
-const TITLE_CLASS = "font-display text-lead font-bold text-navy";
+// The body font, not the display font of a sheet title (review of PR #127).
+const TITLE_CLASS = "text-lead font-bold text-navy";
 
 /** The answer of "Not now". It is not one of a question's answers. */
 const DISMISSED = "dismissed";
@@ -95,7 +96,7 @@ export function SecondStepForm({
           </ChoiceChip>
         ))}
       </div>
-      <label htmlFor={`${uid}-note`} className="mt-3 block text-meta font-semibold text-navy">
+      <label htmlFor={`${uid}-note`} className="mt-3 block text-body font-bold text-navy">
         Anything else? <span className="font-normal text-grey">(optional)</span>
       </label>
       <textarea

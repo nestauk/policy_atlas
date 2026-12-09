@@ -2,10 +2,11 @@
  * The follow-up on the tasks list (in-app feedback, element C): "Did you use
  * it in your work?", about an output that the reader made three weeks ago.
  *
- * A card above the list, with at most three due follow-ups, newest first. It
- * is not a dialog. One click on an answer saves it. The row then shows the
+ * A card above the list, with the three newest due follow-ups. An older one
+ * waits for a later visit, so a person with many outputs is not asked about
+ * each of them. It is not a dialog. One click on an answer saves it. The row then shows the
  * optional second step of the answer in place (the same one as the dialog of
- * the output page), and leaves. "Not now" is saved and the row leaves at
+ * the output page), and leaves. "Skip" is saved and the row leaves at
  * once. The reader can change an answer on the page of the output.
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -64,13 +65,14 @@ export function FollowUpCard() {
     () =>
       (due.data ?? [])
         .filter((row) => QUESTIONS_OF[row.capability] !== undefined)
-        .filter((row) => !left.includes(row.target_id))
-        .slice(0, CARD_ROWS),
+        // The cut comes first: a row that leaves is not replaced by an older one.
+        .slice(0, CARD_ROWS)
+        .filter((row) => !left.includes(row.target_id)),
     [due.data, left],
   );
 
-  // ponytail: when a row leaves and the next one comes in, the rows that stay
-  // are sent again. The API keeps the first show, so the repeat changes nothing.
+  // ponytail: when a row leaves, the rows that stay are sent again. The API
+  // keeps the first show, so the repeat changes nothing.
   useEffect(() => {
     if (rows.length > 0) {
       markShown(rows.map(({ target_type, target_id }) => ({ target_type, target_id })));
@@ -171,7 +173,7 @@ function FollowUpRow({ row, onLeave }: { row: FollowUp; onLeave: () => void }) {
               onLeave();
             }}
           >
-            Not now
+            Skip
           </button>
         </div>
         {error}

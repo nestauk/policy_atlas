@@ -41,9 +41,9 @@ describe("ProfileForm", () => {
     await user.type(screen.getByLabelText("Where do you work?"), " Nesta ");
     await user.type(screen.getByLabelText("What is your role?"), "Data scientist");
     await pick(user, "Do you belong to a government profession?", /^Digital and Data/);
-    await user.click(screen.getByRole("checkbox", { name: "Test claims in a policy proposal" }));
+    await user.click(screen.getByRole("checkbox", { name: "Check the evidence behind a policy proposal" }));
     await user.click(screen.getByRole("checkbox", { name: "Something else" }));
-    await user.click(screen.getByRole("checkbox", { name: "Build or defend a spending bid" }));
+    await user.click(screen.getByRole("checkbox", { name: "Prepare or defend a spending bid or business case" }));
     // A second click removes a use.
     await user.click(screen.getByRole("checkbox", { name: "Something else" }));
     await user.click(screen.getByRole("button", { name: "Yes, contact me" }));
@@ -69,7 +69,7 @@ describe("ProfileForm", () => {
     ).toBeInTheDocument();
     await user.type(screen.getByLabelText("Where do you work?"), "HM Treasury");
     await user.type(screen.getByLabelText("What is your role?"), "Economist");
-    await user.click(screen.getByRole("checkbox", { name: "I'm not sure yet" }));
+    await user.click(screen.getByRole("checkbox", { name: "Not sure yet" }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     // The profession is optional too.
@@ -118,7 +118,7 @@ describe("ProfileForm", () => {
     ).toHaveTextContent("Economics");
     expect(
       screen.getAllByRole("checkbox", { checked: true }).map((box) => box.parentElement?.textContent),
-    ).toEqual(["Pressure-test someone else's bid or numbers", "Turn evidence into briefing, fast"]);
+    ).toEqual(["Write a briefing or submission", "Review or assess a spending bid or business case"]);
     expect(screen.getByRole("button", { name: "Not now" })).toHaveAttribute("aria-pressed", "true");
   });
 
