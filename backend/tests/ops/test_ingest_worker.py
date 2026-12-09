@@ -379,7 +379,7 @@ def test_importing_the_handler_pulls_in_neither_the_cli_nor_the_runtime() -> Non
     assert done.returncode == 0, done.stderr[-2000:]
 
 
-def test_a_retried_message_comes_back_after_30_to_60_seconds(
+def test_a_retried_message_comes_back_after_5_to_15_seconds(
     engine: Engine, use_worker: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The retry asks SQS for a short delay; if that call fails the retry still happens."""
@@ -400,7 +400,7 @@ def test_a_retried_message_comes_back_after_30_to_60_seconds(
         assert len(calls) == 1
         assert calls[0]["QueueUrl"] == "https://sqs.eu-west-2.amazonaws.com/123456789012/ingest-queue"
         assert calls[0]["ReceiptHandle"] == "handle-1"
-        assert 30 <= calls[0]["VisibilityTimeout"] <= 60
+        assert 5 <= calls[0]["VisibilityTimeout"] <= 15
 
         def broken() -> Any:
             raise RuntimeError("no permission")
