@@ -90,6 +90,12 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/runner.py", "_baseline_gate_bundle"): (1, "OS-only: the baseline gate"),
     ("runtime/runner.py", "_watch_observe_boundary"): (1, "ES-only watch; ToC is structural"),
     ("runtime/runner.py", "_watch_header"): (1, "ES-only components; [] for ToC"),
+    ("runtime/runner.py", "_evaluate_boundary"): (
+        1, "OS-only: a fired floor trigger is flagged, no pause; ToC pauses as ES"
+    ),
+    ("runtime/runner.py", "_promotion_pauses"): (
+        1, "OS-only: a watch promotion is recorded, no pause; ToC as ES"
+    ),
     ("runtime/scoping_plan.py", "compose_scoping"): (1, "OS composer"),
     ("runtime/task_agent_scoping.py", "read_baseline_state"): (3, "OS module"),
     ("runtime/task_agent_scoping.py", "baseline_built_from"): (1, "OS module"),
