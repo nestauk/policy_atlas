@@ -227,7 +227,7 @@ class _TransportMixin:
         response.raise_for_status()
         return response.json()
 
-    def _wait_rate_limit(self, *, min_interval_s: float | None = None) -> None:
+    def _wait_rate_limit(self) -> None:
         """Sleep until ``_min_interval_s`` has passed since the last request.
 
         Shared by both backends so neither can burst past its provider's rate
@@ -235,7 +235,7 @@ class _TransportMixin:
         ignored pacing would arrive during exactly the overload that caused the
         failure.
         """
-        interval_s = self._min_interval_s if min_interval_s is None else min_interval_s
+        interval_s = self._min_interval_s
         if interval_s <= 0:
             return
         now = _monotonic()
@@ -265,7 +265,7 @@ class _TransportMixin:
         params: dict[str, str],
         *,
         overton_retry_wait: bool = False,
-        min_interval_s: float | None = None,
+        shared_pacer: "_SharedPacer | None" = None,
     ) -> Any:
         host = _host_from_url(url)
         cache_ttl_s = _search_cache_ttl_s()
@@ -278,8 +278,10 @@ class _TransportMixin:
         attempts = 0
         while True:
             paced_at = time.perf_counter()
+            if shared_pacer is not None:
+                shared_pacer.wait()
             with self._pace_lock:
-                self._wait_rate_limit(min_interval_s=min_interval_s)
+                self._wait_rate_limit()
                 self.http_calls += 1
             sent_at = time.perf_counter()
             try:
@@ -328,6 +330,25 @@ def _log_request(host: str, sent_at: float, status_code: int | None, pacing_wait
         status_code=status_code,
         pacing_wait_ms=round(pacing_wait_s * 1000),
     )
+
+
+class _SharedPacer(_TransportMixin):
+    """The pacing of ``_TransportMixin`` alone, kept once for the whole process."""
+
+    def __init__(self, min_interval_s: float) -> None:
+        self._min_interval_s = min_interval_s
+        self._last_request_at = None
+        self._pace_lock = threading.Lock()
+
+    def wait(self) -> None:
+        """Sleep until the interval has passed since the last request of any caller."""
+        with self._pace_lock:
+            self._wait_rate_limit()
+
+
+# OpenAlex limits semantic search per key, not per backend object: every backend
+# bundle in the process waits on this one pacer.
+_OPENALEX_SEMANTIC_PACER = _SharedPacer(OPENALEX_SEMANTIC_MIN_INTERVAL_S)
 
 
 class OpenAlexLiveBackend(_TransportMixin):
@@ -432,7 +453,7 @@ class OpenAlexLiveBackend(_TransportMixin):
         data = self._request_json(
             f"{OPENALEX_HOST}/works",
             params,
-            min_interval_s=OPENALEX_SEMANTIC_MIN_INTERVAL_S,
+            shared_pacer=_OPENALEX_SEMANTIC_PACER,
         )
         return _results_array(data, _host_from_url(OPENALEX_HOST))[:limit]
 
