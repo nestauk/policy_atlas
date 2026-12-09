@@ -88,38 +88,6 @@ class HappenedPaperWire(AnalystPaperWire):
     leap_why: str = Field(description="One sentence: why that step is the leap.")
 
 
-class Condition(BaseModel):
-    """Something the option relied on, or would need."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    condition: str = Field(description="One plain statement.")
-    state_here: Literal["in_place", "could_be_arranged", "absent", "not_known"]
-    basis: str = Field(description="One clause: what that rests on.")
-    documents: list[str]
-
-
-class HerePaperWire(AnalystPaperWire):
-    """The ``here`` paper, with its conditions as rows."""
-
-    conditions: list[Condition]
-    smallest_fair_test: str = Field(
-        description=(
-            "Two or three sentences: the smallest fair test here and what it "
-            "would need to show."
-        )
-    )
-
-
-class ImpactPaperWire(AnalystPaperWire):
-    """The ``impact`` paper, with its judgement."""
-
-    judgement: Literal["negligible", "small", "moderate", "large", "cannot_be_judged"]
-    could_be_wrong: str = Field(
-        description="One or two sentences: how far the judgement could be wrong in each direction."
-    )
-
-
 OPTION_PAPER_QUESTIONS: dict[OptionPaperKind, str] = {
     "status": (
         "What exactly is this option, what variants of it exist, and where "
@@ -167,8 +135,7 @@ OPTION_PAPER_QUESTIONS: dict[OptionPaperKind, str] = {
         "comparable to this one, in words. Does the result carry from the "
         "groups and scale that were studied to the whole target group here? "
         "What already does this job here? What would the smallest fair test "
-        "here be, and what would it need to show? Return the conditions as "
-        "rows too."
+        "here be, and what would it need to show?"
     ),
     "impact": (
         "What is the potential impact? If this option were brought in here "
@@ -330,8 +297,4 @@ def option_paper_wire(kind: OptionPaperKind) -> type[AnalystPaperWire]:
     """
     if kind == "happened":
         return HappenedPaperWire
-    if kind == "here":
-        return HerePaperWire
-    if kind == "impact":
-        return ImpactPaperWire
     return AnalystPaperWire

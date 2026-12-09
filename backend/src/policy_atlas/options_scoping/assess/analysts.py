@@ -9,10 +9,8 @@ tools (the catalogue among them).
 
 Each finished paper is stored at once, in a transaction of its own, as a
 ``scoping_paper`` row naming the assessment: its Markdown as ``content``; its
-other emission fields (for ``happened`` the chain: ``boxes``, ``links``,
-``leap``, ``leap_why``; for ``here`` the ``conditions`` and
-``smallest_fair_test``; for ``impact`` the ``judgement`` and
-``could_be_wrong``) and the analyst's counts as ``meta``. A paper of a kind
+other emission fields (for ``happened`` also the chain: ``boxes``,
+``links``, ``leap``, ``leap_why``) and the analyst's counts as ``meta``. A paper of a kind
 stored by any generation of the same option and design version is not
 written again. An analyst that fails after the built retries fails the step,
 and the others' papers stay stored.

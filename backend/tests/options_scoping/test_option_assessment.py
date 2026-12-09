@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from openai.lib._parsing._completions import type_to_response_format_param
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -37,6 +38,7 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
     OPTION_FIRST_PAPERS,
     OPTION_PAPER_QUESTIONS,
     HappenedPaperWire,
+    option_paper_wire,
 )
 from policy_atlas.options_scoping.assess.limits import OPTION_LANE_SEARCH_LIMIT
 from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
@@ -563,6 +565,14 @@ def test_the_map_is_stored_without_handles_no_document_has(
 
 
 # --- the papers ---------------------------------------------------------------------
+
+
+def test_the_here_and_impact_papers_share_the_status_papers_response_format() -> None:
+    status = type_to_response_format_param(option_paper_wire("status"))
+
+    for kind in ("here", "impact"):
+        assert type_to_response_format_param(option_paper_wire(kind)) == status
+    assert "rows" not in OPTION_PAPER_QUESTIONS["here"]
 
 
 def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
