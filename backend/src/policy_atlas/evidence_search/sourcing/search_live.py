@@ -277,13 +277,16 @@ class _TransportMixin:
 
         attempts = 0
         while True:
+            paced_at = time.perf_counter()
             with self._pace_lock:
                 self._wait_rate_limit(min_interval_s=min_interval_s)
                 self.http_calls += 1
+            sent_at = time.perf_counter()
             try:
                 data = self._fetch(url, dict(params))
             except Exception as exc:
                 redacted = _redacted_error(exc, host)
+                _log_request(host, sent_at, redacted.status_code, sent_at - paced_at)
                 retryable = _is_retryable_error(exc, redacted)
                 if attempts + 1 >= RETRY_MAX_ATTEMPTS or not retryable:
                     log.warning(
@@ -309,9 +312,22 @@ class _TransportMixin:
                 attempts += 1
                 continue
 
+            # A fetch that returns has passed ``raise_for_status``: the provider answered 200.
+            _log_request(host, sent_at, 200, sent_at - paced_at)
             if cache_key is not None and _cacheable_payload(data):
                 _search_cache_set(cache_key, data)
             return data
+
+
+def _log_request(host: str, sent_at: float, status_code: int | None, pacing_wait_s: float) -> None:
+    """Write one line for one search request: never the path, query, params or key."""
+    log.info(
+        "search.http_request",
+        host=host,
+        ms=round((time.perf_counter() - sent_at) * 1000),
+        status_code=status_code,
+        pacing_wait_ms=round(pacing_wait_s * 1000),
+    )
 
 
 class OpenAlexLiveBackend(_TransportMixin):

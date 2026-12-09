@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 import pytest
+from structlog.testing import capture_logs
 
 from policy_atlas.evidence_search.sourcing import search_live
 from policy_atlas.evidence_search.sourcing.acquire import (
@@ -959,3 +960,34 @@ def test_a_429_waits_longer_than_other_errors(monkeypatch: pytest.MonkeyPatch) -
     OpenAlexLiveBackend("KEY", fetch=fetch).search("policy", max_results=1)
     assert sleeps == [search_live.RATE_LIMIT_BACKOFF_S, search_live.RATE_LIMIT_BACKOFF_S * 2]
     assert search_live.RATE_LIMIT_BACKOFF_S > RETRY_BACKOFF_S
+
+
+# --- one log line per request ---
+
+
+def test_each_search_request_logs_host_time_status_and_pacing_wait_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _sleep_recorder(monkeypatch)
+    calls = iter([_status_error(503), {"results": [_oa_stub_record()], "meta": {"count": 1}}])
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        result = next(calls)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    backend = OpenAlexLiveBackend("SECRET-KEY-123", email="someone@example.org", fetch=fetch)
+    with capture_logs() as logs:
+        backend.search("household energy debt", max_results=1)
+
+    lines = [line for line in logs if line["event"] == "search.http_request"]
+    assert [line["status_code"] for line in lines] == [503, 200]
+    for line in lines:
+        assert set(line) == {"event", "log_level", "host", "ms", "status_code", "pacing_wait_ms"}
+        assert line["host"] == "api.openalex.org"
+        assert line["ms"] >= 0
+        assert line["pacing_wait_ms"] >= 0
+        text = repr(line)
+        for secret in ("household", "SECRET-KEY-123", "someone@example.org", "/works"):
+            assert secret not in text
