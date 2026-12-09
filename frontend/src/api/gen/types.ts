@@ -6987,20 +6987,20 @@ export interface components {
         };
         /**
          * RatingIn
-         * @description A thumbs-up or a thumbs-down on one output, with an optional note.
+         * @description A thumbs-up or a thumbs-down on one output, with optional reasons and a note.
          *
          *     A toggle: one rating per user and output, which the user can change or
-         *     retract. A claim of a report is the only output that takes a rating now.
-         *     Another output needs a value in ``target_type`` and its own read in the
-         *     route.
+         *     retract. The server checks the fields against the target type: the
+         *     surface, whether ``artefact_id`` is given, and each reason. The browser
+         *     does not send the feature flag or the trace: the server reads both from
+         *     the target type.
          */
         RatingIn: {
             /**
              * Artefact Id
-             * Format: uuid
-             * @description The report that holds the output.
+             * @description The report that holds the output. Required for a claim. Absent for each other output: the server finds the output by its id.
              */
-            artefact_id: string;
+            artefact_id?: string | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -7014,21 +7014,26 @@ export interface components {
              */
             rating: "up" | "down";
             /**
-             * Surface
-             * @constant
+             * Reasons
+             * @description Why the output is bad. Optional, and only with a thumbs-down. Each code must belong to the target type.
              */
-            surface: "report_claim_sidebar";
+            reasons?: (("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other"))[];
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_claim_sidebar" | "chat_answer" | "report_section" | "findings_row" | "toc_link_panel" | "scoping_assessment";
             /**
              * Target Id
              * Format: uuid
-             * @description The output: for a claim, its claim id.
+             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, or the id of an option assessment.
              */
             target_id: string;
             /**
              * Target Type
-             * @constant
+             * @enum {string}
              */
-            target_type: "claim";
+            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment";
             /**
              * Task Id
              * Format: uuid

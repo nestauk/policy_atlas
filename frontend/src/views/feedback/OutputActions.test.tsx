@@ -80,7 +80,7 @@ describe("OutputActions", () => {
     const user = userEvent.setup();
     renderRow();
 
-    await user.click(screen.getByRole("button", { name: "Good claim" }));
+    await user.click(screen.getByRole("button", { name: "Bad claim" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(state.submit).toHaveBeenCalledOnce();
@@ -121,5 +121,85 @@ describe("OutputActions", () => {
     renderRow(false);
 
     expect(screen.queryByRole("button", { name: "Report claim" })).not.toBeInTheDocument();
+  });
+
+  it("saves a thumbs-up and opens no panel", async () => {
+    const user = userEvent.setup();
+    renderRow();
+
+    await user.click(screen.getByRole("button", { name: "Good claim" }));
+
+    expect(state.submit.mock.calls[0][0]).toEqual({ ...BODY, rating: "up", note: null });
+    expect(screen.queryByLabelText(/Tell us more/)).not.toBeInTheDocument();
+  });
+
+  describe("on an output with reasons, in the quiet form", () => {
+    const FINDING = {
+      kind: "rating",
+      surface: "findings_row",
+      task_id: "task-1",
+      target_type: "finding",
+      target_id: "finding-1",
+    };
+
+    function renderQuiet() {
+      return render(
+        <div className="group">
+          <p>A finding.</p>
+          <OutputActions
+            taskId="task-1"
+            target={{ type: "finding", id: "finding-1" }}
+            surface="findings_row"
+            noun="finding"
+            copyText="A finding."
+            reasons={{ wrong_number: "Wrong number", other: "Other" }}
+            quiet
+          />
+        </div>,
+      );
+    }
+
+    it("saves a thumbs-down on the click, then the chosen reasons and the note", async () => {
+      const user = userEvent.setup();
+      renderQuiet();
+
+      await user.click(screen.getByRole("button", { name: "Bad finding" }));
+      expect(state.submit.mock.calls[0][0]).toEqual({ ...FINDING, rating: "down", note: null });
+
+      await user.click(screen.getByRole("button", { name: "Wrong number" }));
+      await user.click(screen.getByRole("button", { name: "Other" }));
+      await user.click(screen.getByRole("button", { name: "Other" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(state.submit.mock.calls[1][0]).toEqual({
+        ...FINDING,
+        rating: "down",
+        reasons: ["wrong_number"],
+        note: null,
+      });
+    });
+
+    it("has no Report button and no words, and the keyboard reaches it", async () => {
+      const user = userEvent.setup();
+      const { container } = renderQuiet();
+      const row = container.querySelector(".group > div");
+
+      expect(screen.queryByRole("button", { name: "Report finding" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Copy finding" })).toHaveTextContent("");
+      // Hidden by opacity only: the buttons stay in the tab order.
+      expect(row).toHaveClass("opacity-0", "group-hover:opacity-100", "group-focus-within:opacity-100");
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Copy finding" })).toHaveFocus();
+    });
+
+    it("stays visible when the output has a rating", () => {
+      state.ratings = [
+        { feedback_event_id: "event-1", target_type: "finding", target_id: "finding-1", payload: { rating: "up" } },
+      ];
+      const { container } = renderQuiet();
+
+      expect(container.querySelector(".group > div")).not.toHaveClass("opacity-0");
+      expect(screen.getByRole("button", { name: "Copy finding" })).toHaveTextContent("Copy");
+    });
   });
 });

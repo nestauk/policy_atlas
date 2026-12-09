@@ -2836,8 +2836,26 @@ FEEDBACK_SURFACES: tuple[str, ...] = (
     "scoping_report",
     "tasks_list_follow_up",
     "output_follow_up",
+    # The action row (a rating) on the five smaller outputs.
+    "chat_answer",
+    "report_section",
+    "findings_row",
+    "toc_link_panel",
+    "scoping_assessment",
 )
-FEEDBACK_TARGET_TYPES: tuple[str, ...] = ("document", "run", "report", "claim", "task")
+FEEDBACK_TARGET_TYPES: tuple[str, ...] = (
+    "document",
+    "run",
+    "report",
+    "claim",
+    "task",
+    # The five smaller outputs that take a rating.
+    "chat_answer",
+    "section",
+    "finding",
+    "toc_link",
+    "assessment",
+)
 #: What a follow-up ("Did you use this in your work?") can be about: a report,
 #: or the task for a theory of change, which has no report row.
 FOLLOW_UP_TARGET_TYPES: tuple[str, ...] = ("report", "task")

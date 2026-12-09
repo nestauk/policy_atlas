@@ -126,6 +126,7 @@ def record_feedback(
     payload: dict[str, Any],
     capability_run_id: uuid.UUID | None = None,
     component: str | None = None,
+    trace_id: str | None = None,
     pa_version: str | None = None,
 ) -> RecordedFeedback:
     """Insert one feedback record with the full envelope.
@@ -149,6 +150,8 @@ def record_feedback(
         capability_run_id: The user-facing run, or ``None`` when there is none.
         component: The pipeline step whose trace this kind joins to. See
             :func:`trace_id_for`.
+        trace_id: The trace, when the caller knows it (a chat answer's trace
+            is in its own payload, with no run). Then no trace is looked up.
         pa_version: The version of the running application, if known.
 
     Returns:
@@ -169,11 +172,8 @@ def record_feedback(
             .returning(feedback_event.c.feedback_event_id)
         ).scalar_one_or_none()
 
-    trace_id = (
-        trace_id_for(conn, capability_run_id=capability_run_id, component=component)
-        if capability_run_id is not None
-        else None
-    )
+    if trace_id is None and capability_run_id is not None:
+        trace_id = trace_id_for(conn, capability_run_id=capability_run_id, component=component)
     feedback_event_id = uuid.uuid4()
     conn.execute(
         feedback_event.insert().values(

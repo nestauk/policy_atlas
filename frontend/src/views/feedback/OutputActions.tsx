@@ -3,13 +3,18 @@
  * and thumbs-down.
  *
  * Any output can have the row. The thumbs are the `rating` feedback kind and
- * are saved here: the rating is saved on the first click, and a panel opens
- * for an optional note. A second click on the pressed thumb retracts the
- * rating. A report is a different record for each output, so the caller gives
- * the report form. Without one, the row has no Report button.
+ * are saved here, on the click. A thumbs-up opens nothing. A thumbs-down
+ * opens a panel for an optional note, with the reason chips of the output
+ * above it when the output has reasons. A second click on the pressed thumb
+ * retracts the rating. A report is a different record for each output, so the
+ * caller gives the report form. Without one, the row has no Report button.
  *
  * The row has a compact form for the hover preview of a claim: glyphs with no
  * words and no panel. There, Report calls the caller, which opens the full row.
+ *
+ * The row has a quiet form for an output in running text (a chat answer, a
+ * report section): it shows on hover or focus of its `group` ancestor, and it
+ * is glyphs with no words until a thumb is pressed.
  */
 import { useId, useState, type ReactNode } from "react";
 
@@ -21,11 +26,12 @@ import {
 } from "../../api/feedback";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
+import { ChoiceChip } from "../../ui/feedback/ChoiceChip";
 
 type RatingBody = Extract<FeedbackBody, { kind: "rating" }>;
 type Rating = RatingBody["rating"];
-/** The panel that is open under the row: the report form, or the note of a rating. */
-type Panel = "report" | Rating | null;
+/** The panel that is open under the row: the report form, or the note of a thumbs-down. */
+type Panel = "report" | "down" | null;
 
 /** How long the Copy button shows "Copied", in milliseconds. */
 const COPIED_MS = 2000;
@@ -139,7 +145,7 @@ export function ThumbButton({
  *
  * Args:
  *   taskId: The task.
- *   artefactId: The report that holds the output.
+ *   artefactId: The report that holds the output. A claim only.
  *   target: The output that a rating is about: its type and its id.
  *   surface: Where the row is.
  *   noun: What the output is, for the names of the buttons ("claim").
@@ -150,6 +156,10 @@ export function ThumbButton({
  *   defaultReportOpen: Whether the report form is open at the start.
  *   onReport: The compact form. Report calls this and opens no form here,
  *     and a thumb is saved with no panel for a note.
+ *   reasons: The reasons after a thumbs-down: code, then label. Absent, the
+ *     panel has the note only.
+ *   quiet: The quiet form. An ancestor with the class `group` must wrap the
+ *     output and the row.
  *   className: Placement.
  */
 export function OutputActions({
@@ -163,10 +173,12 @@ export function OutputActions({
   reported = false,
   defaultReportOpen = false,
   onReport,
+  reasons,
+  quiet = false,
   className,
 }: {
   taskId: string;
-  artefactId: string;
+  artefactId?: string;
   target: { type: RatingBody["target_type"]; id: string };
   surface: RatingBody["surface"];
   noun: string;
@@ -175,10 +187,11 @@ export function OutputActions({
   reported?: boolean;
   defaultReportOpen?: boolean;
   onReport?: () => void;
+  reasons?: Readonly<Record<string, string>>;
+  quiet?: boolean;
   className?: string;
 }) {
   const uid = useId();
-  const compact = onReport !== undefined;
   const ratings = useFeedback(taskId, "rating");
   const submit = useSubmitFeedback(taskId);
   const retract = useRetractFeedback(taskId, "rating");
@@ -189,6 +202,9 @@ export function OutputActions({
 
   const [panel, setPanel] = useState<Panel>(defaultReportOpen ? "report" : null);
   const [note, setNote] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
+  // The quiet form has no words until the user has pressed a thumb.
+  const compact = onReport !== undefined || (quiet && rating === undefined);
   const [copied, setCopied] = useState(false);
   const busy = submit.isPending || retract.isPending;
 
@@ -202,15 +218,17 @@ export function OutputActions({
       () => undefined,
     );
   };
-  const send = (value: Rating, withNote: string | null) =>
+  const send = (value: Rating, withNote: string | null, withReasons: string[] = []) =>
     submit.mutate({
       kind: "rating",
       surface,
       task_id: taskId,
-      artefact_id: artefactId,
+      // A claim's body is as before the other outputs took the row.
+      ...(artefactId !== undefined && { artefact_id: artefactId }),
       target_type: target.type,
       target_id: target.id,
       rating: value,
+      ...(withReasons.length > 0 && { reasons: withReasons as RatingBody["reasons"] }),
       note: withNote,
     });
   const undo = () => {
@@ -224,11 +242,24 @@ export function OutputActions({
     }
     send(pressed, null);
     setNote("");
-    if (!compact) setPanel(pressed);
+    setChosen([]);
+    // Only a thumbs-down asks for more, and the claim's hover preview never does.
+    setPanel(pressed === "down" && onReport === undefined ? "down" : null);
   };
 
   return (
-    <div className={cn("print:hidden", className)}>
+    <div
+      className={cn(
+        "print:hidden",
+        // Hidden by opacity, not removed, so the keyboard reaches the row in
+        // reading order. A touch screen has no hover: the row is always there.
+        quiet &&
+          rating === undefined &&
+          panel === null &&
+          "opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+        className,
+      )}
+    >
       <div className="flex items-center gap-1">
         <button
           type="button"
@@ -241,7 +272,7 @@ export function OutputActions({
           {/* The compact form has no words, but it must still say "Copied". */}
           {copied ? "Copied" : !compact && "Copy"}
         </button>
-        {(report !== undefined || compact) && (
+        {(report !== undefined || onReport !== undefined) && (
           <button
             type="button"
             aria-label={`Report ${noun}`}
@@ -281,8 +312,25 @@ export function OutputActions({
         </div>
       </div>
       {panel === "report" && report?.(() => setPanel(null))}
-      {(panel === "up" || panel === "down") && (
+      {panel === "down" && (
         <div className="mt-2 flex flex-col gap-3 border border-line-2 bg-paper p-3">
+          {reasons !== undefined && (
+            <div role="group" aria-label="What is wrong?" className="flex flex-wrap gap-2">
+              {Object.entries(reasons).map(([code, label]) => (
+                <ChoiceChip
+                  key={code}
+                  selected={chosen.includes(code)}
+                  onClick={() =>
+                    setChosen((codes) =>
+                      codes.includes(code) ? codes.filter((c) => c !== code) : [...codes, code],
+                    )
+                  }
+                >
+                  {label}
+                </ChoiceChip>
+              ))}
+            </div>
+          )}
           <div>
             <label htmlFor={`${uid}-note`} className="text-meta font-semibold text-navy">
               Tell us more <span className="font-normal text-grey">(optional)</span>
@@ -303,7 +351,9 @@ export function OutputActions({
               className="min-h-11"
               disabled={busy}
               onClick={() => {
-                if (note.trim() !== "") send(panel, note.trim());
+                if (note.trim() !== "" || chosen.length > 0) {
+                  send("down", note.trim() || null, chosen);
+                }
                 setPanel(null);
               }}
             >

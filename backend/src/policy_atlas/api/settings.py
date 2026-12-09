@@ -32,6 +32,12 @@ FEEDBACK_ELEMENTS = frozenset(
         "claim_flag",
         "problem_report",
         "onboarding",
+        # The thumbs on the five smaller outputs. A claim's are behind ``claim_flag``.
+        "rating_chat",
+        "rating_section",
+        "rating_finding",
+        "rating_toc_link",
+        "rating_assessment",
     }
 )
 

@@ -31,7 +31,7 @@ from typing import Annotated, Any, NamedTuple, get_args
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from langfuse import Langfuse
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -126,10 +126,6 @@ ELEMENT_OF_KIND: dict[str, str] = {
     "screening_override": "missing_paper",
     "use_intent": "use_intent",
     "claim_flag": "claim_flag",
-    # ponytail: a claim is the only output with a rating, so the rating is
-    # behind the claim flag's element. Give it its own element when a second
-    # output takes a rating.
-    "rating": "claim_flag",
     "use_outcome": "use_follow_up",
     # ponytail: the strength flag is in the same table of sources as the
     # citation flag, so it is behind that element. Give it its own element if
@@ -174,10 +170,7 @@ USE_INTENT_RULES: dict[str, _UseIntentRules] = {
         "scoping_report",
     ),
 }
-#: Every feature flag that a feedback kind can be behind.
-KIND_ELEMENTS = frozenset(ELEMENT_OF_KIND.values()) | {
-    rules.element for rules in USE_INTENT_RULES.values()
-}
+
 #: The keys of a claim's annotation payload that hold the grounding judge's
 #: verdict. A claim flag stores them, so that each flag is a labelled case
 #: for the calibration of the judge.
@@ -253,6 +246,7 @@ class _Prepared(NamedTuple):
             score is written later (a missing paper, after its resolution).
         score_comment: Free text from the user for the score comment, if any.
         score_metadata: Fields for filters in Langfuse. No free text.
+        trace_id: The trace, when the kind knows it without the trace join.
     """
 
     target_type: str
@@ -263,6 +257,7 @@ class _Prepared(NamedTuple):
     score_value: float | str | None
     score_comment: str | None
     score_metadata: dict[str, Any]
+    trace_id: str | None = None
 
 
 def _not_found() -> HTTPException:
@@ -284,13 +279,28 @@ def _require_element(settings: Settings, element: str) -> None:
         raise _not_found()
 
 
+def _rating_element(target_type: str) -> str:
+    """Return the feature flag of a rating of one type of output.
+
+    Args:
+        target_type: The type of output.
+
+    Returns:
+        The flag, or ``""`` (a flag that is never on) for a type of output
+        that takes no rating.
+    """
+    rules = RATING_RULES.get(target_type)
+    return rules.element if rules is not None else ""
+
+
 def _require_record_element(
     conn: Connection, settings: Settings, feedback_event_id: uuid.UUID, user_id: str
 ) -> None:
     """Raise a 404 when the element of one of the caller's records is off.
 
     A use-intent record is behind the flag of its capability. Each capability
-    asks the question on its own surface, so the surface names the flag.
+    asks the question on its own surface, so the surface names the flag. A
+    rating is behind the flag of its type of output.
 
     Args:
         conn: Open database connection.
@@ -303,7 +313,9 @@ def _require_record_element(
             when the flag of the record's kind is off.
     """
     row = conn.execute(
-        select(feedback_event.c.kind, feedback_event.c.surface).where(
+        select(
+            feedback_event.c.kind, feedback_event.c.surface, feedback_event.c.target_type
+        ).where(
             feedback_event.c.feedback_event_id == feedback_event_id,
             feedback_event.c.user_id == user_id,
         )
@@ -314,6 +326,8 @@ def _require_record_element(
         element = next(
             (r.element for r in USE_INTENT_RULES.values() if r.surface == row.surface), ""
         )
+    elif row.kind == "rating":
+        element = _rating_element(row.target_type)
     else:
         element = ELEMENT_OF_KIND.get(row.kind, "")
     _require_element(settings, element)
@@ -878,40 +892,120 @@ def _claim_flag(conn: Connection, body: ClaimFlagIn, user_id: str) -> _Prepared:
     )
 
 
-def _rating(conn: Connection, body: RatingIn, user_id: str) -> _Prepared:
-    """Prepare a rating of a claim. The trace is the synthesise step's.
+class _Rated(NamedTuple):
+    """What the server read about the output of one rating.
+
+    Attributes:
+        target_id: The stored target id.
+        pin: The payload fields that say which version of the output the user
+            saw. Each rating is a label for an eval, so it must name the text.
+        capability_run_id: The run that the output came from, or ``None``.
+        component: The pipeline step that wrote the output, for the trace join.
+        trace_id: The trace, when the reader knows it. Then ``component`` is
+            not used.
+        metadata: Fields for the score metadata. No free text.
+    """
+
+    target_id: str
+    pin: dict[str, Any]
+    capability_run_id: uuid.UUID | None
+    component: str | None = None
+    trace_id: str | None = None
+    metadata: dict[str, Any] = {}
+
+
+class _RatingRules(NamedTuple):
+    """What a rating is on one type of output.
+
+    Attributes:
+        element: The feature flag of the thumbs on this output.
+        surface: The one surface that has them.
+        reasons: The permitted reasons after a thumbs-down.
+        read: Reads the output: checks that it is an output of the task, and
+            returns its pin and its run.
+    """
+
+    element: str
+    surface: str
+    reasons: frozenset[str]
+    read: Callable[[Connection, RatingIn], _Rated]
+
+
+def _rated_claim(conn: Connection, body: RatingIn) -> _Rated:
+    """Read the claim of a rating. The trace is the synthesise step's.
 
     The grounding judge's verdict at this time is stored, as for a claim flag,
     so that each rating is a labelled case for the calibration of the judge.
 
     Raises:
-        HTTPException: 404 when the claim is not a claim of the report.
+        HTTPException: 422 when the report is not named. 404 when the claim
+            is not a claim of the report.
     """
-    accessible_task(conn, task_id=body.task_id, user_id=user_id)
+    if body.artefact_id is None:
+        raise HTTPException(status_code=422, detail="artefact_id is required")
     run_id = _run_of_report(conn, body.task_id, body.artefact_id)
     claim = _claim_of_report(conn, body.artefact_id, body.target_id)
     verdict = {key: claim.payload[key] for key in JUDGE_VERDICT_KEYS if key in claim.payload}
-    payload = {
-        "rating": body.rating,
-        "section_id": str(claim.block_id),
-        "claim_tier": verdict.get("verdict"),
-        "judge_verdict": verdict,
-    }
+    return _Rated(
+        target_id=str(body.target_id),
+        pin={
+            "section_id": str(claim.block_id),
+            "claim_tier": verdict.get("verdict"),
+            "judge_verdict": verdict,
+        },
+        capability_run_id=run_id,
+        component="synthesise",
+        metadata={"claim_tier": verdict.get("verdict")},
+    )
+
+
+#: The rating of each type of output. The flag and the trace step come from
+#: the target type: the browser does not send them. A target type that is not
+#: here takes no rating yet, and gets the 404 of a flag that is off.
+RATING_RULES: dict[str, _RatingRules] = {
+    "claim": _RatingRules("claim_flag", "report_claim_sidebar", frozenset(), _rated_claim),
+}
+#: Every feature flag that a feedback kind can be behind.
+KIND_ELEMENTS = (
+    frozenset(ELEMENT_OF_KIND.values())
+    | {rules.element for rules in USE_INTENT_RULES.values()}
+    | {rules.element for rules in RATING_RULES.values()}
+)
+
+
+def _rating(conn: Connection, body: RatingIn, user_id: str) -> _Prepared:
+    """Prepare a rating of one output. The trace is the trace of the step that wrote it.
+
+    Raises:
+        HTTPException: 422 when the surface or a reason does not belong to the
+            target type, or when a reason comes with a thumbs-up. See also
+            the ``read`` function of the target type in :data:`RATING_RULES`.
+    """
+    accessible_task(conn, task_id=body.task_id, user_id=user_id)
+    rules = RATING_RULES[body.target_type]
+    if body.surface != rules.surface:
+        raise HTTPException(status_code=422, detail="this surface is for another output")
+    if body.reasons and body.rating != "down":
+        raise HTTPException(status_code=422, detail="a reason is for a thumbs-down")
+    if not set(body.reasons) <= rules.reasons:
+        raise HTTPException(status_code=422, detail="a reason is for another output")
+    rated = rules.read(conn, body)
+    payload: dict[str, Any] = {"rating": body.rating, **rated.pin}
+    choice: dict[str, Any] = {"rating": body.rating, "target_type": body.target_type}
+    if body.reasons:
+        payload["reasons"] = choice["reasons"] = body.reasons
     if body.note:
         payload["note"] = body.note
     return _Prepared(
         target_type=body.target_type,
-        target_id=str(body.target_id),
+        target_id=rated.target_id,
         payload=payload,
-        capability_run_id=run_id,
-        component="synthesise",
+        capability_run_id=rated.capability_run_id,
+        component=rated.component,
         score_value=RATING_SCORE[body.rating],
         score_comment=body.note,
-        score_metadata={
-            "rating": body.rating,
-            "target_type": body.target_type,
-            "claim_tier": verdict.get("verdict"),
-        },
+        score_metadata={**choice, **rated.metadata},
+        trace_id=rated.trace_id,
     )
 
 
@@ -1036,7 +1130,9 @@ def submit_feedback(
             422 for an override of a document that was not screened out, and
             for a strength flag on a document that has no strength.
     """
-    if not isinstance(body, UseIntentIn):
+    if isinstance(body, RatingIn):
+        _require_element(settings, _rating_element(body.target_type))
+    elif not isinstance(body, UseIntentIn):
         _require_element(settings, ELEMENT_OF_KIND[body.kind])
     for attempt in range(SUBMIT_ATTEMPTS):
         try:
@@ -1069,6 +1165,7 @@ def submit_feedback(
                     payload=prepared.payload,
                     capability_run_id=prepared.capability_run_id,
                     component=prepared.component,
+                    trace_id=prepared.trace_id,
                     pa_version=settings.pa_version,
                 )
                 if isinstance(body, MissingPaperIn):
@@ -1158,7 +1255,16 @@ def list_feedback(
         HTTPException: 404 when the kind's element is off, or the task is
             absent or not readable by the caller.
     """
-    if kind != "use_intent":
+    # A rating: the types of output whose thumbs are on. None on is a 404.
+    rated_types = [
+        target_type
+        for target_type, rules in RATING_RULES.items()
+        if rules.element in settings.feedback_elements
+    ]
+    if kind == "rating":
+        if not rated_types:
+            raise _not_found()
+    elif kind != "use_intent":
         _require_element(settings, ELEMENT_OF_KIND.get(kind, ""))
     with engine.connect() as conn:
         if kind == "use_intent":
@@ -1174,6 +1280,7 @@ def list_feedback(
                 feedback_event.c.user_id == user.user_id,
                 feedback_event.c.kind == kind,
                 feedback_event.c.retracted_at.is_(None),
+                feedback_event.c.target_type.in_(rated_types) if kind == "rating" else true(),
             )
             .order_by(feedback_event.c.created_at.desc())
         ).mappings().all()
