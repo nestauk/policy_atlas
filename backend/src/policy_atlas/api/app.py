@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
 import re
 import uuid
@@ -18,12 +19,16 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from posthog import Posthog
+from posthog import contexts as posthog_contexts
+from posthog.integrations.asgi import PosthogASGIMiddleware
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from policy_atlas.api import continuation
 from policy_atlas.api.auth import JwtAuthenticator
@@ -33,6 +38,13 @@ from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import IngestMode, Settings, load_settings
 from policy_atlas.core import tracing
 from policy_atlas.core.logging import configure_logging
+from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
+from policy_atlas.core.posthog_logs import (
+    configure_posthog_log_exporter,
+    flush_posthog_logs,
+    log_api_ready,
+    log_api_stopping,
+)
 from policy_atlas.core.uploads import DIR_ENV, LocalUploadStore, S3UploadStore, UploadStore
 from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
@@ -202,6 +214,123 @@ class ApiCapacity(Exception):
         self.message = message
 
 
+_REMOVED_EXCEPTION_MESSAGE = "[message removed]"
+
+
+def _remove_exception_messages(event: dict[str, Any]) -> dict[str, Any]:
+    """Replace the message of each exception in a PostHog ``$exception`` event.
+
+    A message can quote what a person typed (a rejected value, the parameters of a
+    failed database write), and the privacy notice says no content of a person's
+    work goes to PostHog. The exception type and the stack trace stay.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with each exception message replaced.
+    """
+    if event.get("event") == "$exception":
+        for exception in event["properties"].get("$exception_list", []):
+            exception["value"] = _REMOVED_EXCEPTION_MESSAGE
+    return event
+
+
+def _before_send(event: dict[str, Any]) -> dict[str, Any]:
+    """Take out of one PostHog event what the privacy notice says PostHog does not get.
+
+    The request middleware adds the person's IP address to each API event as
+    ``$ip``, and the notice says PostHog does not store it. Without the property,
+    PostHog sees only the address of our own server.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with no ``$ip`` and no exception message.
+    """
+    event.get("properties", {}).pop("$ip", None)
+    return _remove_exception_messages(event)
+
+
+class _NoClientIpMiddleware:
+    """Take the caller's IP address out of what PostHog knows about a request.
+
+    PostHog's request middleware keeps the caller's address with each request, as
+    the tag ``$ip``. ``_before_send`` removes it from an event. A model-call span
+    (``core/posthog_ai.py``) also copies the tags of the request, and it goes to
+    PostHog by a different route that ``_before_send`` does not see. This class
+    empties the tag for the whole request, and a span leaves out an empty tag.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Empty the ``$ip`` tag, then pass the request on unchanged."""
+        posthog_contexts.tag("$ip", "")
+        await self.app(scope, receive, send)
+
+
+def _add_posthog_middleware(app: FastAPI, client: Posthog) -> None:
+    """Give each request a PostHog context that does not hold the caller's IP address.
+
+    Args:
+        app: The application to add the two middlewares to.
+        client: The PostHog client that receives the events of a request.
+    """
+    # Starlette puts a later middleware outside an earlier one. So PostHog's
+    # middleware runs first and tags the request, and then ours empties ``$ip``.
+    app.add_middleware(_NoClientIpMiddleware)
+    app.add_middleware(PosthogASGIMiddleware, client=client)
+
+
+def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
+    """Create and expose the process-scoped PostHog client when configured."""
+    app.state.posthog = None
+    project_token = settings.posthog_project_token
+    host = settings.posthog_host
+    missing = tuple(
+        name
+        for name, value in (
+            ("POSTHOG_PROJECT_TOKEN", project_token),
+            ("POSTHOG_HOST", host),
+        )
+        if value is None
+    )
+    if missing:
+        if os.environ.get("ENVIRONMENT", "development") != "production":
+            for name in missing:
+                log.warning(
+                    "posthog.configuration_missing",
+                    message=(
+                        f"{name} variable required by PostHog is missing or un-configured, "
+                        f"this causes events to be silently missed. This error stops appearing "
+                        f"once {name} is configured"
+                    ),
+                )
+        return None
+
+    assert project_token is not None
+    assert host is not None
+    client = Posthog(
+        project_token,
+        host=host,
+        enable_exception_autocapture=True,
+        # privacy_mode covers model calls only, so exception messages and the
+        # person's IP address need their own hook.
+        before_send=_before_send,
+        # The privacy notice says no content of a person's work goes to PostHog:
+        # model calls send their usage figures, not their prompts and answers.
+        privacy_mode=True,
+    )
+    app.state.posthog = client
+    configure_posthog_client(client)
+    configure_posthog_log_exporter(project_token, host)
+    atexit.register(client.shutdown)
+    return client
+
+
 def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter] = ()) -> FastAPI:
     """Create the Policy Atlas HTTP application.
 
@@ -240,6 +369,9 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     # a later middleware outside an earlier one): its 413 then carries the CORS and
     # security headers, and a browser can read it. Both service roles get it.
     app.add_middleware(BodyLimitMiddleware)
+    posthog_client = _configure_posthog(app, app_settings)
+    if posthog_client is not None:
+        _add_posthog_middleware(app, posthog_client)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[app_settings.app_origin],
@@ -513,8 +645,10 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                     ingest_mode=settings.ingest_mode,
                     ingest_queue_url=settings.ingest_queue_url,
                 )
+            log_api_ready(ingest_mode=settings.ingest_mode)
             yield
         finally:
+            log_api_stopping()
             http_client.close()
             executor.shutdown(wait=True)
             if langfuse_client is not None:
@@ -522,6 +656,14 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                 # ponytail: a detached chat thread mid-turn at shutdown can
                 # still lose its tail spans; accepted.
                 langfuse_client.shutdown()
+            posthog_client = getattr(app.state, "posthog", None)
+            if posthog_client is not None:
+                try:
+                    posthog_client.flush()
+                except Exception:
+                    log.warning("posthog.flush_failed")
+            flush_bedrock_observability()
+            flush_posthog_logs()
             engine.dispose()
 
     return lifespan

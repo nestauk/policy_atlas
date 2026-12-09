@@ -172,6 +172,7 @@ function OidcAuthAdapter({
       ? "authenticated"
       : "unauthenticated";
   const sub = oidc.user?.profile.sub;
+  const email = oidc.user?.profile.email;
 
   const value: AuthApi = useMemo(
     () => ({
@@ -179,10 +180,10 @@ function OidcAuthAdapter({
       signIn,
       signOut,
       onUnauthenticated,
-      user: sub ? { sub } : null,
+      user: sub ? { sub, email } : null,
       status,
     }),
-    [getAccessToken, signIn, signOut, onUnauthenticated, sub, status],
+    [getAccessToken, signIn, signOut, onUnauthenticated, sub, email, status],
   );
 
   // A persistent OIDC error (e.g. a stale sign-in callback) must not mount

@@ -152,6 +152,15 @@ class PolicyAtlasStack(Stack):
             app_secrets["AWS_BEARER_TOKEN_BEDROCK"] = ecs.Secret.from_secrets_manager(
                 app_secret, field="AWS_BEARER_TOKEN_BEDROCK"
             )
+        # PostHog (product analytics) is on in an environment whose config names
+        # posthog_host. The token is passed only then, for the same reason as the
+        # Bedrock key: add POSTHOG_PROJECT_TOKEN to the app secret first, then set
+        # posthog_host in pa_config.json.
+        posthog_host = pa_app_config.get("posthog_host")
+        if posthog_host:
+            app_secrets["POSTHOG_PROJECT_TOKEN"] = ecs.Secret.from_secrets_manager(
+                app_secret, field="POSTHOG_PROJECT_TOKEN"
+            )
 
         shared_log_group = logs.LogGroup(self, "PolicyAtlasLogGroup",
             log_group_name="/policy_atlas_v3/application",
@@ -260,6 +269,7 @@ class PolicyAtlasStack(Stack):
                 "POLICY_ATLAS_FEATURES_ON": features_on,
                 "POLICY_ATLAS_INGEST_MODE": ingest_mode,
                 "POLICY_ATLAS_INGEST_QUEUE_URL": ingest.queue.queue_url,
+                **({"POSTHOG_HOST": posthog_host} if posthog_host else {}),
             },
             secrets=app_secrets,
             port_mappings=[ecs.PortMapping(
@@ -539,6 +549,7 @@ class PolicyAtlasStack(Stack):
             cognito_region=self.region,
             cognito_hosted_domains=cognito_hosted_domains,
             waf_captcha=be_config["waf"]["captcha"],
+            posthog_host=posthog_host,
         ).policy
         # www is a courtesy alias only: 301 to the apex so Cognito callback
         # URLs and the API's single-origin CORS stay canonical (#53 follow-up).

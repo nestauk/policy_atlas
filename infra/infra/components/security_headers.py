@@ -17,6 +17,12 @@ PERMISSIONS_POLICY = (
     "microphone=(), payment=(), usb=()"
 )
 POLICY_NAME = "policy-atlas-v3-security-headers"
+# The privacy notice says analytics data is stored in the European Union, so the
+# European PostHog host is the only one accepted. The browser library sends events
+# to it and reads its settings from the assets host of the same region.
+# ponytail: one fixed host; a reverse proxy through our own address needs neither.
+POSTHOG_EU_HOST = "https://eu.i.posthog.com"
+POSTHOG_EU_ASSETS_HOST = "https://eu-assets.i.posthog.com"
 
 
 def content_security_policy(
@@ -26,6 +32,7 @@ def content_security_policy(
     cognito_hosted_domains: list[str],
     waf_captcha: bool,
     frame_ancestors: str = "'self'",
+    posthog_host: str | None = None,
 ) -> str:
     """Build the Content Security Policy for one site in one environment.
 
@@ -37,11 +44,19 @@ def content_security_policy(
         waf_captcha: Whether the site shows AWS WAF CAPTCHA puzzles.
         frame_ancestors: Which pages may show this site in a frame; ``'none'``
             for the ops pages, which nothing embeds.
+        posthog_host: The PostHog address the browser sends analytics to, or
+            None for a site without PostHog.
 
     Returns:
         The complete CSP header value. ``media-src`` is present only when the
         CAPTCHA is on.
+
+    Raises:
+        ValueError: ``posthog_host`` is not the European PostHog host.
     """
+    if posthog_host not in (None, POSTHOG_EU_HOST):
+        raise ValueError(f"posthog_host must be {POSTHOG_EU_HOST}, got {posthog_host!r}.")
+    posthog_source = f" {POSTHOG_EU_HOST} {POSTHOG_EU_ASSETS_HOST}" if posthog_host else ""
     # The page asks for jsapi.js at the WAF integration URL,
     # <id>.<region>.captcha-sdk.awswaf.com, which redirects (307) to
     # <id>.<id>.<region>.captcha.awswaf.com; a CSP checks both addresses. jsapi.js loads
@@ -70,7 +85,7 @@ def content_security_policy(
         *media,
         (
             f"connect-src 'self' {api_origin + ' ' if api_origin else ''}{cognito_issuer} "
-            f"{hosted_domains}{waf_source}"
+            f"{hosted_domains}{waf_source}{posthog_source}"
         ),
         # 'self': the sign-in library's hidden frame ends on our own address.
         f"frame-src 'self' {hosted_domains}",
@@ -93,9 +108,12 @@ class SecurityHeaders(Construct):
         cognito_region: AWS region containing the Cognito user pool.
         cognito_hosted_domains: The HTTPS Cognito hosted sign-in domains.
         waf_captcha: Whether the API firewall enables AWS WAF CAPTCHA.
+        posthog_host: The PostHog address the browser sends analytics to, or
+            None for an environment without PostHog.
 
     Raises:
-        ValueError: The CSP mode is missing or unknown, or the resulting header is too long.
+        ValueError: The CSP mode is missing or unknown, the PostHog host is not
+            the European one, or the resulting header is too long.
 
     Attributes:
         policy: The CloudFront response headers policy.
@@ -111,6 +129,7 @@ class SecurityHeaders(Construct):
         cognito_region: str,
         cognito_hosted_domains: list[str],
         waf_captcha: bool,
+        posthog_host: str | None = None,
     ) -> None:
         super().__init__(scope, id)
         if csp_mode not in CSP_MODES:
@@ -121,6 +140,7 @@ class SecurityHeaders(Construct):
             cognito_region=cognito_region,
             cognito_hosted_domains=cognito_hosted_domains,
             waf_captcha=waf_captcha,
+            posthog_host=posthog_host,
         )
         if len(csp) > CSP_MAX_LENGTH:
             raise ValueError(f"Content Security Policy exceeds {CSP_MAX_LENGTH} characters.")

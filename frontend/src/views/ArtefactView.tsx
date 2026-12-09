@@ -32,6 +32,7 @@ import { BaselineMeasures } from "./baseline/BaselineMeasures";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
 import { SearchPlan } from "./SearchPlan";
+import { track } from "../lib/analytics";
 import { formatDate } from "../lib/dates";
 import { errorCode } from "../lib/errors";
 import { useNow } from "../lib/freshness";
@@ -887,6 +888,10 @@ export function ClaimPanel({
   onOpenDossier: (title: string) => void;
 }) {
   if (claim === null) return null;
+  const openDossier = (sourceRef: string) => {
+    track("source_opened", { task_id: taskId, from: "claim" });
+    onOpenDossier(sourceRef);
+  };
   const hint = TYPE_HINT[claim.claim_type];
   const gap = claim.gap ?? null;
   const extras = (
@@ -935,7 +940,7 @@ export function ClaimPanel({
                 </p>
               )}
               {(item.sources?.length ?? 0) > 0 ? (
-                <ThemeItemSources sources={item.sources ?? []} onOpenDossier={onOpenDossier} />
+                <ThemeItemSources sources={item.sources ?? []} onOpenDossier={openDossier} />
               ) : typeof item.size === "number" ? (
                 <p className="mt-1 text-meta text-grey">
                   Identified across {item.size} sources
@@ -982,7 +987,7 @@ export function ClaimPanel({
           key={group[0].citation_id}
           taskId={taskId}
           citations={group}
-          onOpenDossier={onOpenDossier}
+          onOpenDossier={openDossier}
           live={claim.live === true}
         />
       ))}
@@ -1074,6 +1079,7 @@ function ClaimSpan({
   live?: boolean;
 }) {
   const swap = useContext(ReportSwapContext);
+  const { taskId } = useParams();
   // Dev-facing markings (source-check flags, connective reasoning) carry no
   // user-facing detail: their prose renders unmarked.
   if (UNMARKED_TYPES.has(claim.claim_type)) return <span>{scrub(text)}</span>;
@@ -1104,6 +1110,10 @@ function ClaimSpan({
   const renumbered = swap.arriving && before !== undefined && before !== citationNumbers.join(",");
   const first = (claim.citations ?? [])[0];
   const tier = claim.grounding_tier ?? null;
+  const open = () => {
+    track("claim_opened", { task_id: taskId, claim_id: claim.claim_id, claim_type: claim.claim_type });
+    onOpen(claim);
+  };
   const tip =
     first !== undefined ? (
       <CitationTooltipBody
@@ -1151,7 +1161,7 @@ function ClaimSpan({
       <Tooltip content={tip}>
         {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; the marker button after the words is the keyboard and screen reader control */}
         <span
-          onClick={() => onOpen(claim)}
+          onClick={open}
           className={
             claim.claim_type === "citation"
               ? CITATION_SPAN_CLASS
@@ -1166,7 +1176,7 @@ function ClaimSpan({
           <button
             type="button"
             aria-label={markerName(claim.citations ?? [])}
-            onClick={() => onOpen(claim)}
+            onClick={open}
             className={renumbered ? `${CITATION_MARKER_CLASS} anim-swap-in` : CITATION_MARKER_CLASS}
           >
             [{citationNumbers.join(",")}]
@@ -1179,7 +1189,7 @@ function ClaimSpan({
         <Tooltip content={<span className="text-meta">{flaggedMessage(claim.flags)}</span>}>
           <button
             type="button"
-            onClick={() => onOpen(claim)}
+            onClick={open}
             aria-label={`${FLAGGED_MARK.word}: ${flaggedMessage(claim.flags)}`}
             className="citation-number ml-1.5 inline-flex cursor-pointer items-center gap-1 align-[1px] text-caption font-semibold text-grey transition-colors duration-150 hover:text-navy"
           >
@@ -1192,7 +1202,7 @@ function ClaimSpan({
         <Tooltip content={tip}>
           <button
             type="button"
-            onClick={() => onOpen(claim)}
+            onClick={open}
             className={`citation-number ml-1 cursor-pointer border px-1.5 align-[2px] text-caption font-semibold ${
               claim.claim_type === "gap"
                 ? "border-yellow/60 bg-yellow-tint/60 text-navy/80 hover:border-yellow"
@@ -3449,6 +3459,12 @@ export function ArtefactView() {
   // While a longlist walk runs the Result is the longlist being built,
   // before and after the longlist read first answers.
   const building = !isPublicView && isLonglistBuilding(task.data, stream.stages);
+  // The first step of the claim-checking funnel. `capability` says which
+  // kind of result the person started from (docs/posthog.md).
+  const capability = task.data?.capability;
+  useEffect(() => {
+    if (capability !== undefined) track("report_viewed", { task_id: taskId, capability });
+  }, [taskId, capability]);
   // A theory of change is public like the Result tab: the graph and its
   // evidence are on the public read leg.
   if (isToc(task.data)) return <TocResult taskId={taskId} />;
@@ -3554,6 +3570,42 @@ function committedClaim(sections: readonly SectionLike[] | undefined, claimId: s
   return null;
 }
 
+/**
+ * How many claims a reader can select in the committed report.
+ *
+ * It follows what the page renders. A case-studies section shows its cards
+ * (`CaseStudyCardProse`); each other section shows its blocks
+ * (`AnnotatedProse`). A claim with a span is a control only when
+ * `spanSegments` keeps it, a block's claim with no span has its own line, and
+ * the unmarked types are plain text. A claim id is counted one time.
+ *
+ * Args:
+ *   sections: The committed report's sections.
+ *
+ * Returns:
+ *   The number of different selectable claims.
+ */
+export function selectableClaimCount(sections: readonly SectionLike[]): number {
+  const ids = new Set<string>();
+  const add = (claim: ClaimLike) => {
+    if (!UNMARKED_TYPES.has(claim.claim_type)) ids.add(claim.claim_id);
+  };
+  const addSpanned = (prose: string, claims: ClaimLike[]) => {
+    for (const segment of spanSegments(prose, claims)) if (segment.kind === "claim") add(segment.claim);
+  };
+  for (const section of sections) {
+    if (section.role === "case_studies") {
+      for (const card of section.cards ?? []) addSpanned(card.prose, card.claims ?? []);
+      continue;
+    }
+    for (const block of section.blocks ?? []) {
+      addSpanned(block.prose, block.claims ?? []);
+      for (const claim of block.claims ?? []) if (claim.span == null) add(claim);
+    }
+  }
+  return ids.size;
+}
+
 /** The evidence base: A4 page frame, coverage snapshot, key-findings-first
  *  ordering, typed annotated prose, citation ladder, shared dossier
  *  (?source=… — deep-linkable, refresh-safe), and the live streaming state
@@ -3643,6 +3695,16 @@ function ArtefactReport() {
   // return to it.
   const claimParam = searchParams.get("claim");
   const committedSections = artefact.data?.sections as SectionLike[] | undefined;
+  // The bottom of "claims opened out of claims in the report"
+  // (docs/posthog.md). Evidence search only: a baseline is not counted.
+  const isEvidenceSearch = task.data?.capability === "evidence_search";
+  const claimCount = useMemo(
+    () => (isEvidenceSearch && committedSections !== undefined ? selectableClaimCount(committedSections) : null),
+    [isEvidenceSearch, committedSections],
+  );
+  useEffect(() => {
+    if (claimCount !== null) track("evidence_report_loaded", { task_id: taskId, claim_count: claimCount });
+  }, [taskId, claimCount]);
   const claimFromAddress =
     dossierSource === null && claimParam !== null ? committedClaim(committedSections, claimParam) : null;
   const shownClaim =

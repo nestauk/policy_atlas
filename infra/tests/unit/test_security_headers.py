@@ -41,7 +41,8 @@ STAGING_CSP = (
     "https://cognito-idp.eu-west-2.amazonaws.com "
     "https://policy-atlas-v3.auth.eu-west-2.amazoncognito.com https://auth.v3.policyatlas.uk "
     "https://*.eu-west-2.captcha-sdk.awswaf.com https://*.eu-west-2.captcha.awswaf.com "
-    "https://*.eu-west-2.token.awswaf.com; "
+    "https://*.eu-west-2.token.awswaf.com "
+    "https://eu.i.posthog.com https://eu-assets.i.posthog.com; "
     "frame-src 'self' https://policy-atlas-v3.auth.eu-west-2.amazoncognito.com "
     "https://auth.v3.policyatlas.uk; "
     "frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'self'"
@@ -246,6 +247,33 @@ def test_s2_function_adds_waf_source_only_when_captcha_is_enabled():
         assert "https://static.captcha.awswaf.com" in directives[name]
     assert directives["media-src"] == "'self' data:"
     assert "awswaf.com" not in content_security_policy(**common, waf_captcha=False)
+
+
+def test_posthog_host_adds_its_two_addresses_to_connect_src_only():
+    common = {
+        "api_origin": "https://api.example.test",
+        "cognito_region": "eu-west-2",
+        "cognito_hosted_domains": ["https://sign-in.example.test"],
+        "waf_captcha": False,
+    }
+    csp = content_security_policy(**common, posthog_host="https://eu.i.posthog.com")
+    directives = dict(d.split(" ", 1) for d in csp.split("; "))
+    assert directives["connect-src"].endswith(
+        " https://eu.i.posthog.com https://eu-assets.i.posthog.com"
+    )
+    assert [name for name, value in directives.items() if "posthog" in value] == ["connect-src"]
+    assert "posthog" not in content_security_policy(**common)
+
+
+def test_posthog_host_outside_the_european_union_is_refused():
+    with pytest.raises(ValueError, match="eu.i.posthog.com"):
+        content_security_policy(
+            api_origin="https://api.example.test",
+            cognito_region="eu-west-2",
+            cognito_hosted_domains=["https://sign-in.example.test"],
+            waf_captcha=False,
+            posthog_host="https://us.i.posthog.com",
+        )
 
 
 def test_s2_cognito_domain_config_couples_the_user_pool_and_csp():

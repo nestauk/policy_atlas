@@ -1,0 +1,199 @@
+"""PostHog AI Observability context shared by live model backends.
+
+The application already centralises OpenAI client construction in
+:mod:`policy_atlas.core.openai_client` and opens user/session scopes in
+:mod:`policy_atlas.core.tracing`. This module joins those two seams so every
+wrapped OpenAI call and local tool execution shares the same AI session, trace,
+and authenticated subject without changing model request semantics.
+"""
+
+from __future__ import annotations
+
+import atexit
+import contextvars
+import os
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import structlog
+from posthog import Posthog
+
+log = structlog.get_logger()
+
+
+@dataclass(frozen=True)
+class AIContext:
+    """The identifiers that group one product operation in AI Observability."""
+
+    session_id: str
+    trace_id: str
+    distinct_id: str | None
+
+
+_context: contextvars.ContextVar[AIContext | None] = contextvars.ContextVar(
+    "posthog_ai_context", default=None
+)
+_client: Posthog | None = None
+_fallback_client_created = False
+_bedrock_instrumented = False
+_bedrock_provider: Any | None = None
+
+
+def configure_posthog_client(client: Posthog | None) -> None:
+    """Reuse the process-scoped PostHog client created by the application factory."""
+    global _client
+    if client is not None:
+        _client = client
+
+
+def configured_client() -> Posthog | None:
+    """Return the shared client, creating a CLI/worker client only when configured."""
+    global _client, _fallback_client_created
+    if _client is not None:
+        return _client
+    token = os.environ.get("POSTHOG_PROJECT_TOKEN")
+    host = os.environ.get("POSTHOG_HOST")
+    if not token or not host:
+        return None
+    # Privacy mode, as in the API's client (``_configure_posthog`` in api/app.py).
+    client = Posthog(token, host=host, privacy_mode=True)
+    _client = client
+    if not _fallback_client_created:
+        atexit.register(client.shutdown)
+        _fallback_client_created = True
+    return client
+
+
+def _default_context() -> AIContext:
+    """Return a process-scoped session for work without a product conversation."""
+    context = _context.get()
+    if context is not None:
+        return context
+    context = AIContext(
+        session_id=f"process-{os.getpid()}",
+        trace_id=str(uuid.uuid4()),
+        distinct_id=None,
+    )
+    _context.set(context)
+    return context
+
+
+@contextmanager
+def context(*, session_id: uuid.UUID | str | None, user_id: str | None) -> Iterator[None]:
+    """Set a stable AI session and one trace for the enclosing product operation."""
+    parent = _context.get()
+    resolved_session = str(session_id) if session_id is not None else (
+        parent.session_id if parent is not None else f"process-{os.getpid()}"
+    )
+    resolved_user = user_id if user_id is not None else (parent.distinct_id if parent else None)
+    state = AIContext(
+        session_id=resolved_session,
+        trace_id=parent.trace_id if parent is not None else str(uuid.uuid4()),
+        distinct_id=resolved_user,
+    )
+    token = _context.set(state)
+    client = configured_client()
+    try:
+        if client is None:
+            yield
+        else:
+            with client.new_context():
+                if state.distinct_id is not None:
+                    client.identify_context(state.distinct_id)
+                client.tag("$ai_session_id", state.session_id)
+                yield
+    finally:
+        _context.reset(token)
+
+
+def call_kwargs() -> dict[str, Any]:
+    """Return wrapper-only arguments for the current AI operation."""
+    if configured_client() is None:
+        return {}
+    state = _default_context()
+    result: dict[str, Any] = {
+        "posthog_trace_id": state.trace_id,
+        "posthog_properties": {"$ai_session_id": state.session_id},
+    }
+    if state.distinct_id is not None:
+        result["posthog_distinct_id"] = state.distinct_id
+    return result
+
+
+def capture_tool_span(name: str, latency_s: float) -> None:
+    """Record a local read-tool execution as a child span without affecting work.
+
+    The span says which tool ran and for how long. It leaves out the tool's
+    arguments and its result: they hold search queries and source text, and the
+    privacy notice says that no content of a person's work goes to PostHog. The
+    client's ``privacy_mode`` does not cover an event that is built by hand, as
+    this one is.
+
+    Args:
+        name: The tool's name.
+        latency_s: How long the tool took, in seconds.
+    """
+    client = configured_client()
+    if client is None:
+        return
+    state = _default_context()
+    try:
+        client.capture(
+            distinct_id=state.distinct_id or state.session_id,
+            event="$ai_span",
+            properties={
+                "$ai_trace_id": state.trace_id,
+                "$ai_session_id": state.session_id,
+                "$ai_span_id": str(uuid.uuid4()),
+                "$ai_span_name": name,
+                "$ai_latency": latency_s,
+            },
+        )
+    except Exception:
+        log.warning("posthog.ai_tool_span_failed", tool_name=name)
+
+
+def configure_bedrock_observability() -> None:
+    """Instrument Bedrock before its boto3 client is constructed when available."""
+    global _bedrock_instrumented, _bedrock_provider
+    if _bedrock_instrumented or configured_client() is None:
+        return
+    token = os.environ.get("POSTHOG_PROJECT_TOKEN")
+    host = os.environ.get("POSTHOG_HOST")
+    if not token or not host:
+        return
+    try:
+        from opentelemetry.instrumentation.botocore import BotocoreInstrumentor
+        from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from posthog.ai.otel import PostHogSpanProcessor
+
+        provider = TracerProvider(resource=Resource.create({SERVICE_NAME: "policy-atlas"}))
+        # Privacy mode, as on the two PostHog clients: this processor does not
+        # take it from them.
+        provider.add_span_processor(
+            PostHogSpanProcessor(api_key=token, host=host, privacy_mode=True)
+        )
+        # The provider goes to the instrumentor directly. A process has one global
+        # provider, and Langfuse takes it first when the API starts: a second
+        # ``set_tracer_provider`` is refused, and the spans would go to Langfuse.
+        BotocoreInstrumentor().instrument(  # type: ignore[no-untyped-call]
+            tracer_provider=provider
+        )
+        _bedrock_provider = provider
+        _bedrock_instrumented = True
+    except ImportError:
+        log.warning("posthog.bedrock_instrumentation_unavailable")
+
+
+def flush_bedrock_observability() -> None:
+    """Flush buffered Bedrock spans during the application's normal shutdown."""
+    if _bedrock_provider is None:
+        return
+    try:
+        _bedrock_provider.force_flush(timeout_millis=5_000)
+    except Exception:
+        log.warning("posthog.bedrock_flush_failed")

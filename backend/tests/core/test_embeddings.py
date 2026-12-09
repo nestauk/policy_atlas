@@ -27,6 +27,7 @@ from botocore.exceptions import (
 )
 from botocore.response import StreamingBody
 from botocore.stub import ANY, Stubber
+from posthog import Posthog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
@@ -34,6 +35,7 @@ from structlog.testing import capture_logs
 
 from policy_atlas.api import deps
 from policy_atlas.core import embeddings as embeddings_module
+from policy_atlas.core import posthog_ai
 from policy_atlas.core.embeddings import (
     API_BATCH_SIZE,
     EMBEDDING_DIMENSIONS,
@@ -725,6 +727,40 @@ def test_embed_with_retry_gives_up_after_the_last_attempt(
 
     assert sleeps == [2.0, 4.0, 8.0]
     assert len(fake_client.embeddings.calls) == EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS
+
+
+def test_openai_embedding_backend_keeps_posthog_arguments_from_the_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With PostHog configured, its arguments reach PostHog and stop before the provider.
+
+    The backend and the PostHog wrapper are the real ones; only the provider's own
+    ``embeddings.create`` under the wrapper is replaced. The provider rejects an
+    argument it does not know, so a ``posthog_*`` key that reached it would fail
+    every embedding request.
+    """
+    posthog_client = Posthog("phc_test", host="http://127.0.0.1", disabled=True)
+    events: list[dict[str, Any]] = []
+    monkeypatch.setattr(posthog_client, "capture", lambda *_args, **kwargs: events.append(kwargs))
+    monkeypatch.setattr(posthog_ai, "_client", posthog_client)
+    sent: list[dict[str, Any]] = []
+
+    def provider_create(_self: Any, **kwargs: Any) -> Any:
+        sent.append(kwargs)
+        return _embedding_response([0.25] * EMBEDDING_DIMENSIONS)
+
+    monkeypatch.setattr(openai.resources.Embeddings, "create", provider_create)
+    backend = OpenAIEmbeddingBackend(api_key="test-key")
+
+    with posthog_ai.context(session_id="session-1", user_id="person-1"):
+        vectors = backend.embed_texts(["hello"])
+
+    assert vectors == [[0.25] * EMBEDDING_DIMENSIONS]
+    (request,) = sent
+    assert [key for key in request if key.startswith("posthog_")] == []
+    (event,) = events
+    assert event["distinct_id"] == "person-1"
+    assert event["properties"]["$ai_session_id"] == "session-1"
 
 
 # --- Cohere Bedrock embedding backend ---

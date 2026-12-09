@@ -216,6 +216,11 @@ ops_desired_count = ops.get("desired_count")
 if ops_desired_count not in (0, 1):
     raise SystemExit("FAIL: ops.desired_count must be 0 or 1")
 
+# PostHog (product analytics) is on when the environment names its host.
+posthog_host = app.get("posthog_host", "-")
+if not isinstance(posthog_host, str) or not posthog_host:
+    raise SystemExit("FAIL: posthog_host must be a non-empty string, or absent")
+
 values = [
     regions.pop(),
     public_domain,
@@ -227,13 +232,14 @@ values = [
     ops_subdomain,
     ops_allowlist_parameter,
     str(ops_desired_count),
+    posthog_host,
 ]
 if any("\t" in value or "\n" in value for value in values):
     raise SystemExit("FAIL: deployment config values may not contain tabs or newlines")
 print("\t".join(values))
 PY
 )"
-IFS=$'\t' read -r DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN WAF_CAPTCHA OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT <<< "$deploy_config"
+IFS=$'\t' read -r DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN WAF_CAPTCHA OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT POSTHOG_HOST <<< "$deploy_config"
 readonly DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT
 readonly API_BASE_URL="https://${BACKEND_SUBDOMAIN}.${PUBLIC_DOMAIN}"
 readonly OPS_DOMAIN="${OPS_SUBDOMAIN}.${PUBLIC_DOMAIN}"
@@ -829,6 +835,35 @@ apply_waf_captcha_values() {
     fi
 }
 
+# Give the frontend build its PostHog values, or none. The token is the field
+# POSTHOG_PROJECT_TOKEN of the app secret, and it is read before anything touches
+# AWS state: the API task names the same field, and ECS refuses to start a task
+# whose secret lacks a field it names. The unset matters for the same reason as
+# the CAPTCHA values above.
+apply_posthog_values() {
+    local token
+
+    if [[ "$POSTHOG_HOST" == "-" ]]; then
+        unset VITE_POSTHOG_PROJECT_TOKEN VITE_POSTHOG_HOST
+        return 0
+    fi
+    if ! token="$(aws secretsmanager get-secret-value \
+        --region "$DEPLOY_REGION" \
+        --secret-id "$APP_SECRET_NAME" \
+        --query SecretString \
+        --output text | python3 -c '
+import json
+import sys
+
+print(json.load(sys.stdin).get("POSTHOG_PROJECT_TOKEN") or "")
+')" || [[ -z "$token" ]]; then
+        fail "app secret ${APP_SECRET_NAME} needs the field POSTHOG_PROJECT_TOKEN, because pa_config.json sets posthog_host (infra/DEPLOYMENT.md § 2)"
+    fi
+    export VITE_POSTHOG_PROJECT_TOKEN="$token"
+    export VITE_POSTHOG_HOST="$POSTHOG_HOST"
+    echo "PASS: resolved the PostHog project token for ${POSTHOG_HOST}"
+}
+
 # Resolve and validate everything publish_frontend needs. Called from
 # common_tail BEFORE the outage-inducing steps: a
 # publish-config problem discovered after stop→migrate would strand a stale
@@ -1031,6 +1066,16 @@ if [[ "${PA_DEPLOY_WAF_KEYS_ONLY:-}" == "1" ]]; then
     exit 0
 fi
 
+# The same harness for the PostHog values. It may override the host so the tests
+# cover both cases whatever the committed config says.
+if [[ "${PA_DEPLOY_POSTHOG_ONLY:-}" == "1" ]]; then
+    POSTHOG_HOST="${PA_DEPLOY_GUARD_POSTHOG_HOST:-$POSTHOG_HOST}"
+    apply_posthog_values
+    echo "VITE_POSTHOG_HOST=${VITE_POSTHOG_HOST:-}"
+    echo "VITE_POSTHOG_PROJECT_TOKEN=${VITE_POSTHOG_PROJECT_TOKEN:-}"
+    exit 0
+fi
+
 # The same kind of harness for the migration waiter: runs the real
 # wait-and-exit-code steps of run_migrations against a task ARN and cluster the
 # caller supplies, so scripts/test_deploy_migration_wait.sh can drive them with a
@@ -1063,6 +1108,7 @@ fi
 # state, so a missing key or permission fails with nothing changed. Both
 # bootstrap and update publish the frontend, so both need them.
 apply_waf_captcha_values
+apply_posthog_values
 prepare_ops_deploy
 
 if [[ "$mode" == "bootstrap" ]]; then
