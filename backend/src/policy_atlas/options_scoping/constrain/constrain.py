@@ -260,12 +260,14 @@ def _checks(requirements: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def _constraint_lists(
-    plan: ScopingPlan,
+    plan: ScopingPlan, *, with_transferability: bool = False
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """``(requirements + default screens, preferences minus transferability)``.
+    """``(requirements + default screens, preferences)``.
 
     The requirements are the plan's boundaries. A consideration is in
-    neither list: it never excludes an option (R34).
+    neither list: it never excludes an option (R34). The default
+    transferability preference is left out unless ``with_transferability``:
+    ``constrain`` makes no guess on it, and the assessment checks it.
     """
     requirements = [
         {"id": f"req-{i}", "text": c.text}
@@ -278,7 +280,8 @@ def _constraint_lists(
             (
                 c
                 for c in plan.constraints
-                if c.kind == "preference" and c.default != TRANSFERABILITY_DEFAULT
+                if c.kind == "preference"
+                and (with_transferability or c.default != TRANSFERABILITY_DEFAULT)
             ),
             start=1,
         )

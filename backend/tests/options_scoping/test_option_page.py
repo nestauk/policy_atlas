@@ -53,6 +53,7 @@ from policy_atlas.options_scoping.reads.reads_backend import (
 )
 from policy_atlas.options_scoping.reads.repair_prompt import SummaryRepairWire, WrittenRepairWire
 from policy_atlas.runtime.runner import COMPONENT_RETRY_CAP
+from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, find_default
 from policy_atlas.theory_of_change.check.grade import (
     PERFECT,
     DocAppraisal,
@@ -77,6 +78,7 @@ from tests.options_scoping.test_option_assessment import (
     _run,
     _user_message,
 )
+from tests.runtime.test_baseline_gate import scoping_plan
 
 _HANDLE = re.compile(r"\bD(?!FFFFFFFF)[0-9A-F]{8}\b")
 
@@ -626,6 +628,30 @@ def test_a_preference_never_excludes_an_option(
             select(option.c.shortlist_state).where(option.c.option_id == option_id)
         ).scalar_one()
     assert state == "added_by_you"
+
+
+def test_the_default_transferability_preference_is_checked_at_assessment(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def record(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        sent.extend(
+            json.loads(
+                _user_message(messages).split("the preference in the user's words):", 1)[1]
+                .split("WHAT THE ASSESSMENT FOUND", 1)[0]
+            )
+        )
+        return OptionPreferencesWire.model_validate({"checks": []})
+
+    _built, option_id = _run(
+        engine, tmp_path, walk_executor, _Chained(answers={"option_preferences": record})
+    )
+
+    default = find_default(scoping_plan(), TRANSFERABILITY_DEFAULT)
+    assert default is not None
+    assert default.text in [item["preference"] for item in sent]
+    assert default.text in [c["preference"] for c in _row(engine, option_id).preference_checks]
 
 
 # --- the route ------------------------------------------------------------------------
