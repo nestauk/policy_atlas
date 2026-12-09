@@ -51,7 +51,6 @@ interface Sent {
 
 /**
  * The optional second step of an answer: chips, a note, "Send" and "Skip".
- * The dialog and the card on the tasks list both show it.
  *
  * Args:
  *   step: The heading and the chips.

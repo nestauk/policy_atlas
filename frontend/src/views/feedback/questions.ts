@@ -6,8 +6,7 @@
  *   your work?".
  * - The follow-up, three weeks later: "Did you use this in your work?".
  *
- * The dialog (`UseIntentPrompt`) and the card on the tasks list
- * (`FollowUpCard`) take a question from here. The API accepts a code only for
+ * The dialog (`UseIntentPrompt`) takes a question from here. The API accepts a code only for
  * the capability that it belongs to, so each list here must match the list of
  * that capability in the API
  * (`backend/src/policy_atlas/api/contract/feedback.py`). A code that two

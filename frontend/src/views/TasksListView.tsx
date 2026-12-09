@@ -4,12 +4,10 @@ import { Navigate } from "react-router";
 
 import { useMe, useProjects, useTasksPaged } from "../api/queries";
 import { errorCode } from "../lib/errors";
-import { feedbackEnabled } from "../lib/feedback";
 import { useDocumentTitle } from "../lib/title";
 import { COPY, TASK, TENANCY_COPY } from "../lib/vocabulary";
 import { PAGE_COLUMN_CLASS, PageHeader, PagePrimary } from "../ui/brand/PageHeader";
 import { ReauthRedirect } from "../ui/feedback";
-import { FollowUpCard } from "./feedback/FollowUpCard";
 import { showOwnerColumn, newTaskHref } from "./listPageChrome";
 import type { Scope } from "./ScopeSwitcher";
 import { ARCHIVED_HEADING_CLASS, ArchivedToggle, ScopeSwitcher } from "./ScopeSwitcher";
@@ -130,10 +128,6 @@ export function TasksListView() {
           </div>
         }
       />
-
-      {/* In-app feedback: the follow-up on the reader's own past outputs.
-          Not with the archive open: an archived task has no follow-up. */}
-      {feedbackEnabled("use_follow_up") && !archived && <FollowUpCard />}
 
       <div className="mt-4">
         {/* With the archive open, the list says what it is. */}
