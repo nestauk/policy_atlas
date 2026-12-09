@@ -33,6 +33,7 @@ FeedbackKind = Literal[
     "problem_report",
     "rating",
     "use_outcome",
+    "strength_flag",
 ]
 
 MissingPaperFailureStage = Literal[
@@ -181,6 +182,25 @@ class ScreeningOverrideIn(BaseModel):
     source_id: uuid.UUID = Field(description="The document: its task source identity.")
 
 
+class StrengthFlagIn(BaseModel):
+    """Disagreement with the evidence strength of one document, on the Sources tab.
+
+    A toggle: one flag per user and document, which the user can change or
+    retract. The note is the only input, so it is required. The server reads
+    the strength that the document has at this time.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["strength_flag"]
+    surface: Literal["sources_all"]
+    task_id: uuid.UUID
+    source_id: uuid.UUID = Field(description="The document: its task source identity.")
+    note: str = Field(
+        min_length=1, max_length=FEEDBACK_NOTE_MAX, description="Why the user disagrees."
+    )
+
+
 class UseIntentIn(BaseModel):
     """Element C: "Would you use this in your work?", on a completed output.
 
@@ -309,7 +329,8 @@ FeedbackIn = Annotated[
     | UseIntentIn
     | ClaimFlagIn
     | RatingIn
-    | UseOutcomeIn,
+    | UseOutcomeIn
+    | StrengthFlagIn,
     Field(discriminator="kind"),
 ]
 

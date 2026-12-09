@@ -53,6 +53,7 @@ from policy_atlas.api.contract.feedback import (
     RatingIn,
     ScopingChangeReason,
     ScreeningOverrideIn,
+    StrengthFlagIn,
     TocChangeReason,
     UseIntentChangeReason,
     UseIntentIn,
@@ -100,7 +101,9 @@ from policy_atlas.core.schema import (
     source_snapshot,
     task_source_snapshot,
 )
+from policy_atlas.evidence_search.assess.appraise import appraisal_label
 from policy_atlas.ops.mail import Mailer, MailSettings, failure_code
+from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.runtime.capability_registry import (
     EVIDENCE_SEARCH,
     OPTIONS_SCOPING,
@@ -128,6 +131,10 @@ ELEMENT_OF_KIND: dict[str, str] = {
     # output takes a rating.
     "rating": "claim_flag",
     "use_outcome": "use_follow_up",
+    # ponytail: the strength flag is in the same table of sources as the
+    # citation flag, so it is behind that element. Give it its own element if
+    # one must ship without the other.
+    "strength_flag": "citation_flag",
 }
 
 
@@ -219,6 +226,8 @@ SUBMIT_ATTEMPTS = 2
 SCREEN_COMPONENT = {1: "screen_abstract", 2: "screen_full"}
 #: The Langfuse score value of a screening override.
 SCREENING_OVERRIDE_SCORE = 1.0
+#: The Langfuse score value of a strength flag: the user disagrees.
+STRENGTH_FLAG_SCORE = -1.0
 #: How long a missing-paper submit waits for its resolution, in seconds (the
 #: brief: "synchronous if <1.5s, else async with a pending state").
 RESOLVE_BUDGET_S = 1.5
@@ -603,6 +612,36 @@ def _screening_override(conn: Connection, body: ScreeningOverrideIn, user_id: st
     )
 
 
+def _strength_flag(conn: Connection, body: StrengthFlagIn, user_id: str) -> _Prepared:
+    """Prepare a disagreement with a document's strength. The trace is the appraise step's.
+
+    The strength and the evidence type at this time are stored, so that each
+    flag is a labelled case for the appraisal.
+
+    Raises:
+        HTTPException: 422 when the document has no strength.
+    """
+    accessible_task(conn, task_id=body.task_id, user_id=user_id)
+    document = _document_identity(conn, body.task_id, body.source_id)
+    label = labels_for_snapshots(conn, task_id=body.task_id, tss_ids=[body.source_id]).get(
+        body.source_id
+    )
+    tier = appraisal_label(label.quality_score, unrated=label.unrated) if label else None
+    if label is None or tier is None:
+        raise HTTPException(status_code=422, detail="this document has no strength")
+    appraised = {"appraisal_tier": tier, "evidence_type": label.evidence_type}
+    return _Prepared(
+        target_type="document",
+        target_id=str(body.source_id),
+        payload={**appraised, "note": body.note, "document": document},
+        capability_run_id=_latest_run_id(conn, body.task_id),
+        component="appraise",
+        score_value=STRENGTH_FLAG_SCORE,
+        score_comment=body.note,
+        score_metadata={**appraised, "source_id": str(body.source_id), **document},
+    )
+
+
 def _use_target(
     conn: Connection, capability: str, task_id: uuid.UUID, artefact_id: uuid.UUID | None
 ) -> tuple[str, str, uuid.UUID]:
@@ -886,6 +925,7 @@ _PREPARE: dict[str, Callable[[Connection, Any, str], _Prepared]] = {
     "use_intent": _use_intent,
     "claim_flag": _claim_flag,
     "rating": _rating,
+    "strength_flag": _strength_flag,
 }
 
 #: Feedback records with the resolution of a missing paper beside them.
@@ -993,7 +1033,8 @@ def submit_feedback(
         HTTPException: 404 when the element is off, or when the task, the
             report or the document is absent or not readable by the caller.
             404 for a follow-up answer that is not due or not the owner's.
-            422 for an override of a document that was not screened out.
+            422 for an override of a document that was not screened out, and
+            for a strength flag on a document that has no strength.
     """
     if not isinstance(body, UseIntentIn):
         _require_element(settings, ELEMENT_OF_KIND[body.kind])

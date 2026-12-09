@@ -124,4 +124,15 @@ describe("CitationFlag", () => {
     expect(state.retract).toHaveBeenCalledWith("event-9");
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
+
+  it("with disagreeOnly, one Disagree button saves Not relevant and opens the reasons", async () => {
+    const user = userEvent.setup();
+    render(<CitationFlag taskId="task-1" sourceId="doc-1" title="A cited paper" surface="sources_all" disagreeOnly />);
+    expect(screen.queryByRole("button", { name: /^Useful/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Disagree" }));
+
+    expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ action: "not_relevant", surface: "sources_all" }));
+    expect(screen.getByRole("group", { name: "Why is it not relevant? (optional)" })).toBeInTheDocument();
+  });
 });

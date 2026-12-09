@@ -173,6 +173,10 @@
   color: inherit;
   text-align: inherit;
 }
+/* A value that opens its sidebar on a click (in-app feedback). */
+.sources-hint[aria-haspopup] {
+  cursor: pointer;
+}
 .sources-cell-relevant .sources-hint {
   display: inline-flex;
   align-items: center;

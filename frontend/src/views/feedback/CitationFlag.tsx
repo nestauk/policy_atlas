@@ -4,6 +4,9 @@
  * Two icon buttons. The flag is saved on the first click. "Not relevant"
  * opens a panel under the row with optional reasons and a note, which refine
  * the saved flag. A second click on the pressed button retracts the flag.
+ *
+ * With `disagreeOnly` there is one "Disagree" button in place of the two: it
+ * is the "Not relevant" button in words (the Sources tab's sidebar).
  */
 import { useId, useState } from "react";
 
@@ -45,6 +48,7 @@ const REASONS = Object.keys(REASON_LABELS) as Reason[];
  *   beside: Put the buttons to the right of the row's text, and the panel
  *     under both. The parent must be a flex row that wraps, with the text as
  *     the item before this one. The default is a block under the text.
+ *   disagreeOnly: Show one "Disagree" button, not the two icon buttons.
  *   className: Placement of the buttons.
  */
 export function CitationFlag({
@@ -54,6 +58,7 @@ export function CitationFlag({
   title,
   surface,
   beside = false,
+  disagreeOnly = false,
   className,
 }: {
   taskId: string;
@@ -62,6 +67,7 @@ export function CitationFlag({
   title: string;
   surface: CitationFlagBody["surface"];
   beside?: boolean;
+  disagreeOnly?: boolean;
   className?: string;
 }) {
   const uid = useId();
@@ -106,24 +112,37 @@ export function CitationFlag({
       {/* Beside the text, the 44 px targets may be taller than one line of
           it. The negative margin keeps a one-line row short, and still leaves
           the targets of two rows apart. */}
-      <div className={cn("flex gap-1", beside && "-my-1 shrink-0")}>
-        <ThumbButton
-          direction="up"
-          pressed={action === "useful"}
-          name={`Useful: ${title}`}
-          title="Useful"
-          disabled={busy}
-          onClick={() => press("useful")}
-        />
-        <ThumbButton
-          direction="down"
-          pressed={action === "not_relevant"}
-          name={`Not relevant: ${title}`}
-          title="Not relevant"
+      {disagreeOnly ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="min-h-11"
+          aria-pressed={action === "not_relevant"}
           disabled={busy}
           onClick={() => press("not_relevant")}
-        />
-      </div>
+        >
+          {action === "not_relevant" ? "Marked: you disagree" : "Disagree"}
+        </Button>
+      ) : (
+        <div className={cn("flex gap-1", beside && "-my-1 shrink-0")}>
+          <ThumbButton
+            direction="up"
+            pressed={action === "useful"}
+            name={`Useful: ${title}`}
+            title="Useful"
+            disabled={busy}
+            onClick={() => press("useful")}
+          />
+          <ThumbButton
+            direction="down"
+            pressed={action === "not_relevant"}
+            name={`Not relevant: ${title}`}
+            title="Not relevant"
+            disabled={busy}
+            onClick={() => press("not_relevant")}
+          />
+        </div>
+      )}
       {panelOpen && (
         <div className="mt-2 flex basis-full flex-col gap-3 border border-line-2 bg-paper p-3">
           <div role="group" aria-label="Why is it not relevant? (optional)" className="flex flex-wrap gap-2">

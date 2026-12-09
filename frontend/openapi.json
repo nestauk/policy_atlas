@@ -3583,7 +3583,8 @@
               "claim_flag",
               "problem_report",
               "rating",
-              "use_outcome"
+              "use_outcome",
+              "strength_flag"
             ],
             "title": "Kind",
             "type": "string"
@@ -11857,6 +11858,49 @@
         "title": "StepVerdictOut",
         "type": "object"
       },
+      "StrengthFlagIn": {
+        "additionalProperties": false,
+        "description": "Disagreement with the evidence strength of one document, on the Sources tab.\n\nA toggle: one flag per user and document, which the user can change or\nretract. The note is the only input, so it is required. The server reads\nthe strength that the document has at this time.",
+        "properties": {
+          "kind": {
+            "const": "strength_flag",
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why the user disagrees.",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          },
+          "source_id": {
+            "description": "The document: its task source identity.",
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "surface": {
+            "const": "sources_all",
+            "title": "Surface",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "surface",
+          "task_id",
+          "source_id",
+          "note"
+        ],
+        "title": "StrengthFlagIn",
+        "type": "object"
+      },
       "TaggedOut": {
         "description": "One scoping plan field with the origin tag the user sees.\n\nArgs:\n    text: The field's content, in plain words.\n    origin: Where it came from.",
         "properties": {
@@ -17645,7 +17689,8 @@
                 "claim_flag",
                 "problem_report",
                 "rating",
-                "use_outcome"
+                "use_outcome",
+                "strength_flag"
               ],
               "title": "Kind",
               "type": "string"
@@ -17685,7 +17730,7 @@
         ]
       },
       "post": {
-        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report is resolved on a worker thread. The request waits\nfor the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has\na pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer\nwhen the resolver is done.\n\nArgs:\n    body: The validated record of one kind.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        404 for a follow-up answer that is not due or not the owner's.\n        422 for an override of a document that was not screened out.",
+        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report is resolved on a worker thread. The request waits\nfor the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has\na pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer\nwhen the resolver is done.\n\nArgs:\n    body: The validated record of one kind.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        404 for a follow-up answer that is not due or not the owner's.\n        422 for an override of a document that was not screened out, and\n        for a strength flag on a document that has no strength.",
         "operationId": "submit_feedback_api_v1_feedback_post",
         "requestBody": {
           "content": {
@@ -17699,6 +17744,7 @@
                     "problem_report": "#/components/schemas/ProblemReportIn",
                     "rating": "#/components/schemas/RatingIn",
                     "screening_override": "#/components/schemas/ScreeningOverrideIn",
+                    "strength_flag": "#/components/schemas/StrengthFlagIn",
                     "use_intent": "#/components/schemas/UseIntentIn",
                     "use_outcome": "#/components/schemas/UseOutcomeIn"
                   },
@@ -17728,6 +17774,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/UseOutcomeIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StrengthFlagIn"
                   }
                 ],
                 "title": "Body"
@@ -17867,7 +17916,7 @@
     },
     "/api/v1/feedback/{feedback_event_id}": {
       "delete": {
-        "description": "Retract one of the caller's records. The row is kept; its score is deleted.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n\nReturns:\n    An empty 204 response.\n\nRaises:\n    HTTPException: 404 when no feedback kind is on, or when the caller has\n        no active record with this id.",
+        "description": "Retract one of the caller's records. The row is kept; its score is deleted.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n\nReturns:\n    An empty 204 response.\n\nRaises:\n    HTTPException: 404 when the element of the record's kind is off, or\n        when the caller has no active record with this id.",
         "operationId": "retract_api_v1_feedback__feedback_event_id__delete",
         "parameters": [
           {
@@ -17907,7 +17956,7 @@
         ]
       },
       "get": {
-        "description": "Return one of the caller's records.\n\nThe frontend polls this while a missing paper's resolution is pending.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n\nReturns:\n    The record, with its resolution for a missing paper.\n\nRaises:\n    HTTPException: 404 when no feedback kind is on, or when the caller has\n        no record with this id.",
+        "description": "Return one of the caller's records.\n\nThe frontend polls this while a missing paper's resolution is pending.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n\nReturns:\n    The record, with its resolution for a missing paper.\n\nRaises:\n    HTTPException: 404 when the element of the record's kind is off, or\n        when the caller has no record with this id.",
         "operationId": "get_feedback_api_v1_feedback__feedback_event_id__get",
         "parameters": [
           {
