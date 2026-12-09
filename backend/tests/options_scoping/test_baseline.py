@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from typing import Any
 
@@ -1452,6 +1455,74 @@ def test_finished_papers_outlast_a_failed_analyst_and_a_rerun_makes_only_the_res
             ).scalars().all()
         # The in_place paper's addition was applied once, when it was stored.
         assert added == ["Youth Guarantee"]
+    finally:
+        _cleanup(engine, task_id)
+
+
+class _TwoReaders(StubReadsBackend):
+    """Two first analysts read a line on their first turn; the other two wait for both
+    reads to be under way, so the first two connections opened in an analyst thread
+    are the two tool calls."""
+
+    def __init__(self, document: str, both_in: threading.Event) -> None:
+        super().__init__()
+        self.document = document
+        self.both_in = both_in
+
+    def analyst_turn(self, **kwargs: Any) -> Any:
+        brief = str(kwargs["opening"][-1]["content"])
+        kind = next(
+            k for k, q in BASELINE_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
+        )
+        if not kwargs["transcript"] and kind in {"now", "outlook"}:
+            call = {"document": self.document, "line_from": 1, "line_to": 1}
+            return {"paper": None, "tool_calls": [{"tool": "read_lines", "arguments": call}]}, None
+        if kind in {"in_place", "drivers"}:
+            self.both_in.wait(timeout=10)
+        return super().analyst_turn(**kwargs)
+
+
+def test_analysts_with_their_own_connections_read_at_the_same_time(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    both_in = threading.Event()
+    guard = threading.Lock()
+    seen = {"entries": 0, "inside": 0, "most": 0}
+
+    @contextmanager
+    def connect() -> Iterator[Connection]:
+        waits = False
+        if threading.current_thread().name.startswith("analyst"):
+            with guard:
+                seen["entries"] += 1
+                seen["inside"] += 1
+                seen["most"] = max(seen["most"], seen["inside"])
+                waits = seen["entries"] <= 2
+                if seen["inside"] >= 2:
+                    both_in.set()
+        try:
+            if waits:
+                both_in.wait(timeout=5)
+            with engine.begin() as conn:
+                yield conn
+        finally:
+            if threading.current_thread().name.startswith("analyst"):
+                with guard:
+                    seen["inside"] -= 1
+
+    try:
+        with engine.begin() as conn:
+            task_id, walk = _walk(conn)
+            doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+        with engine.begin() as conn:
+            baseline_analysts_scope(
+                conn,
+                task_id=task_id,
+                run_id=walk.run_id,
+                context=_context(walk),
+                backend=_TwoReaders(document_handle(doc), both_in),
+                connect=connect,
+            )
+        assert seen["most"] >= 2
     finally:
         _cleanup(engine, task_id)
 

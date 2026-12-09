@@ -545,7 +545,8 @@ def baseline_analysts_scope(
             tools=tools,
             backend=backend,
             prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
-            lock=lock,
+            # Tools with their own connections need no shared one serialised.
+            lock=lock if connect is None else None,
         )
         # Stored, with its code part, the moment it is finished.
         with lock, write() as db:
