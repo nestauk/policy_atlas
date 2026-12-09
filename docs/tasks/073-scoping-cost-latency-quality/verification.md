@@ -6,8 +6,8 @@ logs, result files, prompt diffs) are in the task's `research/build/` folder, wh
 committed. This file holds totals and counts only: no document text, no page text, no task id
 beside a user name, no key.
 
-The build ran on 9 December 2026 in one conversation. The review stack has not run: it runs
-in a fresh conversation.
+The build ran on 9 December 2026 in one conversation. The review stack ran on the same day in
+a fresh conversation (§ Review findings).
 
 ## Summary
 
@@ -28,6 +28,8 @@ in a fresh conversation.
 | `make verify` at build open (`bed700a2`) | pass, with a note | Backend tests 5,494 passed, 2 failed under machine load and passed alone. The other steps were run one by one and passed. |
 | `make verify` at the join of group 2 | pass, with a note | Backend tests 5,536 passed, 5 failed under load, all 5 passed alone. Other steps passed. Frontend: 162 files, 2,259 tests. |
 | **`make verify` at the step-6 exit** (commit `08d0e46b`, the simplified code) | **pass, with a note** | Backend tests: **5,588 passed, 1 failed** (`test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time`). That test passed twice when run alone (15 s each). Because the failed test stops the `verify` target, the other steps were then run one by one, on the same tree, and all passed: `typecheck` (677 source files), `lint`, `build`, `infra test`, `okf-validate`, `eval-check`, `audit-paths`, `rules-check`, `prompt-guard` (77 prompt files unchanged), `font-guard`, `drift-check`, `frontend-verify` (162 files, 2,259 tests). |
+| `make verify` at the review's entry (`ef0bd227`) | **pass** | Backend tests 5,589 passed; frontend 162 files, 2,259 tests; exit 0. The pool-timing test passed inside the suite. |
+| `make verify` after the review's fixes | pass, with a note | Backend tests: 5,595 passed, 1 failed (the same pool-timing test), which then passed twice alone. The other steps were run one by one on the same tree and passed: `okf-validate` (217 concepts), `typecheck`, `lint`, `build`, `eval-check`, `infra test`, `audit-paths`, `rules-check`, `prompt-guard`, `font-guard`, `drift-check`, `frontend-verify` (162 files, 2,259 tests). An earlier run on this tree is not evidence: it overlapped with the workers of a stopped run and one test failed on a shared database role. |
 
 The one test that fails inside the parallel suite is a timing test with an 8-second limit for
 each walk. It also failed in the build-open baseline run and passes alone on every tree of
@@ -345,10 +347,13 @@ Commit bodies carry the contract's group number. Not pushed.
 5. **D3:** a note keeps the whole range the reader gave; only its quote is cut to eight lines.
    Quote matching is gone, so three tests of the old matching were rewritten.
 6. **S1:** no prompt edit; the shortlist prompt already fixes the reader's places. Three
-   behaviours to know: two duplicates named at planning both stay (a user place is never
-   merged away); a planning-named option that `constrain` excludes loses its place and does
-   not get it back, while a place given by hand survives an exclusion; if the shortlist step
-   fails, an excluded named option keeps its place until the next good run.
+   behaviours to know: an option named at planning is never merged away, so it stays beside a
+   duplicate (another named option, or one that Policy Atlas found), and the contract's edge
+   case "a named option that clustering merged gives the place to the option that holds it"
+   cannot occur; a planning-named option that `constrain` excludes loses its place and does
+   not get it back, while a place given by hand survives an exclusion; the place of an
+   excluded named option is cleared before the shortlist's model call, so it stays cleared
+   when that call fails. (The review corrected the first and the third statement.)
 7. **D8:** the API shape did not change (the option already carried the fields), so the
    approved "new fields on the card read model" gate was not used. The home government shows
    only when the status names no place, as the existing helper already decides.
@@ -375,7 +380,9 @@ Commit bodies carry the contract's group number. Not pushed.
 14. **Tests whose assertions changed** (rubric row 5), each because the behaviour changed:
     the shortlist "A walk is running." description (U1); two number-check cases (D1); the
     retry range of the ingest worker (L3); the rerun counts of the ingest stage (F4); the
-    semantic pacing test (F6); the order in which the fake Overton backend receives calls
+    semantic pacing test (F6); the level words of the card in the client's presentation test
+    (D8); the model pins and the cost fixture (M1); the brief readers of the baseline tests,
+    which now read the joined message parts (C1); the order in which the fake Overton backend receives calls
     (L5; the recorded order is still asserted); the ran-out paper (C3); three first-read
     quote tests (D3); two entries of the register of capability branches (added for K1, then
     removed when the rule became a field of the capability spec); the plan data that
@@ -385,6 +392,13 @@ Commit bodies carry the contract's group number. Not pushed.
 16. **Paid checks cost about 74 USD** (reference runs 33.05, A4 with bisect 33.63, blind page
     tests 5.52, A3 1.23, replays 1.00, Sol probe 0.03) against the plan's 30 to 50. The owner
     was told at about 70 USD and approved the blind tests.
+17. **U3 has one more condition than the contract** (found by the review): the status is
+    "Paused · waiting on you" only when the current plan is not unattended, because an
+    unattended plan moves on to its assessment by itself.
+18. **Additive keys in raw event payloads** (found by the review): the fetch stage's
+    completion summary gains `lasting_failed`, `first_read` and `usage_totals`, and the route
+    value `open_copy`; the option screen's summary and basis gain `held_from_baseline`. None
+    is in the API contract, and the client reads none.
 
 ## Prompt re-pins
 
@@ -456,8 +470,8 @@ not follow the same rule); four small repeated reads.
 3. A4's failure and its confound (§ A4). The blind reading had one reader for each pair.
 4. The live behaviour of everything that needs staging: stage times, cost, cache share on
    real walks, fast-tier use, the early first read with the queue-driven fetch workers
-   (locally the fetch runs in process), the event-log append retries (the log line for the
-   retry count was planned for L2 and is not built), the "assess" verb with the real sort
+   (locally the fetch runs in process), the event-log append retries (the review added the log
+   line for the retry count), the "assess" verb with the real sort
    model, GPT-6.2 Sol on full prompts.
 5. The direct-route id `gpt-6.2-sol` was not called.
 6. A4b was not run again after the pointer change; the D5 owner list rests on one agent's
@@ -589,13 +603,134 @@ cherry-picked.
 ## Deferred work
 
 Seams left open → [docs/deferred.md](../../deferred.md), written at step 8 from the list
-above. The build wrote no durable record there.
+above and from the review's findings. Not written there, because the owner has not ruled:
+T1a and T2a, the quota-gated widths, C1 to C5.
 
 ## Review findings
 
-To be added by the review conversation (step 7).
+The review stack ran on 9 December 2026 in a fresh conversation, on the branch tip `ef0bd227`,
+after a green `make verify` (5,589 backend tests, 2,259 frontend tests, exit 0, on a quiet
+machine: the pool-timing test passed inside the suite). The raw lane reports are not
+committed. No lane found a blocker.
+
+| Lane | Reader | Result |
+|---|---|---|
+| Contract verifier | `contract-verifier` (Claude Opus 5.5) | 28 rubric rows checked; 11 minor findings |
+| Security | `agent-skills:security-auditor` | 0 blocker, 0 major, 5 minor, 2 notes |
+| Code review, the Claude half | `/code-review` at `medium` | 7 findings (4 marked important) |
+| Adversarial review | **A Claude reader stood in for Codex.** Codex stopped after 9 seconds on the workspace spend cap. A `deep-reasoner` in a fresh context ran the same read-only brief | 1 major, 7 minor |
+| Lean review | `ponytail-review`, run by a fresh agent on the lean, speed and missing-test lenses only (the skill loads into the lead, and the lead does not write reviews) | 4 findings |
+| Design lane | Not run: the slice is not frontend-heavy and has no design annex | — |
+| Live-trace content | Lead, on the A5 replay's flips (below) | 1 item for the owner |
+| OKF bundle | `make okf-validate`, inside `make verify` | pass |
+
+**The family flip did not happen.** Every line of the slice was written by a Claude model, and
+every reviewer was a Claude model. The second-family read is owed: the Codex session can be
+resumed when the spend cap is raised. This is a known gap of this review.
+
+`/code-review` ran as a forked skill, so its finder angles could not be given lens-matched
+pathspecs. The five lanes used about 1.0 million subagent tokens for their reading, above the
+harness's guide of 750,000.
+
+### Findings adopted and fixed
+
+| # | Finding | Found by | Fix |
+|---|---|---|---|
+| 1 | The chat stored "The assessment has started." and consumed the proposal before it opened the walk; any error other than a refusal left that false reply | code review, security, adversarial (three lanes) | The turn is rewritten to a reply that says the assessment may not have started (wording in round 2), the proposal is restored, and the error is raised again. `test_an_assessment_that_fails_to_open_says_so_and_can_be_confirmed_again` |
+| 2 | A Europe PMC timeout or server error was recorded as "no such file", which F4 now treats as lasting: the document was shut out of every rerun | code review | Europe PMC's "nothing came back" is recorded as a passing reason (`fetch_error`), because the fetch hook cannot tell a missing article from a failed request. `test_a_rerun_queues_a_document_whose_europe_pmc_fetch_gave_nothing`; one existing case now expects `fetch_error` |
+| 3 | The number check (D1) dropped real figures: any one- or two-digit number beside a month name ("By March 45 councils"), and a number before "PM" in "10 PM2.5" | code review, adversarial | A day of the month is 1 to 31; the clock pattern does not match before a digit. Four cases added to the D1 test |
+| 4 | `without_handles` left a lower-case document handle in the baseline text (D2) | code review | The pattern ignores case; the baseline text test carries a lower-case handle |
+| 5 | Two docstrings edited by the slice carried contract item ids | code review | Removed |
+| 6 | The refusal log line (F3) kept every header name a remote host chose, with no limit | security | At most 40 names, each cut to 64 characters. `test_a_refusal_logs_at_most_forty_header_names_each_cut_short` |
+| 7 | The append-retry log line that the contract's scope names was not built, so the live check could not record event-log append retries | contract verifier | `event_log.append_retried` with the retry count, the task and the event type, written only when an append needed a retry. `test_an_append_that_collides_once_logs_one_retry_and_a_clean_one_logs_nothing` |
+| 8 | No test covered the early reader's stop when the fetch stage fails | lean review | `test_a_failed_fetch_stage_drops_the_reads_still_waiting` |
+| 9 | A test pinned the shape of papers stored by older code, against the rule of no handling of old stored data | lean review | Test deleted; no product code changed |
+| 10 | The "merged" branch of the named-places rule could not be reached: a named option is never merged | adversarial | Branch and its test deleted; deviation 6 corrected |
+| 11 | Document errors: deviation 14's list was incomplete; deviation 6's third statement was wrong; ADR 0053 said the replay ran before the prompt pin; U3's extra condition and the new event keys were not flagged | contract verifier | Corrected in this file (deviations 6, 14, 17, 18) and in ADR 0053 |
+
+**Round 2.** A fresh reader re-reviewed only the fixes. It found nine of the ten sound,
+checked on its own that no path can merge a named option (fix 10), and confirmed the number
+patterns by running them. Two follow-ups were adopted and one was tried: the failure reply of fix 1 said
+"could not be started" also when the walk had been handed over before the error, so it now
+says "The assessment may not have started. Check the task status, then try again if it is
+not running."; one more contract id left an edited docstring. The fix's test still replaces
+the opener (repository code): an injected executor that fails cannot show the second half of
+the behaviour, because the admission's rows stay after a failed hand-over and the next start
+is refused as "a run is active". That is older behaviour of the opener, shared with the
+button, and it has a new `deferred.md` entry. No third round was needed.
+
+One cost of fix 2 to know: a document with a PubMed Central id for which Europe PMC has no
+full text is now queued again on every rerun, as it was before this slice.
+
+### Findings declined or deferred
+
+| Finding | Found by | Decision |
+|---|---|---|
+| The number check still skips a count from 1900 to 2099 written with no comma, a ratio whose first part has two digits, and a count after "aged 5 and" | adversarial (major), code review | Deferred (`deferred.md`). The first is the stated shortcut of D1, whose purpose was to stop 200 false alarms in 285 repairs; the grounding judge still reads these sentences. The owner may want it tighter: see the owner items |
+| A first-read note's quote is taken from the model's line numbers and no longer checked against the note | code review | Declined: this is D3 as the contract states it, chosen by the owner; A4b measured 4% wrong pointers in notes with a figure |
+| A confirm names no proposal, and the sort model's reading of assent can apply the pending "assess" | security | Deferred (`deferred.md`). The same rule serves every chat verb (ADR 0039 decision 11); the admission bounds the cost. A proposal id changes the chat's interface |
+| Two confirms from two API processes can leave a stale "assess" proposal over a running assessment | adversarial | Declined: no work is doubled; a later confirm is refused |
+| A follower paper waits at most 30 seconds for its leader | code review | Deferred to the live check, which records first-turn times; the cache check on the built code read the shared start in every subject |
+| The early reader: usage of reads already made is not recorded when the stage fails; a thread stays when the stage's set-up fails | security | Deferred (`deferred.md`). Cost on error paths is already a floor |
+| With no deadline (the in-process queue of local runs) one document can try 12 addresses | security | Declined: the queued path of staging and production sets the deadline |
+| F5 labels any script-only HTML page with no text as a refusal | adversarial | Confirmed as deviation 3; such rows are still tried again. `deferred.md` |
+| `without_handles` leaves "()" or "See,." when a writer strays from the bracket form | adversarial | Declined: no handle survives; rare; text only |
+| Two option walks can leave a document with an abstract-only first read | adversarial | Deferred: added to the existing `deferred.md` entry on first reads of walks that run together |
+| The K1 promotion test replaces the watch's observation (repository code) | contract verifier | Confirmed as deviation 10: the watch does not observe scoping walks today, so no real boundary reaches the guard; the adversarial reader confirmed the test fails when the guard is removed |
+| No test for the placement call of L7; no test for V2's read limit of 300 | contract verifier | Declined: L7 has its focused test on the screen call; V2 is a constant that the live check measures |
+| The S1 test does not check that the card says why a named option holds no place | contract verifier | Declined: the excluded card's reason is existing behaviour with its own tests |
+| The byte-identical judge test pins today's request, in the commit that changed the code | contract verifier, adversarial | Accepted as it is: no file of the Evidence search judge changed on the branch, which is the proof; the test guards later changes |
+| `docs/specs/log.md` says the load test "showed that the event log cannot take the extra appends", without the laptop caveat | contract verifier | For the owner (a spec file) |
+| The early reader keeps a second set of handed documents; `_apply_add` repeats the stored-turn write | lean review | Declined: the first touches reviewed thread code for no gain in behaviour; the build's simplification pass already weighed the second |
+
+### Flagged deviations
+
+The review confirms deviations 1 to 5, 7 to 13, 15 and 16 as the build resolved them, and
+6 and 14 as corrected above. Deviations 17 and 18 are new and are accepted: an unattended task
+has no review to wait for, and the new event keys are additive and outside the API contract.
+None is escalated as a contract problem. Deviation 4 (A4) stays with the owner.
+
+### Live-trace content (the A5 judge replay)
+
+The lead read the fail-to-pass flips that the build marked as wrong. In two of them the new
+verdict passes a claim whose cited text does not hold it: one states two percentages that are
+not in the cited lines, and one states a finding that sits elsewhere in the document, with a
+reason that speaks of the review as a whole. The scoping envelope now gives the judge the
+title, year and publisher, and the judge's instructions (Evidence search's, unchanged by one
+byte) do not say that these fields name the document and are not evidence. With a judge that
+changes 10% of failures between two runs, four wrong passes in 22 flips do not prove that the
+new fields cause leniency, and they do not exclude it. This is owner item 4, with one option
+added: a line of guidance for the scoping judge, which is prompt work.
+
+### Items for the owner (unchanged by the review, except the last three)
+
+1. C1 to C5 after the failed A4.
+2. The quota rule for L4, L6, L7, L8, V1 and V2.
+3. T1 and T2.
+4. The 12 judge flips of A5, and whether the scoping judge needs a line on the new fields.
+5. Whether L2 is reopened with a staging measurement (the retry log line now exists).
+6. The second-family review by Codex, when the spend cap allows it.
+7. `docs/specs/log.md`: add the laptop caveat to the entry of the SC4 put-back?
+8. D1: is the stated shortcut (a count of 1900 to 2099 with no comma reads as a year) acceptable?
 
 ## Rubric status
 
-To be completed by the review conversation. The build's view of each row is in § Review
-handoff.
+| Row | Status |
+|---|---|
+| 1 | Holds for what landed; rows below |
+| 2 | `make verify` green; A3 to A6 ran. A7 to A9: after the merge, on staging |
+| 3, 4 | Hold (contract verifier: no schema, auth, dependency, CI or infrastructure file in the diff; only the approved interface changes) |
+| 5 | Holds. The review deleted two tests: one pinned old stored data, one tested a branch that cannot be reached |
+| 6 | Holds |
+| 7, 10 | Hold: `docs/deferred.md` written at step 8; L2, F4's second rule and C1 for the other steps have entries; SC4 is put back |
+| 8 | Partly: the lanes ran, with a Claude reader in place of Codex. The human deep review is step 9 |
+| 9 | Holds, with the gaps declined above (L7 placement call, V2) |
+| 11 | Holds |
+| 12 | **Not met**: A4 failed; with the owner |
+| 13 | Holds |
+| 14, 15, 17 to 20 | Wait for the live check. Row 15 concerns L2, which stopped |
+| 16 | The replay is recorded; it was not run again after the pointer change |
+| 21 | Holds for the deterministic part; the flips are with the owner |
+| 22 | Waits for the owner; no T1a or T2a code is in the branch |
+| 23 | The probe passed and every listed file holds the new id; the staging runs are A9 |
+| 24 to 28 | Hold |

@@ -125,7 +125,7 @@ log wait, and that a stale chat proposal could start an assessment the user did 
   and after comparison adds the two.
 - With decision 6, a note whose model-given lines are wrong is kept (about 4% in the staging
   data), where the quote search would have dropped or corrected it. Analysts read the lines
-  before they cite them, and a replay measures the share before the prompt is pinned.
+  before they cite them, and a replay of stored first reads measures the share.
 - Prompts that change are hash-pinned again, each with its diff recorded.
 
 ## Rollback

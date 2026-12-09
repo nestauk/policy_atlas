@@ -82,7 +82,7 @@ request that changes the code, and run `make okf-validate`.
 * [Retries inside a component the runner also retries multiply](retry-layers-multiply.md) - when you add a retry.
 * [Omitted reasoning effort means medium; GPT-6 request shapes](reasoning-effort-omitted-is-medium-gpt6-shapes.md) - when you build a model request.
 * [On reasoning models the output cap covers reasoning too](reasoning-model-output-cap.md) - when you set max tokens.
-* [Bedrock from London: models, API and key variable](bedrock-route-facts.md) - when you use the Bedrock route.
+* [Bedrock from London: models, API and key variable](bedrock-route-facts.md) - when you use the Bedrock route or share a cached prompt start.
 * [Thread fan-outs carry context and return usage to the caller](executor-fanout-context-and-usage.md) - when you fan out model calls.
 * [A wire-model field addition breaks every construction site](wire-field-additions-break-all-construction-sites.md) - when you add a wire field.
 * [A max length on a wire field truncates mid-word](wire-max-length-truncates-not-fails.md) - when you limit structured output length.
@@ -143,8 +143,9 @@ request that changes the code, and run `make okf-validate`.
 
 * [A link's verdict is a weighted score; a pathway shows its lowest link](lower-grade-colours-the-canvas.md) - when a canvas looks empty.
 * [Study geography from abstracts is mostly unknown](study-geography-from-abstracts-mostly-unknown.md) - when you show where an option was tried.
-* [A document handle is an id prefix; a line range belongs to the task's document row](document-handles-and-line-ranges.md) - when you cite or name documents to a model.
+* [A document handle is an id prefix; a line range belongs to the task's document row](document-handles-and-line-ranges.md) - when you cite or name documents to a model, or ask a model for line ranges.
 * [A chain step needs its source to happen in the document](placement-needs-the-step-source-to-happen.md) - when a final step reads "Not enough evidence".
+* [On stub backends the longlist chat's sort always answers "other"](stub-longlist-chat-sort-answers-other.md) - when you check a chat verb without paid calls.
 
 ## Frontend (`frontend/src`)
 
@@ -213,7 +214,7 @@ request that changes the code, and run `make okf-validate`.
 * [Live-check drives: environment and product facts](live-check-drive-runbook.md) - before a live check.
 * [A readback script prints the task it read](evidence-readbacks-name-the-task-they-read.md) - when you read back live evidence.
 * [Audit sanitized fixtures against the raw recording](sanitized-fixtures-audit-against-raw.md) - when you record fixtures.
-* [The prompt hash guard hashes the whole module](prompt-hash-guard-hashes-whole-module.md) - when a prompt module moves.
+* [The prompt hash guard hashes the whole module](prompt-hash-guard-hashes-whole-module.md) - when a prompt module moves, or you edit a prompt or a request's shape.
 * [Repository-root scripts are outside the typecheck gate](repo-root-scripts-not-typechecked.md) - when you edit scripts/.
 * [Define the cost-per-run basis before a target](cost-per-run-basis-before-target.md) - when you measure cost.
 * [An eval cost figure names its unit](eval-cost-figures-name-their-unit.md) - when you report a cost.

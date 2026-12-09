@@ -13,6 +13,10 @@ sources:
     title: "`load_documents` (the chunk set chosen by link)"
   - resource: backend/src/policy_atlas/core/schema.py
     title: "`document_read` (keyed by `task_source_snapshot_id`)"
+  - resource: backend/src/policy_atlas/options_scoping/reads/first_read.py
+    title: "`NOTE_MAX_LINES`, `_already_read`"
+  - resource: ../tasks/073-scoping-cost-latency-quality/verification.md
+    title: "§ A4b (the first-read replay)"
   - resource: ../tasks/059-scoping-assessment/verification.md
     title: "§ Review handoff, knowledge candidates"
 ---
@@ -33,6 +37,15 @@ sources:
   snapshot, else its own snapshot), and line numbers are computed from that set. A stored read
   (`document_read`) therefore keys its range by `task_source_snapshot_id` and records the line
   rule (`line_policy`).
+
+- **Asked for a line range, the model often gives a longer one.** A first read that asks for
+  ranges of "at most 8 lines" gets ranges longer than 8 lines in about a quarter of notes. Cutting
+  the pointer to its first 8 lines left many notes only partly supported by their lines. So a
+  note keeps the model's whole range as its pointer, and only the stored quote is cut to
+  `NOTE_MAX_LINES` (`options_scoping/reads/first_read.py`).
+- **Stored first reads are not keyed by the prompt version.** A document that already has a
+  first read in the task is skipped, whatever `FIRST_READ_PROMPT_VERSION` it was made under. A
+  first-read prompt change reaches only documents read after it.
 
 # Why
 

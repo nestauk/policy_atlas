@@ -60,6 +60,23 @@ generated:
   other's check). Gate on typecheck only after both land.
 - **A worker that starts its gate in the background can stop before it reports.** The brief
   says "wait for the gate; the final message is the report" (046 base build).
+- **Many agents on one laptop: worktrees, the database and the machine.**
+  - An agent worktree starts from `dev`, not from the task branch. A lane resets to the task
+    tip before it edits anything.
+  - In a worktree the Makefile's Postgres check needs `COMPOSE_PROJECT_NAME=policy_atlas`.
+  - Several lanes that run the full suite at once exhaust the machine and Postgres's 100
+    connections, and unrelated tests then fail (see
+    [several-suites-on-one-postgres-exhaust-connections](several-suites-on-one-postgres-exhaust-connections.md)).
+    Lanes run only the test files they touched; the lead runs the gate.
+  - Restoring several database copies side by side with parallel jobs (`pg_restore -j`)
+    restarted the shared Postgres server and broke every run on it. Restore one copy at a time.
+  - A script that starts the app has a `__main__` guard. Without it, the full-text parser's
+    worker processes import the script again and boot a second app, whose start-up sweep marks
+    the live walk as interrupted.
+  - A sleeping laptop breaks long live runs (and an option walk's 90-minute limit);
+    `caffeinate` tied to a server process did not keep the laptop awake.
+  - Timings, retries and load results measured on a laptop do not reflect staging or
+    production. Label them as laptop figures and let a staging measurement decide.
 - **Check delegated output for invented attributions.** A worker wrote a code comment
   attributing a rule to the owner with a date; no such statement existed. Grep delegated
   diffs for "owner", "ruled", "decided" before gating (046 base build).

@@ -137,11 +137,14 @@ Where the variables are read:
   - the model provider of the selected route (OpenAI or Amazon Bedrock). Uploaded files are sent
     to it for reading;
   - the search services (OpenAlex and Overton) when their keys are set;
-  - document hosts, to fetch full text (Europe PMC at `www.ebi.ac.uk` receives only a PubMed
-    Central id);
+  - document hosts, to fetch full text, including the open copies of a work that OpenAlex lists
+    (Europe PMC at `www.ebi.ac.uk` receives only a PubMed Central id);
   - Langfuse, when its keys are set;
   - Amazon SES, from the ops server only, when `email.announcements` is on: each recipient's
     address and the operator's message.
+- Each search request writes a log line (`search.http_request`: host, status, time) and each
+  refusal by a document host writes one (`fetch_live.refused`: status, host, header names). Neither
+  holds query text, a header value or a key.
 - A slice that adds runtime egress needs approval (the hard gates in the `task-cycle` skill).
 - The tests make no network calls. `pytest-socket` blocks every socket except loopback.
 - Agent and developer network use is not gated: package installs, image pulls, documentation
@@ -193,7 +196,15 @@ workflow, not the Makefile.
   process ([ADR 0039](../adr/0039-options-scoping-longlist-option-searches-and-option-records.md)).
 - **A script that runs the live chain needs an `if __name__ == "__main__":` guard.** The
   full-text parse workers are child processes that import the entry module again. Without the
-  guard, each worker runs the whole live chain again and spends money.
+  guard, each worker runs the whole live chain again and spends money. A script that starts the
+  app needs the guard too: without it each worker boots a second app, whose start-up sweep marks
+  the live walk as interrupted.
+- **A laptop that sleeps breaks long live runs.** Model calls fail and an option walk can pass its
+  time limit. `caffeinate` tied to a server process did not keep the laptop awake. Timings,
+  retries and load results from a laptop do not show how staging behaves; label them as laptop
+  figures.
+- **Restore database copies one at a time.** Several `pg_restore -j` jobs side by side restarted
+  the shared Postgres server and broke every run on it.
 - **Git worktrees do not find the shared dev Postgres.** `docker compose` takes its project name
   from the directory. In a worktree, set `COMPOSE_PROJECT_NAME=policy_atlas` (for example
   `COMPOSE_PROJECT_NAME=policy_atlas make verify`).

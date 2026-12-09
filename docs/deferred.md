@@ -159,12 +159,19 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   separate structure). Condition: a third backend, or tag fragmentation blocks a feature such as tag
   boosts.
 - `evidence_search/sourcing/acquire.py`: Acquire dedup preloads the task's records in memory, so two
-  acquire runs in one task at the same time can insert one document twice. A database guard is a
-  schema change. Condition: concurrent acquire runs in one task become routine.
-- `evidence_search/sourcing/search_live.py`: Provider rate limits are shared by concurrent runs. The
-  pacing lock and the 429 (too many requests) pause are per backend instance, so per run; the
-  executing-walk bound is the only fairness control. Condition: real contention, or the scaling
-  task.
+  acquire runs in one task at the same time can insert one document twice. This was seen: two
+  option walks that ran together each stored the same works as separate document rows, each with
+  its own first read. A database guard is a schema change. Condition: concurrent acquire runs in
+  one task become routine.
+- `evidence_search/sourcing/search_live.py`: Provider rate limits are shared by concurrent runs.
+  OpenAlex semantic search has one pacer for the whole process (`_OPENALEX_SEMANTIC_PACER`). For
+  every other backend, the pacing lock and the 429 (too many requests) pause are per backend
+  instance, so per run; the executing-walk bound is the only fairness control. Nothing is shared
+  between processes. Condition: real contention, or the scaling task.
+- `evidence_search/sourcing/search_live.py`: Overton's counts for each call (`last_pages`,
+  `last_post_filter_excluded`) are state kept for each thread on the backend object. `search()`
+  should return them with its records, which is a change to the search backend interface.
+  Condition: the next change to that interface.
 - `runtime/scoping_plan.py`: `ScopeConstraints` has no language filter. Scoping stores a language
   restriction and shows "not yet applied at retrieval". Condition: none recorded.
 - `evidence_search/sourcing/acquire.py`: Non-English documents: title selection prefers English;
@@ -227,6 +234,19 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   gzip answer before the 25 MB check. gzip expands at most about 1,000 times, so one 64 KB chunk
   can become about 66 MB in memory. Condition: a later security slice; then the fetcher
   reads raw bytes and expands them itself with an output limit.
+- `evidence_search/sourcing/ingest_full_text.py`: a failed fetch counts as lasting (not queued
+  again on a rerun) only for "no such file" and "no address" (`LASTING_FETCH_FAILURE_REASONS`).
+  A second rule, "a host refused every address of the document", is not built: the reason for
+  each address is not stored, and storing it needs a column. A row stored as "no such file"
+  before open copies (other addresses of a work that OpenAlex lists) were collected is never
+  tried again. The count of documents fetched from an open copy is a floor, because a PDF found
+  from an open copy's landing page is recorded under the route `pdf`. Condition: failed fetches
+  with an untried open copy show in the staging counts.
+- `evidence_search/sourcing/ingest_full_text.py` (`_empty_html_reason`): any HTML page with no
+  readable text that holds a script tag or a stub marker is labelled as refused by the host
+  (`blocked_by_host`, then `paywall` when the record is not open access), not only one
+  publisher's stub page. The label feeds counts only; such a row is still tried again.
+  Condition: the refusal counts are used to decide something.
 - `fetch_live.py`: `getaddrinfo` runs outside the 30-second request timeout. Condition: telemetry
   shows DNS (domain name system) resolver stalls tying up fetch workers.
 - `fetch_live.py`: the SSRF (server-side request forgery) guard allows any port on a public address.
@@ -374,11 +394,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `evidence_search/extract/extract.py`: `claim_basis` coverage cannot tell "indeterminate after
   reading" from "not attempted": every null lands as `not_extracted`. Condition: extraction ground
   truth.
-- `evidence_search/extract/extract.py`: Two selected documents that share one content-keyed basis
-  snapshot both extract fresh and collide on `uq_ser_memo`. The document store ([ADR
-  0043](adr/0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md)) may now make this
-  possible. Two concurrent extract runs collide the same way. Condition: due now; check, then add an
-  in-run memo update.
 - `evidence_search/extract/extract.py`: The memo keys on task, basis snapshot and fingerprint, not
   on evidence type. Condition: plans that extract before they classify.
 - `evidence_search/extract/extract.py`: The call budget scales with document length; there is no
@@ -453,7 +468,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   refinement.
 - Envelope A/B tests: `effect_basis` in the judge envelope, and writer metadata (author
   institutions, FWCI, field-weighted citation impact). Run each A/B on its own baseline, one after
-  another. Condition: synthesis refinement.
+  another. Options scoping's judge calls now carry each document's title, year and publisher under
+  their own envelope version (`scoping_envelope_v1`); the Evidence search judge request is
+  unchanged. Condition: synthesis refinement.
 - `search_chunks` scope filters exist; the writer prompt has no guidance on when to scope. Prompt
   work is lead-only. Condition: synthesis refinement.
 - `SELECTION_PRIOR_BOOST` is a flat 2.0 multiplier on the fused score. Citations record their
@@ -556,6 +573,15 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   baseline (wastes some egress when the plan changes). The baseline is written by one call from
   the analysts' papers, so there are no sections to write side by side or to rebuild alone.
   Condition: none recorded.
+- The longlist does not work on the documents it already holds while its option searches run.
+  The design ran the broad search as one more child walk and added a pass over the held documents
+  before the join. It was stopped: a laptop load test on event-log appends failed its pass rule.
+  Condition: a staging measurement of append retries shows room, or the sequence allocation
+  changes (the event-log entry in [Runner, harness and walks](#runner-harness-and-walks)).
+- The shared cached start (a prompt start that sibling calls share, marked with a cache
+  breakpoint) is built for the analyst steps only. The search plan, page, profile line and
+  constrain steps also carry the baseline block and do not share it: at most 0.31 US dollars a
+  task. Condition: cost reduction is picked up.
 - What makes a setting comparable (income level, health system, federal structure) is not defined
   as a rule; `tried_only` and the maturity rung compare by country only, and an assessment's `here`
   paper reasons about it in words. Condition: none recorded.
@@ -572,8 +598,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   Condition: evidence from live use.
 - The option search takes the design only, with no `guidance` argument; the queries did not miss
   what the designs meant. Condition: option queries miss the design's meaning.
-- Shortlist verbs (Add, Remove, Suggest more) are buttons only. A chat verb needs the same opener
-  and refusals as the routes. Condition: none recorded.
+- The chat can add an option and start the assessment. Remove and Suggest more are buttons only. A
+  chat verb needs the same opener and refusals as the routes. Condition: none recorded.
 - The appetite is never inferred from the plan's words. A later slice could propose one as a guess
   for the user to confirm. Condition: none recorded.
 - The rung words ("Evaluated" and so on) carry no "in the documents we found" qualifier. Condition:
@@ -582,13 +608,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   it back.
 - The template sentence says "studies" ("3 moderate observational studies"), the one place the
   card's copy uses the word. Condition: an owner ruling.
-- Cost of a scoping task: about 18 US dollars for five assessed options at list prices (baseline
-  3.8, longlist 1.8, about 2.4 for each option, report 0.4), above the 10 to 13 first accepted; the
-  owner accepted it for this release. The analysts are the largest part: an option's analysts are
-  about 1.7 of its 2.4 US dollars, and a baseline's analysts were 3.4 of 5.9 on one run. Levers:
-  fewer analysts for an option, a cheaper model for the tool turns, a smaller document limit
-  (`BASELINE_READ_LIMIT`, 1,000; `OPTION_DOCUMENT_LIMIT`, 150). Condition: cost reduction is
-  picked up.
+- Cost of a scoping task: the first staging runs cost 15.50 US dollars on average for a task with
+  five options (the Langfuse session total at list prices). This is a floor, because token counts
+  are lost on some error paths. They took 53 to 68 minutes of machine time. The analysts are still
+  the largest part. Three levers are not taken: fewer analysts for an option, a cheaper model for
+  the tool turns, and a smaller document limit (`BASELINE_READ_LIMIT`, 1,000;
+  `OPTION_DOCUMENT_LIMIT`, 300). Condition: cost reduction is picked up.
 - The count by scheme beside a chain step's balance (`options_scoping/assess/claims.py`,
   `by_scheme`) counts a document under every scheme it names, so the count can run above the
   documents placed: one weak placement on a document that names four schemes reads "4
@@ -693,6 +718,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   the check at commit rolls it back. Drop the in-memory shortcut from the check at commit, and
   check for the cut-off before a retry. Condition: a wrong reason is seen, or the wasted calls
   show in cost.
+- `api/assessment_start.py`: When the hand-over of an admitted assessment to the executor fails,
+  the rows that the admission wrote stay. A second start (the button or the chat's "assess") is
+  then refused as "a run is active" until those rows are cleared. Condition: seen on staging.
 - `options_scoping/assess/limits.py`: Options are assessed five at a time (`ASSESS_WIDTH`) across
   the whole process, against one database connection pool (by default 5 connections plus 10
   overflow). Each option walk can hold one step connection and up to four tool connections (its
@@ -701,8 +729,47 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `options_scoping/reads/first_read.py`: Option walks that run at the same time can each pay for a
   first read of the same document: the check for an existing read runs before the model call, and
   only the store is ordered by the document's row lock, so the row is kept once but the call is
-  made twice. Claim the document before the call. Condition: duplicate first-read calls show in
-  cost.
+  made twice. The overlap is now larger: the option screen also takes the baseline's documents
+  held in full, and the first read starts while the fetch stage runs. A related case: two option
+  walks of one task share the task's document rows. When one walk's fetch stage queues again a
+  row that another walk's early reader already read on its abstract, the full text that arrives
+  later gets no first read, because "already read" is keyed by task. Claim the document before
+  the call. Condition: duplicate first-read calls show in cost.
+- `options_scoping/reads/first_read.py` (`LandedFirstReader`, the early first read): when the
+  fetch stage fails, the model usage of the reads already made is not added to any run's totals.
+  A failure in the stage's set-up before its main block leaves the reader's thread waiting for the
+  life of the process. Two simplifications wait too: the early reader and the stage embedder
+  (`evidence_search/sourcing/ingest_full_text.py`, `_StageEmbedder`) share a thread-and-inbox
+  set-up that one base helper could hold; and the `first_read` step learns which early reads
+  failed from the fetch stage's completion event, where a row would be sturdier (a schema
+  change). Condition: unexplained first-read cost after failed stages, or the next change to
+  either reader.
+- `options_scoping/reads/analyst.py`: a follower paper waits at most 30 seconds
+  (`FOLLOWER_WAIT_S`) for its leader's first turn, then starts anyway. If a leader's first turn
+  takes longer, the followers pay the uncached price and the wave is 30 seconds slower.
+  Condition: the staging check shows first turns near or above 30 seconds.
+- `options_scoping/reads/write.py`: the number check on written sentences skips some real
+  figures. A count from 1900 to 2099 written with no comma reads as a year ("2000 pupils"); a
+  ratio whose first part has two digits reads as a clock time ("12:30"); a count after "aged 5
+  and" reads as part of an age. The grounding judge still reads these sentences. Condition: a
+  wrong figure of one of these shapes reaches a page.
+- Analyst tools: the tool description of `document_notes`
+  (`options_scoping/reads/analyst_prompt.py`, `ANALYST_TOOL_DESCRIPTIONS`) is shared with the
+  chat (`api/answer_core.py`) and still names the card, which analysts no longer receive. The
+  `also_at` key of merged search windows (`options_scoping/reads/tools.py`) is named in no
+  description. Prompt-bearing, so lead work. Condition: an analyst misreads a notes result.
+- `evidence_search/sourcing/acquire.py`: a document that an option search finds again (the task
+  already holds it) is not counted as found. `source.seen_again` is written only for Theory of
+  change, while the option screen's docstring (`options_scoping/assess/screen.py`) says such
+  documents are screened. Condition: an option walk that holds few documents because the
+  baseline found them first.
+- Shortlist card and status: the count of documents an option holds from the baseline
+  (`held_from_baseline`) is stored but not in the API. The home government shows only when the
+  status names no place. The status bar and the browser title do not know the shortlist-review
+  state. The option status sentences exist twice (server `api/read_models/card_text.py`, and the
+  client) and could be rendered once by the server. The task list makes one query for each
+  finished scoping task to compute `awaiting_shortlist_review` (`api/routers/common.py`); a batch
+  query would do. Condition: none recorded.
 - `options_scoping/assess/claims.py`: An option's chain is checked by Theory of change's
   `check_graph` "as drawn"; the stricter form problems are stored with the chain, not enforced.
   Condition: the theory of change built from an option needs the stricter form.
@@ -874,6 +941,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   and `TypeError` text, and `safe_error` treats it as product text, so library wording reaches the
   event log. It most likely echoes the person's own steering input, not SQL or host names.
   Condition: none recorded.
+- `api/longlist_turns.py`: the longlist chat's confirm applies whatever action is pending at that
+  moment; the confirm names no proposal. A confirm from a stale view can apply a newer proposal.
+  The sort model's reading of "the user agrees" can also apply the pending action, which for
+  "assess" starts paid work (bounded by the same admission as the button). Fix: a proposal id in
+  the confirm, and for "assess" only the button's confirm. Condition: before production, or
+  shared editing of one task becomes common.
 
 ### Work to do
 
@@ -985,7 +1058,13 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   the run row and the lock in opposite orders (`runner.py`, `option_search.py` against
   `continuation.py`). The fix moves those appends, or allocates the sequence outside the caller's
   transaction, before any lock; a per-walk sequence is the other option. Until then the theory of
-  change tests use 256 retries (`tests/theory_of_change/conftest.py`). Condition: the slice starts.
+  change tests use 256 retries (`tests/theory_of_change/conftest.py`). The allocation has little
+  room: a load test on a laptop (12 child walks that each append about 80 events in 30 seconds)
+  used up the 32 tries, with and without a working parent. A laptop measurement does not show how
+  staging behaves. A lifecycle append that uses up its tries raises outside the step's error
+  handling, so it ends the walk, not just the step. An append that succeeds after retries logs
+  `event_log.append_retried` with the retry count, so staging can measure the room. Condition: the
+  slice starts.
 - **Now** `run_harness(provider=…)` has no component readers. Its removal waited for the Bedrock
   route, which has shipped. Condition: the next cleanup chore.
 
@@ -1062,6 +1141,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   (60 or 120 seconds on `bedrock`). Re-size each by the rule of
   [ADR 0043](adr/0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md). Condition: a
   week of staging traces at the new efforts.
+- The OpenAI client can raise an `AttributeError` about `__pydantic_core_schema__` on its first
+  use from several threads at once; the product does not retry it. Condition: seen on staging.
 - `core/model_routes.py`: overlay routes may name only the two committed key variables
   (`API_KEY_ENVS`). Condition: an experiment needs a third provider.
 - `evidence_search/sourcing/search_generation.py`: There is one Claude backend; the shared Converse
@@ -1823,6 +1904,14 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `delete_task_data` (`tests/helpers.py`) deletes snapshots another task still references, so
   `test_longlist_routes` builds its add fixture without the link. Condition: a test needs a shared
   snapshot.
+- `backend/tests/options_scoping/test_assessment_walks.py`:
+  `test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time` gives each walk an
+  8-second limit. It fails when other suites load the machine and passes alone. Condition: it
+  fails on CI (continuous integration); then a virtual clock.
+- `backend/tests/api/test_longlist_turns.py`:
+  `test_other_with_nothing_pending_says_what_the_chat_can_do` sends "Assess the options for me"
+  with a stubbed "other" sort. It passes, but the chat can now assess, so the test's message no
+  longer matches what the chat can do. Condition: the next change to that file.
 
 ### Work to do
 
