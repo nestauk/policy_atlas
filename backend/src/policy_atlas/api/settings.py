@@ -88,6 +88,9 @@ class Settings:
         pa_version: The version of the running application
             (``POLICY_ATLAS_VERSION``, set from the git tag or commit at
             deploy time). Stored on each feedback event. None when unset.
+        posthog_project_token: Public PostHog project token, optional so analytics
+            configuration never prevents the API from starting.
+        posthog_host: PostHog ingestion host, optional with the project token.
         service_role: Whether this process serves the public API or the isolated
             operations service (``POLICY_ATLAS_SERVICE_ROLE``; ``api`` by default).
         self_signup_enabled: Whether the operations service runs its waitlist
@@ -139,6 +142,8 @@ class Settings:
     follow_up_window_days: int = 60
     follow_up_release_date: date | None = None
     pa_version: str | None = None
+    posthog_project_token: str | None = None
+    posthog_host: str | None = None
     service_role: Literal["api", "ops"] = "api"
     self_signup_enabled: bool = False
     self_signup_max_per_hour: int = 100
@@ -218,6 +223,8 @@ def load_settings() -> Settings:
         follow_up_window_days=follow_up_window_days,
         follow_up_release_date=follow_up_release_date_from_env(),
         pa_version=_optional("POLICY_ATLAS_VERSION"),
+        posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
+        posthog_host=_optional("POSTHOG_HOST"),
         service_role=service_role,
         self_signup_enabled=_optional("POLICY_ATLAS_SELF_SIGNUP") == "1",
         self_signup_max_per_hour=_positive_int(

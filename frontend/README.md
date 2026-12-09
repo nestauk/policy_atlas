@@ -77,6 +77,9 @@ root) runs a separate browser test against the real local API.
   An operator sets features on the ops pages. Before that, each environment starts from
   `POLICY_ATLAS_FEATURES_ON` (the `features_on` key in `infra/pa_config.json`). `make dev` turns
   all three on.
+- `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST`: turn on PostHog (usage events and
+  feature flags) in the browser. Put them in `frontend/.env.local`. See
+  [docs/posthog.md](../docs/posthog.md).
 - `VITE_WAF_CAPTCHA_SCRIPT_URL` and `VITE_WAF_CAPTCHA_API_KEY`: the CAPTCHA (a puzzle that
   shows a person, not a program, is there) on the waitlist form. The firewall (AWS WAF, the
   Amazon Web Services web application firewall) checks the answer. `scripts/deploy.sh` sets

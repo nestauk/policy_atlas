@@ -26,6 +26,7 @@ from typing import Any
 
 import httpx
 import structlog
+from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -196,3 +197,16 @@ def capture_run_finished(
         user_id=owner,
         properties={"task_id": str(task_id), "status": status},
     )
+
+
+def capture_event(
+    request: Request, event: str, *, properties: dict[str, Any] | None = None
+) -> None:
+    """Queue a request-context event without affecting the API response."""
+    posthog_client = getattr(request.app.state, "posthog", None)
+    if posthog_client is None:
+        return
+    try:
+        posthog_client.capture(event, properties=properties)
+    except Exception:
+        log.warning("posthog.capture_failed", event_name=event)

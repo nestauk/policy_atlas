@@ -40,4 +40,13 @@ interface ImportMetaEnv {
   readonly VITE_WAF_CAPTCHA_SCRIPT_URL?: string;
   /** The CAPTCHA API key; see `VITE_WAF_CAPTCHA_SCRIPT_URL`. */
   readonly VITE_WAF_CAPTCHA_API_KEY?: string;
+  /**
+   * The PostHog project token (starts `phc_`). Public by design: it can only
+   * send events and read flags. The same value as the API's
+   * `POSTHOG_PROJECT_TOKEN`. Unset turns browser analytics and PostHog
+   * feature flags off.
+   */
+  readonly VITE_POSTHOG_PROJECT_TOKEN?: string;
+  /** The PostHog address, e.g. `https://eu.i.posthog.com`. Required with the token. */
+  readonly VITE_POSTHOG_HOST?: string;
 }

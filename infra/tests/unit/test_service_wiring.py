@@ -38,6 +38,7 @@ API_ENVIRONMENT_NAMES = {
     "POLICY_ATLAS_FEATURES_ON",
     "POLICY_ATLAS_INGEST_MODE",
     "POLICY_ATLAS_INGEST_QUEUE_URL",
+    "POSTHOG_HOST",
 }
 APP_SECRET_NAMES = {
     "OPENAI_API_KEY",
@@ -47,6 +48,7 @@ APP_SECRET_NAMES = {
     "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY",
     "LANGFUSE_HOST",
+    "POSTHOG_PROJECT_TOKEN",
 }
 OPS_ENVIRONMENT_NAMES = {
     "OIDC_ISSUER", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "APP_ORIGIN", "PUBLIC_SITE_URL",
@@ -352,6 +354,18 @@ def test_bedrock_route_adds_only_the_bedrock_key_from_the_app_secret():
     reference = json.dumps(secrets["AWS_BEARER_TOKEN_BEDROCK"])
     assert "AWS_BEARER_TOKEN_BEDROCK" in reference
     assert "policy_atlas_v3/app" in reference
+
+
+def test_posthog_reaches_the_api_only_where_the_config_names_its_host():
+    """Staging names posthog_host; production does not, and must not name the token."""
+    staging = _container(_task_definition("policy-atlas-v3-api", TEMPLATES["app"]))
+    staging_environment = {item["Name"]: item["Value"] for item in staging["Environment"]}
+    assert staging_environment["POSTHOG_HOST"] == "https://eu.i.posthog.com"
+    assert "policy_atlas_v3/app" in json.dumps(_secret_map(staging)["POSTHOG_PROJECT_TOKEN"])
+
+    prod = _container(_task_definition("policy-atlas-v3-api", PROD_APP_TEMPLATE))
+    assert "POSTHOG_HOST" not in {item["Name"] for item in prod["Environment"]}
+    assert "POSTHOG_PROJECT_TOKEN" not in _secret_map(prod)
 
 
 def test_every_configured_model_route_exists_in_the_backend_route_file():
