@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router";
 
 import { useApiClient, useCoverage, useLonglist, useEvidence, useFindings, useLandscape, useTask, useSourceDossier, useSourceRecords } from "../api/queries";
 import type { components } from "../api/gen/types";
+import { track } from "../lib/analytics";
 import { errorCode } from "../lib/errors";
 import { Figures } from "../lib/figures";
 import { safeHref } from "../lib/safeHref";
@@ -892,6 +893,7 @@ function DownloadSourcesButton({ taskId, taskName }: { taskId: string; taskName?
   const [failed, setFailed] = useState(false);
 
   const download = async () => {
+    track("file_downloaded", { format: "Sources (CSV)" });
     setDownloading(true);
     setFailed(false);
     try {
@@ -1427,7 +1429,20 @@ export function SourceDossierBody({
     // line and every sentence, Meta for the labels and the facts. No chips
     // and no bold below the title; the facts are ruled lists with their
     // labels at Meta Grey; the actions at the foot.
-    <div className="space-y-6 text-meta text-ink">
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- delegation only: the links inside are the controls, and Enter on a link fires a click that reaches this handler
+    <div
+      className="space-y-6 text-meta text-ink"
+      // One handler for the dossier's three outbound links (the reference
+      // address, the read-depth word, "Open original"): a click on a link
+      // also reaches this parent.
+      // ponytail: counts left-clicks and Enter only; a middle-click or
+      // "Open in new tab" is not counted. Add onAuxClick if that matters.
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest("a[target='_blank']") !== null) {
+          track("source_original_opened", { source_id: source.source_id });
+        }
+      }}
+    >
       {/* The reference line as the report's References read it (the sheet
           header holds the title): authors (year), the venue, the address. */}
       {(reference.lead !== null || reference.venue !== null || reference.url !== null) && (
