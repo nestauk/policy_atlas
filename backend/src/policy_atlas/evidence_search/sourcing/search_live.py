@@ -87,6 +87,7 @@ OA_SELECT: tuple[str, ...] = (
     "type",
     "primary_location",
     "best_oa_location",
+    "locations",
     "open_access",
     "topics",
     "primary_topic",

@@ -27,10 +27,12 @@ from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     EUROPE_PMC_FULL_TEXT_URL,
     EUROPE_PMC_HOST,
     FETCH_DEADLINE,
+    FETCH_TIMEOUT_S,
     DocumentFetcher,
     FetchResult,
     FixtureFetcher,
     _redact_url,
+    no_room_before_deadline,
 )
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     normalise_pmcid as normalise_pmcid,  # re-exported: callers import it from here
@@ -38,7 +40,6 @@ from policy_atlas.evidence_search.sourcing.ingest_full_text import (
 
 log = structlog.get_logger()
 
-FETCH_TIMEOUT_S = 30.0
 REDIRECT_HOP_CAP = 5
 MAX_DOCUMENT_BYTES = 25_000_000
 # JATS articles are small (well under 5 MB); a lower cap bounds how far expat's
@@ -390,10 +391,10 @@ class LiveDocumentFetcher:
                 body, timed_out = _europe_pmc_attempt(
                     pmcid, timeout=FETCH_TIMEOUT_S, transport=transport
                 )
-            deadline = FETCH_DEADLINE.get()
-            if not timed_out or attempt == 1 or (
-                deadline is not None
-                and self._clock() + FETCH_TIMEOUT_S > deadline - DEADLINE_MARGIN_S
+            if (
+                not timed_out
+                or attempt == 1
+                or no_room_before_deadline(self._clock(), FETCH_TIMEOUT_S)
             ):
                 break
             log.warning("europe_pmc.retry", pmcid=pmcid, reason="timeout")
@@ -554,8 +555,7 @@ class LiveDocumentFetcher:
         Returns:
             True after sleeping; False when the retry is given up for the deadline.
         """
-        deadline = FETCH_DEADLINE.get()
-        if deadline is not None and self._clock() + wait_s > deadline - DEADLINE_MARGIN_S:
+        if no_room_before_deadline(self._clock(), wait_s):
             log.warning("fetch_live.retry_past_deadline", url=_redact_url(url), wait_s=wait_s)
             return False
         self._sleep(wait_s)

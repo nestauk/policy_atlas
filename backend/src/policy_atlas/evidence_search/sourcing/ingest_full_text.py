@@ -140,6 +140,28 @@ STAGE_POLL_SECONDS = 3.0
 # process). No wait or parse is started that would end within the margin of it.
 FETCH_DEADLINE: ContextVar[float | None] = ContextVar("fetch_deadline", default=None)
 DEADLINE_MARGIN_S = 5.0
+# The longest one request to a document address may take (the live fetcher's timeout).
+FETCH_TIMEOUT_S = 30.0
+
+
+def no_room_before_deadline(now: float, seconds: float) -> bool:
+    """Say whether something lasting ``seconds`` from ``now`` would end too close to the deadline.
+
+    The one rule for extra tries inside a document's fetch: the Europe PMC
+    retry, a retry wait, and a further address of the document are each started
+    only when they still end before ``FETCH_DEADLINE`` less ``DEADLINE_MARGIN_S``.
+    With no deadline set (in process) there is always room.
+
+    Args:
+        now: The current time on the caller's monotonic clock.
+        seconds: How long the extra try may take.
+
+    Returns:
+        True when the extra try must not be started.
+    """
+    deadline = FETCH_DEADLINE.get()
+    return deadline is not None and now + seconds > deadline - DEADLINE_MARGIN_S
+
 
 # Parse profile v2: the same parsers and cuts as v1, with the markup
 # rule (``core.markup.strip_markup``) applied to every chunk's text and heading. The v1
@@ -159,6 +181,8 @@ _JATS_CONTENT_TYPES = frozenset({"application/xml", "text/xml"})
 # Which route served an ingested document (stored as ``source_kind`` on the
 # full-text snapshot's metadata; counted as ``by_route`` in the run summary).
 ROUTE_EUROPE_PMC_XML = "europe_pmc_xml"
+# Served from an open copy that OpenAlex lists and that no other address named.
+ROUTE_OPEN_COPY = "open_copy"
 # Europe PMC full-text XML endpoint: the only
 # thing sent is the PubMed Central id, in the path.
 EUROPE_PMC_HOST = "www.ebi.ac.uk"
@@ -231,7 +255,8 @@ FETCH_FAILURE_REASON_PRIORITY = (
 _FETCH_FAILURE_REASON_SET = frozenset(FETCH_FAILURE_REASON_PRIORITY)
 # A ``fetch_failed`` row with one of these stored reasons is not queued again on a
 # rerun: they rank lowest in FETCH_FAILURE_REASON_PRIORITY, so every address tried
-# answered "no such file" or there was no address at all.
+# (the open copies included) answered "no such file" or there was no address at
+# all. An address skipped for the deadline counts as ``timeout``, which passes.
 LASTING_FETCH_FAILURE_REASONS = frozenset({"not_found", "no_url"})
 
 
@@ -528,7 +553,8 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
     """Resolve the ordered candidate-URL cascade from a snapshot's provider fields.
 
     OpenAlex: ``best_oa_location.pdf_url`` → ``primary_location.pdf_url`` →
-    ``open_access.oa_url`` → ``primary_location.landing_page_url``. Overton:
+    ``open_access.oa_url`` → ``primary_location.landing_page_url`` → the open
+    copies (``open_copy_urls``, kept from OpenAlex's ``locations``). Overton:
     ``pdf_url`` → ``document_url``. Deduplicated preserving order; non-URL
     sentinels (e.g. Overton's ``"n/a"``) are treated as absent.
 
@@ -557,6 +583,7 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
             primary.get("pdf_url"),
             open_access.get("oa_url"),
             primary.get("landing_page_url"),
+            *open_copy_urls(metadata),
         ]
     elif backend == "overton":
         raw = [fields.get("pdf_url"), fields.get("document_url")]
@@ -576,6 +603,22 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
         if not _doi_url_already_present(urls, encoded):
             urls.append(f"https://doi.org/{encoded}")
     return urls
+
+
+def open_copy_urls(metadata: dict[str, Any]) -> list[str]:
+    """Return the open copies' addresses kept in a snapshot's provider fields.
+
+    Args:
+        metadata: The envelope snapshot's metadata JSONB.
+
+    Returns:
+        The stored ``open_copy_urls`` (web addresses only), or an empty list.
+    """
+    fields = metadata.get("provider_fields")
+    stored = fields.get("open_copy_urls") if isinstance(fields, dict) else None
+    if not isinstance(stored, list):
+        return []
+    return [url for url in (_normalize_url(value) for value in stored) if url is not None]
 
 
 def normalise_pmcid(value: object) -> str | None:
@@ -620,10 +663,22 @@ def europe_pmc_candidate(metadata: dict[str, Any]) -> tuple[str, str] | None:
     return pmcid, EUROPE_PMC_FULL_TEXT_URL.format(pmcid=pmcid)
 
 
-def _route_of(fetched_from: str | None, xml_url: str | None, content_type: str | None) -> str:
-    """Name the route that served a document: Europe PMC XML, PDF, HTML or plain text."""
+def _route_of(
+    fetched_from: str | None,
+    xml_url: str | None,
+    content_type: str | None,
+    metadata: dict[str, Any],
+) -> str:
+    """Name the route that served a document: Europe PMC XML, an open copy, PDF, HTML or plain."""
     if xml_url is not None and fetched_from == xml_url:
         return ROUTE_EUROPE_PMC_XML
+    if fetched_from in open_copy_urls(metadata):
+        fields = {
+            k: v for k, v in (metadata.get("provider_fields") or {}).items()
+            if k != "open_copy_urls"
+        }
+        if fetched_from not in candidate_urls({**metadata, "provider_fields": fields}):
+            return ROUTE_OPEN_COPY
     base_type = _base_content_type(content_type)
     if base_type == "application/pdf":
         return "pdf"
@@ -1227,6 +1282,18 @@ def _fetch_next_body(doc: _DocState, fetcher: DocumentFetcher) -> _FetchStep:
     bytes_fetched = 0
     while doc.next_url < len(doc.urls):
         url = doc.urls[doc.next_url]
+        if doc.attempts and no_room_before_deadline(time.monotonic(), FETCH_TIMEOUT_S):
+            # A further address would not finish before the deadline: stop here.
+            # ``timeout`` outranks ``not_found``, so the row stays one to try again.
+            doc.attempts.append(f"{_redact_url(url)}: timeout")
+            doc.fetch_failure_reasons.append("timeout")
+            log.info(
+                "fulltext.fetch_attempt",
+                tss_id=str(doc.tss_id),
+                url=_redact_url(url),
+                outcome="past_deadline",
+            )
+            break
         doc.next_url += 1
         if doc.xml_pmcid is not None and url == doc.xml_url:
             xml = _safe_fetch_xml(fetcher, doc.xml_pmcid, tss_id=doc.tss_id)
