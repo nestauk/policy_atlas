@@ -5,6 +5,7 @@
  * feedback element stays one small unit behind its feature flag.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import type { components, paths } from "./gen/types";
 import { useApiClient } from "./queries";
@@ -114,6 +115,12 @@ export function useFeedback(taskId: string, kind: FeedbackKind, enabled = true) 
 
 /** How often a pending missing-paper resolution is read again, in milliseconds. */
 const RESOLUTION_POLL_MS = 2000;
+/**
+ * How long a pending resolution is read again before the page stops, in
+ * milliseconds. The server leaves a record pending when OpenAlex is down, so
+ * without this limit the reads would not end.
+ */
+const RESOLUTION_GIVE_UP_MS = 30_000;
 
 /**
  * `GET /api/v1/feedback/{id}`: one record, read again while the resolution of
@@ -125,13 +132,20 @@ const RESOLUTION_POLL_MS = 2000;
  *     its resolution is already known.
  *
  * Returns:
- *   The query. Its data is the newest read of the record.
+ *   The query, with `gaveUp`. Its data is the newest read of the record.
+ *   `gaveUp` is true when the resolution was still pending after
+ *   `RESOLUTION_GIVE_UP_MS` and the reads stopped.
  */
 export function useFeedbackRecord(feedbackEventId: string, initial: FeedbackRecord) {
   const client = useApiClient();
   const pending = (record: FeedbackRecord | undefined) =>
     record?.resolution != null && record.resolution.failure_stage == null;
-  return useQuery({
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setTimedOut(true), RESOLUTION_GIVE_UP_MS);
+    return () => clearTimeout(timer);
+  }, [feedbackEventId]);
+  const query = useQuery({
     queryKey: ["feedback", "record", feedbackEventId] as const,
     queryFn: async () => {
       const { data, error } = await client.GET("/api/v1/feedback/{feedback_event_id}", {
@@ -142,8 +156,10 @@ export function useFeedbackRecord(feedbackEventId: string, initial: FeedbackReco
     },
     initialData: initial,
     enabled: pending(initial),
-    refetchInterval: (query) => (pending(query.state.data) ? RESOLUTION_POLL_MS : false),
+    refetchInterval: (active) =>
+      pending(active.state.data) && !timedOut ? RESOLUTION_POLL_MS : false,
   });
+  return { ...query, gaveUp: timedOut && pending(query.data) };
 }
 
 /**

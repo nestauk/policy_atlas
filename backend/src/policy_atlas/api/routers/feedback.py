@@ -275,6 +275,65 @@ def _require_element(settings: Settings, element: str) -> None:
         raise _not_found()
 
 
+def _require_record_element(
+    conn: Connection, settings: Settings, feedback_event_id: uuid.UUID, user_id: str
+) -> None:
+    """Raise a 404 when the element of one of the caller's records is off.
+
+    A use-intent record is behind the flag of its capability. Each capability
+    asks the question on its own surface, so the surface names the flag.
+
+    Args:
+        conn: Open database connection.
+        settings: The application settings.
+        feedback_event_id: The record.
+        user_id: The caller.
+
+    Raises:
+        HTTPException: 404 when the caller has no record with this id, or
+            when the flag of the record's kind is off.
+    """
+    row = conn.execute(
+        select(feedback_event.c.kind, feedback_event.c.surface).where(
+            feedback_event.c.feedback_event_id == feedback_event_id,
+            feedback_event.c.user_id == user_id,
+        )
+    ).first()
+    if row is None:
+        raise _not_found()
+    if row.kind == "use_intent":
+        element = next(
+            (r.element for r in USE_INTENT_RULES.values() if r.surface == row.surface), ""
+        )
+    else:
+        element = ELEMENT_OF_KIND.get(row.kind, "")
+    _require_element(settings, element)
+
+
+def _resolve_within_budget(
+    engine: Engine,
+    langfuse: Langfuse | None,
+    lookup: PaperLookup | None,
+    feedback_event_id: uuid.UUID,
+) -> None:
+    """Start the resolution of a missing paper and wait up to the time budget.
+
+    Over :data:`RESOLVE_BUDGET_S` the caller's response says pending and the
+    worker thread goes on.
+
+    Args:
+        engine: The process engine.
+        langfuse: The Langfuse client, or ``None`` when tracing is off.
+        lookup: The OpenAlex lookups, or ``None`` when no key is configured.
+        feedback_event_id: The ``missing_paper`` record.
+    """
+    resolving = _RESOLVER_POOL.submit(
+        resolve_and_store, engine, langfuse, lookup, feedback_event_id=feedback_event_id
+    )
+    with suppress(FutureTimeout):
+        resolving.result(timeout=RESOLVE_BUDGET_S)
+
+
 def _require_use_intent(
     conn: Connection, settings: Settings, task_id: uuid.UUID, user_id: str
 ) -> None:
@@ -952,6 +1011,12 @@ def submit_feedback(
                 if isinstance(body, MissingPaperIn):
                     earlier = _same_report(conn, user.user_id, prepared)
                     if earlier is not None:
+                        found = _read_feedback(conn, earlier, user.user_id)
+                        if found.resolution is None or found.resolution.failure_stage is not None:
+                            return found
+                        # Still pending (OpenAlex was down, or the first
+                        # resolver is slow): this submit is the retry.
+                        _resolve_within_budget(engine, langfuse, lookup, earlier)
                         return _read_feedback(conn, earlier, user.user_id)
                 recorded = record_feedback(
                     conn,
@@ -1021,16 +1086,7 @@ def submit_feedback(
                 reporter=user_email or user.user_id,
             )
     if isinstance(body, MissingPaperIn):
-        resolving = _RESOLVER_POOL.submit(
-            resolve_and_store,
-            engine,
-            langfuse,
-            lookup,
-            feedback_event_id=recorded.feedback_event_id,
-        )
-        # Over the budget, the response says pending and the thread goes on.
-        with suppress(FutureTimeout):
-            resolving.result(timeout=RESOLVE_BUDGET_S)
+        _resolve_within_budget(engine, langfuse, lookup, recorded.feedback_event_id)
     with engine.connect() as conn:
         return _read_feedback(conn, recorded.feedback_event_id, user.user_id)
 
@@ -1181,12 +1237,13 @@ def get_feedback(
         The record, with its resolution for a missing paper.
 
     Raises:
-        HTTPException: 404 when no feedback kind is on, or when the caller has
-            no record with this id.
+        HTTPException: 404 when the element of the record's kind is off, or
+            when the caller has no record with this id.
     """
     if not settings.feedback_elements & KIND_ELEMENTS:
         raise _not_found()
     with engine.connect() as conn:
+        _require_record_element(conn, settings, feedback_event_id, user.user_id)
         return _read_feedback(conn, feedback_event_id, user.user_id)
 
 
@@ -1211,12 +1268,13 @@ def retract(
         An empty 204 response.
 
     Raises:
-        HTTPException: 404 when no feedback kind is on, or when the caller has
-            no active record with this id.
+        HTTPException: 404 when the element of the record's kind is off, or
+            when the caller has no active record with this id.
     """
     if not settings.feedback_elements & KIND_ELEMENTS:
         raise _not_found()
     with engine.begin() as conn:
+        _require_record_element(conn, settings, feedback_event_id, user.user_id)
         retracted = retract_feedback(
             conn, feedback_event_id=feedback_event_id, user_id=user.user_id
         )

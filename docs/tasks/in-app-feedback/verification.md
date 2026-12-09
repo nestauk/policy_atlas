@@ -181,6 +181,33 @@ database are counts only.
     leaves one of them out (`test_ingest_full_text.py`).
   - `make dev` does not apply migrations.
 
+## Adversarial review (Codex, 2026-12-09)
+
+Command: `/codex:adversarial-review --base dev` (the whole branch against `dev`, 165 files).
+Verdict: **needs-attention**, with two findings. Both are fixed, each with a test that
+fails without the fix.
+
+| # | Severity | Finding | Fix | Test |
+|---|----------|---------|-----|------|
+| 1 | high | `resolve_and_store` (`api/missing_paper.py`) caught each OpenAlex error, set the paper to `None`, and then wrote a final stage (`unresolved`) with `resolved_at`. A short OpenAlex failure became a permanent wrong answer in Postgres and in Langfuse, with no retry. | `lookup_paper` tries the lookup `LOOKUP_ATTEMPTS` (3) times with a wait that doubles from `LOOKUP_BACKOFF_S` (1 s). If each attempt raises and the task's own documents do not match the input, the resolver writes nothing: the record stays pending and no score is sent. A later submit of the same input in the same run starts the resolver again (`submit_feedback`, the `_same_report` branch). | `test_an_openalex_failure_is_tried_again_and_then_leaves_the_record_pending` |
+| 2 | medium | `GET` and `DELETE /api/v1/feedback/{id}` only checked that some feedback element was on. With `citation_flag` off and `problem_report` on, a caller could read or retract an old citation flag. | `_require_record_element` reads the kind of the caller's record and returns 404 when the element of that kind is off. A use-intent record is behind the flag of its capability, which its surface names. | `test_a_record_of_an_element_that_is_off_cannot_be_read_or_retracted` |
+
+Checks after the fixes: the eight feedback test files pass (91 tests), and `mypy` and
+`ruff check` are clean on the changed files.
+
+Not fixed, for a decision:
+
+- *(Fixed on 2026-12-09, when Rosie asked for it.)* The page showed "Checking where this
+  paper went…" with no end when a record stayed pending. `useFeedbackRecord`
+  (`frontend/src/api/feedback.ts`) now stops its reads after `RESOLUTION_GIVE_UP_MS` (30 s),
+  and the form then says "We couldn't check this just now. Your report is saved." Test:
+  "says that the report is saved when the check did not finish" in `MissingPaper.test.tsx`.
+- **No job resolves old pending records.** A record stays pending until its user submits
+  the same input again. To find them: `missing_paper_resolution.resolved_at IS NULL`.
+- **Two resolvers can run for one record** when the user submits again while the first
+  resolver is still at work. Both write the same row and the same score id, so the result
+  is the same.
+
 ## Deferred work
 
 Two seams, now in [docs/deferred.md](../../deferred.md) § Product and future capabilities:

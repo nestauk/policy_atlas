@@ -64,12 +64,15 @@ const CONFIRMATIONS: Readonly<Record<FailureStage, { text: string; found: boolea
 /** The line under the form after a report: pending, then the stage's words. */
 function Confirmation({ taskId, record }: { taskId: string; record: FeedbackRecord }) {
   // The first answer can be "pending"; this read polls until the stage is known.
-  const latest = useFeedbackRecord(record.feedback_event_id, record).data ?? record;
+  const polled = useFeedbackRecord(record.feedback_event_id, record);
+  const latest = polled.data ?? record;
   const stage = latest.resolution?.failure_stage ?? null;
   if (stage === null) {
     return (
       <p role="status" className="text-meta text-grey">
-        Checking where this paper went…
+        {polled.gaveUp
+          ? "We couldn't check this just now. Your report is saved."
+          : "Checking where this paper went…"}
       </p>
     );
   }

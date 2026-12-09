@@ -15,6 +15,7 @@ for the paper lookup. No geographic data is used.
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
@@ -53,6 +54,11 @@ TITLE_SIMILARITY_THRESHOLD = 0.9
 #: The confidence of a match on an identifier (a DOI or an OpenAlex id), or on
 #: an exact title among the task's own documents.
 EXACT_MATCH_CONFIDENCE = 1.0
+#: How many times the resolver tries the OpenAlex lookup when it raises.
+LOOKUP_ATTEMPTS = 3
+#: The wait before the second lookup attempt, in seconds. Each later wait is
+#: twice the one before.
+LOOKUP_BACKOFF_S = 1.0
 
 #: A DOI anywhere in the input: bare, ``doi:``, or inside a web address.
 _DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>]+", re.IGNORECASE)
@@ -185,6 +191,36 @@ def resolve_paper(raw_input: str, lookup: PaperLookup | None) -> ResolvedPaper |
     if similarity < TITLE_SIMILARITY_THRESHOLD:
         return None
     return _paper_from_record(best, similarity)
+
+
+def lookup_paper(raw_input: str, lookup: PaperLookup | None) -> tuple[ResolvedPaper | None, bool]:
+    """Run :func:`resolve_paper`, and try again when the OpenAlex lookup raises.
+
+    A lookup that raises is not an answer: OpenAlex can be down for a moment.
+    So the caller must know the difference between "no paper matched" and
+    "the lookup did not run".
+
+    Args:
+        raw_input: What the user typed.
+        lookup: The OpenAlex lookups, or ``None`` when no key is configured.
+
+    Returns:
+        The paper (or ``None`` when the input cannot be matched), and whether
+        the lookup gave an answer. ``(None, False)`` means that each of the
+        :data:`LOOKUP_ATTEMPTS` attempts raised.
+    """
+    for attempt in range(LOOKUP_ATTEMPTS):
+        try:
+            return resolve_paper(raw_input, lookup), True
+        except Exception as exc:  # noqa: BLE001 - any OpenAlex failure is retried
+            log.warning(
+                "feedback.missing_paper.lookup_failed",
+                error=type(exc).__name__,
+                attempt=attempt + 1,
+            )
+            if attempt < LOOKUP_ATTEMPTS - 1:
+                time.sleep(LOOKUP_BACKOFF_S * 2**attempt)
+    return None, False
 
 
 def find_document(
@@ -347,6 +383,11 @@ def resolve_and_store(
     request. It never raises: a failure is logged and the record stays
     pending, with its row safe in Postgres.
 
+    When the OpenAlex lookup fails and the task's own documents do not match
+    the input, the record also stays pending. A stage written then would say
+    "no such paper" when the true answer is "not known yet". A later submit of
+    the same input runs this function again.
+
     The steps: read the record; resolve the paper (a network call, outside any
     transaction); find the document and the stage; store the resolution row;
     then mirror the record as the Langfuse score ``missing_paper`` with the
@@ -381,15 +422,17 @@ def resolve_and_store(
                 .limit(1)
             ).scalar_one_or_none()
         raw_input = event.payload["raw_input"]
-        try:
-            paper = resolve_paper(raw_input, lookup)
-        except Exception as exc:  # noqa: BLE001 - OpenAlex is down: a person reviews the record
-            log.warning("feedback.missing_paper.lookup_failed", error=type(exc).__name__)
-            paper = None
+        paper, looked_up = lookup_paper(raw_input, lookup)
         with engine.begin() as conn:
             document_id = find_document(
                 conn, task_id=event.task_id, paper=paper, raw_input=raw_input
             )
+            if document_id is None and not looked_up:
+                log.warning(
+                    "feedback.missing_paper.left_pending",
+                    feedback_event_id=str(feedback_event_id),
+                )
+                return
             stage = failure_stage(
                 paper,
                 document_id,

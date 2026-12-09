@@ -139,6 +139,28 @@ def test_each_element_has_its_own_flag(tmp_path: Path, engine: Engine) -> None:
         assert client.post(URL, headers=owner, json=_problem()).status_code == 201
 
 
+def test_a_record_of_an_element_that_is_off_cannot_be_read_or_retracted(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """One element on does not open the records of an element that is off."""
+    with feedback_client(tmp_path, "problem_report") as (client, owner, _other, langfuse):
+        kept = client.post(URL, headers=owner, json=_problem()).json()["feedback_event_id"]
+        old = client.post(URL, headers=owner, json=_problem()).json()["feedback_event_id"]
+        # A record from when the citation flag was on.
+        with engine.begin() as conn:
+            conn.execute(
+                update(feedback_event)
+                .where(feedback_event.c.feedback_event_id == uuid.UUID(old))
+                .values(kind="citation_flag", surface="report_references")
+            )
+
+        assert client.get(f"{URL}/{old}", headers=owner).status_code == 404
+        assert client.delete(f"{URL}/{old}", headers=owner).status_code == 404
+        assert _row(engine, old)["retracted_at"] is None
+        assert langfuse.score_api.deleted == []
+        assert client.get(f"{URL}/{kept}", headers=owner).status_code == 200
+
+
 def test_a_citation_flag_is_stored_and_mirrored(tmp_path: Path, engine: Engine) -> None:
     """Kind ``citation_flag``: the row has the full envelope; the score is 1 on the trace."""
     with feedback_client(tmp_path, "citation_flag") as (client, owner, _other, langfuse):

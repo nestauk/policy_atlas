@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api import missing_paper
 from policy_atlas.api.deps import get_langfuse_client, get_paper_lookup
 from policy_atlas.api.routers import feedback as feedback_router
 from policy_atlas.core.schema import missing_paper_resolution
@@ -205,6 +206,43 @@ def test_a_slow_resolution_answers_pending_and_finishes_later(
             time.sleep(0.02)
         assert stage == "screened_out_s1"
         assert langfuse.scores[0]["value"] == "screened_out_s1"
+
+
+def test_an_openalex_failure_is_tried_again_and_then_leaves_the_record_pending(
+    tmp_path: Path, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lookup that raises is not "unresolved"; the same submit later is the retry."""
+
+    class FlakyLookup(FakeLookup):
+        failures_left = 0
+
+        def lookup_title(self, title: str) -> list[dict[str, Any]]:
+            if self.failures_left > 0:
+                self.failures_left -= 1
+                raise TimeoutError("OpenAlex is down")
+            return super().lookup_title(title)
+
+    monkeypatch.setattr(missing_paper, "LOOKUP_BACKOFF_S", 0)
+    lookup = FlakyLookup([WORK])
+    with missing_paper_client(tmp_path, lookup) as (client, owner, _other, langfuse):
+        seeded = _seed_run(engine, create_task(client, owner))
+
+        lookup.failures_left = missing_paper.LOOKUP_ATTEMPTS - 1
+        recovered = client.post(URL, headers=owner, json=_report(seeded, WORK["display_name"]))
+        assert recovered.json()["resolution"]["failure_stage"] == "not_retrieved"
+
+        lookup.failures_left = missing_paper.LOOKUP_ATTEMPTS
+        down = client.post(URL, headers=owner, json=_report(seeded, "that breakfast report"))
+        assert down.status_code == 201, down.text
+        event_id = down.json()["feedback_event_id"]
+        assert down.json()["resolution"]["failure_stage"] is None
+        assert _resolution(engine, event_id)["resolved_at"] is None
+        assert len(langfuse.scores) == 1
+
+        again = client.post(URL, headers=owner, json=_report(seeded, "that breakfast report"))
+        assert again.json()["feedback_event_id"] == event_id
+        assert again.json()["resolution"]["failure_stage"] == "unresolved"
+        assert len(langfuse.scores) == 2
 
 
 def test_a_screening_override_is_stored_and_mirrored(tmp_path: Path, engine: Engine) -> None:

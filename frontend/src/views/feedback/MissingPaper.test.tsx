@@ -11,6 +11,7 @@ const record = (resolution: Resolution) => ({ feedback_event_id: "event-1", reso
 const state = vi.hoisted(() => ({
   reported: undefined as object | undefined,
   polled: undefined as object | undefined,
+  gaveUp: false,
   overrides: [] as Array<{ feedback_event_id: string; target_id: string }>,
   submit: vi.fn(),
   reset: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock("../../api/feedback", () => ({
     isPending: false,
     isError: false,
   }),
-  useFeedbackRecord: () => ({ data: state.polled }),
+  useFeedbackRecord: () => ({ data: state.polled, gaveUp: state.gaveUp }),
   useFeedback: () => ({ data: state.overrides }),
   useRetractFeedback: () => ({ mutate: state.retract, isPending: false, isError: false }),
 }));
@@ -40,6 +41,7 @@ function renderForm() {
 beforeEach(() => {
   state.reported = undefined;
   state.polled = undefined;
+  state.gaveUp = false;
   state.overrides = [];
   state.submit.mockReset();
   state.reset.mockReset();
@@ -73,6 +75,17 @@ describe("MissingPaperForm", () => {
     renderForm();
 
     expect(screen.getByRole("status")).toHaveTextContent("Checking where this paper went");
+  });
+
+  it("says that the report is saved when the check did not finish", () => {
+    state.reported = record({ failure_stage: null, resolved_id: null });
+    state.gaveUp = true;
+
+    renderForm();
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "We couldn't check this just now. Your report is saved.",
+    );
   });
 
   it.each([
