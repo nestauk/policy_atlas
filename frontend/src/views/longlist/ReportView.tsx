@@ -38,6 +38,7 @@ import { downloadFilename, sectionNavLabel, triggerTextDownload } from "../artef
 import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, SourceDossier } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
 import { OutputQuestion } from "../feedback/OutputQuestion";
+import { ReferencesMissingPaper } from "../feedback/MissingPaper";
 import { SCOPING_QUESTIONS } from "../feedback/questions";
 import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
 import { usePublicView } from "../publicView";
@@ -283,7 +284,14 @@ export function ReportView({ taskId }: { taskId: string }) {
           );
         })}
 
-        {(page?.references ?? []).length > 0 && <ReferencesSection references={page?.references ?? []} onOpenReference={setSource} />}
+        {(page?.references ?? []).length > 0 && (
+          <ReferencesSection
+            references={page?.references ?? []}
+            onOpenReference={setSource}
+            // In-app feedback, element B: under the open reference list.
+            foot={<ReferencesMissingPaper taskId={taskId} artefactId={page?.artefact_id} />}
+          />
+        )}
       </FullReportExpandProvider>
 
       {/* In-app feedback, element C. The answer is about this report's

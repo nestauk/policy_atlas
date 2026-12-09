@@ -90,7 +90,7 @@ import {
   ClaimHoverActions,
   ViewedSource,
 } from "./feedback/ClaimFlag";
-import { MissingPaperPrompt } from "./feedback/MissingPaper";
+import { ReferencesMissingPaper } from "./feedback/MissingPaper";
 import { OutputQuestion } from "./feedback/OutputQuestion";
 import { REPORT_QUESTIONS } from "./feedback/questions";
 import { feedbackEnabled } from "../lib/feedback";
@@ -4368,11 +4368,7 @@ function ArtefactReport() {
                     : undefined
                 }
                 // In-app feedback, element B: under the open reference list.
-                foot={
-                  feedbackEnabled("missing_paper") && !isPublicView && (
-                    <MissingPaperPrompt taskId={taskId} artefactId={data.artefact_id} surface="report_foot" />
-                  )
-                }
+                foot={<ReferencesMissingPaper taskId={taskId} artefactId={data.artefact_id} />}
               />
             )}
 

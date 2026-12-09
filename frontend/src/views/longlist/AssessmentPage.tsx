@@ -44,6 +44,7 @@ import {
   orderSections,
   ReferencesSection,
 } from "../ArtefactView";
+import { ReferencesMissingPaper } from "../feedback/MissingPaper";
 import { ReportPage } from "../reportPage";
 import { SearchPlan } from "../SearchPlan";
 import {
@@ -723,6 +724,8 @@ export function AssessmentPage({
           <ReferencesSection
             references={references}
             onOpenReference={(title) => openSource(title, false)}
+            // In-app feedback, element B: under the open reference list.
+            foot={<ReferencesMissingPaper taskId={taskId} />}
           />
         )}
       </FullReportExpandProvider>

@@ -21,6 +21,8 @@ import {
 import { Button } from "../../ui/brand/Button";
 import { DocumentPlusIcon } from "../../ui/brand/icons";
 import { PROSE_LINK_CLASS, QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
+import { feedbackEnabled } from "../../lib/feedback";
+import { usePublicView } from "../publicView";
 
 type MissingPaperBody = Extract<FeedbackBody, { kind: "missing_paper" }>;
 type FailureStage = NonNullable<NonNullable<FeedbackRecord["resolution"]>["failure_stage"]>;
@@ -218,6 +220,23 @@ export function MissingPaperPrompt({
     </form>
     </div>
   );
+}
+
+/**
+ * The missing-paper prompt for the foot of a reference list
+ * (`surface = report_foot`). Every reference list gives it to
+ * `ReferencesSection` as its `foot`, so the rule is in one place: for
+ * signed-in readers only, and only when the element is on.
+ *
+ * Args:
+ *   taskId: The task.
+ *   artefactId: The report that the list is in, when the page knows it.
+ *     Without it the server uses the newest run of the task.
+ */
+export function ReferencesMissingPaper({ taskId, artefactId }: { taskId: string; artefactId?: string }) {
+  const isPublicView = usePublicView();
+  if (!feedbackEnabled("missing_paper") || isPublicView) return null;
+  return <MissingPaperPrompt taskId={taskId} artefactId={artefactId} surface="report_foot" />;
 }
 
 /**
