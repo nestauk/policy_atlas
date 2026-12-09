@@ -24,7 +24,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.read_models.card_text import CardText
 from policy_atlas.core import events
 from policy_atlas.core.schema import evidence_scope, longlist_result, option
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
 from policy_atlas.options_scoping.shortlist import shortlist as shortlist_module

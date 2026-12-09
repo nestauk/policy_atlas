@@ -126,7 +126,7 @@ from policy_atlas.evidence_search.extract.interventions_records import (
     PROFILE_ID as INTERVENTIONS_PROFILE_ID,
 )
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.labels import DocumentLabels, labels_for_snapshots

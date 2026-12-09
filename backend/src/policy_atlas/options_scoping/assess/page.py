@@ -64,7 +64,7 @@ from policy_atlas.options_scoping.assess.store import (
     move_state,
     stored_for_option,
 )
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.write import SummaryJudge, resolve_cites, write_sections

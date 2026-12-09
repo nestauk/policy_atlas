@@ -52,7 +52,7 @@ from policy_atlas.core.schema import (
     runs,
     task_plan,
 )
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import DESIGN_TEXT_MAX, OptionDesign
 from policy_atlas.options_scoping.suggest.suggest_prompt import (

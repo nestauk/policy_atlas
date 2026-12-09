@@ -97,7 +97,7 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.coverage import (
     FOLD_FIELDS,

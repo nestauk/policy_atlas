@@ -42,7 +42,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core import events
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
 from policy_atlas.core.schema import event_log, longlist_result, option
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.longlist import latest_longlist
 from policy_atlas.options_scoping.scoping_backend import (

@@ -7,7 +7,7 @@ import re
 
 from sqlalchemy.engine import Connection
 
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from tests.options_scoping.test_longlist import _Walk
 
 

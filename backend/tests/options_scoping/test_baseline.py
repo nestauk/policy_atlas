@@ -49,7 +49,7 @@ from policy_atlas.options_scoping.baseline.ledger_prompt import (
 )
 from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
 from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSearchPlanWire
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
 from policy_atlas.options_scoping.baseline.write_prompt import (
     BASELINE_SECTIONS,

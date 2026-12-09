@@ -31,7 +31,7 @@ from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import baseline_power, option
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.baseline.ledger import ids_of_labels, load_ledger, parse_date
-from policy_atlas.options_scoping.baseline.short_form import (
+from policy_atlas.options_scoping.baseline.text import (
     measure_changed_by_user,
     stored_baseline,
 )

@@ -58,7 +58,7 @@ from policy_atlas.options_scoping.assess.store import (
 )
 from policy_atlas.options_scoping.baseline.analysts import store_paper
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import AnalystResult, run_analyst
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend

@@ -10,7 +10,7 @@ one writer pattern (:func:`~policy_atlas.options_scoping.reads.write.write_secti
 
 **What the writer reads**, as values: the plan's question, place and
 outcomes; the whole stored baseline, uncut
-(:func:`~policy_atlas.options_scoping.baseline.short_form.baseline_full_text`);
+(:func:`~policy_atlas.options_scoping.baseline.text.baseline_full_text`);
 for each covered option a short id (``O1``, ``O2`` ...), its design, its page
 as text with each checked sentence's citations, and its six working papers;
 the names of the shortlisted options whose assessment failed. Document
@@ -67,7 +67,7 @@ from policy_atlas.options_scoping.assess.store import (
     stored_for_option,
 )
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
-from policy_atlas.options_scoping.baseline.short_form import (
+from policy_atlas.options_scoping.baseline.text import (
     baseline_full_text,
     clean_text,
     fence,
