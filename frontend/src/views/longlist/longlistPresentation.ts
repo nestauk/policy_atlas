@@ -968,7 +968,7 @@ const MATURITY_RECENT_YEARS = 5;
 /** The maturity rung's word. */
 export const MATURITY_WORDS: Record<MaturityOut["rung"], string> = {
   proposal_only: "Proposed, not yet implemented",
-  described: "Implemented, not yet evaluated",
+  described: "Described, not yet evaluated",
   evaluated: "Evaluated",
   reviewed: "Evaluated, including a review",
 };
