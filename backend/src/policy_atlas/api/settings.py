@@ -38,6 +38,8 @@ FEEDBACK_ELEMENTS = frozenset(
         "rating_finding",
         "rating_toc_link",
         "rating_assessment",
+        # The thumbs on a source's pane.
+        "rating_source",
     }
 )
 

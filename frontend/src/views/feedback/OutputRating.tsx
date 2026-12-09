@@ -26,6 +26,7 @@ const ROWS = {
     noun: "assessment",
     quiet: false,
   },
+  source: { element: "rating_source", surface: "source_dossier", noun: "source", quiet: false },
 } as const satisfies Record<RatedType, { element: FeedbackElement; surface: string; noun: string; quiet: boolean }>;
 
 /**

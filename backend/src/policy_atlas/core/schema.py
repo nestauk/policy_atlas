@@ -2842,6 +2842,8 @@ FEEDBACK_SURFACES: tuple[str, ...] = (
     "findings_row",
     "toc_link_panel",
     "scoping_assessment",
+    # The action row on a source's pane.
+    "source_dossier",
 )
 FEEDBACK_TARGET_TYPES: tuple[str, ...] = (
     "document",
@@ -2855,6 +2857,8 @@ FEEDBACK_TARGET_TYPES: tuple[str, ...] = (
     "finding",
     "toc_link",
     "assessment",
+    # A source as its pane shows it. ``document`` is a citation or strength flag's.
+    "source",
 )
 #: What a follow-up ("Did you use this in your work?") can be about: a report,
 #: or the task for a theory of change, which has no report row.

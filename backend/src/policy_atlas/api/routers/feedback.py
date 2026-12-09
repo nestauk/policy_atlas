@@ -57,6 +57,7 @@ from policy_atlas.api.contract.feedback import (
     ScopingChangeReason,
     ScreeningOverrideIn,
     SectionRatingReason,
+    SourceRatingReason,
     StrengthFlagIn,
     TocChangeReason,
     TocLinkRatingReason,
@@ -952,6 +953,35 @@ def _rated_claim(conn: Connection, body: RatingIn, user_id: str) -> Rated:
     )
 
 
+def _rated_source(conn: Connection, body: RatingIn, user_id: str) -> Rated:
+    """Read the source of a rating. A source's pane has no trace.
+
+    The pane shows the output of several steps (screening, classification,
+    appraisal, extraction), so no one trace is the pane's. The rating is
+    stored with no run and no trace, and no Langfuse score is written.
+
+    Args:
+        conn: Open database connection.
+        body: The rating. Its target is the ``task_source_snapshot`` row.
+        user_id: The caller. Not used: the route has checked the task.
+
+    Returns:
+        The pin: the document's external identity, as for a citation flag.
+
+    Raises:
+        HTTPException: 404 when the document is not a document of the task.
+    """
+    # ponytail: the pin names the document, not the type, the strength and the
+    # reasons that the pane showed. Add their values if a rating must be read
+    # against a later appraisal.
+    document = _document_identity(conn, body.task_id, body.target_id)
+    return Rated(
+        target_id=str(body.target_id),
+        pin={"task_id": str(body.task_id), "document": document},
+        capability_run_id=None,
+    )
+
+
 #: The rating of each type of output. The flag and the trace step come from
 #: the target type: the browser does not send them.
 RATING_RULES: dict[str, _RatingRules] = {
@@ -976,6 +1006,9 @@ RATING_RULES: dict[str, _RatingRules] = {
         "scoping_assessment",
         frozenset(get_args(AssessmentRatingReason)),
         rated_assessment,
+    ),
+    "source": _RatingRules(
+        "rating_source", "source_dossier", frozenset(get_args(SourceRatingReason)), _rated_source
     ),
 }
 #: Every feature flag that a feedback kind can be behind.

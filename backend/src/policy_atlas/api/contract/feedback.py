@@ -302,7 +302,9 @@ class ClaimFlagIn(BaseModel):
 
 #: The outputs that take a rating. The route's table of rules by target type
 #: (``RATING_RULES``) names the flag, the surface and the reasons of each one.
-RatingTargetType = Literal["claim", "chat_answer", "section", "finding", "toc_link", "assessment"]
+RatingTargetType = Literal[
+    "claim", "chat_answer", "section", "finding", "toc_link", "assessment", "source"
+]
 RatingSurface = Literal[
     "report_claim_sidebar",
     "chat_answer",
@@ -310,6 +312,7 @@ RatingSurface = Literal[
     "findings_row",
     "toc_link_panel",
     "scoping_assessment",
+    "source_dossier",
 ]
 #: The reasons after a thumbs-down, for each output. A code that two outputs
 #: share has the same spelling, so that reasons compare across outputs. A claim
@@ -321,6 +324,7 @@ TocLinkRatingReason = Literal[
     "verdict_too_strong", "verdict_too_weak", "summary_wrong", "other"
 ]
 AssessmentRatingReason = Literal["wrong_rating", "not_supported", "missing_evidence", "other"]
+SourceRatingReason = Literal["not_relevant", "wrong_type", "wrong_strength", "other"]
 
 
 class RatingIn(BaseModel):
@@ -346,7 +350,8 @@ class RatingIn(BaseModel):
     target_type: RatingTargetType
     target_id: uuid.UUID = Field(
         description="The output: a claim id, a chat turn id, the block id of a "
-        "section, a finding id, a link id, or the id of an option assessment."
+        "section, a finding id, a link id, the id of an option assessment, or a "
+        "source id (``task_source_snapshot_id``)."
     )
     rating: Literal["up", "down"]
     reasons: list[
@@ -355,6 +360,7 @@ class RatingIn(BaseModel):
         | FindingRatingReason
         | TocLinkRatingReason
         | AssessmentRatingReason
+        | SourceRatingReason
     ] = Field(
         default_factory=list,
         description="Why the output is bad. Optional, and only with a thumbs-down. "

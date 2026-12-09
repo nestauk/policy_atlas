@@ -284,6 +284,12 @@ export const RATING_REASONS = {
     missing_evidence: "Missing evidence",
     other: "Other",
   },
+  source: {
+    not_relevant: "Not relevant to the question",
+    wrong_type: "Wrong evidence type",
+    wrong_strength: "Wrong strength",
+    other: "Other",
+  },
 } satisfies Partial<
   Record<RatingBody["target_type"], Partial<Record<NonNullable<RatingBody["reasons"]>[number], string>>>
 >;

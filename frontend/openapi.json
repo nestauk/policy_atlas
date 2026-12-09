@@ -9017,6 +9017,15 @@
                     "other"
                   ],
                   "type": "string"
+                },
+                {
+                  "enum": [
+                    "not_relevant",
+                    "wrong_type",
+                    "wrong_strength",
+                    "other"
+                  ],
+                  "type": "string"
                 }
               ]
             },
@@ -9030,13 +9039,14 @@
               "report_section",
               "findings_row",
               "toc_link_panel",
-              "scoping_assessment"
+              "scoping_assessment",
+              "source_dossier"
             ],
             "title": "Surface",
             "type": "string"
           },
           "target_id": {
-            "description": "The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, or the id of an option assessment.",
+            "description": "The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, or a source id (``task_source_snapshot_id``).",
             "format": "uuid",
             "title": "Target Id",
             "type": "string"
@@ -9048,7 +9058,8 @@
               "section",
               "finding",
               "toc_link",
-              "assessment"
+              "assessment",
+              "source"
             ],
             "title": "Target Type",
             "type": "string"

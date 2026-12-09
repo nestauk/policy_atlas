@@ -406,6 +406,7 @@ SURFACE = {
     "finding": "findings_row",
     "toc_link": "toc_link_panel",
     "assessment": "scoping_assessment",
+    "source": "source_dossier",
 }
 #: For each type of output: its feature flag, and the function that seeds one.
 OUTPUTS: dict[str, tuple[str, Callable[[Engine, Any, Any], dict[str, Any]]]] = {
@@ -597,3 +598,41 @@ def test_a_rating_of_a_links_old_evidence_survives_a_new_check(
                 )
             ).all()
         assert len(active) == 2
+
+
+def test_a_rating_of_a_source_is_stored_with_no_trace_and_no_score(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """A source's pane has no one trace: the row names the document, and no score is sent."""
+    with feedback_client(tmp_path, "rating_source") as (client, owner, other, langfuse):
+        task_id = create_task(client, owner)
+        with engine.begin() as conn:
+            _snapshot_id, source_id = seed_source(conn, uuid.UUID(task_id), DOCUMENT)
+
+        def body(target_id: str = str(source_id), **overrides: Any) -> dict[str, Any]:
+            return _rating(task_id, "source", target_id, **overrides)
+
+        response = client.post(URL, headers=owner, json=body(reasons=["wrong_strength"]))
+
+        assert response.status_code == 201, response.text
+        row = _row(engine, response.json()["feedback_event_id"])
+        assert (row["surface"], row["target_type"]) == ("source_dossier", "source")
+        assert row["target_id"] == str(source_id)
+        assert (row["capability_run_id"], row["trace_id"]) == (None, None)
+        assert row["payload"] == {
+            "rating": "down",
+            "task_id": task_id,
+            "document": DOCUMENT,
+            "reasons": ["wrong_strength"],
+        }
+        assert langfuse.scores == []
+        # The list finds the rating, though it has no run.
+        listing = client.get(URL, headers=owner, params={"task_id": task_id, "kind": "rating"})
+        assert [record["target_id"] for record in listing.json()["data"]] == [str(source_id)]
+        # The rules of the output, and a user with no access to the task.
+        foreign = body(reasons=["wrong_number"])
+        assert client.post(URL, headers=owner, json=foreign).status_code == 422
+        assert client.post(URL, headers=owner, json=body(str(uuid.uuid4()))).status_code == 404
+        assert client.post(URL, headers=other, json=body()).status_code == 404
+    with feedback_client(tmp_path, "rating_section") as (client, owner, _other, _langfuse):
+        assert client.post(URL, headers=owner, json=body()).status_code == 404

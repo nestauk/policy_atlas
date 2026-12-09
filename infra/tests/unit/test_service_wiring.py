@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 STAGING_FEEDBACK = (
     "citation_flag,missing_paper,use_intent,use_intent_toc,use_intent_scoping,"
     "use_follow_up,claim_flag,problem_report,onboarding,rating_chat,rating_section,"
-    "rating_finding,rating_toc_link,rating_assessment"
+    "rating_finding,rating_toc_link,rating_assessment,rating_source"
 )
 
 

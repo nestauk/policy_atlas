@@ -94,7 +94,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   Condition: the owner wants a use signal before the assessment.
 - In-app feedback, a rating row on search queries, themes and a source's appraisal: the action row
   (`views/feedback/OutputRating.tsx`, `RATING_RULES` in `api/routers/feedback.py`) is on a claim, a
-  chat answer, a report section, a finding, a theory-of-change link and an assessment only.
+  chat answer, a report section, a finding, a theory-of-change link, an assessment and a source's pane (one rating of the whole
+  pane) only.
   Condition: the owner wants a rating of one of these three outputs.
 - In-app feedback, a rating row on a Task Agent answer: the Task Agent stores no trace id with its
   answer, so its rating would join to no trace. Condition: the Task Agent stores its trace id.

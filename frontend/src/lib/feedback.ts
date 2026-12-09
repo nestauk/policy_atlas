@@ -25,7 +25,9 @@ export type FeedbackElement =
   | "rating_section"
   | "rating_finding"
   | "rating_toc_link"
-  | "rating_assessment";
+  | "rating_assessment"
+  // The thumbs on a source's pane.
+  | "rating_source";
 
 /**
  * Whether a feedback element is on in this build.

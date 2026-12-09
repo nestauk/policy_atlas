@@ -7017,23 +7017,23 @@ export interface components {
              * Reasons
              * @description Why the output is bad. Optional, and only with a thumbs-down. Each code must belong to the target type.
              */
-            reasons?: (("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other"))[];
+            reasons?: (("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other") | ("not_relevant" | "wrong_type" | "wrong_strength" | "other"))[];
             /**
              * Surface
              * @enum {string}
              */
-            surface: "report_claim_sidebar" | "chat_answer" | "report_section" | "findings_row" | "toc_link_panel" | "scoping_assessment";
+            surface: "report_claim_sidebar" | "chat_answer" | "report_section" | "findings_row" | "toc_link_panel" | "scoping_assessment" | "source_dossier";
             /**
              * Target Id
              * Format: uuid
-             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, or the id of an option assessment.
+             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, or a source id (``task_source_snapshot_id``).
              */
             target_id: string;
             /**
              * Target Type
              * @enum {string}
              */
-            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment";
+            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment" | "source";
             /**
              * Task Id
              * Format: uuid

@@ -1779,6 +1779,16 @@ export function SourceDossier({
             findingsPending={findings.isPending}
           />
         )}
+        {/* In-app feedback: the thumbs are about the source as this pane shows it. */}
+        {dossier.data && (
+          <OutputRating
+            taskId={taskId}
+            type="source"
+            id={dossier.data.source_id}
+            copyText={scrub([dossier.data.title, dossier.data.url].filter(Boolean).join("\n"))}
+            className="mt-6"
+          />
+        )}
         {!byId && evidence.data !== undefined && source === undefined && (
           <p className="text-body text-grey">This source isn't in the evidence list yet.</p>
         )}

@@ -30,7 +30,7 @@
                 "db_pool_size": 15,
                 "db_max_overflow": 10,
                 "upload_bucket_name": "policy-atlas-v3-staging-uploads",
-                "feedback": "citation_flag,missing_paper,use_intent,use_intent_toc,use_intent_scoping,use_follow_up,claim_flag,problem_report,onboarding,rating_chat,rating_section,rating_finding,rating_toc_link,rating_assessment",
+                "feedback": "citation_flag,missing_paper,use_intent,use_intent_toc,use_intent_scoping,use_follow_up,claim_flag,problem_report,onboarding,rating_chat,rating_section,rating_finding,rating_toc_link,rating_assessment,rating_source",
                 "correction_scores": false,
                 "follow_up_delay_days": 21,
                 "follow_up_window_days": 180,
