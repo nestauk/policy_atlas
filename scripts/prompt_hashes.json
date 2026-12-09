@@ -45,7 +45,7 @@
   "backend/src/policy_atlas/options_scoping/option_profile/option_profile_prompt.py": "6f63f41b9d7fcf1b8d274faf071a2ae584d8c57961c2198efc68975422cf6502",
   "backend/src/policy_atlas/options_scoping/option_profile/place_sentences_prompt.py": "de378b6f6f00d68f740523812a42c66790ebc39108fe934306416ef524f6a870",
   "backend/src/policy_atlas/options_scoping/reads/analyst_prompt.py": "ee762a3df95340dd19a005bc91a684e129a7ca9813b563cd97362ecf228f2c48",
-  "backend/src/policy_atlas/options_scoping/reads/first_read_prompt.py": "ecff61d7f468e39013730af595403a7b4096d794d1cbf63a99c3d22cbd6e13b9",
+  "backend/src/policy_atlas/options_scoping/reads/first_read_prompt.py": "613bf6625125dfa183c56fc49a47b65c742df83e5c6e2a209f0313d9d457d4cc",
   "backend/src/policy_atlas/options_scoping/reads/repair_prompt.py": "3d3d6c3792a2618579ea311c8d39ea8f10539758f9dd69f22def49fd6d694c18",
   "backend/src/policy_atlas/options_scoping/reads/written_prompt.py": "5d21a866fdc549fdeb2147dabcae44fc258777c61b3f654a73cda5830b2dc3d8",
   "backend/src/policy_atlas/options_scoping/shortlist/shortlist_note_prompt.py": "4d36dd7b40d8a00f41804c0cff8576fbe223425de7f5af12e38247043ff65b72",
