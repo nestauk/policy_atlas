@@ -25,10 +25,12 @@ from sqlalchemy.engine import Engine
 from policy_atlas.core.schema import (
     addressable_unit,
     annotation,
+    baseline_driver,
     block,
     event_log,
     evidence_scope,
     option,
+    runs,
     source_screening_result,
     synthesis_result,
 )
@@ -40,11 +42,13 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
     HappenedPaperWire,
 )
 from policy_atlas.options_scoping.assess.chain_repair_prompt import OptionChainRepairWire
+from policy_atlas.options_scoping.assess.inputs import held_documents
 from policy_atlas.options_scoping.assess.page import rewrite_page
 from policy_atlas.options_scoping.assess.page_prompt import OptionPageWire
 from policy_atlas.options_scoping.assess.placement_prompt import OptionPlacementWire
 from policy_atlas.options_scoping.assess.preferences_prompt import OptionPreferencesWire
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES, OptionSearchPlanWire
+from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import (
     StructuredResponder,
     StubReadsBackend,
@@ -73,10 +77,12 @@ from tests.helpers import now, oa_record, seed_baseline
 from tests.options_scoping.test_option_assessment import (
     _Analysts,
     _assessments,
+    _baseline_documents,
     _documents,
     _paper_fields,
     _PerQuery,
     _run,
+    _screen_drops_dropped,
     _user_message,
 )
 from tests.runtime.test_baseline_gate import scoping_plan
@@ -921,3 +927,101 @@ def test_a_planned_query_the_runner_would_refuse_is_dropped_and_its_lane_kept_em
     assert groups[LANES[0]] == []
     assert all(groups[lane] for lane in LANES[1:])
     assert row.basis["searches_run"] == len(LANES) - 1
+
+
+# --- the baseline's documents on the page -----------------------------------------------
+
+
+def _baseline_citing(engine: Engine, seeded: dict[str, uuid.UUID]) -> Any:
+    """Seed the baseline's documents and a driver whose evidence cites two of them."""
+    seed_documents = _baseline_documents(engine, seeded)
+
+    def before(built: _Built, option_id: uuid.UUID) -> None:
+        seed_documents(built, option_id)
+        kept = document_handle(seeded["Baseline paper kept"])
+        dropped = document_handle(seeded["Dropped baseline paper"])
+        with engine.begin() as conn:
+            conn.execute(
+                baseline_driver.insert().values(
+                    baseline_driver_id=uuid.uuid4(),
+                    task_id=built.task_id,
+                    capability_run_id=conn.execute(
+                        select(runs.c.capability_run_id).where(runs.c.run_id == built.run_id)
+                    ).scalar_one(),
+                    name="Few jobs",
+                    evidence=f"Jobs fell [{kept} L1-1; {dropped} L1-1].",
+                    measures=[],
+                    sources=[],
+                    position=0,
+                    created_at=now(),
+                )
+            )
+
+    return before
+
+
+def test_the_page_writer_and_the_analysts_see_no_handle_the_option_does_not_hold(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    seeded: dict[str, uuid.UUID] = {}
+    backend = _Chained(answers={"option_screen": _screen_drops_dropped})
+    built, option_id = _run(
+        engine, tmp_path, walk_executor, backend, before=_baseline_citing(engine, seeded)
+    )
+
+    with engine.connect() as conn:
+        held = {
+            document_handle(tss_id)
+            for tss_id in held_documents(
+                conn, task_id=built.task_id, scope_id=_row(engine, option_id).evidence_scope_id
+            )
+        }
+    page_input = next(
+        _user_message(m) for step, m in backend.structured_calls if step == "page_write"
+    )
+    briefs = [brief for kind_briefs in backend.briefs.values() for brief in kind_briefs]
+    assert document_handle(seeded["Baseline paper kept"]) in held
+    assert document_handle(seeded["Dropped baseline paper"]) not in held
+    for text in [page_input, *briefs]:
+        assert set(_HANDLE.findall(text)) <= held
+
+
+def test_a_page_sentence_citing_a_held_baseline_document_passes_the_citation_check(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    seeded: dict[str, uuid.UUID] = {}
+
+    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        wire = stub_option_page(messages)
+        assert isinstance(wire, OptionPageWire)
+        sentence = wire.sections[1].paragraphs[0].sentences[0]
+        sentence.text = "Full text."
+        sentence.kind = "sourced"
+        sentence.cites = [f"{document_handle(seeded['Baseline paper kept'])} L1-1"]
+        return wire
+
+    _built, option_id = _run(
+        engine,
+        tmp_path,
+        walk_executor,
+        _Chained(answers={"option_screen": _screen_drops_dropped, "page_write": page}),
+        before=_baseline_citing(engine, seeded),
+    )
+
+    row = _row(engine, option_id)
+    with engine.connect() as conn:
+        payloads = list(
+            conn.execute(
+                select(annotation.c.payload).where(
+                    annotation.c.block_id.in_(
+                        [uuid.UUID(section["block_id"]) for section in row.sections]
+                    )
+                )
+            ).scalars()
+        )
+    (cited,) = [payload for payload in payloads if payload.get("cites")]
+    assert [cite["task_source_snapshot_id"] for cite in cited["cites"]] == [
+        str(seeded["Baseline paper kept"])
+    ]
+    assert cited["flagged"] is False
+    assert row.basis["held_from_baseline"] == 1
