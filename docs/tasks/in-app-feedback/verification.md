@@ -222,3 +222,28 @@ Small items that are not in that file:
   tasks list gets slow.
 - `noEditFormOpen` in `toc/TocResult.tsx` reads the DOM for an open edit form (its
   `ponytail:` comment says when to change it).
+
+## Output ratings, correction scores and the copy event: Phase 0 (2026-12-09)
+
+Evidence for [output-ratings-plan.md](output-ratings-plan.md), on the branch
+`task/062-3-output-ratings`. No implementation yet: the plan waits for approval.
+
+- **The answers to the ten Phase 0 questions** are in the plan, § Phase 0 answers, each
+  with the file and line that settles it.
+- **How the code was read.** I read these files in full: `api/routers/feedback.py`,
+  `api/contract/feedback.py`, `core/feedback.py`, `views/feedback/OutputActions.tsx`,
+  `lib/analytics.ts`. Three read-only searches covered the Theory of change routes and
+  tables, Options scoping and the baseline, and chat, findings and report sections. I
+  then checked these points myself, because the plan rests on them: `get_conn` commits
+  after the handler (`api/deps.py:269-288`); `conversation.task_id` is not nullable
+  (`core/schema.py`); `toc_summarise` writes its event with its `run_id`
+  (`theory_of_change/check/summarise.py:169`); the list route's join on `capability_run`
+  (`api/routers/feedback.py:1169`); the installed FastAPI is 0.139.2 (`uv.lock`).
+- **Not yet verified.** The other file and line references in the plan come from the
+  searches and I did not open each one. I check each again when its step is built. The
+  order of a background task and the commit of `get_conn` is not proved (the plan, D11).
+- **PostHog clipboard capture.** Sources: https://posthog.com/docs/libraries/js/config
+  and https://posthog.com/docs/product-analytics/autocapture (read 2026-12-09), and
+  `packages/browser-common/src/autocapture.ts` in the `posthog-js` repository. The
+  statement that `mask_all_text` does not remove the copied text is from the source
+  code, not from the documentation.
