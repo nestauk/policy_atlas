@@ -565,9 +565,14 @@ class RequestInvite(BaseModel):
             ``revoked``, ``next_run`` (the sweep takes it at its next run) or
             ``retry_wait`` (the last try failed; the sweep tries again in a few
             minutes).
+        org_id: The organisation the link puts a person in; ``None`` when no
+            link has the code. The approve dialog starts from it.
+        cohort_ids: The cohorts the link adds a person to.
     """
 
     label: str | None = None
+    org_id: uuid.UUID | None = None
+    cohort_ids: list[uuid.UUID] = Field(default_factory=list)
     reason: Literal[
         "unknown_code", "wrong_domain", "expired", "full", "revoked", "next_run", "retry_wait"
     ]

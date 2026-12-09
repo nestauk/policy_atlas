@@ -140,6 +140,34 @@ describe("Waitlist", () => {
     expect(opsMock.writes.at(-1)?.body).toEqual({ org_id: WESTBURY_FOR_TEST, cohort_ids: [DHSC_PILOT] });
   });
 
+  it("starts the approve dialog from the invite link's organisation and cohorts", async () => {
+    const user = userEvent.setup();
+    const [first] = opsMock.requests.items;
+    opsMock.requests.items = [
+      { ...first, invite: { label: "DHSC pilot", reason: "full", org_id: WESTBURY_FOR_TEST, cohort_ids: [DHSC_PILOT] } },
+    ];
+    renderOps("/waitlist");
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("dialog", { name: `Approve ${first.name}` });
+    expect(within(dialog).getByRole("combobox", { name: "Organisation" })).toHaveTextContent("Westbury Council");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(opsMock.writes.at(-1)?.body).toEqual({ org_id: WESTBURY_FOR_TEST, cohort_ids: [DHSC_PILOT] }),
+    );
+  });
+
+  it("starts the approve dialog empty when the invite link refused the person", async () => {
+    const user = userEvent.setup();
+    const [first] = opsMock.requests.items;
+    opsMock.requests.items = [
+      { ...first, invite: { label: "DHSC pilot", reason: "wrong_domain", org_id: WESTBURY_FOR_TEST, cohort_ids: [DHSC_PILOT] } },
+    ];
+    renderOps("/waitlist");
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("dialog", { name: `Approve ${first.name}` });
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
+
   it("approves several requests into the chosen cohorts", async () => {
     const user = userEvent.setup();
     opsMock.requests.items.push({ ...opsMock.requests.items[0], entry_id: "00000000-0000-4000-8000-0000000000e9", name: "Sam Lee", email: "sam.lee@westbury.gov.uk" });

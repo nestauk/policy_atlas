@@ -17,7 +17,9 @@ token: only the API does that.
 ## Rules
 
 - Code outside this folder depends only on `AuthApi`. It never checks which provider is active.
-- Never put a token in an address or in `localStorage`.
+- Never put a token in an address.
+- Only `OidcAuthProvider` keeps a sign-in in `localStorage` (so it lasts across tabs and a
+  browser restart, up to the refresh token's life). A dev token stays in `sessionStorage`.
 
 ## Commands
 

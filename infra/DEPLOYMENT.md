@@ -1229,7 +1229,7 @@ built without the block with a saved copy).
 > Lost or changed your phone? Contact <support> and we will reset it.
 
 **After the deploy.** The change phases in: a session that was open keeps
-working until its refresh token runs out (at most 30 days). Admins and ops
+working until its refresh token runs out (at most 14 days). Admins and ops
 users should sign out and in again at once, so the stronger sign-in applies to
 the accounts that matter most. Then run the live checks in
 `docs/tasks/064d-mfa/contract.md` § Acceptance checks.

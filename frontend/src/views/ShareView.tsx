@@ -172,6 +172,7 @@ function PublicLinkSection({
       }
     >
       {confirming && !isPublic && (
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the group handles Escape for the buttons inside it
         <div
           role="group"
           aria-labelledby={confirmId}
@@ -211,7 +212,7 @@ function PublicLinkSection({
             value={url}
             aria-label={SHARE_COPY.linkField}
             onFocus={(event) => event.currentTarget.select()}
-            className="h-10 min-w-0 flex-1 basis-64 border border-line-2 bg-paper px-3 text-body text-ink"
+            className="h-10 min-w-0 flex-1 basis-64 border border-navy bg-paper px-3 text-body text-ink"
           />
           <button ref={copyButton} type="button" className={OUTLINE_CONTROL_CLASS} onClick={copyLink}>
             {SHARE_COPY.copyLink}
@@ -315,7 +316,11 @@ export function ShareView() {
     ));
 
   return (
-    <main aria-labelledby={titleId} className={cn(LIFECYCLE_PAGE_CLASS, "py-8 max-md:px-0 max-md:py-0")}>
+    <main
+      aria-labelledby={titleId}
+      // At least the pane's height, as Sources is: the footer starts below the first screen.
+      className={cn(LIFECYCLE_PAGE_CLASS, "min-h-full py-8 max-md:px-0 max-md:py-0")}
+    >
       <h1 id={titleId} className="sr-only">
         {LIFECYCLE_LABELS.share}
       </h1>

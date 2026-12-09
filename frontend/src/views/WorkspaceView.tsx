@@ -125,7 +125,7 @@ export function WorkspaceView() {
   const railOpen = chatId === null && planOpen;
 
   return (
-    <main className="flex h-full min-h-0 flex-col overflow-hidden bg-paper">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-paper">
       {/* In-app feedback analytics: `planner_opened` (the Agent tab is the planner). */}
       <TrackEvent event="planner_opened" taskId={taskId} />
       {/* Sidebar and conversation share the row; the site footer runs under
@@ -139,8 +139,10 @@ export function WorkspaceView() {
           chatsEnabled={chatsEnabled}
         />
         {/* The plan document's centred placement covers the conversation, not
-            the sidebar — so `relative` sits on this column, not on <main>. */}
-        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            the sidebar — so `relative` sits on this column. The column is the
+            page's <main>: the Chats aside and the footer are its siblings, so
+            the footer is the content info landmark. */}
+        <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             inert={railOpen && planPlacement === "center" ? true : undefined}
@@ -180,7 +182,7 @@ export function WorkspaceView() {
           {railOpen && planPlacement === "center" && (
             <div className="absolute inset-0 z-20 overflow-hidden">{planDocument}</div>
           )}
-        </div>
+        </main>
       </div>
       {/* Revealed only when the conversation is scrolled to its end; the
           grid-row transition animates height without a layout property. */}
@@ -196,6 +198,6 @@ export function WorkspaceView() {
           <AppFooter className="mt-0" />
         </div>
       </div>
-    </main>
+    </div>
   );
 }

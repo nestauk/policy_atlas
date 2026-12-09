@@ -14,7 +14,7 @@ import {
   taskAgentConversationId,
   useActiveConversation,
 } from "./workspace/chat/conversationState";
-import { cardRows, currentRow, elapsedSeconds, formatElapsed, isFinished, rowLink, walkKind } from "./workspace/runProgress";
+import { cardRows, currentRow, elapsedSeconds, endedLine, formatElapsed, isFinished, rowLink, walkKind } from "./workspace/runProgress";
 import { useRunWords } from "./workspace/runWords";
 import { useChainStart, waitsForCheck } from "./workspace/tocWalks";
 
@@ -150,6 +150,18 @@ export function RunStatusBar() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
 
+  // The run's end, for a screen reader: the bar folds away, so the finish
+  // words go to the same region. Only when the run ends on the page the
+  // reader is on: a finish that was already there when the page opened says
+  // nothing, and the words leave when the reader moves on or a run starts.
+  const [seen, setSeen] = useState({ ticking, pathname });
+  const [finishWords, setFinishWords] = useState("");
+  if (seen.ticking !== ticking || seen.pathname !== pathname) {
+    setSeen({ ticking, pathname });
+    const endedHere = seen.ticking && !ticking && seen.pathname === pathname && onPage;
+    setFinishWords(endedHere ? (endedLine(run?.status, walkKind(live?.capability, stream.stages))?.words ?? "") : "");
+  }
+
   // A tab switch is navigation, seen tens of times a day: the status bar opens or
   // closes at a cut then. It eases when the run starts or ends or the
   // sidebar takes the Task Agent (sweep entry 9).
@@ -227,7 +239,10 @@ export function RunStatusBar() {
 
   return (
     <>
-      <div
+      {/* A named region: the bar is outside <main>, and all content sits in
+          a landmark (DESIGN.md, The Page Structure Rule). */}
+      <section
+        aria-label="Run status"
         data-testid="run-status-bar"
         data-open={open}
         aria-hidden={open ? undefined : true}
@@ -287,12 +302,12 @@ export function RunStatusBar() {
             </div>
           )}
         </div>
-      </div>
+      </section>
       {/* The words for a screen reader, without the ticking clock; quiet
           while a run trace (the sidebar's) announces the same words. */}
       {traces === 0 && (
         <p role="status" aria-live="polite" className="sr-only">
-          {open ? words : ""}
+          {open ? words : finishWords}
         </p>
       )}
     </>

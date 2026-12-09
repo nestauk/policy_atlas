@@ -11,6 +11,7 @@ import { SUPPORT_COLOUR, VERDICT_COLOUR, VerdictMark, VerdictSquare } from "../.
 import { CITATION_MARKER_CLASS, CitationProvenanceBlock, ProvenanceSheet, SourceDossier } from "../ArtefactView";
 import { figureGroups, figureHeadline, VERDICT_LABEL } from "./tocModel";
 import type { SourceType, TocDocument, TocFigure, Verdict } from "./types";
+import { ExternalLink } from "../../ui/brand/ExternalLink";
 
 /**
  * The sidebar's two text sizes: body for prose, meta for every listed item.
@@ -211,9 +212,9 @@ export function DocumentItem({
             {scrub(doc.title)}
           </button>
         ) : url !== null ? (
-          <a href={url} target="_blank" rel="noreferrer" className={SOURCE_TITLE_LINK_CLASS}>
+          <ExternalLink href={url} className={SOURCE_TITLE_LINK_CLASS}>
             {scrub(doc.title)}
-          </a>
+          </ExternalLink>
         ) : (
           scrub(doc.title)
         )}

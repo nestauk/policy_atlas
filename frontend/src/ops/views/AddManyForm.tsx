@@ -299,7 +299,7 @@ export function AddManyForm({ onRunningChange }: { onRunningChange?: (running: b
           </>
         )}
         {finished && (
-          <p ref={doneLine} tabIndex={-1} className="text-body font-semibold text-navy focus-visible:outline-none">
+          <p ref={doneLine} tabIndex={-1} className="text-body font-semibold text-navy focus-visible:outline-hidden">
             <Figures
               text={facts(
                 `${formatCount(count("invited"))} invited`,

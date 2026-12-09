@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { ErrorResponse, UserManager, WebStorageStateStore } from "oidc-client-ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   AuthProvider as OidcLibProvider,
@@ -19,6 +20,13 @@ export const AUTH_RETURN_TO_KEY = "policy-atlas.auth-return-to";
  *
  * Unauthenticated cold visits render the splash page (children). Explicit
  * `signIn()` / mid-session `onUnauthenticated()` still redirect to Cognito.
+ *
+ * The sign-in is kept in `localStorage`, so every tab shares it and it
+ * survives a browser restart. The access token lasts an hour; the refresh
+ * token (the longer-lived token that fetches a new access token) lasts as
+ * long as the Cognito client allows. A sign-in found expired on open is
+ * renewed with the refresh token before anything renders, so the person
+ * sees the sign-in page only when the refresh token has run out too.
  */
 export function OidcAuthProvider({ children }: { children: ReactNode }) {
   const authority = import.meta.env.VITE_OIDC_AUTHORITY;
@@ -31,11 +39,41 @@ export function OidcAuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
+  const [userManager] = useState(
+    () =>
+      new UserManager({
+        authority,
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        userStore: new WebStorageStateStore({ store: window.localStorage }),
+      }),
+  );
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const user = await userManager.getUser();
+        if (user?.expired && user.refresh_token) await userManager.signinSilent();
+      } catch (error) {
+        // Cognito refused the refresh token (too old or revoked): forget the
+        // sign-in. Any other failure (no network) keeps it for the next open.
+        if (error instanceof ErrorResponse) await userManager.removeUser();
+      }
+      setReady(true);
+    })();
+  }, [userManager]);
+
+  if (!ready) {
+    return (
+      <p role="status" className="text-meta text-grey">
+        Loading…
+      </p>
+    );
+  }
+
   return (
     <OidcLibProvider
-      authority={authority}
-      client_id={clientId}
-      redirect_uri={redirectUri}
+      userManager={userManager}
       onSigninCallback={() => {
         // Strip the `code`/`state` query params the redirect leaves behind.
         const returnTo = sessionStorage.getItem(AUTH_RETURN_TO_KEY);
