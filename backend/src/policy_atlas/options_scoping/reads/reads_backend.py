@@ -434,10 +434,8 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
         kind="other",
         publisher_kind="other",
         schemes=[],
-        data_years=None,
         notes=notes,
         outline=[OutlinePart(line_from=1, line_to=last, holds="Stub outline.")],
-        not_covered="Stub.",
     )
 
 
@@ -447,9 +445,6 @@ def _stub_paper[P: AnalystPaperWire](wire: type[P]) -> P:
         "paper_markdown": "Stub paper.",
         "how_sure": "Stub.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
     for name, field in wire.model_fields.items():
         origin = get_origin(field.annotation)

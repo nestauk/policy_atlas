@@ -183,7 +183,7 @@
     "effort": "high"
    },
    "store": false,
-   "text": "e6937abc5ca1cdb2",
+   "text": "e8acdf6bb5ead933",
    "tool_choice": "auto",
    "tools": {
     "catalogue": "428e7e82fd054196",
@@ -217,7 +217,7 @@
     "effort": "high"
    },
    "store": false,
-   "text": "e6937abc5ca1cdb2"
+   "text": "e8acdf6bb5ead933"
   },
   "path": "/openai/v1/responses",
   "step": "baseline_analyst",
@@ -725,7 +725,7 @@
     "effort": "low"
    },
    "store": false,
-   "text": "e111bf9ec3788f87"
+   "text": "4e03de270413d05e"
   },
   "path": "/openai/v1/responses",
   "step": "first_read",
@@ -1155,7 +1155,7 @@
     "effort": "high"
    },
    "store": false,
-   "text": "6a02a81f38296c7e",
+   "text": "b1041f4a2a7cab04",
    "tool_choice": "auto",
    "tools": {
     "catalogue": "428e7e82fd054196",

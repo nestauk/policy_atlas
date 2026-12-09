@@ -12,8 +12,6 @@ descriptions are prompt text.
 
 from __future__ import annotations
 
-from typing import Literal
-
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -65,16 +63,6 @@ class AnalystPaperWire(BaseModel):
     )
     looked_for_not_found: list[str] = Field(
         description="Each thing you looked for and did not find, with where you looked."
-    )
-    read_closely: list[str] = Field(description="Ids of the documents whose lines you read.")
-    used_from_notes: list[str] = Field(
-        description="Ids of the documents you used from their notes only."
-    )
-    reading_cut_short: Literal["no", "yes"] = Field(
-        description=(
-            "'yes' only when you were told that no more tool calls were "
-            "available before you had read what you wanted."
-        )
     )
 
 

@@ -47,6 +47,13 @@ from policy_atlas.options_scoping.reads.tools import DocumentTools
 
 log = structlog.get_logger()
 
+#: Added to the paper text of an analyst whose tool calls ran out. "Own reading:"
+#: is the marker the writers treat as the analyst's own sentence.
+RAN_OUT_PARAGRAPH = (
+    "Own reading: The limit on tool calls was reached before this paper was written, "
+    "so it may leave out material that the documents hold."
+)
+
 
 @dataclass(frozen=True)
 class AnalystResult:
@@ -183,6 +190,10 @@ def run_analyst[P: AnalystPaperWire](
     if not isinstance(emission, AnalystPaperWire):
         raise RuntimeError(f"the {step} loop ended without a paper")
     paper = wire.model_validate(emission.model_dump())
+    if ran_out:
+        paper = paper.model_copy(
+            update={"paper_markdown": f"{paper.paper_markdown}\n\n{RAN_OUT_PARAGRAPH}"}
+        )
     result = AnalystResult(
         paper=paper,
         tool_calls_ran_out=ran_out,

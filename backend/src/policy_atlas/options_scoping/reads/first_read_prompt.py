@@ -118,12 +118,8 @@ class FirstReadWire(BaseModel):
         "other",
     ]
     schemes: list[NamedScheme]
-    data_years: str | None = Field(description="The years the data cover, or null.")
     notes: list[ReadNote]
     outline: list[OutlinePart]
-    not_covered: str = Field(
-        description="One sentence on what an analyst might expect here and will not find."
-    )
 
 
 FIRST_READ_SYSTEM_PROMPT = """\

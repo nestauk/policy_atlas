@@ -63,7 +63,7 @@ from policy_atlas.options_scoping.baseline.write_prompt import (
     DriverLink,
 )
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.analyst import run_analyst
+from policy_atlas.options_scoping.reads.analyst import RAN_OUT_PARAGRAPH, run_analyst
 from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import ANALYST_CALLS_PER_TURN, READ_LINES_MAX
@@ -1266,9 +1266,6 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
         "paper_markdown": "What is in place.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
         "changes": [
             {"row": "M004", "state": "announced", "replace_with": None, "reason": "Not yet."}
         ],
@@ -1331,9 +1328,6 @@ def test_drivers_and_powers_are_stored_as_rows_and_the_writer_links_measures_to_
         "paper_markdown": "A paper.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
     extra: dict[str, dict[str, Any]] = {
         "drivers": {
@@ -1460,9 +1454,6 @@ def _stub_paper_fields() -> dict[str, Any]:
         "paper_markdown": "What is in place.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
 
 
@@ -1601,9 +1592,6 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
                     "paper_markdown": "From what was read.",
                     "how_sure": "Not very.",
                     "looked_for_not_found": [],
-                    "read_closely": [],
-                    "used_from_notes": [],
-                    "reading_cut_short": "yes",
                 }
             ),
             "tool_calls": [],
@@ -1626,10 +1614,76 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
         tool_call_limit=3,
     )
 
-    assert result.paper.paper_markdown == "From what was read."
+    assert result.paper.paper_markdown == f"From what was read.\n\n{RAN_OUT_PARAGRAPH}"
     assert result.tool_calls_ran_out is True
     assert result.meta()["tool_calls_ran_out"] is True
     assert finals == [None, None, None, ANALYST_LAST_TURN]
+
+
+def test_a_stored_paper_whose_tool_calls_ran_out_ends_with_the_line_that_says_so(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _document(conn, task_id, walk, ["A line."])
+
+    def analyst(_s: str, wire: type[AnalystPaperWire], _t: Any, final: str | None) -> AnalystTurn:
+        if final is None:
+            return {"paper": None, "tool_calls": [{"tool": "catalogue", "arguments": {}}] * 16}
+        values = {**_stub_paper_fields(), "drivers": [], "changes": [], "joins": [],
+                  "removals": [], "additions": [], "powers": []}
+        return {"paper": wire.model_validate(
+            {k: v for k, v in values.items() if k in wire.model_fields}
+        ), "tool_calls": []}
+
+    baseline_analysts_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        backend=StubReadsBackend(analyst=analyst),
+    )
+
+    contents = conn.execute(
+        select(scoping_paper.c.content).where(scoping_paper.c.task_id == task_id)
+    ).scalars().all()
+    assert len(contents) == 5
+    assert all(content.endswith(f"\n\n{RAN_OUT_PARAGRAPH}") for content in contents)
+
+
+def test_a_stored_paper_with_the_old_reading_fields_in_its_meta_still_rebuilds(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    conn.execute(
+        scoping_paper.insert().values(
+            scoping_paper_id=uuid.uuid4(),
+            task_id=task_id,
+            capability_run_id=walk.walk_id,
+            kind="in_place",
+            content="What is in place.",
+            meta={
+                "how_sure": "Fairly.",
+                "looked_for_not_found": [],
+                "read_closely": ["D00000001"],
+                "used_from_notes": [],
+                "reading_cut_short": "no",
+                "changes": [],
+                "joins": [],
+                "removals": [],
+                "additions": [_row("Youth Guarantee", [], []).model_dump(mode="json")],
+                "powers": [],
+                "tool_calls_ran_out": False,
+            },
+            created_at=now(),
+        )
+    )
+
+    baseline_analysts_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        backend=StubReadsBackend(),
+    )
+
+    added = conn.execute(
+        select(baseline_measure.c.name).where(baseline_measure.c.task_id == task_id)
+    ).scalars().all()
+    assert added == ["Youth Guarantee"]
 
 
 def _paper_or_calls(calls: int, finals: list[str | None]) -> Any:

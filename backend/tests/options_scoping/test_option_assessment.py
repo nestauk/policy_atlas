@@ -177,9 +177,6 @@ def _paper_fields(kind: str) -> dict[str, Any]:
         "paper_markdown": f"The {kind} paper.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
 
 

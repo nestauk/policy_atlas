@@ -209,10 +209,8 @@ def _wire(notes: list[ReadNote]) -> FirstReadWire:
         kind="statistics_or_audit",
         publisher_kind="government",
         schemes=[],
-        data_years="2023",
         notes=notes,
         outline=[],
-        not_covered="Costs.",
     )
 
 
