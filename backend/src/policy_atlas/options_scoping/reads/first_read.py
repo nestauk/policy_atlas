@@ -7,8 +7,9 @@ document that already has a first read in this task is skipped, so a rerun
 makes no second read; one read by another walk while this call ran is checked
 again just before the store and not stored twice. Each note's quote is taken
 from its lines in the text sent; a note whose range is outside that text or runs
-backwards is removed and counted, and a range longer than
-:data:`NOTE_MAX_LINES` is cut to its first lines. The read is stored as one
+backwards is removed and counted, and the quote of a range longer than
+:data:`NOTE_MAX_LINES` is its first lines (the note still points to the whole
+range). The read is stored as one
 ``document_read`` row and the card on the task's document row, in a short
 transaction of its own when the caller gives one, so reads already made
 outlast a failure of the step. A failed call for one document is counted and
@@ -80,7 +81,7 @@ log = structlog.get_logger()
 #: What the analyst is working on, when the caller names nothing else.
 CURRENT_SITUATION = "the current situation"
 
-#: The most lines a first-read note points to; a longer range keeps its first lines.
+#: The most lines a first-read note quotes; a longer range still points to all its lines.
 NOTE_MAX_LINES = 8
 
 #: The registry name of the full-text stage whose summary carries the early reads.
@@ -199,13 +200,11 @@ def _content(job: _Job, wire: FirstReadWire) -> dict[str, Any]:
     sent = job.document.lines[: job.sent]
     kept: list[dict[str, Any]] = []
     for note in wire.notes:
-        # A longer range is cut to its first lines; the stored end is the cut one.
-        line_to = min(note.line_to, note.line_from + NOTE_MAX_LINES - 1)
-        quote = lines_quote(sent, note.line_from, line_to) if note.line_to <= len(sent) else None
+        # The pointer keeps the whole range; only the quote is cut to its first lines.
+        quote_to = min(note.line_to, note.line_from + NOTE_MAX_LINES - 1)
+        quote = lines_quote(sent, note.line_from, quote_to) if note.line_to <= len(sent) else None
         if quote is not None:
-            kept.append(
-                {**note.model_dump(mode="json"), "quote": quote, "line_to": line_to}
-            )
+            kept.append({**note.model_dump(mode="json"), "quote": quote})
     content = wire.model_dump(mode="json")
     content["notes"] = kept
     content["notes_out_of_range"] = len(wire.notes) - len(kept)

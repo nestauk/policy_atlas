@@ -272,7 +272,7 @@ def test_a_note_is_stored_with_the_quote_taken_from_its_lines(conn: Connection) 
     assert note["quote"] == "Fares rose by 12 percent in 2023."
 
 
-def test_a_note_pointing_to_more_than_eight_lines_keeps_its_first_eight(
+def test_a_note_pointing_to_more_than_eight_lines_keeps_its_range_and_quotes_the_first_eight(
     conn: Connection,
 ) -> None:
     task_id, walk = _scoping_walk(conn)
@@ -283,7 +283,7 @@ def test_a_note_pointing_to_more_than_eight_lines_keeps_its_first_eight(
 
     (row,) = _reads(conn, task_id, "first_read")
     (note,) = row.content["notes"]
-    assert (note["line_from"], note["line_to"]) == (2, 9)
+    assert (note["line_from"], note["line_to"]) == (2, 12)
     assert note["quote"] == " ".join(f"Line {i}." for i in range(2, 10))
 
 
