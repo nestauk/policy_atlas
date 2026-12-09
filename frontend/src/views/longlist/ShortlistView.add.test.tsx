@@ -10,28 +10,9 @@ import { AuthContext } from "../../auth/AuthContext";
 import type { AuthApi } from "../../auth/types";
 import { installMockApi, MOCK_TASK_ID } from "../../mock";
 import { resetMockScenario } from "../../mock/api";
-import { mockLonglistOptionCards } from "../../mock/fixtures";
 import { ShortlistView } from "./ShortlistView";
 
 const ADDED_NAME = "Warm homes grant";
-
-/** The mock API, except that an added option comes back already holding an
- *  "added by you" place, as the server writes it. */
-function installMockApiWithPlacedAdds() {
-  installMockApi();
-  const mockApiFetch = globalThis.fetch;
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const method = input instanceof Request ? input.method : (init?.method ?? "GET");
-    const url = new URL(input instanceof Request ? input.url : input.toString(), "http://localhost");
-    const response = await mockApiFetch(input, init);
-    if (method !== "POST" || !url.pathname.endsWith(`/tasks/${MOCK_TASK_ID}/options`)) return response;
-    const body = (await response.json()) as { option: { option_id: string; shortlist?: unknown } };
-    const place = { state: "added_by_you" as const, reason: null };
-    mockLonglistOptionCards[body.option.option_id].shortlist = place;
-    body.option.shortlist = place;
-    return new Response(JSON.stringify(body), { status: response.status, headers: { "Content-Type": "application/json" } });
-  });
-}
 
 /** The shortlist page as the app feeds it (the longlist read), beside a
  *  control that adds an option the way the longlist page does. */
@@ -58,7 +39,7 @@ function linkNamesIn(heading: string): string[] {
 
 describe("ShortlistView after an option is added", () => {
   beforeAll(() => {
-    installMockApiWithPlacedAdds();
+    installMockApi();
   });
 
   beforeEach(() => {
