@@ -20,7 +20,8 @@ import {
 } from "../../api/feedback";
 import { Button } from "../../ui/brand/Button";
 import { Card } from "../../ui/brand/Card";
-import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
+import { DocumentPlusIcon } from "../../ui/brand/icons";
+import { PROSE_LINK_CLASS, QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
 
 type MissingPaperBody = Extract<FeedbackBody, { kind: "missing_paper" }>;
 type FailureStage = NonNullable<NonNullable<FeedbackRecord["resolution"]>["failure_stage"]>;
@@ -200,6 +201,119 @@ export function MissingPaperCard({ taskId, artefactId }: { taskId: string; artef
       <h3 className="mb-3 text-body font-bold text-navy">A paper I expected is missing</h3>
       <MissingPaperForm taskId={taskId} artefactId={artefactId} surface="report_foot" />
     </Card>
+  );
+}
+
+/**
+ * The missing-paper prompt at the foot of the Sources table
+ * (`surface = sources_tab`): one line of icon, label, input and button. It
+ * must be inside the `@container/sources` column, and it stacks when that
+ * column is narrow (below 54 rem, where the Sources table stacks too). The
+ * container classes are whole strings: Tailwind finds a class only when the
+ * source has its full name. After the report, the confirmation replaces the line.
+ *
+ * Args:
+ *   taskId: The task.
+ */
+export function MissingPaperPrompt({ taskId }: { taskId: string }) {
+  const uid = useId();
+  const submit = useSubmitFeedback(taskId);
+  const [rawInput, setRawInput] = useState("");
+  const [why, setWhy] = useState("");
+  const [whyOpen, setWhyOpen] = useState(false);
+  // "Add another" puts the input back; the keyboard's focus goes with it.
+  const [again, setAgain] = useState(false);
+  const reported = submit.data;
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (rawInput.trim() === "") return;
+    submit.mutate({
+      kind: "missing_paper",
+      surface: "sources_tab",
+      task_id: taskId,
+      artefact_id: null,
+      raw_input: rawInput.trim(),
+      why: why.trim() || null,
+    });
+  };
+  const addAnother = () => {
+    submit.reset();
+    setRawInput("");
+    setWhy("");
+    setWhyOpen(false);
+    setAgain(true);
+  };
+
+  const frame = "mt-4 border border-dashed border-line-2 bg-paper-2 px-4 py-3 print:hidden";
+  if (reported !== undefined) {
+    return (
+      <div data-testid="missing-paper-prompt" className={`${frame} flex flex-wrap items-center gap-4`}>
+        <Confirmation taskId={taskId} record={reported} />
+        <button type="button" onClick={addAnother} className={`text-meta ${QUIET_CONTROL_CLASS}`}>
+          Add another
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form
+      data-testid="missing-paper-prompt"
+      onSubmit={onSubmit}
+      className={`${frame} flex flex-col gap-4 @min-[54rem]/sources:flex-row @min-[54rem]/sources:items-start`}
+    >
+      <span className="flex items-center gap-2 @min-[54rem]/sources:min-h-11">
+        <DocumentPlusIcon className="shrink-0 text-grey" />
+        <label htmlFor={`${uid}-paper`} className="whitespace-nowrap text-meta font-semibold text-navy">
+          Expected a paper that isn't here?
+        </label>
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+        <input
+          id={`${uid}-paper`}
+          type="text"
+          value={rawInput}
+          maxLength={500}
+          autoFocus={again}
+          placeholder="Paste a DOI, web address or title"
+          onChange={(event) => setRawInput(event.target.value)}
+          className={`min-h-11 ${FIELD_CLASS}`}
+        />
+        {whyOpen ? (
+          <>
+            <label htmlFor={`${uid}-why`} className="text-meta font-semibold text-navy">
+              Why does it matter? <span className="font-normal text-grey">(optional)</span>
+            </label>
+            <textarea
+              id={`${uid}-why`}
+              rows={2}
+              value={why}
+              maxLength={2000}
+              autoFocus
+              onChange={(event) => setWhy(event.target.value)}
+              className={`py-2.5 ${FIELD_CLASS}`}
+            />
+          </>
+        ) : (
+          <button type="button" onClick={() => setWhyOpen(true)} className={`text-meta ${QUIET_CONTROL_CLASS}`}>
+            Add why it matters (optional)
+          </button>
+        )}
+        {submit.isError && (
+          <p role="alert" className="text-meta text-red">
+            We could not send this. Try again.
+          </p>
+        )}
+      </div>
+      <Button
+        type="submit"
+        variant="outline"
+        className="min-h-11 self-start"
+        disabled={submit.isPending || rawInput.trim() === ""}
+      >
+        Check this search
+      </Button>
+    </form>
   );
 }
 

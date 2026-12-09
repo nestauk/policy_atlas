@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MissingPaperForm, ScreeningOverrideButton } from "./MissingPaper";
+import { MissingPaperForm, MissingPaperPrompt, ScreeningOverrideButton } from "./MissingPaper";
 
 type Resolution = { failure_stage: string | null; resolved_id: string | null };
 const record = (resolution: Resolution) => ({ feedback_event_id: "event-1", resolution });
@@ -134,6 +134,43 @@ describe("MissingPaperForm", () => {
 
     await user.click(screen.getByRole("button", { name: "Add another" }));
 
+    expect(state.reset).toHaveBeenCalledOnce();
+  });
+});
+
+describe("MissingPaperPrompt", () => {
+  const renderPrompt = () => render(<MemoryRouter><MissingPaperPrompt taskId="task-1" /></MemoryRouter>);
+
+  it("sends the input from the Sources tab, with the reason only after it is opened", async () => {
+    const user = userEvent.setup();
+    renderPrompt();
+    const send = screen.getByRole("button", { name: "Check this search" });
+    expect(send).toBeDisabled();
+    expect(screen.queryByLabelText(/Why does it matter/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Expected a paper that isn't here?"), " 10.1000/x ");
+    await user.click(screen.getByRole("button", { name: "Add why it matters (optional)" }));
+    await user.type(screen.getByLabelText(/Why does it matter/), "The main UK trial");
+    await user.click(send);
+
+    expect(state.submit).toHaveBeenCalledWith({
+      kind: "missing_paper",
+      surface: "sources_tab",
+      task_id: "task-1",
+      artefact_id: null,
+      raw_input: "10.1000/x",
+      why: "The main UK trial",
+    });
+  });
+
+  it("replaces the row with the confirmation and Add another", async () => {
+    state.reported = record({ failure_stage: "not_cited", resolved_id: "doc-7" });
+    const user = userEvent.setup();
+    renderPrompt();
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open it in All sources" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add another" }));
     expect(state.reset).toHaveBeenCalledOnce();
   });
 });

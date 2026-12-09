@@ -1405,12 +1405,18 @@ describe("SourcesView in-app feedback", () => {
     expect(within(sheet).getByRole("button", { name: "Disagree" })).toBeInTheDocument();
   });
 
-  it("shows “A paper is missing” on All and Relevant, not on Screened out", () => {
-    const { unmount } = renderSources(ABSTRACTED, "?status=all");
-    expect(screen.getByRole("button", { name: "+ A paper is missing" })).toBeInTheDocument();
-    unmount();
-    renderSources(ABSTRACTED, "?status=Included").unmount();
-    renderSources(ABSTRACTED, "?status=screened_out");
-    expect(screen.queryByRole("button", { name: "+ A paper is missing" })).not.toBeInTheDocument();
+  it("shows the missing-paper prompt under the table on every screening choice, and no button in the filters", () => {
+    for (const status of ["all", "Included", "screened_out"]) {
+      const { unmount } = renderSources(ABSTRACTED, `?status=${status}`);
+      const prompt = screen.getByTestId("missing-paper-prompt");
+      expect(within(prompt).getByLabelText("Expected a paper that isn't here?")).toBeInTheDocument();
+      expect(within(prompt).getByRole("button", { name: "Check this search" })).toBeDisabled();
+      // After the table's foot row, not in the filter bar.
+      expect(
+        screen.getByTestId("sources-foot").compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(within(screen.getByTestId("sources-facets")).queryByRole("button", { name: /paper/i })).not.toBeInTheDocument();
+      unmount();
+    }
   });
 });

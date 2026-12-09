@@ -64,7 +64,7 @@ import { csvCell, numberedAuthorships, triggerUrlDownload } from "./artefactPres
 import { referenceParts } from "../ui/brand/reference";
 import { ReferenceUrl } from "../ui/brand/ReferenceUrl";
 import { CitationFlag } from "./feedback/CitationFlag";
-import { MissingPaperForm, ScreeningOverrideButton } from "./feedback/MissingPaper";
+import { MissingPaperPrompt, ScreeningOverrideButton } from "./feedback/MissingPaper";
 import { StrengthFlag } from "./feedback/StrengthFlag";
 import { usePublicView } from "./publicView";
 import { isScoping } from "./scopingActivity";
@@ -99,7 +99,6 @@ export function SourcesView() {
   const isPublicView = usePublicView();
   // In-app feedback, elements A and B: for signed-in readers only.
   const missingPaperOn = feedbackEnabled("missing_paper") && !isPublicView;
-  const [missingOpen, setMissingOpen] = useState(false);
   const citationFlagOn = feedbackEnabled("citation_flag") && !isPublicView;
   // The value whose sidebar is open: a row's strength or its relevance.
   const [valueSheet, setValueSheet] = useState<{ item: EvidenceItem; column: ValueColumn } | null>(null);
@@ -127,9 +126,6 @@ export function SourcesView() {
   const statusFilter =
     STATUS_FILTERS.find((filter) => filter.key === requestedStatus)?.key ??
     (screened || isScoping(task.data) ? "Included" : "all");
-  // "A paper is missing" is for the lists a paper can be missing from: All
-  // and Relevant. A paper that screening removed is in Screened out.
-  const missingButtonOn = missingPaperOn && statusFilter !== "screened_out";
   const citedFilter = searchParams.get("cited") === "true";
   // The funnel's Appraised and Full text accessed sets: the
   // evidence read's `appraised` and `depth` filters.
@@ -467,25 +463,8 @@ export function SourcesView() {
             Clear filters
           </Button>
         )}
-        {/* In-app feedback, element B: opens the form under the toolbar. */}
-        {missingButtonOn && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="min-h-11"
-            aria-expanded={missingOpen}
-            onClick={() => setMissingOpen((open) => !open)}
-          >
-            + A paper is missing
-          </Button>
-        )}
         </div>
       </div>
-      )}
-      {missingButtonOn && missingOpen && (
-        <div className="mb-4 max-w-2xl border border-line-2 bg-paper p-4">
-          <MissingPaperForm taskId={taskId} surface="sources_tab" />
-        </div>
       )}
 
       <div ref={results} className="scroll-mt-4">
@@ -591,6 +570,10 @@ export function SourcesView() {
         {evidence.data !== undefined && rows.length === 0 && totalPages > 1 && (
           <ListFootRow start={<Pagination page={page} totalPages={totalPages} onPage={goToPage} />} />
         )}
+
+        {/* In-app feedback, element B: the missing-paper prompt, under the
+            table or its empty state, on every screening choice. */}
+        {missingPaperOn && !waiting && !evidence.isPending && <MissingPaperPrompt taskId={taskId} />}
       </div>
 
       <SourceDossier
