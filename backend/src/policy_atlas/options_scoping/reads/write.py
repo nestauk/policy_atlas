@@ -144,11 +144,12 @@ _YEAR_GROUP = re.compile(r"\b(Year|Primary|P|Reception) ?\d{1,2}(?!\d|[.,]\d)")
 _MONTH = (
     r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
 )
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
 # Numbers that carry no quantity, removed before the figures are found, in order.
 _NOT_FIGURES = (
     # A day of the month next to a month name: "1 April", "April 1".
-    re.compile(rf"(?<![\d.,])\d{{1,2}}(?=\s+{_MONTH}\b)"),
-    re.compile(rf"\b{_MONTH}\s+\d{{1,2}}(?!\d|[.,:]\d|\s*%)"),
+    re.compile(rf"(?<![\d.,]){_DAY}(?=\s+{_MONTH}\b)"),
+    re.compile(rf"\b{_MONTH}\s+{_DAY}(?!\d|[.,:]\d|\s*%)"),
     # An age or age band: "aged 4 to 5", "ages 10–11", "aged 16+", "aged 16 and over".
     re.compile(
         r"\b[Aa](?:ged?|ges)\s+\d{1,3}(?:\s*(?:[-–]|to|and)\s*\d{1,3})?"
@@ -159,7 +160,7 @@ _NOT_FIGURES = (
     # "under 18s", "under-5s", "over 65s".
     re.compile(r"\b(?:[Uu]nder|[Oo]ver)[- ]\d{1,2}s\b"),
     # A clock time: "9pm", "5.30 pm", "17:30" (two-digit hours, so a ratio "3:1" stays).
-    re.compile(r"(?<![\d.,])\d{1,2}(?:[.:][0-5]\d)?\s?(?i:am|pm)(?![A-Za-z])"),
+    re.compile(r"(?<![\d.,])\d{1,2}(?:[.:][0-5]\d)?\s?(?i:am|pm)(?![A-Za-z0-9])"),
     re.compile(r"(?<![\d.,:])(?:[01]\d|2[0-3]):[0-5]\d(?![\d:])"),
     # A calendar year standing alone, or a year range written in full by
     # _full_years: no thousands comma, decimal, currency sign, percent or scale word.

@@ -78,12 +78,12 @@ def test_a_task_with_no_baseline_reads_a_plain_line(conn: Connection) -> None:
     assert baseline_short_form(conn, walk.task_id) == "No baseline sections."
 
 
-_HANDLE = re.compile(r"D[0-9A-F]{8}")
+_HANDLE = re.compile(r"D[0-9A-F]{8}", re.IGNORECASE)
 
 
 def _baseline_with_handles(walk: _Walk) -> None:
     walk.baseline(
-        key_findings="Fares rose [DF4DC9C94 L18-23].",
+        key_findings="Fares rose [df4dc9c94 l18-23].",  # a handle in lower case
         sections=[("The problem now", "It grew [DF4DC9C94 L1; D0A1B2C3D L4-9], then fell.", None)],
         measures=[
             {

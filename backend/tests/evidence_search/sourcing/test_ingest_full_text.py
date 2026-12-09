@@ -1544,6 +1544,47 @@ def test_a_rerun_does_not_queue_a_lasting_fetch_failure_but_queues_a_passing_one
     assert stamped[timed_out] == run_id_2  # queued and sent again
 
 
+class _NoXmlFetcher(_ScriptedFetcher):
+    """Scripted URLs plus a Europe PMC hook that always gives no XML."""
+
+    def fetch_europe_pmc_xml(self, pmcid: str) -> bytes | None:
+        return None
+
+
+def test_a_rerun_queues_a_document_whose_europe_pmc_fetch_gave_nothing(
+    conn: Connection,
+) -> None:
+    landing = "https://doi.org/10.99999/missing-landing"
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    tss_id = _seed_relevant_acquired(
+        conn, task_id, run_id, scope_id,
+        {
+            "backend": "openalex",
+            "provider_fields": {
+                "ids": {"pmcid": "PMC5264339"},
+                "primary_location": {"landing_page_url": landing},
+            },
+        },
+    )
+    fetcher = _NoXmlFetcher(
+        {landing: ingest_full_text.FetchResult(status="error", error="not_found")}
+    )
+    first = run_ingest(conn, task_id, run_id, scope_id, fetcher=fetcher)
+    assert first["fetch_failed"] == 1
+
+    run_id_2 = seed_run(conn, task_id)
+    second = run_ingest(conn, task_id, run_id_2, scope_id, fetcher=fetcher)
+
+    assert second["lasting_failed"] == 0
+    assert second["attempted"] == 1
+    assert conn.execute(
+        select(task_source_snapshot.c.ingested_by_run_id).where(
+            task_source_snapshot.c.task_source_snapshot_id == tss_id
+        )
+    ).scalar_one() == run_id_2
+
+
 def test_harness_roundtrip_and_events(conn: Connection) -> None:
     task_id, run_id, scope_id = seed_small_corpus(conn)
     ingest_run_id = seed_run(conn, task_id)

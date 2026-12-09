@@ -886,6 +886,17 @@ def test_a_refusal_logs_status_final_host_and_header_names_only() -> None:
     assert "SECRET" not in repr(refused[0])
 
 
+def test_a_refusal_logs_at_most_forty_header_names_each_cut_short() -> None:
+    headers = {f"x-{i:03d}-" + "a" * 200: "v" for i in range(100)}
+    fetcher, _, _ = _fetcher(lambda _request: httpx.Response(403, headers=headers))
+    with capture_logs() as logs:
+        fetcher.fetch("https://example.com/doc")
+
+    (refused,) = [line for line in logs if line["event"] == "fetch_live.refused"]
+    assert len(refused["header_names"]) == 40
+    assert all(len(name) <= 64 for name in refused["header_names"])
+
+
 def test_europe_pmc_is_not_tried_again_after_a_refusal() -> None:
     fetcher, requests, _ = _fetcher(lambda _request: httpx.Response(403))
 

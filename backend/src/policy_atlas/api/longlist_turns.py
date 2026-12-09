@@ -114,6 +114,10 @@ NOTHING_TO_ASSESS_REPLY = (
 )
 SHORTLIST_CHANGED_PREFIX = "The shortlist has changed since I asked."
 ASSESS_STARTED_REPLY = "The assessment has started."
+ASSESS_FAILED_REPLY = (
+    "The assessment may not have started. Check the task status, then try again if it is "
+    "not running."
+)
 #: The confirm button's title and the recorded action's label for *assess*.
 ASSESS_TITLE = "Assess the shortlist"
 #: What a pending assess is called inside a sentence ("to assess the shortlist").
@@ -972,8 +976,8 @@ def _apply_assess(
     A shortlist that changed since the proposal is proposed again and nothing
     starts. Otherwise the turn completes first, consuming the pending action,
     so a retried turn finds nothing pending; then the assessment opens. A
-    refusal is written onto the stored turn as its reply, and the action
-    stays waiting.
+    refusal, or an error while it opens, is written onto the stored turn as
+    its reply, and the action stays waiting.
     """
     with engine.connect() as conn:
         places = shortlisted_options(conn, task_id)
@@ -1017,6 +1021,12 @@ def _apply_assess(
             engine, task_id=task_id, transcript_id=transcript_id, result=refused, pending=pending
         )
         return refused
+    except Exception:
+        failed = TaskAgentTurnOut(reply=ASSESS_FAILED_REPLY, kind="reply", **base)
+        _rewrite(
+            engine, task_id=task_id, transcript_id=transcript_id, result=failed, pending=pending
+        )
+        raise
     result = applied(opened.capability_run_id)
     _rewrite(engine, task_id=task_id, transcript_id=transcript_id, result=result, pending=None)
     return result

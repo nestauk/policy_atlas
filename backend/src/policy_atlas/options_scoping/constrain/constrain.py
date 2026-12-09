@@ -229,9 +229,9 @@ def _plan_data(plan: ScopingPlan) -> dict[str, object]:
     """The plan fields the per-option prompt reads.
 
     The question, the target unit, the intended change, the outcomes and
-    the assumptions as the plan holds them (R4, AM7): the exact target unit, never the screen's
+    the assumptions as the plan holds them: the exact target unit, never the screen's
     widened sentence. Where itself is not included; the place rule is words
-    in the prompt (R74).
+    in the prompt.
 
     Args:
         plan: The validated scoping plan.
@@ -266,7 +266,7 @@ def _constraint_lists(
     """``(requirements + default screens, preferences)``.
 
     The requirements are the plan's boundaries. A consideration is in
-    neither list: it never excludes an option (R34). The default
+    neither list: it never excludes an option. The default
     transferability preference is left out unless ``with_transferability``:
     ``constrain`` makes no guess on it, and the assessment checks it.
     """

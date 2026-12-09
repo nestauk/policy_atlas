@@ -369,19 +369,6 @@ def test_a_named_option_that_constrain_excluded_holds_no_place(conn: Connection)
     assert _states(walk)["Mine"] == (None, None)
 
 
-def test_a_merged_named_option_gives_its_place_to_the_option_that_holds_it(
-    conn: Connection,
-) -> None:
-    walk = _Walk(conn)
-    ids = _listed(walk, ["Holder", "A", "B"])
-    _named(walk, "Mine", merged_into_option_id=ids["Holder"])
-    _, summary = _shortlist(walk, StubLonglistBackend())
-    states = _states(walk)
-    assert states["Holder"] == ("added_by_you", None)
-    assert states["Mine"] == (None, None)
-    assert summary["kept"] == 1
-
-
 def test_a_named_option_whose_search_failed_still_holds_its_place(conn: Connection) -> None:
     walk = _Walk(conn)
     _listed(walk, ["A", "B"])

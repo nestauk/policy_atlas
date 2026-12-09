@@ -15,9 +15,8 @@ shortlist walk (an appetite change or Suggest more). It is not a spine step:
 a :class:`ShortlistFailure` ends the walk ``degraded``, and the previous places
 stay, because every write of the proposal happens after the model call. The
 earlier writes are the clearing of picks whose option was since excluded or
-merged, and the settling of the places of options the user named at planning
-(a merged one's place moves to the option that holds it; an excluded one holds
-none), which stand whatever the call does.
+merged, and the clearing of the place of an option the user named at planning
+that ``constrain`` excluded, which stand whatever the call does.
 
 Code checks only the hard things (plan P5): every pick is a candidate, none
 twice, exactly as many as asked, each reason and the note present, short
@@ -134,13 +133,12 @@ def _clear_lost_picks(conn: Connection, task_id: uuid.UUID) -> int:
 
 
 def _settle_named_places(conn: Connection, task_id: uuid.UUID) -> None:
-    """Settle the places of the options the user named at planning.
+    """Clear the place of an option the user named at planning that ``constrain`` excluded.
 
     Such an option is minted holding an *added by you* place (``origin =
     "added_by_you"`` with a ``created_by_run_id``; one added at the review has
-    none). Two cases move that place: one that clustering merged gives it to
-    the included option that holds it, unless the reader set that option
-    aside; one that ``constrain`` excluded holds none.
+    none). It is never merged away (``merge_protected``), so only an exclusion
+    moves that place.
     """
     named = (
         (option.c.task_id == task_id)
@@ -148,27 +146,6 @@ def _settle_named_places(conn: Connection, task_id: uuid.UUID) -> None:
         & option.c.created_by_run_id.is_not(None)
         & (option.c.shortlist_state == "added_by_you")
     )
-    merged = conn.execute(
-        select(option.c.option_id, option.c.merged_into_option_id).where(
-            named & option.c.merged_into_option_id.is_not(None)
-        )
-    ).all()
-    if merged:
-        conn.execute(
-            option.update()
-            .where(option.c.option_id.in_([row.merged_into_option_id for row in merged]))
-            .where(option.c.state == "included")
-            .where(option.c.merged_into_option_id.is_(None))
-            .where(
-                option.c.shortlist_state.is_(None) | (option.c.shortlist_state == "proposed")
-            )
-            .values(shortlist_state="added_by_you", shortlist_reason=None)
-        )
-        conn.execute(
-            option.update()
-            .where(option.c.option_id.in_([row.option_id for row in merged]))
-            .values(shortlist_state=None, shortlist_reason=None)
-        )
     conn.execute(
         option.update()
         .where(named & (option.c.state == "excluded"))

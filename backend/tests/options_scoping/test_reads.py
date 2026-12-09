@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -563,6 +565,57 @@ def test_a_landed_document_is_read_before_the_fetch_stage_returns(engine: Engine
         assert seen == [True]
         assert summary["first_read"]["read"] == 2
         assert summary["fetch_failed"] == 2
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_failed_fetch_stage_drops_the_reads_still_waiting(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id: uuid.UUID | None = None
+    release = threading.Event()
+    three_submitted = threading.Event()
+    failed = threading.Event()
+    submitted: list[object] = []
+    calls_after_failure: list[bool] = []
+
+    class _Pool(ThreadPoolExecutor):
+        # Cancels the waiting reads before the running one may finish, so no
+        # worker can pick up a waiting read in between.
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+            submitted.append(fn)
+            if len(submitted) == 3:
+                three_submitted.set()
+            return super().submit(fn, *args, **kwargs)
+
+        def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+            super().shutdown(wait=False, cancel_futures=cancel_futures)
+            release.set()
+            super().shutdown(wait=wait)
+
+    monkeypatch.setattr(first_read_module, "FIRST_READ_WIDTH", 1)
+    monkeypatch.setattr(first_read_module, "ThreadPoolExecutor", _Pool)
+
+    def answer(_messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        calls_after_failure.append(failed.is_set())
+        assert release.wait(30)
+        return _wire([])
+
+    def fail_the_stage() -> None:
+        assert three_submitted.wait(30)
+        failed.set()
+        raise RuntimeError("the fetch stage failed")
+
+    try:
+        task_id, walk, docs = _landing_walk(engine, 4)
+        queue = _LandingQueue(engine, docs)
+        # Three documents have landed and been handed over; one read runs, two wait.
+        queue.at_wait[4] = fail_the_stage
+
+        with pytest.raises(RuntimeError, match="the fetch stage failed"):
+            _ingest_with_reader(engine, task_id, walk, queue, StubReadsBackend(answer))
+
+        assert calls_after_failure == [False]
     finally:
         _cleanup(engine, task_id)
 

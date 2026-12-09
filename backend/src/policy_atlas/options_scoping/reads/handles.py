@@ -35,7 +35,7 @@ _CITED = rf"\bD{_HEX}\b(?:\s+L\d+(?:\s*[-\u2013\u2014]\s*L?\d+)?)?"
 # The spaces before a removed handle go with it, so no double space or space
 # before a full stop or comma is left; the rest of the text is not touched.
 _HANDLE_TOKENS = re.compile(
-    rf"[ \t]*(?:\[\s*{_CITED}(?:\s*[,;]\s*{_CITED})*\s*\]|{_CITED})"
+    rf"[ \t]*(?:\[\s*{_CITED}(?:\s*[,;]\s*{_CITED})*\s*\]|{_CITED})", re.IGNORECASE
 )
 
 

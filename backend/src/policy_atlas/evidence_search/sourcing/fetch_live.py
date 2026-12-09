@@ -908,12 +908,13 @@ def _unwraps_blocked_url(exc: BaseException) -> bool:
 
 def _log_refusal(url: str, response: httpx.Response) -> None:
     """Log a host's refusal: its HTTP status, the host that answered, and the
-    names of its response headers. Never a header value (a cookie or a token)."""
+    names of its response headers. Never a header value (a cookie or a token).
+    The host chooses the names, so at most 40 are kept, each cut to 64 characters."""
     log.info(
         "fetch_live.refused",
         status_code=response.status_code,
         host=urlsplit(url).hostname,
-        header_names=sorted(set(response.headers.keys())),
+        header_names=sorted({name[:64] for name in response.headers})[:40],
     )
 
 

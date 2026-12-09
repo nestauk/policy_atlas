@@ -1301,15 +1301,16 @@ def _fetch_next_body(doc: _DocState, fetcher: DocumentFetcher) -> _FetchStep:
             xml = _safe_fetch_xml(fetcher, doc.xml_pmcid, tss_id=doc.tss_id)
             if xml is None:
                 # No XML from Europe PMC: fall through to the next candidate,
-                # exactly as a failed URL does.
-                doc.attempts.append(f"{_redact_url(url)}: not_found")
-                doc.fetch_failure_reasons.append("not_found")
+                # exactly as a failed URL does. The hook's ``None`` does not tell a
+                # missing article from a transport failure, so it passes (``fetch_error``).
+                doc.attempts.append(f"{_redact_url(url)}: fetch_error")
+                doc.fetch_failure_reasons.append("fetch_error")
                 doc.reason = _highest_priority_fetch_reason(doc.fetch_failure_reasons)
                 log.info(
                     "fulltext.fetch_attempt",
                     tss_id=str(doc.tss_id),
                     url=_redact_url(url),
-                    outcome="not_found",
+                    outcome="fetch_error",
                 )
                 continue
             bytes_fetched += len(xml)

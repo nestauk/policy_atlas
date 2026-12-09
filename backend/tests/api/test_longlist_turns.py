@@ -31,6 +31,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api import longlist_turns
+from policy_atlas.api.assessment_start import open_assessment_walk
 from policy_atlas.api.chat_scope import build_chat_readers, resolve_terminal_run_components
 from policy_atlas.api.deps import (
     get_agent_backend,
@@ -1109,6 +1110,43 @@ def test_a_refused_assessment_becomes_a_reply_and_starts_nothing(
         stored = _latest_row(engine, built.task_id)
         assert stored.reply == body["reply"]
         assert stored.task_agent_state["pending"]["verb"] == "assess"
+
+
+def test_an_assessment_that_fails_to_open_says_so_and_can_be_confirmed_again(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The open is replaced, not the executor: a failed submit leaves the admitted
+    # run's rows behind, and they refuse the retry as an active run.
+    calls: list[int] = []
+
+    def open_fails_once(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("the database went away")
+        return open_assessment_walk(*args, **kwargs)
+
+    monkeypatch.setattr(longlist_turns, "open_assessment_walk", open_fails_once)
+    holder = _Holder(_agent(_sort("assess")))
+    executor = RecordingExecutor()
+    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        failed = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert failed.status_code == 500, failed.text
+        stored = _latest_row(engine, built.task_id)
+        assert stored.reply == longlist_turns.ASSESS_FAILED_REPLY
+        assert stored.task_agent_state["pending"]["verb"] == "assess"
+        assert executor.submitted == []
+
+        retried = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["kind"] == "action"
+        assert len(executor.submitted) == 1
+        end_walks(engine, built.task_id)
 
 
 def test_the_sort_keeps_an_assess_verdict() -> None:

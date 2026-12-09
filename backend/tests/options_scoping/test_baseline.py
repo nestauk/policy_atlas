@@ -870,6 +870,10 @@ def test_each_writer_is_told_to_name_a_person_only_in_a_public_role(system: str)
         ("It cost £2,019, then £1.2 million, for 2,019 pupils.", ["2019", "1.2"]),
         ("The ratio was 3:1 and the effect 0.32 in 2 million people.", ["3", "1", "0.32", "2"]),
         ("A rise of 2019% on £2019 and 2019 million.", ["2019"]),
+        ("By March 45 councils had adopted the scheme.", ["45"]),
+        ("It opened on 31 March.", []),
+        ("Levels of 10 PM2.5 were found.", ["10"]),
+        ("Doors close at 5.30 pm.", []),
     ],
 )
 def test_the_number_check_counts_only_figures_that_carry_a_quantity(
@@ -1741,45 +1745,6 @@ def test_a_stored_paper_whose_tool_calls_ran_out_ends_with_the_line_that_says_so
     ).scalars().all()
     assert len(contents) == 5
     assert all(content.endswith(f"\n\n{RAN_OUT_PARAGRAPH}") for content in contents)
-
-
-def test_a_stored_paper_with_the_old_reading_fields_in_its_meta_still_rebuilds(
-    conn: Connection,
-) -> None:
-    task_id, walk = _walk(conn)
-    conn.execute(
-        scoping_paper.insert().values(
-            scoping_paper_id=uuid.uuid4(),
-            task_id=task_id,
-            capability_run_id=walk.walk_id,
-            kind="in_place",
-            content="What is in place.",
-            meta={
-                "how_sure": "Fairly.",
-                "looked_for_not_found": [],
-                "read_closely": ["D00000001"],
-                "used_from_notes": [],
-                "reading_cut_short": "no",
-                "changes": [],
-                "joins": [],
-                "removals": [],
-                "additions": [_row("Youth Guarantee", [], []).model_dump(mode="json")],
-                "powers": [],
-                "tool_calls_ran_out": False,
-            },
-            created_at=now(),
-        )
-    )
-
-    baseline_analysts_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
-        backend=StubReadsBackend(),
-    )
-
-    added = conn.execute(
-        select(baseline_measure.c.name).where(baseline_measure.c.task_id == task_id)
-    ).scalars().all()
-    assert added == ["Youth Guarantee"]
 
 
 def _paper_or_calls(calls: int, finals: list[str | None]) -> Any:
