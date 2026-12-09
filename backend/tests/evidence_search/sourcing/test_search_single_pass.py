@@ -949,7 +949,8 @@ def test_fanout_events_failed_variant_isolated(conn: Connection) -> None:
         generation_backend=_generation(),
     )
 
-    assert [call.query for call in overton.calls] == [intent, *PARAPHRASES]
+    # The Overton searches run side by side: sent in any order, recorded in plan order.
+    assert sorted(call.query for call in overton.calls) == sorted([intent, *PARAPHRASES])
     payloads = _payloads(conn, task_id)
     errored = [payload for payload in payloads if payload["status"] == "error"]
     assert len(errored) == 1
