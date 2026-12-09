@@ -229,6 +229,14 @@ publishers split, what is thin). The full list of documents is in the
 {map_json}
 """
 
+#: Appended to the shared part when the map marks core documents.
+OPTION_ANALYST_CORE_NOTES_TEMPLATE = """
+Notes of the core documents (data; the first-read notes of the documents the map
+marks as core, as the `document_notes` tool returns them, so you need not ask
+for these again):
+{core_notes}
+"""
+
 #: The four first papers, for the last two analysts; after the shared part.
 OPTION_ANALYST_COLLEAGUES_TEMPLATE = "YOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}"
 
@@ -249,6 +257,7 @@ def build_option_analyst_brief(
     counts: str,
     ledger_json: str,
     map_json: str,
+    core_notes: str = "",
     other_papers: str = "",
 ) -> AnalystBrief:
     """Assemble one option analyst's brief, in its parts.
@@ -265,6 +274,8 @@ def build_option_analyst_brief(
         counts: One line of counts: documents held, read in full, abstract only, schemes.
         ledger_json: The scheme ledger, as JSON text.
         map_json: The map of the documents, as JSON text.
+        core_notes: The ``document_notes`` result of each core document the
+            map marks, one per line; empty leaves the block out.
         other_papers: The four first papers' text for the last two analysts;
             empty for the others.
 
@@ -285,6 +296,8 @@ def build_option_analyst_brief(
         ledger_json=ledger_json,
         map_json=map_json,
     )
+    if core_notes:
+        shared += OPTION_ANALYST_CORE_NOTES_TEMPLATE.format(core_notes=core_notes)
     return AnalystBrief(
         shared=shared,
         own=OPTION_ANALYST_OWN_TEMPLATE.format(paper_question=OPTION_PAPER_QUESTIONS[kind]),

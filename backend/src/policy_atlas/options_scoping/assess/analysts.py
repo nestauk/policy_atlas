@@ -119,6 +119,26 @@ def papers_text(papers: Mapping[str, str]) -> str:
     )
 
 
+def core_notes(tools: DocumentTools, option_map: Mapping[str, Any] | None) -> str:
+    """The notes of each core document the option map marks, as the analysts' tool returns them.
+
+    Args:
+        tools: The analysts' read tools.
+        option_map: The stored option map.
+
+    Returns:
+        One line for each core document that is held: its ``document_notes``
+        result as the JSON text a tool result is sent as; empty when the map
+        marks none.
+    """
+    results = [tools.document_notes(entry["id"]) for entry in (option_map or {}).get("core", [])]
+    return "\n".join(
+        json.dumps(result, ensure_ascii=False, sort_keys=True)
+        for result in results
+        if "error" not in result
+    )
+
+
 def option_analysts_scope(
     conn: Connection,
     *,
@@ -176,6 +196,7 @@ def option_analysts_scope(
         "counts": counts_line(tools.catalogue()["documents"], row.scheme_ledger),
         "ledger_json": ledger_json(row.scheme_ledger),
         "map_json": json.dumps(row.map or {}, ensure_ascii=False, indent=1),
+        "core_notes": core_notes(tools, row.map),
     }
     texts: dict[str, str] = {kind: paper.content for kind, paper in stored.papers.items()}
     made: dict[str, AnalystResult] = {}

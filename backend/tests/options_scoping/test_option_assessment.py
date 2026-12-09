@@ -63,6 +63,7 @@ from policy_atlas.options_scoping.reads.reads_backend import (
     StubReadsBackend,
     _data_after,
 )
+from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.runner import RunnerBackends
 from tests.api.org_support import tenancy_client
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
@@ -729,6 +730,42 @@ def test_a_leader_that_fails_still_frees_its_followers(
     assert at["takes starts"] - at["status starts"] < 60
     (row,) = _assessments(engine, option_id)
     assert {"views", "takes"} <= set(_papers(engine, row.option_assessment_id))
+
+
+def _map_with_every_document_core(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    mapped = _map(messages).model_dump()
+    catalogue = _data_after(messages, "notes cover):")
+    mapped["core"] = [{"id": entry["id"], "why": "Stub."} for entry in catalogue]
+    return OptionMapWire.model_validate(mapped)
+
+
+def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_returns_them(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    backend = _Analysts(answers={"option_map": _map_with_every_document_core})
+    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+
+    (row,) = _assessments(engine, option_id)
+    core = [entry["id"] for entry in row.map["core"]]
+    assert core
+    with engine.connect() as conn:
+        tools = DocumentTools(
+            db=conn,
+            task_id=row.task_id,
+            held=frozenset(_documents(engine, row.task_id).values()),
+            purpose="analyst",
+            step="option_analyst",
+            prompt_version="v1",
+        )
+        expected = [
+            json.dumps(tools.document_notes(handle), ensure_ascii=False, sort_keys=True)
+            for handle in core
+        ]
+    shared = {opening[-1]["content"][0]["text"] for _, opening, _ in backend.analyst_calls}
+    (text,) = shared  # one shared part for all six papers
+    assert "Notes of the core documents" in text
+    for notes in expected:
+        assert f"\n{notes}\n" in text
 
 
 def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
