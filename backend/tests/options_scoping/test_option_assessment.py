@@ -13,6 +13,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +29,15 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api.deps import get_executor, get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
+    capability_run,
     chunk,
     chunk_embedding,
     document_read,
     option,
     option_assessment,
+    runs,
     scoping_paper,
+    source_screening_result,
     source_snapshot,
     task_source_snapshot,
 )
@@ -46,6 +50,7 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
     build_option_analyst_brief,
     option_paper_wire,
 )
+from policy_atlas.options_scoping.assess.inputs import held_documents
 from policy_atlas.options_scoping.assess.limits import OPTION_LANE_SEARCH_LIMIT
 from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
 from policy_atlas.options_scoping.assess.placement_prompt import (
@@ -71,7 +76,14 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _Built, _org_build
-from tests.helpers import oa_record, seed_baseline, structured_response
+from tests.helpers import (
+    oa_record,
+    seed_baseline,
+    seed_ingested_full_text,
+    seed_screening_result,
+    seed_source,
+    structured_response,
+)
 from tests.options_scoping.test_assessment_walks import _assess, _shortlist
 
 #: The record each lane's stub query finds; ``against`` finds one the screen drops.
@@ -527,6 +539,154 @@ def test_a_failed_screen_batch_keeps_its_documents(
     assert len(decisions) == 3
     assert all(item["keep"] is True and item["screened"] is False for item in decisions)
     assert row.basis["held"] == 3
+
+
+def _baseline_documents(
+    engine: Engine, seeded: dict[str, uuid.UUID] | None = None
+) -> Callable[[_Built, uuid.UUID], None]:
+    """Seed a baseline whose screen kept three documents: two held in full, one not.
+
+    ``seeded`` receives each document's row by title.
+    """
+
+    def before(built: _Built, option_id: uuid.UUID) -> None:
+        with engine.begin() as conn:
+            seed_baseline(
+                conn, task_id=built.task_id, scope_id=built.scope_id, run_id=built.run_id
+            )
+            scope_id = conn.execute(
+                select(capability_run.c.evidence_scope_id)
+                .join(runs, runs.c.capability_run_id == capability_run.c.capability_run_id)
+                .where(runs.c.run_id == built.run_id)
+            ).scalar_one()
+            for title, in_full in (
+                ("Baseline paper kept", True),
+                ("Dropped baseline paper", True),
+                ("Baseline paper with an abstract only", False),
+            ):
+                _, tss_id = seed_source(
+                    conn,
+                    built.task_id,
+                    {"title": title, "abstract": "An abstract.", "backend": "openalex"},
+                )
+                seed_screening_result(conn, built.task_id, built.run_id, scope_id, tss_id)
+                if seeded is not None:
+                    seeded[title] = tss_id
+                if in_full:
+                    seed_ingested_full_text(conn, tss_id=tss_id, chunks=["Full text."])
+                    conn.execute(
+                        document_read.insert().values(
+                            document_read_id=uuid.uuid4(),
+                            task_id=built.task_id,
+                            task_source_snapshot_id=tss_id,
+                            purpose="first_read",
+                            step="first_read",
+                            prompt_version="first_read_v1",
+                            line_policy="lines_v1",
+                            content={"notes": []},
+                            created_at=datetime.now(UTC),
+                        )
+                    )
+
+    return before
+
+
+def _screen_drops_dropped(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    """Keep every document whose title does not start with "Dropped"."""
+    documents = _data_after(messages, "the lane\nthat found it):")
+    return OptionScreenWire.model_validate(
+        {
+            "decisions": [
+                {
+                    "id": item["id"],
+                    "keep": not str(item["title"]).startswith("Dropped"),
+                    "about": "option",
+                    "worth": 3,
+                    "why": "Stub.",
+                }
+                for item in documents
+            ]
+        }
+    )
+
+
+def _option_screen_rows(engine: Engine, scope_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    with engine.connect() as conn:
+        return {
+            row.task_source_snapshot_id: row.status
+            for row in conn.execute(
+                select(
+                    source_screening_result.c.task_source_snapshot_id,
+                    source_screening_result.c.status,
+                )
+                .where(source_screening_result.c.evidence_scope_id == scope_id)
+                .where(source_screening_result.c.screen_stage == 1)
+            )
+        }
+
+
+def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_option(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    built, option_id = _run(
+        engine,
+        tmp_path,
+        walk_executor,
+        _Analysts(answers={"option_screen": _screen_drops_dropped}),
+        before=_baseline_documents(engine),
+    )
+
+    (row,) = _assessments(engine, option_id)
+    documents = _documents(engine, built.task_id)
+    kept = documents["Baseline paper kept"]
+    dropped = documents["Dropped baseline paper"]
+    abstract_only = documents["Baseline paper with an abstract only"]
+    screen_rows = _option_screen_rows(engine, row.evidence_scope_id)
+    with engine.connect() as conn:
+        held = held_documents(conn, task_id=built.task_id, scope_id=row.evidence_scope_id)
+        first_reads = conn.execute(
+            select(func.count())
+            .select_from(document_read)
+            .where(document_read.c.task_source_snapshot_id == kept)
+            .where(document_read.c.purpose == "first_read")
+        ).scalar_one()
+
+    assert screen_rows[kept] == "relevant"
+    assert kept in held
+    assert row.basis["documents"][str(kept)]["from_baseline"] is True
+    assert first_reads == 1
+    assert screen_rows[dropped] == "not_relevant"
+    assert dropped not in held
+    assert abstract_only not in screen_rows
+    assert str(abstract_only) not in row.basis["documents"]
+    assert row.basis["documents_found"] == 3
+    assert row.basis["held_from_baseline"] == 1
+
+
+def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    def broken(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        raise RuntimeError("the screen call failed")
+
+    built, option_id = _run(
+        engine,
+        tmp_path,
+        walk_executor,
+        _Analysts(answers={"option_screen": broken}),
+        before=_baseline_documents(engine),
+    )
+
+    (row,) = _assessments(engine, option_id)
+    documents = _documents(engine, built.task_id)
+    with engine.connect() as conn:
+        held = set(held_documents(conn, task_id=built.task_id, scope_id=row.evidence_scope_id))
+    assert documents["A review of effects"] in held
+    assert documents["Dropped paper"] in held
+    assert documents["Baseline paper kept"] not in held
+    assert documents["Dropped baseline paper"] not in held
+    assert row.basis["held"] == 3
+    assert row.basis["held_from_baseline"] == 0
 
 
 def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(

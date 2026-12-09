@@ -16,14 +16,21 @@ Each decision is stored twice:
 - on the assessment, in ``basis.documents``, keyed by ``task_source_snapshot_id``:
   ``keep``, ``about`` (option, relative or neither), ``worth``, ``why``,
   ``lane`` (the first lane, in lane order, whose search returned the
-  document) and ``screened`` (``False`` when its batch failed).
+  document), ``screened`` (``False`` when its batch failed) and, for a
+  document carried from the baseline, ``from_baseline: true``.
+
+The baseline's documents whose full text the task already holds are screened
+for the option too (carried from the baseline): those the baseline's own screen
+kept, to the baseline's read limit, that the option's searches did not find.
+They are batched apart from the option's own documents, are never fetched or
+read again, and a carried batch whose call fails is dropped, not kept.
 
 A retracted document is excluded as the built screen excludes it, with no
 call: an ``excluded_retracted`` screening row, and ``keep: false`` with
 ``retracted: true`` on the assessment.
 
 A batch whose call fails, or that leaves a document out, is tried once more;
-if it still fails its documents are kept (an analyst can ignore a document, not
+if it still fails the option's own documents are kept (an analyst can ignore a document, not
 find a dropped one) and counted. A decision stored by any generation of the
 same option and design version is used again with no call.
 """
@@ -45,8 +52,10 @@ from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import (
+    capability_run,
     event_log,
     source_screening_result,
+    task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
 from policy_atlas.evidence_search.assess.screen import _is_retracted
@@ -69,11 +78,12 @@ from policy_atlas.options_scoping.assess.screen_prompt import (
 )
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
 from policy_atlas.options_scoping.assess.store import assessment_for_step, stored_for_option
+from policy_atlas.options_scoping.baseline.text import stored_baseline
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
-from policy_atlas.options_scoping.reads.first_read import document_metadata
+from policy_atlas.options_scoping.reads.first_read import chosen_documents, document_metadata
 from policy_atlas.options_scoping.reads.handles import document_handle
-from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
+from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT, FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 
@@ -203,6 +213,47 @@ def _screened_here(
     )
 
 
+def baseline_documents(conn: Connection, *, task_id: uuid.UUID) -> list[uuid.UUID]:
+    """The baseline's chosen documents whose full text the task already holds.
+
+    The documents the baseline's own screen kept (to ``BASELINE_READ_LIMIT``,
+    in the baseline read's order), on the intent record of the walk that wrote
+    the task's latest baseline, whose full text is ``ingested``.
+
+    Args:
+        conn: Open connection.
+        task_id: The task.
+
+    Returns:
+        The task's document rows, in the baseline read's order; empty when the
+        task has no baseline.
+    """
+    baseline = stored_baseline(conn, task_id)
+    if baseline is None:
+        return []
+    scope_id = conn.execute(
+        select(capability_run.c.evidence_scope_id)
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == baseline.walk_id)
+    ).scalar_one_or_none()
+    if scope_id is None:
+        return []
+    chosen = chosen_documents(
+        conn, task_id=task_id, scope_id=scope_id, limit=BASELINE_READ_LIMIT
+    )
+    if not chosen:
+        return []
+    ingested = set(
+        conn.execute(
+            select(task_source_snapshot.c.task_source_snapshot_id)
+            .where(task_source_snapshot.c.task_id == task_id)
+            .where(task_source_snapshot.c.task_source_snapshot_id.in_(chosen))
+            .where(task_source_snapshot.c.full_text_status == "ingested")
+        ).scalars()
+    )
+    return [tss_id for tss_id in chosen if tss_id in ingested]
+
+
 def _confidence(decision: Mapping[str, Any]) -> float:
     worth = decision.get("worth")
     if not decision.get("screened") or worth is None:
@@ -220,7 +271,7 @@ def option_screen_scope(
     backend: ReadsBackend,
     connect: ConnectFactory,
 ) -> dict[str, Any]:
-    """Screen every document the option's searches found, and store each decision.
+    """Screen every document the option's searches found, and the baseline's held in full.
 
     Args:
         conn: The step's connection; its writes commit with the step.
@@ -234,8 +285,9 @@ def option_screen_scope(
     Returns:
         ``screened`` (decided by a call now), ``relevant`` (kept),
         ``dropped``, ``reused`` (decisions of an earlier generation),
-        ``failed_batches``, ``kept_unscreened`` (kept because their batch
-        failed) and ``usage_totals``.
+        ``failed_batches``, ``kept_unscreened`` (the option's own documents
+        kept because their batch failed), ``held_from_baseline`` (carried
+        documents kept now) and ``usage_totals``.
     """
     del connect
     row = assessment_for_step(conn, task_id=task_id, context=context)
@@ -245,7 +297,13 @@ def option_screen_scope(
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     option_words = option_text(option_row(conn, task_id=task_id, option_id=row.option_id))
     mechanism, relatives_json = search_plan_parts(row.search_plan)
-    found = scope_documents(conn, task_id=task_id, scope_id=context.scope_id)
+    own = scope_documents(conn, task_id=task_id, scope_id=context.scope_id)
+    own_set = set(own)
+    from_baseline = [
+        tss_id for tss_id in baseline_documents(conn, task_id=task_id) if tss_id not in own_set
+    ]
+    carried = set(from_baseline)
+    found = [*own, *from_baseline]
     done = _screened_here(conn, scope_id=context.scope_id, ids=found)
     todo = [tss_id for tss_id in found if tss_id not in done]
     metadata = document_metadata(conn, task_id=task_id, ids=todo)
@@ -278,9 +336,14 @@ def option_screen_scope(
             decisions[tss_id] = {**earlier, "lane": lanes.get(tss_id) or earlier.get("lane")}
     reused = len(decisions) - len(retracted)
     to_call = [tss_id for tss_id in todo if tss_id not in decisions]
+    # Carried documents are batched apart: their failed batch is dropped, not kept.
     batches = [
-        to_call[start : start + OPTION_SCREEN_BATCH]
-        for start in range(0, len(to_call), OPTION_SCREEN_BATCH)
+        group[start : start + OPTION_SCREEN_BATCH]
+        for group in (
+            [tss_id for tss_id in to_call if tss_id not in carried],
+            [tss_id for tss_id in to_call if tss_id in carried],
+        )
+        for start in range(0, len(group), OPTION_SCREEN_BATCH)
     ]
 
     def screen(batch: list[uuid.UUID]) -> CallOutcome[dict[str, ScreenDecision]]:
@@ -312,8 +375,13 @@ def option_screen_scope(
             answered = outcome.value or {}
             if outcome.value is None:
                 failed_batches += 1
+                is_carried = batch[0] in carried
+                log.warning(
+                    "option_screen.batch_failed", documents=len(batch), from_baseline=is_carried
+                )
+                if is_carried:
+                    continue  # dropped: no decision, so a later run screens them again
                 kept_unscreened += len(batch)
-                log.warning("option_screen.batch_failed", documents=len(batch))
             for tss_id in batch:
                 answer = answered.get(document_handle(tss_id))
                 decisions[tss_id] = (
@@ -328,6 +396,11 @@ def option_screen_scope(
                     }
                 ) | {"lane": lanes.get(tss_id)}
 
+    todo = [tss_id for tss_id in todo if tss_id in decisions]
+    for tss_id in todo:
+        decisions[tss_id].pop("from_baseline", None)
+        if tss_id in carried:
+            decisions[tss_id]["from_baseline"] = True
     now = datetime.now(UTC)
     rows = [
         {
@@ -380,6 +453,9 @@ def option_screen_scope(
         "failed_batches": failed_batches,
         "kept_unscreened": kept_unscreened,
         "excluded_retracted": len(retracted),
+        "held_from_baseline": sum(
+            1 for tss_id in todo if tss_id in carried and decisions[tss_id]["keep"]
+        ),
         "usage_totals": usage.payload(),
     }
     log.info(
