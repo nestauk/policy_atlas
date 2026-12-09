@@ -228,8 +228,8 @@ def merge_protected(row: Any) -> bool:
 def _plan_data(plan: ScopingPlan) -> dict[str, object]:
     """The plan fields the per-option prompt reads.
 
-    The question, the target unit, the intended change and the outcomes as
-    the plan holds them (R4, AM7): the exact target unit, never the screen's
+    The question, the target unit, the intended change, the outcomes and
+    the assumptions as the plan holds them (R4, AM7): the exact target unit, never the screen's
     widened sentence. Where itself is not included; the place rule is words
     in the prompt (R74).
 
@@ -237,13 +237,14 @@ def _plan_data(plan: ScopingPlan) -> dict[str, object]:
         plan: The validated scoping plan.
 
     Returns:
-        ``{"question", "target_unit", "intended_change", "outcomes"}``.
+        ``{"question", "target_unit", "intended_change", "outcomes", "assumptions"}``.
     """
     return {
         "question": plan.question,
         "target_unit": plan.target_unit.text,
         "intended_change": plan.intended_change.text,
         "outcomes": [outcome.text for outcome in plan.outcomes],
+        "assumptions": list(plan.assumptions),
     }
 
 

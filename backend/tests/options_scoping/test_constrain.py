@@ -1213,6 +1213,7 @@ def test_the_plan_data_reaches_the_prompt_as_the_plan_holds_it(conn: Connection)
             "origin": "from_your_question",
         },
         constraints=[_requirement(council)],
+        assumptions=["Funding stays at this year's level"],
     )
     walk = _Walk(conn, plan)
     walk.option("Youth guarantee")
@@ -1227,6 +1228,7 @@ def test_the_plan_data_reaches_the_prompt_as_the_plan_holds_it(conn: Connection)
         "target_unit": "16 to 24 year olds",
         "intended_change": "Reduce the number of young people not in work in the UK",
         "outcomes": ["the NEET rate"],
+        "assumptions": ["Funding stays at this year's level"],
     }
     assert "place_removed" not in _latest(walk).provenance["constrain"]
     assert sent["requirements"][0] == {"id": "req-1", "text": council}
@@ -1565,6 +1567,7 @@ def test_the_batches_and_the_distinct_call_get_no_who_decides_line_and_no_where(
         "target_unit",
         "intended_change",
         "outcomes",
+        "assumptions",
     }
 
 
