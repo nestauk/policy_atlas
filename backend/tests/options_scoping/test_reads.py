@@ -227,30 +227,28 @@ def _wire(notes: list[ReadNote]) -> FirstReadWire:
     )
 
 
-def _note(quote: str) -> ReadNote:
+def _note(line_from: int, line_to: int) -> ReadNote:
     return ReadNote(
-        topic="problem", note="A note.", basis="measured", quote=quote, line_from=1, line_to=1
+        topic="problem", note="A note.", basis="measured", line_from=line_from, line_to=line_to
     )
 
 
 # --- the first read -----------------------------------------------------------
 
 
-def test_a_note_whose_quote_is_not_in_the_text_is_removed_and_counted(conn: Connection) -> None:
+def test_a_note_whose_range_runs_past_the_text_is_dropped_and_counted(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
     tss_id = _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
-    backend = StubReadsBackend(
-        lambda _messages: _wire(
-            [_note("Fares rose by 12 percent"), _note("Fares fell by half")]
-        )
-    )
+    backend = StubReadsBackend(lambda _messages: _wire([_note(1, 1), _note(1, 2), _note(2, 1)]))
 
     summary = _first_read(conn, task_id, walk, backend)
 
     (row,) = _reads(conn, task_id, "first_read")
-    assert [note["quote"] for note in row.content["notes"]] == ["Fares rose by 12 percent"]
-    assert row.content["quotes_removed"] == 1
-    assert summary["quotes_removed"] == 1
+    assert [note["quote"] for note in row.content["notes"]] == [
+        "Fares rose by 12 percent in 2023."
+    ]
+    assert row.content["notes_out_of_range"] == 2
+    assert summary["notes_out_of_range"] == 2
     card = conn.execute(
         select(task_source_snapshot.c.card).where(
             task_source_snapshot.c.task_source_snapshot_id == tss_id
@@ -259,29 +257,34 @@ def test_a_note_whose_quote_is_not_in_the_text_is_removed_and_counted(conn: Conn
     assert card == "A council report on bus fares."
 
 
-def test_a_note_is_stored_with_the_lines_its_quote_is_found_on(conn: Connection) -> None:
+def test_a_note_is_stored_with_the_quote_taken_from_its_lines(conn: Connection) -> None:
     task_id, walk = _scoping_walk(conn)
-    _document_row(conn, task_id, walk, ["Bus use fell.", "Fares rose by 12 percent in 2023."])
-    backend = StubReadsBackend(lambda _messages: _wire([_note("Fares rose by 12 percent")]))
+    _document_row(
+        conn, task_id, walk, ["Bus use fell.", "Fares rose by  12 percent\nin 2023.", "End."]
+    )
+    backend = StubReadsBackend(lambda _messages: _wire([_note(2, 3)]))
 
     _first_read(conn, task_id, walk, backend)
 
     (row,) = _reads(conn, task_id, "first_read")
     (note,) = row.content["notes"]
-    assert (note["line_from"], note["line_to"]) == (2, 2)
+    assert (note["line_from"], note["line_to"]) == (2, 3)
+    assert note["quote"] == "Fares rose by 12 percent in 2023."
 
 
-def test_two_notes_that_quote_a_repeated_sentence_get_its_two_places(conn: Connection) -> None:
+def test_a_note_pointing_to_more_than_eight_lines_keeps_its_first_eight(
+    conn: Connection,
+) -> None:
     task_id, walk = _scoping_walk(conn)
-    _document_row(conn, task_id, walk, ["Fares rose.", "Bus use fell.", "Fares rose."])
-    backend = StubReadsBackend(
-        lambda _messages: _wire([_note("Fares rose."), _note("Fares rose.")])
-    )
+    _document_row(conn, task_id, walk, [f"Line {i}." for i in range(1, 13)])
+    backend = StubReadsBackend(lambda _messages: _wire([_note(2, 12)]))
 
     _first_read(conn, task_id, walk, backend)
 
     (row,) = _reads(conn, task_id, "first_read")
-    assert [(n["line_from"], n["line_to"]) for n in row.content["notes"]] == [(1, 1), (3, 3)]
+    (note,) = row.content["notes"]
+    assert (note["line_from"], note["line_to"]) == (2, 9)
+    assert note["quote"] == " ".join(f"Line {i}." for i in range(2, 10))
 
 
 def test_a_second_run_makes_no_second_first_read(conn: Connection) -> None:
@@ -797,6 +800,21 @@ def test_search_refuses_too_few_letters_and_too_many_words(conn: Connection) -> 
 
     assert "error" in tools.search_text("e")
     assert "error" in tools.search_text("a b c d e f g h i")
+
+
+def test_the_notes_tool_gives_a_first_read_note_with_the_quote_from_its_lines(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["Bus use fell.", "Fares rose\nby 12 percent."])
+    _first_read(conn, task_id, walk, StubReadsBackend(lambda _messages: _wire([_note(2, 3)])))
+
+    notes = _tools(conn, task_id, {own}).document_notes(document_handle(own))
+
+    (note,) = notes["notes"]
+    assert (note["quote"], note["line_from"], note["line_to"]) == (
+        "Fares rose by 12 percent.", 2, 3
+    )
 
 
 def test_notes_of_a_document_with_no_first_read_are_its_numbered_abstract(

@@ -223,6 +223,23 @@ def line_matcher(lines: Sequence[Line]) -> QuoteMatcher:
     return QuoteMatcher(build_basis([(str(line.number), line.text) for line in lines]))
 
 
+def lines_quote(lines: Sequence[Line], line_from: int, line_to: int) -> str | None:
+    """Return the words of lines ``line_from`` to ``line_to``, as one quote.
+
+    Args:
+        lines: The lines, numbered from 1, such as the part of a document sent.
+        line_from: The first line.
+        line_to: The last line.
+
+    Returns:
+        The lines joined with one space, with runs of whitespace made one
+        space; ``None`` when the range is outside ``lines`` or runs backwards.
+    """
+    if not 1 <= line_from <= line_to <= len(lines):
+        return None
+    return " ".join(" ".join(line.text for line in lines[line_from - 1 : line_to]).split())
+
+
 def quote_lines(
     lines: Sequence[Line], quote: str, *, matcher: QuoteMatcher | None = None
 ) -> tuple[int, int] | None:

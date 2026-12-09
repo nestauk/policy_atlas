@@ -305,6 +305,29 @@ def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
     assert kept["line_from"] is not None and kept["line_to"] >= kept["line_from"]
 
 
+def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+        """One note over the first two lines (or the one line) of the text sent."""
+        wire, _ = StubReadsBackend().first_read(messages)
+        text = str(messages[-1]["content"]).split("THE TEXT, with line numbers (data):", 1)[-1]
+        last = min(2, len(re.findall(r"^\d+\| ", text, re.MULTILINE)))
+        notes = [note.model_copy(update={"line_to": last}) for note in wire.notes[:1]]
+        return wire.model_copy(update={"notes": notes})
+
+    built, option_id = _run(
+        engine, tmp_path, walk_executor,
+        _Chained(responder=read, answers={"option_placement": _place()}),
+    )
+
+    chain = _row(engine, option_id).chain
+    (step,) = [link for link in chain["links"] if link["key"] == "s1"]
+    assert chain["counts"]["quotes_removed"] == 0
+    assert len(step["placements"]) == 2
+    assert all(p["quote"] and p["line_from"] is not None for p in step["placements"])
+
+
 def test_a_steps_stored_balance_is_link_verdict_over_its_stored_placements(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:

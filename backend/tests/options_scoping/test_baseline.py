@@ -69,6 +69,7 @@ from policy_atlas.options_scoping.reads.analyst_prompt import (
     AnalystBrief,
     AnalystPaperWire,
 )
+from policy_atlas.options_scoping.reads.first_read import first_read_scope
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import ANALYST_CALLS_PER_TURN, READ_LINES_MAX
 from policy_atlas.options_scoping.reads.reads_backend import (
@@ -1078,6 +1079,32 @@ def _measures_read(conn: Connection, task_id: uuid.UUID, walk: Any, doc: uuid.UU
             created_at=now(),
         )
     )
+
+
+def test_the_ledger_call_gets_a_first_read_notes_quote_taken_from_its_lines(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _document(conn, task_id, walk, ["Intro.", "The fare cap started", "in April 2024."])
+
+    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+        wire, _ = StubReadsBackend().first_read(messages)
+        note = wire.notes[0].model_copy(update={"topic": "measures", "line_from": 2, "line_to": 3})
+        return wire.model_copy(update={"notes": [note]})
+
+    first_read_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        backend=StubReadsBackend(read),
+    )
+    backend = StubReadsBackend()
+
+    measures_ledger_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+    )
+
+    parts = [m for step, m in backend.structured_calls if step == "measures_ledger_part"]
+    assert parts
+    assert "The fare cap started in April 2024." in str(parts[0][-1]["content"])
 
 
 def test_the_merge_joins_and_drops_part_rows_by_id_and_stores_the_unions(

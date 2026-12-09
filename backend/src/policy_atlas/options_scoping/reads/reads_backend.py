@@ -411,7 +411,7 @@ _FIRST_LINE = re.compile(r"^(\d+)\| (.+)$", re.MULTILINE)
 
 
 def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
-    """A first read whose one note quotes the first numbered line it was sent."""
+    """A first read whose one note points to the first numbered line it was sent."""
     content = str(messages[-1].get("content", ""))
     first = _FIRST_LINE.search(content.split("THE TEXT, with line numbers (data):", 1)[-1])
     notes = (
@@ -420,7 +420,6 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
                 topic="problem",
                 note="Stub note.",
                 basis="measured",
-                quote=" ".join(first.group(2).split()[:40]),
                 line_from=int(first.group(1)),
                 line_to=int(first.group(1)),
             )

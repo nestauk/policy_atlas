@@ -2,16 +2,17 @@
 
 For each document of the scope that passed the screen, best screen result
 first and up to a limit, one model call reads the numbered text and returns
-notes (each with an exact quote and its lines), an outline and a card. A
+notes (each pointing to a range of lines), an outline and a card. A
 document that already has a first read in this task is skipped, so a rerun
 makes no second read; one read by another walk while this call ran is checked
-again just before the store and not stored twice. Each note's quote is checked
-against the text sent with the shared ``QuoteMatcher``; a note whose quote is
-not found is removed and counted, and a kept note's lines are the ones its quote
-is found on. The read is stored as one ``document_read`` row and the card on the
-task's document row, in a short transaction of its own when the caller gives
-one, so reads already made outlast a failure of the step. A failed call for one
-document is counted and logged; it does not fail the step.
+again just before the store and not stored twice. Each note's quote is taken
+from its lines in the text sent; a note whose range is outside that text or runs
+backwards is removed and counted, and a range longer than
+:data:`NOTE_MAX_LINES` is cut to its first lines. The read is stored as one
+``document_read`` row and the card on the task's document row, in a short
+transaction of its own when the caller gives one, so reads already made
+outlast a failure of the step. A failed call for one document is counted and
+logged; it does not fail the step.
 
 The same reads can start earlier: :class:`LandedFirstReader` is handed each
 document as the full-text stage lands it and reads it on its own thread, while
@@ -65,9 +66,8 @@ from policy_atlas.options_scoping.reads.limits import (
 from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
     DocumentText,
-    line_matcher,
+    lines_quote,
     load_documents,
-    quote_lines,
     render_lines,
 )
 from policy_atlas.options_scoping.reads.reads_backend import FIRST_READ_STEP, ReadsBackend
@@ -78,6 +78,9 @@ log = structlog.get_logger()
 
 #: What the analyst is working on, when the caller names nothing else.
 CURRENT_SITUATION = "the current situation"
+
+#: The most lines a first-read note points to; a longer range keeps its first lines.
+NOTE_MAX_LINES = 8
 
 #: The registry name of the full-text stage whose summary carries the early reads.
 _INGEST_COMPONENT = "ingest_full_text"
@@ -101,7 +104,7 @@ class _Tally:
     raced: int = 0
     empty: int = 0
     cut: int = 0
-    quotes_removed: int = 0
+    notes_out_of_range: int = 0
     failed_documents: list[str] = field(default_factory=list)
     usage: UsageAccumulator = field(default_factory=UsageAccumulator)
 
@@ -206,17 +209,18 @@ def _call(
 
 def _content(job: _Job, wire: FirstReadWire) -> dict[str, Any]:
     sent = job.document.lines[: job.sent]
-    # A note's lines are where its quote is found, not the numbers the model gave.
-    matcher = line_matcher(sent)
-    found = [(note, quote_lines(sent, note.quote, matcher=matcher)) for note in wire.notes]
-    kept = [
-        note.model_copy(update={"line_from": at[0], "line_to": at[1]})
-        for note, at in found
-        if at is not None
-    ]
+    kept: list[dict[str, Any]] = []
+    for note in wire.notes:
+        # A longer range is cut to its first lines; the stored end is the cut one.
+        line_to = min(note.line_to, note.line_from + NOTE_MAX_LINES - 1)
+        quote = lines_quote(sent, note.line_from, line_to) if note.line_to <= len(sent) else None
+        if quote is not None:
+            kept.append(
+                {**note.model_dump(mode="json"), "quote": quote, "line_to": line_to}
+            )
     content = wire.model_dump(mode="json")
-    content["notes"] = [note.model_dump(mode="json") for note in kept]
-    content["quotes_removed"] = len(wire.notes) - len(kept)
+    content["notes"] = kept
+    content["notes_out_of_range"] = len(wire.notes) - len(kept)
     content["text_kind"] = job.document.text_kind
     content["snapshot_id"] = str(job.document.snapshot_id)
     scrubbed: dict[str, Any] = scrub_nul_deep(content)
@@ -258,7 +262,8 @@ def first_read_scope(
         included, and a read that failed while the walk's fetch stage ran,
         which is not tried again), ``failed_documents`` (their titles),
         ``empty`` (no text to read), ``cut`` (texts cut at the line limit),
-        ``quotes_removed``, and ``usage_totals``.
+        ``notes_out_of_range`` (notes dropped because their line range is
+        outside the text sent or runs backwards), and ``usage_totals``.
     """
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     capability_run_id = _capability_run_id(conn, run_id)
@@ -315,7 +320,7 @@ def first_read_scope(
         "failed_documents": sorted(tally.failed_documents),
         "empty": tally.empty,
         "cut": tally.cut,
-        "quotes_removed": tally.quotes_removed,
+        "notes_out_of_range": tally.notes_out_of_range,
         "usage_totals": tally.usage.payload(),
     }
     log.info("first_read.summary", **summary)
@@ -411,7 +416,7 @@ def _settle(
         log.warning("first_read.document_failed", task_source_snapshot_id=str(job.tss_id))
         return
     content = _content(job, outcome.value)
-    tally.quotes_removed += content["quotes_removed"]
+    tally.notes_out_of_range += content["notes_out_of_range"]
     now = datetime.now(UTC)
     with store() as db:
         # Another walk on the task may have read it meanwhile: the
@@ -562,7 +567,7 @@ class LandedFirstReader:
             ``read``, ``already_read`` (stored by another walk meanwhile),
             ``failed`` with ``failed_documents`` (titles) and ``failed_ids``
             (titles by document id, which the ``first_read`` step of this walk
-            does not try again), ``empty``, ``cut``, ``quotes_removed`` and
+            does not try again), ``empty``, ``cut``, ``notes_out_of_range`` and
             ``usage_totals``.
         """
         self._inbox.put(None)
@@ -577,7 +582,7 @@ class LandedFirstReader:
             "failed_ids": {str(k): v for k, v in self._failed_titles.items()},
             "empty": tally.empty,
             "cut": tally.cut,
-            "quotes_removed": tally.quotes_removed,
+            "notes_out_of_range": tally.notes_out_of_range,
             "usage_totals": tally.usage.payload(),
         }
         log.info("first_read.landed_summary", **counts)

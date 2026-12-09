@@ -1,7 +1,7 @@
 """The first read of one document (``first_read_v1``).
 
 One call for each document on the cheap model: notes in the model's own words,
-each with an exact quote and its line numbers, an outline of the text, and a
+each pointing to the lines of the text that show it, an outline of the text, and a
 card (one or two sentences that say what the document is). Analysts later work
 from these notes and open the lines themselves when a detail matters.
 
@@ -53,9 +53,15 @@ class ReadNote(BaseModel):
         "stated_position",
         "authors_explanation",
     ]
-    quote: str = Field(description="The exact words from the text, at most 40 words.")
-    line_from: int
-    line_to: int
+    line_from: int = Field(
+        description="The first line of the passage that shows this note, as numbered in the text."
+    )
+    line_to: int = Field(
+        description=(
+            "The last line of that passage. Point to the lines that hold the figure "
+            "or the statement itself, at most 8 lines, not to the whole section."
+        )
+    )
 
 
 class NamedScheme(BaseModel):
@@ -150,7 +156,8 @@ Guidelines.
   the period and whether it was measured, forecast or modelled.
 - A date is noted with what it marks: announced, consulted on, due to start,
   started, ended. "Will" in an old document does not show that it happened.
-- The quote is copied exactly from the text, from the lines you give.
+- Each note points to the lines that show it: the first and last line of the
+  passage, as numbered in the text. Do not copy the passage out.
 - The outline covers the whole text in 5 to 25 parts (fewer for a short text).
   Say which parts hold tables of costs, results or legal text.
 
