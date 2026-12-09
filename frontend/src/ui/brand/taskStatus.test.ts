@@ -57,6 +57,23 @@ describe("taskStatusTone", () => {
   });
 });
 
+describe("a shortlist waiting for its owner's review", () => {
+  it("reads as a paused task, for the owner and for another viewer", () => {
+    expect(taskStatusWord("succeeded", { isOwner: true, awaitingShortlistReview: true })).toBe(
+      "Paused · waiting on you",
+    );
+    expect(
+      taskStatusWord("degraded", { isOwner: false, ownerName: "Grace Hopper", awaitingShortlistReview: true }),
+    ).toBe("Paused · waiting on Grace");
+    expect(taskStatusTone("succeeded", false, true)).toBe("paused");
+  });
+
+  it("reads Complete once nothing waits on the owner", () => {
+    expect(taskStatusWord("succeeded", { isOwner: true, awaitingShortlistReview: false })).toBe("Complete");
+    expect(taskStatusTone("succeeded", false, false)).toBe("complete");
+  });
+});
+
 describe("isStale", () => {
   it("is true only for a succeeded run with ended_at older than 12 months", () => {
     expect(isStale(run("succeeded", "2025-01-01T00:00:00Z"), NOW)).toBe(true);

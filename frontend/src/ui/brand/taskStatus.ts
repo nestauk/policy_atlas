@@ -6,8 +6,9 @@
  *
  * One separator, " · ", across the words. A paused run names who
  * it waits on: the reader ("waiting on you"), or the owner by first name, or
- * no one when it has no owner. An archived task
- * reads "Archived", whatever its last run.
+ * no one when it has no owner. A shortlist that waits for its owner's review
+ * reads as a paused task does. An archived task reads "Archived", whatever
+ * its last run.
  */
 
 import type { components } from "../../api/gen/types";
@@ -31,6 +32,9 @@ export type StatusContext = {
   archived?: boolean;
   /** A finished run old enough to read as stale (`isStale`). */
   stale?: boolean;
+  /** `TaskOut.awaiting_shortlist_review`: the shortlist waits for the
+   *  owner, so the task reads as paused. */
+  awaitingShortlistReview?: boolean;
 };
 
 /** A live run, before the caller adds its step. */
@@ -55,7 +59,7 @@ function firstName(name: string | null | undefined): string {
  */
 export function taskStatusWord(status: RunStatusLike, context: StatusContext = {}): string {
   if (context.archived === true) return "Archived";
-  switch (status) {
+  switch (context.awaitingShortlistReview === true ? "paused" : status) {
     case "running":
       return RUNNING_WORD;
     case "paused": {
@@ -83,13 +87,19 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
  * Args:
  *   status: The latest run's status, or none.
  *   archived: An archived task's mark is idle, whatever its last run.
+ *   awaitingShortlistReview: The shortlist waits for the owner: the paused
+ *     mark.
  *
  * Returns:
  *   The mark's tone.
  */
-export function taskStatusTone(status: RunStatusLike, archived = false): StatusTone {
+export function taskStatusTone(
+  status: RunStatusLike,
+  archived = false,
+  awaitingShortlistReview = false,
+): StatusTone {
   if (archived) return "idle";
-  switch (status) {
+  switch (awaitingShortlistReview ? "paused" : status) {
     case "running":
       return "running";
     case "paused":
@@ -168,3 +178,7 @@ export const READY_WORDS: Record<WalkKind, string> = {
   toc_check: "Evidence checked",
   toc_report_update: "Report ready",
 };
+
+/** The run trace's second line while a finished longlist or shortlist waits
+ *  for the owner's review (`TaskOut.awaiting_shortlist_review`). */
+export const SHORTLIST_REVIEW_GUIDANCE = "Check the shortlist and change it if you need to. Then click Assess.";

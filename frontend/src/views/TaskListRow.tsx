@@ -52,6 +52,8 @@ type TaskListRowProps = {
   ownerlessLabel?: string;
   /** `TaskOut.status === "archived"`: the status word is "Archived". */
   archived?: boolean;
+  /** `TaskOut.awaiting_shortlist_review`: the row reads as paused. */
+  awaitingShortlistReview?: boolean;
 };
 
 /** One task row: name (optional project prefix), capability, aligned status, [owner], sources, date.
@@ -72,6 +74,7 @@ export function TaskListRow({
   showOwner = false,
   ownerlessLabel = "—",
   archived = false,
+  awaitingShortlistReview = false,
 }: TaskListRowProps) {
   const safeOwner = ownerName != null ? scrub(ownerName) : null;
   // The words come from the one status vocabulary (who a paused
@@ -81,8 +84,9 @@ export function TaskListRow({
     ownerName: safeOwner,
     archived,
     stale: isStale(latestRun),
+    awaitingShortlistReview,
   });
-  const statusTone = taskStatusTone(latestRun?.status, archived);
+  const statusTone = taskStatusTone(latestRun?.status, archived, awaitingShortlistReview);
   const running = !archived && activeRun?.status === "running" && Boolean(activeRun.stage_label);
   const nowMs = useNow(running);
   // A running row's step and its timer (a long step truncates,
