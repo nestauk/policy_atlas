@@ -52,7 +52,7 @@ import pymupdf
 import pymupdf4llm  # type: ignore[import-untyped]
 import structlog
 import trafilatura
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, not_, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
@@ -229,6 +229,10 @@ FETCH_FAILURE_REASON_PRIORITY = (
     "no_url",
 )
 _FETCH_FAILURE_REASON_SET = frozenset(FETCH_FAILURE_REASON_PRIORITY)
+# A ``fetch_failed`` row with one of these stored reasons is not queued again on a
+# rerun: they rank lowest in FETCH_FAILURE_REASON_PRIORITY, so every address tried
+# answered "no such file" or there was no address at all.
+LASTING_FETCH_FAILURE_REASONS = frozenset({"not_found", "no_url"})
 
 
 def _redact_url(url: str | None) -> str | None:
@@ -1666,13 +1670,16 @@ def ingest_full_text_sources(
 
     Returns:
         Counts dict: ``eligible``, ``attempted`` (documents queued this run),
-        ``already_ingested``, ``ingested``, ``already_in_store`` (the part of
+        ``already_ingested``, ``lasting_failed`` (rows whose stored fetch failure
+        will not pass, see ``LASTING_FETCH_FAILURE_REASONS``: not queued again),
+        ``ingested``, ``already_in_store`` (the part of
         ``ingested`` whose parsed text was in the document store before this
         stage began, so it was linked, not parsed again), ``fetch_failed``,
         ``parse_failed``, ``by_reason``, ``by_route`` (this run's ingested
         documents by serving route), ``bytes_fetched`` (``None`` when the queue
         client cannot report it), ``wall_clock_s``, ``embed``. Invariant:
-        ``eligible == ingested + already_ingested + fetch_failed + parse_failed``.
+        ``eligible == ingested + already_ingested + lasting_failed + fetch_failed
+        + parse_failed``.
     """
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
         LocalQueueClient,
@@ -1763,8 +1770,20 @@ def _run_stage(
     # ``queued`` by a run that died are among them: they are sent again.
     queued: list[uuid.UUID] = []
     orphans = 0
+    lasting_failed = 0
     if eligible_ids:
         with connect() as c:
+            is_lasting = and_(
+                task_source_snapshot.c.full_text_status == "fetch_failed",
+                task_source_snapshot.c.full_text_error.in_(LASTING_FETCH_FAILURE_REASONS),
+            )
+            lasting_failed = int(
+                c.execute(
+                    select(func.count())
+                    .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
+                    .where(is_lasting)
+                ).scalar_one()
+            )
             orphans = int(
                 c.execute(
                     select(func.count())
@@ -1777,6 +1796,7 @@ def _run_stage(
                     task_source_snapshot.update()
                     .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
                     .where(task_source_snapshot.c.full_text_status != "ingested")
+                    .where(not_(is_lasting))
                     .values(
                         full_text_snapshot_id=None,
                         full_text_status="queued",
@@ -1793,7 +1813,9 @@ def _run_stage(
         )
     if orphans:
         log.warning("ingest.orphans_requeued", count=orphans)
-    already_ingested = len(eligible_ids) - len(queued)
+    if lasting_failed:
+        log.info("ingest.lasting_failures_not_queued", count=lasting_failed)
+    already_ingested = len(eligible_ids) - len(queued) - lasting_failed
     total = len(eligible_ids)
 
     def publish(ingested_now: int) -> None:
@@ -1936,6 +1958,7 @@ def _run_stage(
         "eligible": total,
         "attempted": len(queued),
         "already_ingested": already_ingested,
+        "lasting_failed": lasting_failed,
         **counts,
         "by_reason": by_reason,
         "by_route": by_route,

@@ -1491,16 +1491,57 @@ def test_idempotency_and_retry(conn: Connection) -> None:
 
     assert second["already_ingested"] == 2
     assert second["ingested"] == 0
-    assert second["fetch_failed"] == 1
+    # The missing file (not_found) is a lasting failure: not tried again.
+    assert second["lasting_failed"] == 1
+    assert second["fetch_failed"] == 0
     assert second["parse_failed"] == 1
-    assert second["by_reason"] == {"not_found": 1, "thin_text": 1}
+    assert second["by_reason"] == {"thin_text": 1}
     assert (
         second["eligible"]
-        == second["ingested"] + second["already_ingested"]
+        == second["ingested"] + second["already_ingested"] + second["lasting_failed"]
         + second["fetch_failed"] + second["parse_failed"]
     )
     n_ft_after = _full_text_snapshot_count(conn, task_id)
     assert n_ft_after == n_ft_before  # no new full-text snapshots on retry
+
+
+def test_a_rerun_does_not_queue_a_lasting_fetch_failure_but_queues_a_passing_one(
+    conn: Connection,
+) -> None:
+    task_id, run_id, scope_id = seed_small_corpus(conn)
+    run_ingest(conn, task_id, run_id, scope_id)
+    failed = dict(list(
+        conn.execute(
+            select(
+                task_source_snapshot.c.full_text_error,
+                task_source_snapshot.c.task_source_snapshot_id,
+            ).where(task_source_snapshot.c.task_id == task_id)
+            .where(task_source_snapshot.c.full_text_error.is_not(None))
+        ).tuples())
+    )
+    missing, timed_out = failed["not_found"], failed["thin_text"]
+    # A timeout is a passing reason: the next run tries the document again.
+    conn.execute(
+        task_source_snapshot.update()
+        .where(task_source_snapshot.c.task_source_snapshot_id == timed_out)
+        .values(full_text_status="fetch_failed", full_text_error="timeout")
+    )
+
+    run_id_2 = seed_run(conn, task_id)
+    second = run_ingest(conn, task_id, run_id_2, scope_id)
+
+    assert second["attempted"] == 1
+    assert second["lasting_failed"] == 1
+    stamped = dict(list(
+        conn.execute(
+            select(
+                task_source_snapshot.c.task_source_snapshot_id,
+                task_source_snapshot.c.ingested_by_run_id,
+            ).where(task_source_snapshot.c.task_source_snapshot_id.in_([missing, timed_out]))
+        ).tuples())
+    )
+    assert stamped[missing] == run_id  # never queued by the rerun
+    assert stamped[timed_out] == run_id_2  # queued and sent again
 
 
 def test_harness_roundtrip_and_events(conn: Connection) -> None:
