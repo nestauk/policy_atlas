@@ -699,9 +699,9 @@ def _propose(
             return _Turn(
                 TaskAgentTurnOut(reply=NOTHING_TO_ASSESS_REPLY, kind="reply", **base), pending
             )
-        proposal = _assess_pending(places)
-        words_reply = assess_proposal(list(proposal.names))
-    elif verb == "add":
+        prefix = _replaced_prefix(pending) if pending is not None else None
+        return _assess_turn(places, prefix=prefix, base=base)
+    if verb == "add":
         words = _verbatim(sort.design_words, utterance)
         if not words:
             return _Turn(TaskAgentTurnOut(reply=WHAT_TO_ADD_REPLY, kind="reply", **base), pending)
@@ -753,14 +753,24 @@ def _propose(
     )
 
 
-def _assess_pending(places: list[Any]) -> PendingAction:
-    """The pending *assess* over the options that hold a place now."""
-    return PendingAction(
+def _assess_turn(places: list[Any], *, prefix: str | None, base: dict[str, Any]) -> _Turn:
+    """Propose an *assess* over the options that hold a place now, and keep it pending."""
+    proposal = PendingAction(
         verb="assess",
         option_id=None,
         label=ASSESS_LABEL,
         option_ids=tuple(row.option_id for row in places),
         names=tuple(row.name for row in places),
+    )
+    reply = assess_proposal(list(proposal.names))
+    return _Turn(
+        TaskAgentTurnOut(
+            reply=reply if prefix is None else f"{prefix} {reply}",
+            kind="reply",
+            part=_confirm_part(proposal),
+            **base,
+        ),
+        proposal,
     )
 
 
@@ -978,16 +988,7 @@ def _apply_assess(
                 None,
             )
         else:
-            proposal = _assess_pending(places)
-            changed = _Turn(
-                TaskAgentTurnOut(
-                    reply=f"{SHORTLIST_CHANGED_PREFIX} {assess_proposal(list(proposal.names))}",
-                    kind="reply",
-                    part=_confirm_part(proposal),
-                    **base,
-                ),
-                proposal,
-            )
+            changed = _assess_turn(places, prefix=SHORTLIST_CHANGED_PREFIX, base=base)
         return _commit(engine, task_id=task_id, transcript_id=transcript_id, turn=changed)
 
     def applied(capability_run_id: uuid.UUID | None) -> TaskAgentTurnOut:

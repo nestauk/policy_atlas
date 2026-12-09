@@ -361,13 +361,14 @@ def _status_lines(option: OptionOut) -> list[str]:
     if status is None:
         return []
     basis = option.status_basis
-    where = (basis.where or basis.home_government) if basis is not None else None
-    date = _partial_date(basis.date) if basis is not None and basis.date else None
-    phrase = (
-        basis.phrase.strip().removesuffix(".")
-        if basis is not None and basis.phrase and basis.phrase.strip()
-        else None
-    )
+    where: str | None = None
+    date: str | None = None
+    phrase: str | None = None
+    if basis is not None:
+        where = basis.where or basis.home_government
+        date = _partial_date(basis.date) if basis.date else None
+        if basis.phrase and basis.phrase.strip():
+            phrase = basis.phrase.strip().removesuffix(".")
     where = _t(where) if where else None
     if status == "in_place":
         head = "In place" if where is None else f"In place in {where}"
