@@ -52,6 +52,16 @@ class CapturingFetch:
         return {"results": []}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_semantic_pacer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The semantic pacer is process-wide; each test starts with an unused one."""
+    monkeypatch.setattr(
+        search_live,
+        "_OPENALEX_SEMANTIC_PACER",
+        search_live._SharedPacer(search_live.OPENALEX_SEMANTIC_MIN_INTERVAL_S),
+    )
+
+
 class ScriptedFetch(CapturingFetch):
     """Capturing fetch seam with a deterministic response sequence."""
 
@@ -187,13 +197,38 @@ def test_semantic_retry_and_interval(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(retry_fetch.calls) <= search_live.RETRY_MAX_ATTEMPTS
 
     sleeps.clear()  # the retry half's back-off sleep must not satisfy the interval check
-    values = iter([0.0, 0.0, 1.0])
-    monkeypatch.setattr(search_live, "_monotonic", lambda: next(values))
+    monkeypatch.setattr(
+        search_live,
+        "_OPENALEX_SEMANTIC_PACER",
+        search_live._SharedPacer(search_live.OPENALEX_SEMANTIC_MIN_INTERVAL_S),
+    )
+    monkeypatch.setattr(search_live, "_monotonic", lambda: 0.0)
     interval_fetch = CapturingFetch()
     backend = OpenAlexLiveBackend("openalex-test-key", fetch=interval_fetch)
     backend.search_semantic("first")
     backend.search_semantic("second")
     assert any(wait >= 1.0 for wait in sleeps)
+
+
+def test_two_backends_share_one_semantic_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POLICY_ATLAS_SEARCH_CACHE_TTL_S", "0")
+    clock = {"now": 50.0}
+    sleeps: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock["now"] += seconds
+
+    monkeypatch.setattr(search_live, "_monotonic", lambda: clock["now"])
+    monkeypatch.setattr(search_live, "_sleep", fake_sleep)
+    first = OpenAlexLiveBackend("openalex-test-key", fetch=CapturingFetch())
+    second = OpenAlexLiveBackend("openalex-test-key", fetch=CapturingFetch())
+
+    first.search_semantic("housing")
+    assert sleeps == []
+    second.search_semantic("housing")
+
+    assert sleeps == [pytest.approx(search_live.OPENALEX_SEMANTIC_MIN_INTERVAL_S)]
 
 
 def test_pacing_admits_concurrent_requests_one_interval_apart(
@@ -208,8 +243,8 @@ def test_pacing_admits_concurrent_requests_one_interval_apart(
     class Stamping(OpenAlexLiveBackend):
         _min_interval_s = 0.05
 
-        def _wait_rate_limit(self, *, min_interval_s: float | None = None) -> None:
-            super()._wait_rate_limit(min_interval_s=min_interval_s)
+        def _wait_rate_limit(self) -> None:
+            super()._wait_rate_limit()
             # Still inside the pacing lock: the stamp is this admission's.
             assert self._last_request_at is not None
             stamps.append(self._last_request_at)

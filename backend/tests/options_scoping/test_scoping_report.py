@@ -24,6 +24,7 @@ from policy_atlas.core.schema import (
     annotation,
     capability_run,
     option,
+    option_assessment,
     scoping_report,
     synthesis_result,
 )
@@ -49,6 +50,7 @@ from tests.options_scoping.test_assessment_walks import (
     _shortlist,
     _wait_for_walk,
 )
+from tests.options_scoping.test_option_page import _FLAGGED_BLOCK, store_sentence
 
 #: The three options in shortlist order: every place is the reader's own, so by name.
 _THREE = ("Guarantee package", "Mentoring", "Youth guarantee")
@@ -442,6 +444,31 @@ def test_a_rewrite_writes_a_new_generation_with_no_search_screen_read_analyst_or
     assert second.capability_run_id == walk_id
     assert [item["option_id"] for item in second.covers] == [str(package), str(mentoring)]
     assert second.artefact_id != first.artefact_id
+
+
+def test_a_flagged_page_sentence_reaches_the_report_writer_as_one_not_to_restate(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    flagged = "Mentoring halved youth unemployment by 2025."
+    reads = StubReadsBackend()
+    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _package, mentoring = _shortlist(engine, built, "Guarantee package", "Mentoring")
+        _assess(client, engine, built, owner)
+        with engine.begin() as conn:
+            sections = conn.execute(
+                select(option_assessment.c.sections)
+                .where(option_assessment.c.option_id == mentoring)
+                .where(option_assessment.c.artefact_id.is_not(None))
+            ).scalar_one()
+            store_sentence(conn, uuid.UUID(sections[0]["block_id"]), flagged, flagged=True)
+        started = _rewrite(client, built, owner)
+        assert started.status_code == 202, started.text
+        _wait_for_walk(engine, uuid.UUID(started.json()["capability_run_id"]))
+
+    first, second = _report_messages(reads)
+    assert first.split(_FLAGGED_BLOCK, 1)[1].rstrip().endswith(":\nnone")
+    assert f"- {flagged}" in second.split(_FLAGGED_BLOCK, 1)[1]
 
 
 # --- the baseline ---------------------------------------------------------------------

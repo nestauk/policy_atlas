@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from typing import Any
 
@@ -29,9 +32,15 @@ from policy_atlas.core.schema import (
     synthesis_result,
     task_source_snapshot,
 )
-from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
+from policy_atlas.evidence_search.synthesis.grounding_judge import (
+    ENVELOPE_VERSION,
+    StubGroundingJudgeBackend,
+    build_judge_messages,
+)
 from policy_atlas.evidence_search.synthesis.section_prompt import SummaryJudgeWire
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
+from policy_atlas.options_scoping.assess.page_prompt import OPTION_PAGE_SYSTEM_PROMPT
+from policy_atlas.options_scoping.assess.report_prompt import SCOPING_REPORT_SYSTEM_PROMPT
 from policy_atlas.options_scoping.baseline.analyst_prompt import (
     BASELINE_PAPER_QUESTIONS,
     InPlacePaperWire,
@@ -49,16 +58,22 @@ from policy_atlas.options_scoping.baseline.ledger_prompt import (
 )
 from policy_atlas.options_scoping.baseline.search_plan import baseline_search_plan_scope
 from policy_atlas.options_scoping.baseline.search_plan_prompt import BaselineSearchPlanWire
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
 from policy_atlas.options_scoping.baseline.write_prompt import (
     BASELINE_SECTIONS,
+    BASELINE_WRITE_SYSTEM_PROMPT,
     BaselineWire,
     DriverLink,
 )
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.analyst import run_analyst
-from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
+from policy_atlas.options_scoping.reads.analyst import RAN_OUT_PARAGRAPH, run_analyst
+from policy_atlas.options_scoping.reads.analyst_prompt import (
+    ANALYST_LAST_TURN,
+    AnalystBrief,
+    AnalystPaperWire,
+)
+from policy_atlas.options_scoping.reads.first_read import first_read_scope
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import ANALYST_CALLS_PER_TURN, READ_LINES_MAX
 from policy_atlas.options_scoping.reads.reads_backend import (
@@ -68,7 +83,12 @@ from policy_atlas.options_scoping.reads.reads_backend import (
 )
 from policy_atlas.options_scoping.reads.repair_prompt import SummaryRepairWire, WrittenRepairWire
 from policy_atlas.options_scoping.reads.tools import DocumentTools
-from policy_atlas.options_scoping.reads.write import WriteFailed, number_in_text, numbers_in
+from policy_atlas.options_scoping.reads.write import (
+    SCOPING_ENVELOPE_VERSION,
+    WriteFailed,
+    number_in_text,
+    numbers_in,
+)
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
 from policy_atlas.runtime.steering import PausePoint
@@ -84,6 +104,11 @@ from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_runner import _cleanup
 
 # --- seeding ------------------------------------------------------------------
+
+
+def _brief_text(opening: list[Any]) -> str:
+    """An analyst's user message, its text parts joined."""
+    return "".join(part["text"] for part in opening[-1]["content"])
 
 
 def _walk(conn: Connection) -> tuple[uuid.UUID, Any]:
@@ -280,6 +305,57 @@ def test_every_sentence_is_stored_with_its_kind(conn: Connection) -> None:
     assert [citation.quote for citation in sourced.citations] == [
         "Fares rose by 12 percent in 2023."
     ]
+
+
+class _EnvelopeJudge(StubGroundingJudgeBackend):
+    def __init__(self) -> None:
+        super().__init__()
+        self.envelopes: list[dict[str, Any]] = []
+
+    def judge_block(self, envelope: dict[str, Any]) -> Any:
+        self.envelopes.append(envelope)
+        return super().judge_block(envelope)
+
+
+def _judged_write(conn: Connection) -> tuple[_EnvelopeJudge, Connection]:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    cite = f"{document_handle(doc)} L1-1"
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence("Fares rose by 12 percent in 2023.", "sourced", [cite])]
+            )
+        }
+    )
+    judge = _EnvelopeJudge()
+    _write(conn, task_id, walk, backend, judge=judge)
+    return judge, conn
+
+
+def test_the_scoping_judge_request_gives_each_chunks_title_year_and_publisher(
+    conn: Connection,
+) -> None:
+    judge, _ = _judged_write(conn)
+
+    (envelope,) = judge.envelopes
+    request = str(build_judge_messages(envelope)[1]["content"])
+    (chunk_entry,) = envelope["chunks"]
+    assert (chunk_entry["title"], chunk_entry["year"], chunk_entry["publisher"]) == (
+        "A council report", 2024, None
+    )
+    assert '"title": "A council report"' in request
+    assert '"year": 2024' in request
+    assert '"publisher": null' in request
+
+
+def test_a_judged_scoping_sentence_stores_the_scoping_envelope_version(conn: Connection) -> None:
+    _, conn = _judged_write(conn)
+
+    payload = _payloads(conn)["Fares rose by 12 percent in 2023."][1]
+    assert payload["envelope_version"] == SCOPING_ENVELOPE_VERSION
+    assert payload["envelope_version"] != ENVELOPE_VERSION
 
 
 def test_the_whole_baseline_reads_with_citations_for_the_report_and_without_for_an_option(
@@ -758,7 +834,6 @@ def test_the_number_check_reads_the_forms_the_cited_lines_write(
             ["24", "29", "13"],
         ),
         ("The change was 0.97 points.", "| Treat*Post | −0.961 (0.981) |", ["0.97"]),
-        ("Spending fell in 2016/17.", "Spending fell in 2016 and 2017.", ["2016/2017"]),
     ],
 )
 def test_the_number_check_still_flags_a_figure_the_lines_do_not_give(
@@ -769,7 +844,66 @@ def test_the_number_check_still_flags_a_figure_the_lines_do_not_give(
 
 def test_an_ordinal_gives_no_number_not_even_its_leading_digits() -> None:
     assert numbers_in("at or above the 95th centile, the 2nd and the 103rd") == []
-    assert numbers_in("the 12th of 300 cases in 2023.") == ["300", "2023"]
+    assert numbers_in("the 12th of 300 cases in 2023.") == ["300"]
+
+
+@pytest.mark.parametrize(
+    "system",
+    [BASELINE_WRITE_SYSTEM_PROMPT, OPTION_PAGE_SYSTEM_PROMPT, SCOPING_REPORT_SYSTEM_PROMPT],
+)
+def test_each_writer_is_told_to_name_a_person_only_in_a_public_role(system: str) -> None:
+    assert "Name a person only in a public role" in system
+    assert "Do not name a private individual." in system
+
+
+@pytest.mark.parametrize(
+    ("sentence", "figures"),
+    [
+        ("Fares rose in 2019, since 2008 and by 2030.", []),
+        ("Spending fell over 2008-2012, 2016/17, 2022-23 and 2016/2017.", []),
+        ("It started on 1 April 2018, on April 1 and on 31 March.", []),
+        ("Children aged 4-5, aged 4 to 5, ages 10–11 and age 7.", []),
+        ("For 10-11-year-olds, 5 year olds and each 11-year-old.", []),
+        ("For under 18s, under-5s, over 65s, those aged 16 and over and aged 16+.", []),
+        ("Sales stop at 9pm, 9 pm, 5.30pm, 17:30, 21:00 or 9am.", []),
+        ("It reached 43.6% of 12,500 children.", ["43.6", "12500"]),
+        ("It cost £2,019, then £1.2 million, for 2,019 pupils.", ["2019", "1.2"]),
+        ("The ratio was 3:1 and the effect 0.32 in 2 million people.", ["3", "1", "0.32", "2"]),
+        ("A rise of 2019% on £2019 and 2019 million.", ["2019"]),
+        ("By March 45 councils had adopted the scheme.", ["45"]),
+        ("It opened on 31 March.", []),
+        ("Levels of 10 PM2.5 were found.", ["10"]),
+        ("Doors close at 5.30 pm.", []),
+    ],
+)
+def test_the_number_check_counts_only_figures_that_carry_a_quantity(
+    sentence: str, figures: list[str]
+) -> None:
+    assert numbers_in(sentence) == figures
+
+
+def test_a_sourced_sentence_whose_only_numbers_carry_no_quantity_is_not_flagged(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent for older children."])
+    dated = "Fares rose for children aged 10-11 after 9pm from 2019."
+    figure = "Fares rose by 15 percent for older children."
+    cite = [f"{document_handle(doc)} L1-1"]
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence(dated, "sourced", cite), _sentence(figure, "sourced", cite)]
+            )
+        }
+    )
+
+    _write(conn, task_id, walk, backend)
+
+    payloads = _payloads(conn)
+    assert "numbers" not in payloads[dated][1]["flags"]
+    assert payloads[figure][1]["flags"] == ["numbers"]
 
 
 def test_the_read_model_gives_a_sentences_flags_and_the_baselines_time(
@@ -1011,6 +1145,32 @@ def _measures_read(conn: Connection, task_id: uuid.UUID, walk: Any, doc: uuid.UU
     )
 
 
+def test_the_ledger_call_gets_a_first_read_notes_quote_taken_from_its_lines(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _document(conn, task_id, walk, ["Intro.", "The fare cap started", "in April 2024."])
+
+    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+        wire, _ = StubReadsBackend().first_read(messages)
+        note = wire.notes[0].model_copy(update={"topic": "measures", "line_from": 2, "line_to": 3})
+        return wire.model_copy(update={"notes": [note]})
+
+    first_read_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        backend=StubReadsBackend(read),
+    )
+    backend = StubReadsBackend()
+
+    measures_ledger_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+    )
+
+    parts = [m for step, m in backend.structured_calls if step == "measures_ledger_part"]
+    assert parts
+    assert "The fare cap started in April 2024." in str(parts[0][-1]["content"])
+
+
 def test_the_merge_joins_and_drops_part_rows_by_id_and_stores_the_unions(
     conn: Connection,
 ) -> None:
@@ -1206,9 +1366,6 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
         "paper_markdown": "What is in place.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
         "changes": [
             {"row": "M004", "state": "announced", "replace_with": None, "reason": "Not yet."}
         ],
@@ -1246,9 +1403,9 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
     assert rows["Youth Guarantee"].removed is False
     # The last analyst, briefed after the corrections, sees the corrected ledger.
     contested = next(
-        str(opening[-1]["content"])
+        _brief_text(opening)
         for _, opening, _ in backend.analyst_calls
-        if f"YOUR QUESTION: {BASELINE_PAPER_QUESTIONS['contested']}" in str(opening[-1]["content"])
+        if f"YOUR QUESTION: {BASELINE_PAPER_QUESTIONS['contested']}" in _brief_text(opening)
     )
     assert '"name": "Youth Guarantee"' in contested
     assert '"name": "Not a measure"' not in contested
@@ -1271,9 +1428,6 @@ def test_drivers_and_powers_are_stored_as_rows_and_the_writer_links_measures_to_
         "paper_markdown": "A paper.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
     extra: dict[str, dict[str, Any]] = {
         "drivers": {
@@ -1346,10 +1500,10 @@ def test_only_the_in_place_analyst_gets_the_whole_ledger_and_each_card_is_one_se
     )
 
     briefs = {
-        kind: str(opening[-1]["content"])
+        kind: _brief_text(opening)
         for _, opening, _ in backend.analyst_calls
         for kind, question in BASELINE_PAPER_QUESTIONS.items()
-        if f"YOUR QUESTION: {question}" in str(opening[-1]["content"])
+        if f"YOUR QUESTION: {question}" in _brief_text(opening)
     }
     assert sorted(briefs) == ["contested", "drivers", "in_place", "now", "outlook"]
     for kind, brief in briefs.items():
@@ -1370,7 +1524,7 @@ class _FailingOnce(StubReadsBackend):
         self.kinds: list[str] = []
 
     def analyst_turn(self, **kwargs: Any) -> Any:
-        brief = str(kwargs["opening"][-1]["content"])
+        brief = _brief_text(kwargs["opening"])
         kind = next(
             k for k, q in BASELINE_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
         )
@@ -1400,9 +1554,6 @@ def _stub_paper_fields() -> dict[str, Any]:
         "paper_markdown": "What is in place.",
         "how_sure": "Fairly.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
 
 
@@ -1456,6 +1607,74 @@ def test_finished_papers_outlast_a_failed_analyst_and_a_rerun_makes_only_the_res
         _cleanup(engine, task_id)
 
 
+class _TwoReaders(StubReadsBackend):
+    """Two first analysts read a line on their first turn; the other two wait for both
+    reads to be under way, so the first two connections opened in an analyst thread
+    are the two tool calls."""
+
+    def __init__(self, document: str, both_in: threading.Event) -> None:
+        super().__init__()
+        self.document = document
+        self.both_in = both_in
+
+    def analyst_turn(self, **kwargs: Any) -> Any:
+        brief = _brief_text(kwargs["opening"])
+        kind = next(
+            k for k, q in BASELINE_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
+        )
+        if not kwargs["transcript"] and kind in {"now", "outlook"}:
+            call = {"document": self.document, "line_from": 1, "line_to": 1}
+            return {"paper": None, "tool_calls": [{"tool": "read_lines", "arguments": call}]}, None
+        if kind in {"in_place", "drivers"}:
+            self.both_in.wait(timeout=10)
+        return super().analyst_turn(**kwargs)
+
+
+def test_analysts_with_their_own_connections_read_at_the_same_time(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    both_in = threading.Event()
+    guard = threading.Lock()
+    seen = {"entries": 0, "inside": 0, "most": 0}
+
+    @contextmanager
+    def connect() -> Iterator[Connection]:
+        waits = False
+        if threading.current_thread().name.startswith("analyst"):
+            with guard:
+                seen["entries"] += 1
+                seen["inside"] += 1
+                seen["most"] = max(seen["most"], seen["inside"])
+                waits = seen["entries"] <= 2
+                if seen["inside"] >= 2:
+                    both_in.set()
+        try:
+            if waits:
+                both_in.wait(timeout=5)
+            with engine.begin() as conn:
+                yield conn
+        finally:
+            if threading.current_thread().name.startswith("analyst"):
+                with guard:
+                    seen["inside"] -= 1
+
+    try:
+        with engine.begin() as conn:
+            task_id, walk = _walk(conn)
+            doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+        with engine.begin() as conn:
+            baseline_analysts_scope(
+                conn,
+                task_id=task_id,
+                run_id=walk.run_id,
+                context=_context(walk),
+                backend=_TwoReaders(document_handle(doc), both_in),
+                connect=connect,
+            )
+        assert seen["most"] >= 2
+    finally:
+        _cleanup(engine, task_id)
+
+
 def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marked_cut_short(
     conn: Connection,
 ) -> None:
@@ -1473,9 +1692,6 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
                     "paper_markdown": "From what was read.",
                     "how_sure": "Not very.",
                     "looked_for_not_found": [],
-                    "read_closely": [],
-                    "used_from_notes": [],
-                    "reading_cut_short": "yes",
                 }
             ),
             "tool_calls": [],
@@ -1483,7 +1699,7 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
 
     result = run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=DocumentTools(
             db=conn,
@@ -1498,10 +1714,37 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
         tool_call_limit=3,
     )
 
-    assert result.paper.paper_markdown == "From what was read."
+    assert result.paper.paper_markdown == f"From what was read.\n\n{RAN_OUT_PARAGRAPH}"
     assert result.tool_calls_ran_out is True
     assert result.meta()["tool_calls_ran_out"] is True
     assert finals == [None, None, None, ANALYST_LAST_TURN]
+
+
+def test_a_stored_paper_whose_tool_calls_ran_out_ends_with_the_line_that_says_so(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _document(conn, task_id, walk, ["A line."])
+
+    def analyst(_s: str, wire: type[AnalystPaperWire], _t: Any, final: str | None) -> AnalystTurn:
+        if final is None:
+            return {"paper": None, "tool_calls": [{"tool": "catalogue", "arguments": {}}] * 16}
+        values = {**_stub_paper_fields(), "drivers": [], "changes": [], "joins": [],
+                  "removals": [], "additions": [], "powers": []}
+        return {"paper": wire.model_validate(
+            {k: v for k, v in values.items() if k in wire.model_fields}
+        ), "tool_calls": []}
+
+    baseline_analysts_scope(
+        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        backend=StubReadsBackend(analyst=analyst),
+    )
+
+    contents = conn.execute(
+        select(scoping_paper.c.content).where(scoping_paper.c.task_id == task_id)
+    ).scalars().all()
+    assert len(contents) == 5
+    assert all(content.endswith(f"\n\n{RAN_OUT_PARAGRAPH}") for content in contents)
 
 
 def _paper_or_calls(calls: int, finals: list[str | None]) -> Any:
@@ -1537,7 +1780,7 @@ def test_a_turn_runs_its_first_calls_up_to_the_per_turn_cap_and_reports_the_rest
 
     result = run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=_analyst_tools(conn),
         backend=StubReadsBackend(analyst=_paper_or_calls(asked, finals)),
@@ -1577,7 +1820,7 @@ def test_each_analyst_request_starts_with_the_whole_previous_request_and_leaves_
 
     run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=_analyst_tools(conn),
         backend=OpenAIReadsBackend(api_key="throwaway"),
@@ -1597,7 +1840,7 @@ def test_an_analyst_that_reaches_the_turn_limit_is_asked_for_its_paper(
 
     result = run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=_analyst_tools(conn),
         backend=StubReadsBackend(analyst=_paper_or_calls(1, finals)),

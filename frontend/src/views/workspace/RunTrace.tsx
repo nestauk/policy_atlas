@@ -394,6 +394,9 @@ type TraceProps = {
   /** The run stream is connected: the live mark turns only while it is, and
    *  holds still when the connection is down. */
   streamOpen?: boolean;
+  /** `TaskOut.awaiting_shortlist_review`: a finished longlist or shortlist
+   *  walk reads as paused, with the guidance under its top line. */
+  awaitingShortlistReview?: boolean;
 };
 
 /**
@@ -422,12 +425,13 @@ function TraceCard({
   checkInWaiting = false,
   onSeePlan,
   streamOpen = true,
+  awaitingShortlistReview = false,
   past = false,
 }: TraceProps & { past?: boolean }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const kind = walkKind(capability, stages, purpose, tocWalk);
-  const ended = endedLine(status, kind);
+  const ended = endedLine(status, kind, awaitingShortlistReview ? { isOwner, ownerName } : null);
   const ticking = ended === null && (status === "running" || status === "paused");
   const paused = ended === null && (status === "paused" || checkInWaiting);
   const nowMs = useNow(ticking);
@@ -457,8 +461,10 @@ function TraceCard({
   // Paused, it keeps its words. A screen reader hears
   // `words` either way.
   const [head = "", ...restParts] = scrub(words).split(" · ");
-  const label = ended !== null ? scrub(ended.words) : paused ? head : RUNNING_WORD;
-  const rest = ended === null && paused ? restParts.join(" · ") : "";
+  // Paused, or ended waiting on the owner: the state word, then who it waits on.
+  const split = ended === null ? paused : ended.tone === "paused";
+  const label = split ? head : ended !== null ? scrub(ended.words) : RUNNING_WORD;
+  const rest = split ? restParts.join(" · ") : "";
   const time = ended !== null ? formatElapsed(seconds, { withSeconds: false }) : formatElapsed(seconds);
   const mark =
     ended !== null ? <StatusMark tone={ended.tone} /> : paused ? <StatusMark tone="paused" /> : <LiveMark still={!streamOpen} />;
@@ -531,6 +537,9 @@ function TraceCard({
           labelKey={ended !== null ? "ended" : paused ? "paused" : "running"}
           rise={ended !== null || paused}
         />
+        {ended?.guidance !== undefined && (
+          <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{ended.guidance}</p>
+        )}
         {/* Ended, the steps fold behind one quiet control under the words.
             It stays where it is when the rows open below
             it, so the pointer that opened them can close them. */}

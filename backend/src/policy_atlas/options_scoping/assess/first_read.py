@@ -13,9 +13,10 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import structlog
 from sqlalchemy.engine import Connection
 
-from policy_atlas.core.embeddings import ConnectFactory
+from policy_atlas.core.embeddings import ConnectFactory, scope_embeds
 from policy_atlas.options_scoping.assess.inputs import (
     option_row,
     refresh_basis_counts,
@@ -28,8 +29,16 @@ from policy_atlas.options_scoping.assess.store import (
     move_state,
 )
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.first_read import first_read_scope
+from policy_atlas.options_scoping.reads.first_read import (
+    CURRENT_SITUATION,
+    LandedFirstReader,
+    first_read_scope,
+    start_landed_reader,
+)
+from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+
+log = structlog.get_logger()
 
 
 def option_focus(name: str, description: str, mechanism: str) -> str:
@@ -44,6 +53,55 @@ def option_focus(name: str, description: str, mechanism: str) -> str:
         The focus text.
     """
     return f"The assessment of one policy option: {name}. {description} Its mechanism: {mechanism}"
+
+
+def _option_read(conn: Connection, *, task_id: uuid.UUID, context: ScopeContext) -> tuple[Any, str]:
+    """An option walk's assessment row and its first-read focus."""
+    row = assessment_for_step(conn, task_id=task_id, context=context)
+    option = option_row(conn, task_id=task_id, option_id=row.option_id)
+    mechanism, _ = search_plan_parts(row.search_plan)
+    return row, option_focus(option.name, option.description, mechanism)
+
+
+def landed_reader(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    context: ScopeContext,
+    backend: ReadsBackend,
+    connect: ConnectFactory,
+) -> LandedFirstReader | None:
+    """Start the first read for a walk's full-text stage, as documents land.
+
+    The walk's ``first_read`` step reads with the same limit and focus.
+
+    Args:
+        conn: The full-text stage's connection.
+        task_id: The task.
+        run_id: The full-text stage's run.
+        context: The walk's intent record.
+        backend: The reads model seam.
+        connect: Opens one short committed transaction.
+
+    Returns:
+        The started reader, or ``None`` for a scope that embeds (Evidence
+        search) or when the reader cannot start (the step then reads all).
+    """
+    if scope_embeds(context.context):
+        return None
+    try:
+        limit, focus = BASELINE_READ_LIMIT, CURRENT_SITUATION
+        if OPTION_ASSESSMENT_KEY in context.context:
+            _, focus = _option_read(conn, task_id=task_id, context=context)
+            limit = OPTION_DOCUMENT_LIMIT
+        return start_landed_reader(
+            conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id,
+            backend=backend, connect=connect, limit=limit, focus=focus,
+        )
+    except Exception:  # noqa: BLE001 - the first_read step reads every document instead
+        log.warning("first_read.landed_reader_not_started", exc_info=True)
+        return None
 
 
 def chain_first_read_scope(
@@ -73,12 +131,10 @@ def chain_first_read_scope(
         return first_read_scope(
             conn, task_id=task_id, run_id=run_id, context=context, backend=backend, connect=connect
         )
-    row = assessment_for_step(conn, task_id=task_id, context=context)
+    row, focus = _option_read(conn, task_id=task_id, context=context)
     move_state(
         connect, task_id=task_id, option_assessment_id=row.option_assessment_id, state="reading"
     )
-    option = option_row(conn, task_id=task_id, option_id=row.option_id)
-    mechanism, _ = search_plan_parts(row.search_plan)
     summary = first_read_scope(
         conn,
         task_id=task_id,
@@ -86,7 +142,7 @@ def chain_first_read_scope(
         context=context,
         backend=backend,
         limit=OPTION_DOCUMENT_LIMIT,
-        focus=option_focus(option.name, option.description, mechanism),
+        focus=focus,
         connect=connect,
     )
     refresh_basis_counts(

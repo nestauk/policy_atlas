@@ -7,7 +7,7 @@ import { Figures } from "../lib/figures";
 import { useNow } from "../lib/freshness";
 import { scrub } from "../lib/scrub";
 import { StatusMark } from "../ui/brand/Card";
-import { isStale, taskStatusTone, taskStatusWord } from "../ui/brand/taskStatus";
+import { isStale, shownStatus, taskStatusTone, taskStatusWord } from "../ui/brand/taskStatus";
 import {
   rowAccessibleName,
   rowFigureCellClass,
@@ -52,6 +52,8 @@ type TaskListRowProps = {
   ownerlessLabel?: string;
   /** `TaskOut.status === "archived"`: the status word is "Archived". */
   archived?: boolean;
+  /** `TaskOut.awaiting_shortlist_review`: the row reads as paused. */
+  awaitingShortlistReview?: boolean;
 };
 
 /** One task row: name (optional project prefix), capability, aligned status, [owner], sources, date.
@@ -72,17 +74,19 @@ export function TaskListRow({
   showOwner = false,
   ownerlessLabel = "—",
   archived = false,
+  awaitingShortlistReview = false,
 }: TaskListRowProps) {
   const safeOwner = ownerName != null ? scrub(ownerName) : null;
   // The words come from the one status vocabulary (who a paused
   // task waits on, one separator, "Archived").
-  const statusWord = taskStatusWord(latestRun?.status, {
+  const status = shownStatus(latestRun?.status, awaitingShortlistReview);
+  const statusWord = taskStatusWord(status, {
     isOwner,
     ownerName: safeOwner,
     archived,
     stale: isStale(latestRun),
   });
-  const statusTone = taskStatusTone(latestRun?.status, archived);
+  const statusTone = taskStatusTone(status, archived);
   const running = !archived && activeRun?.status === "running" && Boolean(activeRun.stage_label);
   const nowMs = useNow(running);
   // A running row's step and its timer (a long step truncates,

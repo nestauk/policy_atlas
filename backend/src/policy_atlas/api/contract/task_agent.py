@@ -129,7 +129,7 @@ CountryGroupAuthorship = Literal["pinned-table", "planner-proposed", "user-amend
 TaskAgentTurnKind = Literal["reply", "answer", "decision", "action"]
 
 #: The longlist verbs a confirmed turn applies.
-LonglistVerb = Literal["add", "exclude", "include_again"]
+LonglistVerb = Literal["add", "exclude", "include_again", "assess"]
 
 
 class CountryGroupDraft(BaseModel):
@@ -702,15 +702,17 @@ class TurnActionOut(BaseModel):
     """The longlist verb a Task Agent turn applied, once the user confirmed it.
 
     Args:
-        verb: ``add``, ``exclude`` or ``include_again``.
-        option_id: The option the verb applied to (the new option, for ``add``).
-        label: That option's name.
-        capability_run_id: The option search ``add`` opened (a walk with no
-            parent), so the thread can follow it. Absent for the other verbs.
+        verb: ``add``, ``exclude``, ``include_again`` or ``assess``.
+        option_id: The option the verb applied to (the new option, for
+            ``add``); absent for ``assess``, which covers the shortlist.
+        label: That option's name; for ``assess``, the action's title.
+        capability_run_id: The walk the verb opened, so the thread can follow
+            it: ``add``'s option search (a walk with no parent), or
+            ``assess``'s assessment. Absent for the other verbs.
     """
 
     verb: LonglistVerb
-    option_id: uuid.UUID
+    option_id: uuid.UUID | None = None
     label: str
     capability_run_id: uuid.UUID | None = None
 

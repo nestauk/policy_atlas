@@ -56,7 +56,7 @@ from policy_atlas.options_scoping.assess.store import (
     stored_for_option,
 )
 from policy_atlas.options_scoping.baseline.search_plan import runnable_groups
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend

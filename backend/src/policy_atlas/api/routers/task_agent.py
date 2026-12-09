@@ -1198,6 +1198,10 @@ def create_task_agent_turn(
                             chat_backend=chat_backend,
                             embedding_backend=embedding_backend,
                             runner_backends=runner_backends,
+                            executor=executor,
+                            user_cap=_task_owner_run_limit(
+                                engine, task_id=task_id, settings=settings
+                            ),
                         )
                     )
                 )

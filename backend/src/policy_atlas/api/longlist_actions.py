@@ -546,7 +546,8 @@ def add_option(
     Called outside any transaction. Under the dispatch lock (the order
     ``create_run`` and the longlist opener take: the lock, then the task row),
     one transaction admits the action, mints the option row
-    (``created_by_run_id = None``) and its History event and takes the
+    (``created_by_run_id = None``; ``shortlist_state = "added_by_you"``, so it
+    holds a place at once and no pick moves) and its History event and takes the
     dispatch reservation; then :func:`run_option_search` opens the child walk
     with ``parent_capability_run_id = None`` under the current approved plan,
     and the call waits for the walk's row before releasing the reservation —
@@ -595,6 +596,8 @@ def add_option(
                     outcomes=list(design.outcomes_served),
                     origin="added_by_you",
                     state="included",
+                    # A user's added option holds its place at once; no pick moves.
+                    shortlist_state="added_by_you",
                     secondary_lever_types=[],
                     created_by_run_id=None,
                     created_at=now,

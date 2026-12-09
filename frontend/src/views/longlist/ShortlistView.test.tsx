@@ -203,6 +203,23 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(within(addedGroup).getAllByText("Added by you").length).toBeGreaterThan(0);
   });
 
+  it("shows a place's status, home government and what would be new, and nothing for an option without them", async () => {
+    await openShortlist({}, (longlist) => {
+      for (const option of longlist.options!) {
+        const marked = option.option_id === MOCK_OPTION_ID_PACKAGE;
+        option.status = marked ? "in_place" : null;
+        option.status_basis = marked ? { where: null, date: null, phrase: null, home_government: "UK Government", measures: [] } : null;
+        option.status_also_in = [];
+        option.would_be_new = marked ? "A named adviser in every school" : null;
+      }
+    });
+    const marked = screen.getByRole("link", { name: "Universal youth offer bundle" }).closest("li") as HTMLElement;
+    expect(within(marked).getByText("In place in UK Government.")).toBeInTheDocument();
+    expect(within(marked).getByText(/A named adviser in every school\./)).toHaveTextContent("Would be new: A named adviser in every school.");
+    const unmarked = screen.getByRole("heading", { name: "Added by you" }).closest("section") as HTMLElement;
+    expect(within(unmarked).queryByText(/In place|Would be new|No existing measure/)).not.toBeInTheDocument();
+  });
+
   it("calls Remove from shortlist for a place", async () => {
     const user = await openShortlist();
     const row = screen.getByRole("link", { name: "Universal youth offer bundle" }).closest("li") as HTMLElement;
@@ -249,14 +266,20 @@ describe("ShortlistView — the Shortlist result view (task 055)", () => {
     expect(button).toHaveAccessibleDescription("Nothing left to propose.");
   });
 
-  it("Suggest more is disabled while a walk runs", async () => {
+  it("Suggest more and Assess are disabled while a run is active, with no line of their own", async () => {
     await openShortlist(
       { active_run: { capability_run_id: "x", status: "running", started_at: "2026-10-27T00:00:00Z" } },
       (longlist) => open(longlist, MOCK_OPTION_ID_NO_IN_SCOPE, null),
     );
-    const button = screen.getByRole("button", { name: "Suggest more" });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription("A walk is running.");
+    // The page's run status says why; the controls carry no reason of their own.
+    for (const button of [
+      screen.getByRole("button", { name: "Suggest more" }),
+      screen.getByRole("button", { name: /^Assess/ }),
+    ]) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription("");
+    }
+    expect(screen.queryByText("A walk is running.")).not.toBeInTheDocument();
   });
 
   it("Suggest more posts once when an included option is left", async () => {

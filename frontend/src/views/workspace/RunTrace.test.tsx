@@ -437,6 +437,34 @@ describe("RunTrace — ended", () => {
   });
 });
 
+describe("RunTrace — a finished longlist whose shortlist waits for review", () => {
+  const finishedLonglist = (awaitingShortlistReview: boolean) =>
+    trace({
+      status: "succeeded",
+      stages: [entry({ stage: "suggest", label: "Suggesting options", status: "completed", seconds: 20 })],
+      plan: null,
+      liveness: {},
+      capability: "options_scoping",
+      purpose: "longlist",
+      endedAt: ago(0),
+      awaitingShortlistReview,
+    });
+  const guidance = "Check the shortlist and change it if you need to. Then click Assess.";
+
+  it("reads as paused, waiting on the owner, and shows the guidance", () => {
+    render(finishedLonglist(true));
+    expect(flat(header().textContent)).toContain("Paused · waiting on you");
+    expect(mark()).toHaveAttribute("data-tone", "paused");
+    expect(within(header()).getByText(guidance)).toBeInTheDocument();
+  });
+
+  it("shows no guidance once nothing waits on the owner", () => {
+    render(finishedLonglist(false));
+    expect(header()).toHaveTextContent("The longlist is ready");
+    expect(within(header()).queryByText(guidance)).toBeNull();
+  });
+});
+
 describe("RunTrace — a degraded shortlist walk", () => {
   it("says it could not propose a shortlist, with the failed mark, its wall time and no link", () => {
     render(

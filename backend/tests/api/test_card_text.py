@@ -164,6 +164,28 @@ def test_a_card_with_no_profile_and_no_documents_says_so() -> None:
     assert card.document_lines == []
 
 
+def test_the_card_says_the_status_for_the_home_government_and_what_would_be_new() -> None:
+    data = _fixture() | {
+        "status": "in_place",
+        "status_basis": {"home_government": "Scotland", "date": "2019-04"},
+        "would_be_new": "It would reach employers outside the pilot areas",
+        "status_also_in": ["Wales", "Denmark"],
+    }
+    text = option_card_text(OptionOut.model_validate(data), today_year=2026).render()
+    assert "In place in Scotland since April 2019." in text
+    assert "Would be new: It would reach employers outside the pilot areas." in text
+    assert "Also in place in Wales and Denmark." in text
+    # Under the description, before How it works, as on the card.
+    assert text.index("In place in Scotland") < text.index("### How it works")
+
+
+def test_an_option_documents_only_describe_reads_described_not_yet_evaluated() -> None:
+    data = _fixture() | {"maturity": {"rung": "described"}}
+    text = option_card_text(OptionOut.model_validate(data), today_year=2026).render()
+    assert "Maturity: Described, not yet evaluated" in text
+    assert "Implemented" not in text
+
+
 # --- the cut -----------------------------------------------------------------------------
 
 

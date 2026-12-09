@@ -10,9 +10,10 @@ of five shapes:
   and every option search's targeted scope (``chat_scope``'s scoping
   branch), with citations; nothing is applied, and an action awaiting
   confirmation stays waiting;
-- **add** · **exclude** · **include again** — a verb, which is **never
-  applied on the turn that names it**: the turn proposes the action back in
-  words (for *add*, with the design ``option_design_v1`` proposes back) and
+- **add** · **exclude** · **include again** · **assess** — a verb, which is
+  **never applied on the turn that names it**: the turn proposes the action
+  back in words (for *add*, with the design ``option_design_v1`` proposes
+  back; for *assess*, the options that hold a place on the shortlist) and
   stores it as the conversation's pending action;
 - **other** — the product says what the longlist chat can do.
 
@@ -22,7 +23,9 @@ marker on the message's final line, the 044 button-confirm pattern) or a
 turn the sort reads as plain assent. A turn naming a different verb replaces
 the pending action and says so. Applying calls the apply functions the
 buttons call (:mod:`policy_atlas.api.longlist_actions`), which write the
-option state and one History event as the user's turn.
+option state and one History event as the user's turn; *assess* opens the
+assessment through :func:`~policy_atlas.api.assessment_start.open_assessment_walk`,
+the admission the "Assess" button's route uses.
 
 **Where the pending action lives.** In the transcript row's
 ``task_agent_state``, as ``{"pending": {...}}`` — the latest *completed* row
@@ -36,6 +39,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -46,6 +50,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api import transcript_rows
 from policy_atlas.api.answer_core import AnswerBackends, answer_over_scope
+from policy_atlas.api.assessment_start import AssessmentRefused, open_assessment_walk
 from policy_atlas.api.chat_scope import resolve_terminal_run_components
 from policy_atlas.api.contract import (
     AnswerPayloadOut,
@@ -68,6 +73,7 @@ from policy_atlas.api.longlist_start import LonglistRefused
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.schema import longlist_result, option, task_agent_transcript
+from policy_atlas.options_scoping.assess.store import shortlisted_options
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.runtime.agent_backend import AgentBackend
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING
@@ -77,9 +83,9 @@ from policy_atlas.runtime.runner import RunnerBackends
 
 log = structlog.get_logger()
 
-Verb = Literal["add", "exclude", "include_again"]
+Verb = Literal["add", "exclude", "include_again", "assess"]
 
-_KINDS = frozenset({"question", "add", "exclude", "include_again", "other"})
+_KINDS = frozenset({"question", "add", "exclude", "include_again", "assess", "other"})
 
 #: The part id of the proposal's confirm button, and its one option.
 ACTION_PART_ID = "longlist_action"
@@ -92,9 +98,10 @@ _CONFIRM_MARKER = re.compile(r"^\[confirm part=([a-z_]+) option=([a-z0-9_]+)\]$"
 # --- The reply strings (the lead's copy pass polishes these) -----------------
 
 OTHER_REPLY = (
-    "Here you can ask about the longlist, add an option, exclude an option, or "
-    "include an excluded option again. Assessing options, searching further and "
-    "changing the plan are done elsewhere: change the plan in the plan document."
+    "Here you can ask about the longlist, add an option, exclude an option, include "
+    "an excluded option again, or start the assessment of the shortlist. Searching "
+    "further and changing the plan are done elsewhere: change the plan in the plan "
+    "document."
 )
 NOTHING_PENDING_REPLY = "There is nothing waiting to be confirmed."
 WHICH_OPTION_REPLY = "Which option do you mean? Name it as it appears on the longlist."
@@ -102,11 +109,25 @@ WHAT_TO_ADD_REPLY = "What option would you like to add? Describe it in a few wor
 DESIGN_UNAVAILABLE_REPLY = "Policy Atlas could not read a design from those words; try again."
 NO_SCOPE_REPLY = "There is no finished longlist to answer from yet."
 OPTION_GONE_REPLY = "That option is no longer on the longlist."
+NOTHING_TO_ASSESS_REPLY = (
+    "No option holds a place on the shortlist yet. Shortlist at least one option first."
+)
+SHORTLIST_CHANGED_PREFIX = "The shortlist has changed since I asked."
+ASSESS_STARTED_REPLY = "The assessment has started."
+ASSESS_FAILED_REPLY = (
+    "The assessment may not have started. Check the task status, then try again if it is "
+    "not running."
+)
+#: The confirm button's title and the recorded action's label for *assess*.
+ASSESS_TITLE = "Assess the shortlist"
+#: What a pending assess is called inside a sentence ("to assess the shortlist").
+ASSESS_LABEL = "the shortlist"
 
 _VERB_PHRASE: dict[str, str] = {
     "add": "add",
     "exclude": "exclude",
     "include_again": "include again",
+    "assess": "assess",
 }
 
 
@@ -130,8 +151,20 @@ def add_proposal(design: OptionDesign) -> str:
     )
 
 
+def assess_proposal(names: list[str]) -> str:
+    """The sorting turn's words for a proposed *assess*, naming the shortlisted options."""
+    if len(names) == 1:
+        return f"Assess {names[0]}? Confirm to start the assessment."
+    return (
+        f"Assess the {len(names)} options on the shortlist: {'; '.join(names)}? "
+        "Confirm to start the assessment."
+    )
+
+
 def proposal_sentence(pending: PendingAction) -> str:
     """The words a pending action was proposed with, re-rendered from its state."""
+    if pending.verb == "assess":
+        return assess_proposal(list(pending.names))
     if pending.verb == "add" and pending.design is not None:
         return add_proposal(pending.design)
     if pending.verb == "exclude":
@@ -249,14 +282,19 @@ class PendingAction(BaseModel):
     Its JSON dump, under ``"pending"``, is the stored ``task_agent_state``.
 
     Args:
-        verb: ``add``, ``exclude`` or ``include_again``.
+        verb: ``add``, ``exclude``, ``include_again`` or ``assess``.
         option_id: The option, for ``exclude`` / ``include_again``; ``None``
-            for ``add`` (the option is minted on confirmation).
-        label: The option's name (for ``add``, the proposed design's).
+            for ``add`` (the option is minted on confirmation) and ``assess``.
+        label: The option's name (for ``add``, the proposed design's; for
+            ``assess``, the action's title).
         reason: The user's reason, verbatim, for ``exclude``.
         design: The design ``option_design_v1`` proposed, for ``add``.
         words: The user's own words for the option, for ``add`` (the History
             event records them).
+        option_ids: For ``assess``: the options that held a place on the
+            shortlist when it was proposed; a different shortlist at
+            confirmation is proposed again.
+        names: For ``assess``: those options' names, in shortlist order.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -267,12 +305,17 @@ class PendingAction(BaseModel):
     reason: str | None = None
     design: OptionDesign | None = None
     words: str | None = None
+    option_ids: tuple[uuid.UUID, ...] = ()
+    names: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _names_its_target(self) -> PendingAction:
         if self.verb == "add" and self.design is None:
             raise ValueError("an add carries its design")
-        if self.verb != "add" and self.option_id is None:
+        if self.verb == "assess":
+            if not self.option_ids:
+                raise ValueError("an assess names the shortlisted options")
+        elif self.verb != "add" and self.option_id is None:
             raise ValueError("an exclude or include names its option")
         return self
 
@@ -354,6 +397,7 @@ def _confirm_part(pending: PendingAction) -> PartProposalOut:
         "add": f"Add {pending.label}",
         "exclude": f"Exclude {pending.label}",
         "include_again": f"Include {pending.label} again",
+        "assess": ASSESS_TITLE,
     }[pending.verb]
     return PartProposalOut(
         id=ACTION_PART_ID,
@@ -468,6 +512,8 @@ def dispatch_longlist_turn(
     chat_backend: ChatBackend,
     embedding_backend: EmbeddingBackend,
     runner_backends: RunnerBackends,
+    executor: ThreadPoolExecutor,
+    user_cap: int | None,
 ) -> TaskAgentTurnOut:
     """Sort one turn taken at the longlist and carry out what it turned out to be.
 
@@ -482,7 +528,10 @@ def dispatch_longlist_turn(
         agent: Backend carrying the sort and the design proposal.
         chat_backend: Chat writer seam for an answer.
         embedding_backend: Retrieval embedder seam for an answer.
-        runner_backends: Runner bundle for the option search *add* opens.
+        runner_backends: Runner bundle for the walk *add* or *assess* opens.
+        executor: The walk executor *assess* submits the assessment to.
+        user_cap: The task owner's run limit, for *assess*'s admission;
+            ``None`` for no limit.
 
     Returns:
         The completed turn (stored raw; the caller labels an answer's citations).
@@ -509,6 +558,8 @@ def dispatch_longlist_turn(
                 pending=pending,
                 user_id=user_id,
                 runner_backends=runner_backends,
+                executor=executor,
+                user_cap=user_cap,
                 base=base,
             )
 
@@ -523,6 +574,8 @@ def dispatch_longlist_turn(
                 pending=pending,
                 user_id=user_id,
                 runner_backends=runner_backends,
+                executor=executor,
+                user_cap=user_cap,
                 base=base,
             )
 
@@ -540,7 +593,7 @@ def dispatch_longlist_turn(
             )
             return _commit(engine, task_id=task_id, transcript_id=transcript_id, turn=turn)
 
-        if sort.kind in ("add", "exclude", "include_again"):
+        if sort.kind in ("add", "exclude", "include_again", "assess"):
             turn = _propose(
                 engine,
                 task_id=task_id,
@@ -643,6 +696,15 @@ def _propose(
     """
     verb = cast(Verb, sort.kind)
     proposal: PendingAction
+    if verb == "assess":
+        with engine.connect() as conn:
+            places = shortlisted_options(conn, task_id)
+        if not places:
+            return _Turn(
+                TaskAgentTurnOut(reply=NOTHING_TO_ASSESS_REPLY, kind="reply", **base), pending
+            )
+        prefix = _replaced_prefix(pending) if pending is not None else None
+        return _assess_turn(places, prefix=prefix, base=base)
     if verb == "add":
         words = _verbatim(sort.design_words, utterance)
         if not words:
@@ -695,6 +757,27 @@ def _propose(
     )
 
 
+def _assess_turn(places: list[Any], *, prefix: str | None, base: dict[str, Any]) -> _Turn:
+    """Propose an *assess* over the options that hold a place now, and keep it pending."""
+    proposal = PendingAction(
+        verb="assess",
+        option_id=None,
+        label=ASSESS_LABEL,
+        option_ids=tuple(row.option_id for row in places),
+        names=tuple(row.name for row in places),
+    )
+    reply = assess_proposal(list(proposal.names))
+    return _Turn(
+        TaskAgentTurnOut(
+            reply=reply if prefix is None else f"{prefix} {reply}",
+            kind="reply",
+            part=_confirm_part(proposal),
+            **base,
+        ),
+        proposal,
+    )
+
+
 def _reason(reason: str | None, utterance: str) -> str | None:
     """The user's exclusion reason, only when it is verbatim theirs (else none)."""
     if reason is None or not reason.strip():
@@ -719,6 +802,8 @@ def _apply(
     pending: PendingAction,
     user_id: str,
     runner_backends: RunnerBackends,
+    executor: ThreadPoolExecutor,
+    user_cap: int | None,
     base: dict[str, Any],
 ) -> TaskAgentTurnOut:
     """Apply the confirmed pending action through the shared apply functions.
@@ -726,8 +811,21 @@ def _apply(
     *Exclude* and *include again* write the option, its History event and this
     turn's completion in **one** transaction, so a retried turn can never
     apply twice. *Add* completes its turn in the transaction that mints the
-    option; its walk opens after that commit (:func:`_apply_add`).
+    option; its walk opens after that commit (:func:`_apply_add`). *Assess*
+    completes its turn before the assessment opens (:func:`_apply_assess`).
     """
+    if pending.verb == "assess":
+        return _apply_assess(
+            engine,
+            task_id=task_id,
+            transcript_id=transcript_id,
+            pending=pending,
+            user_id=user_id,
+            runner_backends=runner_backends,
+            executor=executor,
+            user_cap=user_cap,
+            base=base,
+        )
     if pending.verb == "add":
         return _apply_add(
             engine,
@@ -859,3 +957,98 @@ def _apply_add(
             .values(response=result.model_dump(mode="json"))
         )
     return result
+
+
+def _apply_assess(
+    engine: Engine,
+    *,
+    task_id: uuid.UUID,
+    transcript_id: uuid.UUID,
+    pending: PendingAction,
+    user_id: str,
+    runner_backends: RunnerBackends,
+    executor: ThreadPoolExecutor,
+    user_cap: int | None,
+    base: dict[str, Any],
+) -> TaskAgentTurnOut:
+    """Apply a confirmed *assess* through the admission the button's route uses.
+
+    A shortlist that changed since the proposal is proposed again and nothing
+    starts. Otherwise the turn completes first, consuming the pending action,
+    so a retried turn finds nothing pending; then the assessment opens. A
+    refusal, or an error while it opens, is written onto the stored turn as
+    its reply, and the action stays waiting.
+    """
+    with engine.connect() as conn:
+        places = shortlisted_options(conn, task_id)
+    if {row.option_id for row in places} != set(pending.option_ids):
+        if not places:
+            changed = _Turn(
+                TaskAgentTurnOut(
+                    reply=f"{SHORTLIST_CHANGED_PREFIX} {NOTHING_TO_ASSESS_REPLY}",
+                    kind="reply",
+                    **base,
+                ),
+                None,
+            )
+        else:
+            changed = _assess_turn(places, prefix=SHORTLIST_CHANGED_PREFIX, base=base)
+        return _commit(engine, task_id=task_id, transcript_id=transcript_id, turn=changed)
+
+    def applied(capability_run_id: uuid.UUID | None) -> TaskAgentTurnOut:
+        return TaskAgentTurnOut(
+            reply=ASSESS_STARTED_REPLY,
+            kind="action",
+            action=TurnActionOut(
+                verb="assess", label=ASSESS_TITLE, capability_run_id=capability_run_id
+            ),
+            **base,
+        )
+
+    _commit(engine, task_id=task_id, transcript_id=transcript_id, turn=_Turn(applied(None), None))
+    try:
+        opened = open_assessment_walk(
+            engine,
+            task_id=task_id,
+            backends=runner_backends,
+            executor=executor,
+            user_id=user_id,
+            user_cap=user_cap,
+        )
+    except AssessmentRefused as exc:
+        refused = TaskAgentTurnOut(reply=_sentence(exc.message), kind="reply", **base)
+        _rewrite(
+            engine, task_id=task_id, transcript_id=transcript_id, result=refused, pending=pending
+        )
+        return refused
+    except Exception:
+        failed = TaskAgentTurnOut(reply=ASSESS_FAILED_REPLY, kind="reply", **base)
+        _rewrite(
+            engine, task_id=task_id, transcript_id=transcript_id, result=failed, pending=pending
+        )
+        raise
+    result = applied(opened.capability_run_id)
+    _rewrite(engine, task_id=task_id, transcript_id=transcript_id, result=result, pending=None)
+    return result
+
+
+def _rewrite(
+    engine: Engine,
+    *,
+    task_id: uuid.UUID,
+    transcript_id: uuid.UUID,
+    result: TaskAgentTurnOut,
+    pending: PendingAction | None,
+) -> None:
+    """Write a completed turn's outcome over what it committed first."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(task_agent_transcript)
+            .where(task_agent_transcript.c.id == transcript_id)
+            .where(task_agent_transcript.c.task_id == task_id)
+            .values(
+                reply=result.reply,
+                response=result.model_dump(mode="json"),
+                task_agent_state=pending.as_state() if pending is not None else None,
+            )
+        )

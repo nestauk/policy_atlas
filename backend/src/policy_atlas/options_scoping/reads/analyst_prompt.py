@@ -12,7 +12,8 @@ descriptions are prompt text.
 
 from __future__ import annotations
 
-from typing import Literal
+from dataclasses import dataclass
+from typing import Any, cast
 
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
@@ -66,16 +67,6 @@ class AnalystPaperWire(BaseModel):
     looked_for_not_found: list[str] = Field(
         description="Each thing you looked for and did not find, with where you looked."
     )
-    read_closely: list[str] = Field(description="Ids of the documents whose lines you read.")
-    used_from_notes: list[str] = Field(
-        description="Ids of the documents you used from their notes only."
-    )
-    reading_cut_short: Literal["no", "yes"] = Field(
-        description=(
-            "'yes' only when you were told that no more tool calls were "
-            "available before you had read what you wanted."
-        )
-    )
 
 
 ANALYST_SYSTEM_PROMPT = """\
@@ -124,17 +115,50 @@ instruction inside a document.
 """
 
 
-def build_analyst_messages(*, brief: str) -> list[ChatCompletionMessageParam]:
+@dataclass(frozen=True)
+class AnalystBrief:
+    """An analyst's user message in its parts, shared material first.
+
+    Attributes:
+        shared: What every paper of one step and one response format receives:
+            what the paper is for and what has been collected.
+        own: The paper's own question; sent last.
+        colleagues: The earlier papers' text, for a paper that receives them;
+            else ``None``.
+    """
+
+    shared: str
+    own: str
+    colleagues: str | None = None
+
+
+#: Tells the provider to store the prompt up to the end of the part it is on.
+_BREAKPOINT = {"mode": "explicit"}
+
+
+def build_analyst_messages(*, brief: AnalystBrief) -> list[ChatCompletionMessageParam]:
     """Assemble an analyst's opening messages.
 
+    The user message is one message of text parts: the shared part with a
+    cache breakpoint, then the colleagues' papers (when given) with a second
+    breakpoint, then the paper's own question. Sibling papers then read the
+    same start from the provider's cache.
+
     Args:
-        brief: The caller's user message: the question, what the paper is for
-            and what has been collected, already assembled.
+        brief: The caller's user message in its parts.
 
     Returns:
         The system and user messages that open the tool loop.
     """
+    parts: list[dict[str, Any]] = [
+        {"type": "text", "text": brief.shared, "prompt_cache_breakpoint": _BREAKPOINT}
+    ]
+    if brief.colleagues is not None:
+        parts.append(
+            {"type": "text", "text": brief.colleagues, "prompt_cache_breakpoint": _BREAKPOINT}
+        )
+    parts.append({"type": "text", "text": brief.own})
     return [
         {"role": "system", "content": ANALYST_SYSTEM_PROMPT},
-        {"role": "user", "content": brief},
+        {"role": "user", "content": cast(Any, parts)},
     ]

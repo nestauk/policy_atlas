@@ -1,7 +1,9 @@
 """The ``baseline_analysts`` step: five working papers, then the ledger corrected by code.
 
 The four first papers (``now``, ``drivers``, ``in_place``, ``outlook``) run side
-by side; ``contested`` then runs with their text. Each analyst works with the
+by side; ``contested`` then runs with their text. ``now`` and ``outlook`` share a response
+format and so a cached start: ``outlook`` starts when the first model turn of
+``now`` has returned. Each analyst works with the
 read tools over the baseline's documents (:mod:`~policy_atlas.options_scoping.reads.analyst`).
 Each paper is stored as a ``scoping_paper`` row. Then, by code:
 
@@ -68,8 +70,13 @@ from policy_atlas.options_scoping.baseline.ledger import (
     resolve_sources,
 )
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.analyst import AnalystResult, run_analyst
-from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
+from policy_atlas.options_scoping.reads.analyst import (
+    AnalystResult,
+    Gate,
+    leader_gates,
+    run_analyst,
+)
+from policy_atlas.options_scoping.reads.analyst_prompt import AnalystBrief, AnalystPaperWire
 from policy_atlas.options_scoping.reads.first_read import chosen_documents
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -525,7 +532,7 @@ def baseline_analysts_scope(
             with lock, write() as db:
                 keep(kind, row.scoping_paper_id, _stored_paper_wire(row), db)
 
-    def brief(kind: BaselinePaperKind, other_papers: str = "") -> str:
+    def brief(kind: BaselinePaperKind, other_papers: str = "") -> AnalystBrief:
         return build_baseline_analyst_brief(
             kind=kind,
             question=plan.question,
@@ -537,7 +544,9 @@ def baseline_analysts_scope(
             other_papers=other_papers,
         )
 
-    def analyse(kind: BaselinePaperKind, text: str) -> AnalystResult:
+    def analyse(
+        kind: BaselinePaperKind, text: AnalystBrief, gate: Gate = (None, None)
+    ) -> AnalystResult:
         result = run_analyst(
             step=BASELINE_ANALYST_STEP,
             brief=text,
@@ -545,7 +554,9 @@ def baseline_analysts_scope(
             tools=tools,
             backend=backend,
             prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
-            lock=lock,
+            # Tools with their own connections need no shared one serialised.
+            lock=lock if connect is None else None,
+            gate=gate,
         )
         # Stored, with its code part, the moment it is finished.
         with lock, write() as db:
@@ -558,11 +569,15 @@ def baseline_analysts_scope(
 
     first = [kind for kind in BASELINE_FIRST_PAPERS if kind not in stored]
     if first:
+        # Papers of one response format share a cached start (``now`` and
+        # ``outlook``): the second waits for the first one's first turn.
+        gates = leader_gates(first, baseline_paper_wire)
         # Leaving the pool waits for every analyst, so each finished paper is
         # stored before the first failure is raised.
         with ThreadPoolExecutor(max_workers=len(first), thread_name_prefix="analyst") as pool:
             futures = [
-                tracing.submit_with_context(pool, analyse, kind, brief(kind)) for kind in first
+                tracing.submit_with_context(pool, analyse, kind, brief(kind), gates[kind])
+                for kind in first
             ]
         for future in futures:
             future.result()

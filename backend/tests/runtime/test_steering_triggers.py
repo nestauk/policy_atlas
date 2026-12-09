@@ -2,7 +2,8 @@
 
 Every reader is a pure SELECT over persisted state: seeded rows only, no
 runner walk. Each class gets a fired case and a not-fired case seeded exactly
-at/over and under its threshold.
+at/over and under its threshold. The last tests walk an Options scoping baseline,
+where a fired trigger is flagged and does not pause the walk.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
@@ -26,7 +27,12 @@ from policy_atlas.core.schema import (
     source_appraisal_result,
     source_classification_result,
 )
+from policy_atlas.runtime import runner as runner_module
+from policy_atlas.runtime import steering_events
 from policy_atlas.runtime import steering_triggers as st
+from policy_atlas.runtime.agent_backend import StubAgentBackend
+from policy_atlas.runtime.runner import RunPlanOutcome, run_plan
+from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM
 from tests.helpers import (
     now,
     seed_run,
@@ -35,6 +41,13 @@ from tests.helpers import (
     seed_source,
     seed_task_and_run,
 )
+from tests.runtime.test_baseline_gate import (
+    insert_scoping_plan_row,
+    scoping_plan,
+    seed_scoping_task,
+)
+from tests.runtime.test_runner import _cleanup, _runner_backends
+from tests.runtime.test_steering import ScriptedIO
 
 _seed_task_run = seed_task_and_run
 
@@ -795,3 +808,105 @@ def test_module_contains_no_write_statements() -> None:
     source = inspect.getsource(st)
     for forbidden in (".insert(", ".update(", ".delete("):
         assert forbidden not in source
+
+
+# --- An Options scoping walk flags a fired floor trigger without pausing -----
+
+
+def _after_classify(pauses: list[tuple[dict[str, Any], str]]) -> list[dict[str, Any]]:
+    return [
+        point
+        for point, _render in pauses
+        if point["boundary"] == "after_component" and point["component"] == "classify"
+    ]
+
+
+def _run_moderate_baseline_walk(
+    engine: Engine, *, agent: StubAgentBackend | None = None
+) -> tuple[uuid.UUID, RunPlanOutcome, ScriptedIO]:
+    """Run a Moderate baseline walk; its two-document stub corpus fires the
+    classification collapse trigger at the classify boundary."""
+    task_id, scope_id = seed_scoping_task(engine)
+    plan = scoping_plan(steering_mode="moderate")
+    plan_id = insert_scoping_plan_row(engine, task_id=task_id, scope_id=scope_id, plan=plan)
+    io = ScriptedIO()
+    outcome = run_plan(
+        engine,
+        task_id=task_id,
+        evidence_scope_id=scope_id,
+        plan=plan,
+        plan_id=plan_id,
+        plan_version=1,
+        plan_row_id=plan_id,
+        backends=_runner_backends(),
+        io=io,
+        agent=agent,
+    )
+    return task_id, outcome, io
+
+
+def test_a_fired_floor_trigger_flags_a_scoping_walk_without_pausing(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, outcome, io = _run_moderate_baseline_walk(engine)
+        assert outcome.status == "succeeded"
+        assert _after_classify(io.pauses) == []
+        assert any(
+            step.component == "classify" and step.status == "succeeded"
+            for step in outcome.steps
+        )
+        fired = [
+            flag
+            for flag in outcome.flagged_events
+            if flag["status"] == "triggers_fired" and flag["component"] == "classify"
+        ]
+        assert [flag["triggers"][0]["trigger"] for flag in fired] == [
+            "classification_type_mix_collapse"
+        ]
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_the_baseline_gate_still_pauses_a_scoping_walk_with_a_fired_trigger(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, outcome, io = _run_moderate_baseline_walk(engine)
+        assert outcome.status == "succeeded"
+        assert [point.get("steer_point") for point, _render in io.pauses] == [BASELINE_CONFIRM]
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_watch_promotion_is_recorded_but_does_not_pause_a_scoping_walk(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The watch does not triage a scoping walk today, so the test turns its
+    # observation at the fired boundary into a promotion; the real watch still
+    # records its judgement.
+    real_observe = runner_module._watch_observe_boundary
+
+    def _promote_fired_boundary(*args: Any, **kwargs: Any) -> Any:
+        observed = real_observe(*args, **kwargs)
+        if kwargs["triggers"]:
+            return runner_module._WatchObservation(
+                promoted=True, promoted_reason="worth a look"
+            )
+        return observed
+
+    monkeypatch.setattr(runner_module, "_watch_observe_boundary", _promote_fired_boundary)
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, outcome, io = _run_moderate_baseline_walk(engine, agent=StubAgentBackend())
+        assert outcome.status == "succeeded"
+        assert _after_classify(io.pauses) == []
+        with engine.connect() as conn:
+            judged = [
+                entry["payload"]["component"]
+                for entry in events.read(conn, task_id)
+                if entry["event_type"] == steering_events.AGENT_JUDGEMENT_ROUTED
+            ]
+        assert "classify" in judged
+    finally:
+        _cleanup(engine, task_id)

@@ -2,10 +2,11 @@
 
 One builder renders an :class:`~policy_atlas.api.contract.read_models.OptionOut`
 the way the option card (``frontend/src/views/longlist/OptionCard.tsx``) shows
-it, in the card's order, as plain Markdown: the header, the callouts, *How it
-works*, *Evidence* (where it has been evaluated first, then the outcomes and
-the maturity rung), one line per document, then *What it could take*. What Policy Atlas reads is
-what the user can see.
+it, in the card's order, as plain Markdown: the header (the status lines under
+the description), the callouts, *How it works*, *Evidence* (where it has been
+evaluated first, then the outcomes and the maturity rung), one line per
+document, then *What it could take*. What Policy Atlas reads is what the user
+can see.
 
 Left out, as the contract's card-text matrix says: the exclusion block
 (excluded options are never candidates), the action buttons, every link and
@@ -23,6 +24,8 @@ never start a line of its own.
 
 from __future__ import annotations
 
+import calendar
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -81,7 +84,7 @@ AUTHORITY_LABELS: dict[str, str] = {
 #: The maturity rung's words.
 RUNG_WORDS: dict[str, str] = {
     "proposal_only": "Proposed, not yet implemented",
-    "described": "Implemented, not yet evaluated",
+    "described": "Described, not yet evaluated",
     "evaluated": "Evaluated",
     "reviewed": "Evaluated, including a review",
 }
@@ -324,6 +327,72 @@ def _notices(judgements: Sequence[JudgementOut], guesses: Sequence[GuessOut]) ->
     return lines
 
 
+#: A stored date that may name only a year or a month (``STORED_DATE`` in ``dates.ts``).
+_STORED_DATE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
+
+
+def _partial_date(value: str) -> str:
+    """A stored date as the card says it (``formatPartialDate`` in ``dates.ts``)."""
+    match = _STORED_DATE.match(value.strip())
+    if match is None:
+        return value
+    year, month, day = match.groups()
+    if month is None:
+        return year
+    if not 1 <= int(month) <= 12:
+        return value
+    month_name = calendar.month_name[int(month)]
+    return f"{month_name} {year}" if day is None else f"{int(day)} {month_name} {year}"
+
+
+def _with_full_stop(text: str) -> str:
+    trimmed = text.strip()
+    return trimmed if trimmed.endswith((".", "?", "!")) else f"{trimmed}."
+
+
+def _status_lines(option: OptionOut) -> list[str]:
+    """The status lines, as the card shows them (``optionStatusLines`` in ``measures.ts``).
+
+    The status line, then what would be new, then where else it is in place;
+    none before the option is marked. The status is said for the home
+    government when the matching measure names no place.
+    """
+    status = option.status
+    if status is None:
+        return []
+    basis = option.status_basis
+    where: str | None = None
+    date: str | None = None
+    phrase: str | None = None
+    if basis is not None:
+        where = basis.where or basis.home_government
+        date = _partial_date(basis.date) if basis.date else None
+        if basis.phrase and basis.phrase.strip():
+            phrase = basis.phrase.strip().removesuffix(".")
+    where = _t(where) if where else None
+    if status == "in_place":
+        head = "In place" if where is None else f"In place in {where}"
+        lines = [f"{head}." if date is None else f"{head} since {date}."]
+    elif status == "in_place_in_part":
+        lines = ["In place in part" if phrase is None else f"In place in part: {_t(phrase)}."]
+    elif status == "announced":
+        lead = "Announced" if where is None else f"Announced for {where}"
+        what = ", ".join(part for part in (_t(phrase) if phrase else None, date) if part)
+        lines = [f"{lead}: {what}." if what else lead]
+    elif status == "ended":
+        head = "Was in place" if where is None else f"Was in place in {where}"
+        lines = [f"{head}." if date is None else f"{head} until {date}."]
+    else:
+        lines = ["No existing measure found."]
+    added = (option.would_be_new or "").strip()
+    if status != "none_found" and added:
+        lines.append(f"Would be new: {_with_full_stop(_t(added))}")
+    elsewhere = [_t(place) for place in option.status_also_in if place.strip()]
+    if elsewhere:
+        lines.append(f"Also in place in {_join_and(elsewhere)}.")
+    return lines
+
+
 def _maturity_line(maturity: MaturityOut, today_year: int | None) -> str:
     """The rung with its design mix and its two modifiers, in words."""
     parts = [f"Maturity: {RUNG_WORDS[maturity.rung]}"]
@@ -395,6 +464,7 @@ def option_card_text(option: OptionOut, *, today_year: int | None = None) -> Car
         The fixed text and the document lines, apart.
     """
     out: list[str] = [f"## {_t(option.name)}", _t(option.description)]
+    out.extend(_status_lines(option))
     header = [_lever_label(option), _origin_label(option)]
     header += [_t(_relation_label(relation)) for relation in option.relations]
     if option.also_found_as:

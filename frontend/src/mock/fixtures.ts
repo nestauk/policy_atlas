@@ -223,6 +223,7 @@ export const mockTask: components["schemas"]["TaskOut"] = {
   // What exists and what is active. No walk, no longlist yet.
   active_run: null,
   has_longlist: false,
+  awaiting_shortlist_review: false,
 };
 
 /**
@@ -265,6 +266,7 @@ export const mockOtherTasks: components["schemas"]["TaskOut"][] = Array.from({ l
     links: [],
     active_run: null,
     has_longlist: false,
+    awaiting_shortlist_review: false,
   };
 });
 
@@ -297,6 +299,7 @@ mockOtherTasks.unshift({
   links: [],
   active_run: null,
   has_longlist: false,
+  awaiting_shortlist_review: false,
 });
 
 /** The one project the mock serves. `task_count`

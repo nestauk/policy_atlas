@@ -45,6 +45,7 @@ import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
 import { usePublicView } from "../publicView";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
+import { resultHref } from "../workspace/runProgress";
 import { comparisonName, comparisonRows, reportMarkdown, sectionKey } from "./assessmentPresentation";
 import { cardPath } from "./assessmentParts";
 import { CARD_FROM_REPORT } from "./OptionCard";
@@ -80,16 +81,22 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
       <tbody className="divide-y divide-line border-b border-line max-md:block max-md:border-t">
         {comparisonRows(report).map((row, index) => {
           const name = scrub(comparisonName(row));
+          // Current policy opens the baseline; an option its own assessment.
+          const target = row.current_policy
+            ? { to: resultHref(taskId, "baseline"), state: undefined, words: READ_BASELINE }
+            : row.option_id != null
+              ? { to: cardPath(taskId, row.option_id), state: CARD_FROM_REPORT, words: READ_ASSESSMENT }
+              : null;
           return (
             <tr key={row.option_id ?? `row-${index}`} className={cn("break-inside-avoid align-top max-md:block max-md:py-3", row.current_policy && "bg-paper-2")}>
               <th scope="row" className="py-3 pr-3 text-left text-body font-semibold text-navy max-md:block max-md:p-0 max-md:pb-1.5">
-                {row.option_id != null && !row.current_policy ? (
-                  // The name opens the option's assessment; the words under it say
+                {target !== null ? (
+                  // The name opens what the row stands for; the words under it say
                   // so, and stay out of its accessible name and out of print.
-                  <Link to={cardPath(taskId, row.option_id)} state={CARD_FROM_REPORT} className="group block">
+                  <Link to={target.to} state={target.state} className="group block">
                     <span className={SOURCE_TITLE_LINK_CLASS}>{name}</span>
                     <span aria-hidden="true" className={cn(LINK_CLASS, "print-hide mt-0.5 block text-meta group-hover:underline")}>
-                      {READ_ASSESSMENT}
+                      {target.words}
                     </span>
                   </Link>
                 ) : (

@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.schema import option
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.option_profile.folding_prompt import FoldingResponse, FoldWire
 from policy_atlas.options_scoping.option_profile.lever_types import (

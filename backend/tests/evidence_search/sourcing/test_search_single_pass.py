@@ -811,6 +811,32 @@ def test_seed_calls_run_concurrently_and_are_recorded_in_plan_order(conn: Connec
     assert [p["result_count"] for p in payloads[:15]] == [1, 0, 0] * 5
 
 
+def test_overton_searches_run_together_and_are_recorded_in_plan_order(
+    conn: Connection,
+) -> None:
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    texts = ["Test intent", *PARAPHRASES]
+    overton = _InFlightCounter(
+        name="overton",
+        keyed={"search": {text: [ov_record(f"r{i}")] for i, text in enumerate(texts)}},
+    )
+
+    run_search(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=_context(scope_id),
+        backends=[overton],
+        generation_backend=_generation(),
+    )
+
+    assert overton.max_in_flight > 1, "the Overton searches did not overlap"
+    payloads = [p for p in _payloads(conn, task_id) if p["verb"] == "search"]
+    assert [p["query"] for p in payloads] == texts
+    assert [p["result_count"] for p in payloads] == [1, 1, 1]
+
+
 def test_budget_under_concurrency_admits_the_first_planned_calls(
     conn: Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -923,7 +949,8 @@ def test_fanout_events_failed_variant_isolated(conn: Connection) -> None:
         generation_backend=_generation(),
     )
 
-    assert [call.query for call in overton.calls] == [intent, *PARAPHRASES]
+    # The Overton searches run side by side: sent in any order, recorded in plan order.
+    assert sorted(call.query for call in overton.calls) == sorted([intent, *PARAPHRASES])
     payloads = _payloads(conn, task_id)
     errored = [payload for payload in payloads if payload["status"] == "error"]
     assert len(errored) == 1

@@ -6,8 +6,9 @@
  *
  * One separator, " · ", across the words. A paused run names who
  * it waits on: the reader ("waiting on you"), or the owner by first name, or
- * no one when it has no owner. An archived task
- * reads "Archived", whatever its last run.
+ * no one when it has no owner. A shortlist that waits for its owner's review
+ * reads as a paused task does. An archived task reads "Archived", whatever
+ * its last run.
  */
 
 import type { components } from "../../api/gen/types";
@@ -39,6 +40,21 @@ export const RUNNING_WORD = "Running";
 /** The first word of a display name ("Grace Hopper" → "Grace"). */
 function firstName(name: string | null | undefined): string {
   return name?.trim().split(/\s+/)[0] ?? "";
+}
+
+/**
+ * The status a task shows: a shortlist that waits for its owner's review
+ * (`TaskOut.awaiting_shortlist_review`) shows as paused.
+ *
+ * Args:
+ *   status: The latest run's status, or none.
+ *   awaitingShortlistReview: Whether the shortlist waits for the owner.
+ *
+ * Returns:
+ *   The status to pass to `taskStatusWord` and `taskStatusTone`.
+ */
+export function shownStatus(status: RunStatusLike, awaitingShortlistReview: boolean): RunStatusLike {
+  return awaitingShortlistReview ? "paused" : status;
 }
 
 /**
@@ -168,3 +184,7 @@ export const READY_WORDS: Record<WalkKind, string> = {
   toc_check: "Evidence checked",
   toc_report_update: "Report ready",
 };
+
+/** The run trace's second line while a finished longlist or shortlist waits
+ *  for the owner's review (`TaskOut.awaiting_shortlist_review`). */
+export const SHORTLIST_REVIEW_GUIDANCE = "Check the shortlist and change it if you need to. Then click Assess.";

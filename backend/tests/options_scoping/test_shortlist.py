@@ -24,7 +24,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.read_models.card_text import CardText
 from policy_atlas.core import events
 from policy_atlas.core.schema import evidence_scope, longlist_result, option
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
 from policy_atlas.options_scoping.shortlist import shortlist as shortlist_module
@@ -43,6 +43,7 @@ from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
     ShortlistWire,
 )
 from policy_atlas.runtime import harness
+from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.runner import NullIO, run_plan
 from policy_atlas.runtime.scoping_plan import (
     LONGLIST_CHAIN,
@@ -59,6 +60,8 @@ from tests.options_scoping.test_constrain import (
     _response,
 )
 from tests.options_scoping.test_longlist import _Scripted, _Walk
+from tests.options_scoping.test_suggest import _plan as suggest_plan
+from tests.options_scoping.test_suggest import _Walk as SuggestWalk
 from tests.runtime.test_baseline_gate import (
     insert_scoping_plan_row,
     scoping_plan,
@@ -327,6 +330,78 @@ def test_suggest_more_fills_up_to_five_or_one_more(
         assert states[name] == expected
     text = _user_text(backend)
     assert {_name_of(text, sid) for sid in _ids_in_user_order(text)} == set(names[places:])
+
+
+# --- options named at planning ----------------------------------------------------------
+
+
+def _named(walk: _Walk, name: str, **values: Any) -> uuid.UUID:
+    """An option as ``suggest`` mints one the user named at planning."""
+    return walk.option(
+        name,
+        origin="added_by_you",
+        created_by_run_id=walk.run(),
+        shortlist_state="added_by_you",
+        **values,
+    )
+
+
+def test_an_option_named_at_planning_holds_an_added_by_you_place(conn: Connection) -> None:
+    walk = SuggestWalk(conn, suggest_plan())
+    walk.suggest(StubAgentBackend())
+    walk.build(_Scripted())
+    _, summary = _shortlist(walk, StubLonglistBackend())
+    named = walk.conn.execute(
+        select(option.c.shortlist_state)
+        .where(option.c.task_id == walk.task_id)
+        .where(option.c.origin == "added_by_you")
+    ).scalars().all()
+    assert named == ["added_by_you", "added_by_you"]
+    assert summary["kept"] == 2
+
+
+def test_a_named_option_that_constrain_excluded_holds_no_place(conn: Connection) -> None:
+    walk = _Walk(conn)
+    _named(walk, "Mine", state="excluded",
+           exclusion={"constraint": "No sanctions", "reason": "r", "by": "constrain"})
+    _listed(walk, ["A", "B"])
+    _shortlist(walk, StubLonglistBackend())
+    assert _states(walk)["Mine"] == (None, None)
+
+
+def test_a_named_option_whose_search_failed_still_holds_its_place(conn: Connection) -> None:
+    walk = _Walk(conn)
+    _listed(walk, ["A", "B"])
+    # Minted after the build: no search found it any document.
+    _named(walk, "Mine")
+    _shortlist(walk, StubLonglistBackend())
+    assert _states(walk)["Mine"] == ("added_by_you", None)
+
+
+def test_more_than_five_named_options_all_hold_places_and_none_is_proposed(
+    conn: Connection,
+) -> None:
+    walk = _Walk(conn)
+    named = [f"Named {i}" for i in range(6)]
+    for name in named:
+        _named(walk, name)
+    _listed(walk, ["A", "B"])
+    _, summary = _shortlist(walk, StubLonglistBackend())
+    states = _states(walk)
+    assert all(states[name] == ("added_by_you", None) for name in named)
+    assert summary["filled"] == 0
+    assert not any(state == "proposed" for state, _ in states.values())
+
+
+def test_two_named_places_count_towards_five_so_three_are_proposed(conn: Connection) -> None:
+    walk = _Walk(conn)
+    _named(walk, "Named 1")
+    _named(walk, "Named 2")
+    _listed(walk, ["A", "B", "C", "D", "E"])
+    _, summary = _shortlist(walk, StubLonglistBackend())
+    states = _states(walk)
+    assert summary["filled"] == 3
+    assert sum(state == "proposed" for state, _ in states.values()) == 3
 
 
 # --- the checks -------------------------------------------------------------------------

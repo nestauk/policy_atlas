@@ -17,6 +17,8 @@ sources:
     title: "`backend/src/policy_atlas/core/events.py` (`append`, SAVEPOINT retry; 025 as-built; `APPEND_ATTEMPTS`, 045)"
   - resource: "../tasks/045-scoping-longlist/verification.md"
     title: "[045 verification.md](../tasks/045-scoping-longlist/verification.md) (deviation 16; \u00a7 Review findings B8)"
+  - resource: "../tasks/073-scoping-cost-latency-quality/verification.md"
+    title: "073 verification \u00a7 X3 (event-log appends under load, a laptop measurement)"
 ---
 
 # Rule
@@ -74,5 +76,18 @@ competing writer's commit, and acquire, screen, classify and appraise append eve
 component transactions — so concurrent child walks on one task wait on each other's uncommitted
 rows, and effective concurrency can sit well below the pool width. A per-walk sequence would
 remove it (`docs/deferred.md` § Runner, harness and walks, Work to do).
+
+**Little room at today's child count.** A load test on a laptop (12 child walks each appending
+about 80 events in 30 seconds, beside real screen, classify, appraise and extract steps) used up
+the 32 tries in most runs, and so did a control with the children alone. The test packs events
+more densely than a real walk, and a laptop measurement does not show how staging behaves, but
+any extra writer on one task needs a staging measurement of append retries first. Every wait
+seen was an insert waiting on another transaction's uncommitted row with the same sequence. An
+append that succeeds after retries logs `event_log.append_retried` with the retry count; an
+append that uses up every try raises and writes no such line.
+
+**A lifecycle append that uses up its tries ends the walk.** An append such as `run.started`
+raises outside the step's error handling (`runtime/runner.py`, `_run_step_attempt`), so the walk
+ends instead of one step failing.
 
 DB-level append-only enforcement (`REVOKE` / trigger) is not built; today it is app-layer only.
