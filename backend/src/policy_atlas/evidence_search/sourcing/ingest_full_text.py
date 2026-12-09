@@ -844,10 +844,23 @@ def _decode(body: bytes) -> str:
     return body.decode("utf-8", errors="replace")
 
 
+def _empty_html_reason(body: bytes) -> str:
+    """The reason for an HTML page with no readable text.
+
+    A page whose only content is script (a JavaScript or cookie stub, such as a
+    publisher's redirect page) is the host keeping a bot out, not an empty
+    document: ``blocked_by_host``. A page with no script is ``empty``.
+    """
+    lowered = _decode(body).lower()
+    if "<script" in lowered or any(marker in lowered for marker in _STUB_PAGE_MARKERS):
+        return "blocked_by_host"
+    return "empty"
+
+
 def _parse_html(body: bytes) -> dict[str, Any]:
     extracted = trafilatura.extract(body, include_comments=False, include_tables=True)
     if not extracted or not extracted.strip():
-        return {"status": "error", "reason": "empty"}
+        return {"status": "error", "reason": _empty_html_reason(body)}
     # Parse profile v2: the markup rule on each paragraph (a ``<br>`` inside one starts
     # a new line within the same chunk); a paragraph that was only markup is dropped.
     chunks = [
@@ -976,7 +989,12 @@ def parse_and_segment(body: bytes, content_type: str, thin_min: int) -> dict[str
             ]
     total_chars = sum(len(c["content"]) for c in result["chunks"])
     if total_chars == 0:
-        reason = "no_text_layer" if base_type == "application/pdf" else "empty"
+        if base_type == "application/pdf":
+            reason = "no_text_layer"
+        elif base_type == "text/html":
+            reason = _empty_html_reason(body)
+        else:
+            reason = "empty"
         return {"status": "error", "reason": reason}
     if total_chars < _STUB_PAGE_CEILING_CHARS:
         lowered = "\n".join(c["content"] for c in result["chunks"]).lower()

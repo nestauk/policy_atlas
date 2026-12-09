@@ -1238,6 +1238,27 @@ def test_javascript_wall_is_blocked_by_host_not_full_text() -> None:
     assert parse_and_segment(real, "text/html", thin_min=200)["status"] == "ok"
 
 
+def test_a_script_only_stub_page_is_a_refusal_not_empty() -> None:
+    """A publisher's redirect page holds a script and no readable text: the host
+    keeps a bot out, so it is ``blocked_by_host``. A page with no text and no
+    script stays ``empty``."""
+    stub = (
+        b"<html><head><title>Redirecting</title>"
+        b"<script>window.location.replace(document.getElementById('r').value)</script>"
+        b"</head><body><input type='hidden' id='r' value='/science/article/pii/S1'>"
+        b"</body></html>"
+    )
+    assert parse_and_segment(stub, "text/html", thin_min=200) == {
+        "status": "error",
+        "reason": "blocked_by_host",
+    }
+    blank = b"<html><head><title></title></head><body></body></html>"
+    assert parse_and_segment(blank, "text/html", thin_min=200) == {
+        "status": "error",
+        "reason": "empty",
+    }
+
+
 def test_licence_guard() -> None:
     manifest = json.loads(
         (Path(__file__).resolve().parents[2] / "data" / "fulltext_manifest.json").read_text()
