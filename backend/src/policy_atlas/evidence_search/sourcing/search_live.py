@@ -625,9 +625,28 @@ class OvertonLiveBackend(_TransportMixin):
 
     def __init__(self, api_key: str, *, fetch: _Fetch | None = None):
         self._api_key = api_key
-        self.last_post_filter_excluded: int | None = None
-        self.last_pages: int | None = None
+        # Per thread: the search loop sends several searches at once and reads
+        # each search's counts in the thread that ran it.
+        self._last = threading.local()
         self._init_transport(fetch)
+
+    @property
+    def last_pages(self) -> int | None:
+        """Pages fetched by this thread's last search."""
+        return cast(int | None, getattr(self._last, "pages", None))
+
+    @last_pages.setter
+    def last_pages(self, value: int | None) -> None:
+        self._last.pages = value
+
+    @property
+    def last_post_filter_excluded(self) -> int | None:
+        """Records the source-country filter dropped in this thread's last search."""
+        return cast(int | None, getattr(self._last, "excluded", None))
+
+    @last_post_filter_excluded.setter
+    def last_post_filter_excluded(self, value: int | None) -> None:
+        self._last.excluded = value
 
     def search(
         self,
@@ -717,7 +736,7 @@ class OvertonLiveBackend(_TransportMixin):
             else:
                 data = self._request_json(next_url, {}, overton_retry_wait=True)
             response = _json_object(data, _host_from_url(OVERTON_HOST))
-            self.last_pages += 1
+            self.last_pages = (self.last_pages or 0) + 1
             page_results = _results_array(response, _host_from_url(OVERTON_HOST))
             if source_country_post_filter is None:
                 remaining = limit - len(records)
