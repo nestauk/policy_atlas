@@ -88,7 +88,6 @@ from policy_atlas.runtime.baseline_gate import (
 )
 from policy_atlas.runtime.capability_registry import (
     EVIDENCE_SEARCH,
-    OPTIONS_SCOPING,
     AnyPlan,
     capability_of_task,
     compose_plan,
@@ -96,6 +95,7 @@ from policy_atlas.runtime.capability_registry import (
     expect_task_plan,
     lattice_for,
     purpose_of_scope,
+    spec_for,
 )
 from policy_atlas.runtime.continuation_state import ContinuationState, ResumeDecision
 from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
@@ -2525,10 +2525,10 @@ def _evaluate_boundary(
             # generic non-lattice floor menu.
             if state.plan.steering_mode == "unattended":
                 return (False, None, floor)
-            # An Options scoping walk pauses for none of these floor triggers
-            # (ADR 0053): the fired floor is flagged as under Unattended, and
-            # only a Frequent walk keeps its generic pause at the boundary.
-            if state.capability == OPTIONS_SCOPING:
+            # A capability whose floor triggers do not pause (ADR 0053) flags the
+            # fired floor as under Unattended; only a Frequent walk keeps its
+            # generic pause at the boundary.
+            if not spec_for(state.capability).floor_triggers_pause:
                 return (point in state.pause_points, None, floor)
             return (True, None, floor)
     if point in state.pause_points:
@@ -5110,14 +5110,14 @@ def _promotion_pauses(
 ) -> bool:
     """True when the watch's promotion turns a non-pausing boundary into a pause.
 
-    Neither an Unattended walk nor an Options scoping walk pauses on a promotion;
-    the watch still records it.
+    Neither an Unattended walk nor a walk whose capability's floor triggers do
+    not pause (Options scoping) pauses on a promotion; the watch still records it.
     """
     return (
         observation.promoted
         and not should_pause
         and state.plan.steering_mode != "unattended"
-        and state.capability != OPTIONS_SCOPING
+        and spec_for(state.capability).floor_triggers_pause
     )
 
 

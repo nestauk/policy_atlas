@@ -37,3 +37,7 @@ ASSESS_WAIT_CEILING_S = 8 * ASSESS_WALK_LIMIT_S
 
 #: Documents (titles and abstracts) sent in one option screen call.
 OPTION_SCREEN_BATCH = 25
+
+#: Extraction calls in flight at once on the Options scoping intervention
+#: profile; Evidence search keeps the extract default.
+SCOPING_EXTRACT_MAX_CONCURRENT = 16

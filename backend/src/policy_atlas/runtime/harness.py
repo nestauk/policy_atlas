@@ -109,6 +109,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
 from policy_atlas.options_scoping.assess.analysts import option_analysts_scope
 from policy_atlas.options_scoping.assess.claims import option_claims_scope
 from policy_atlas.options_scoping.assess.first_read import chain_first_read_scope, landed_reader
+from policy_atlas.options_scoping.assess.limits import SCOPING_EXTRACT_MAX_CONCURRENT
 from policy_atlas.options_scoping.assess.map import option_map_scope
 from policy_atlas.options_scoping.assess.options import assess_options_scope
 from policy_atlas.options_scoping.assess.page import page_write_scope
@@ -149,11 +150,6 @@ from policy_atlas.theory_of_change.check import figures as toc_figures
 from policy_atlas.theory_of_change.draft import toc_draft_scope
 
 log = structlog.get_logger()
-
-#: Extraction calls in flight at once on the Options scoping intervention
-#: profile; Evidence search keeps the extract default.
-SCOPING_EXTRACT_MAX_CONCURRENT = 16
-
 
 def safe_error(exc: BaseException) -> str:
     """Return the text a failed component may persist to the event log.
