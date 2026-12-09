@@ -113,16 +113,18 @@ describe("ReportProblem", () => {
     expect(state.submit.mock.calls[0][0].client.browser).toBe(navigator.userAgent);
   });
 
-  it("leaves the question out when its checkbox is cleared, and sends no untouched headings", async () => {
+  it("always sends the question, shows that it is attached, and sends no untouched headings", async () => {
     const user = userEvent.setup();
     renderButton(TASK);
     await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
-    await user.click(screen.getByRole("checkbox", { name: "Include my research question text" }));
+    // No choice: the question is in the list of what is attached.
+    expect(screen.queryByRole("checkbox", { name: /research question/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent("Research question");
     await user.click(screen.getByRole("button", { name: "Send report" }));
 
     expect(state.submit).toHaveBeenCalledWith(
-      expect.objectContaining({ description: "", query_text: null }),
+      expect.objectContaining({ description: "", query_text: "What works for school attendance?" }),
     );
   });
 
@@ -153,15 +155,13 @@ describe("ReportProblem", () => {
     expect(state.submit).toHaveBeenCalledWith(expect.objectContaining({ email_copy: false }));
   });
 
-  it("works on a page with no task, with no question checkbox", async () => {
+  it("works on a page with no task, with no question", async () => {
     const user = userEvent.setup();
     renderButton(undefined);
     await user.click(screen.getByRole("button", { name: /Report a problem/ }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent("No run");
-    expect(
-      screen.queryByRole("checkbox", { name: "Include my research question text" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Research question");
     await user.click(screen.getByRole("button", { name: "Send report" }));
 
     expect(state.submit).toHaveBeenCalledWith(

@@ -30,7 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/radix/Popover";
 import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
 import { iconButtonClass } from "../ui/brand/icons";
 import { PROSE_LINK_CLASS } from "../ui/brand/inlineActions";
-import { AppFooter } from "./AppFooter";
+import { AppFooter, FOOTER_LINK, FooterActionContext } from "./AppFooter";
 import { OnboardingGate } from "./feedback/OnboardingGate";
 import { ReportProblem } from "./feedback/ReportProblem";
 import { QuotaBanner } from "./QuotaBanner";
@@ -468,10 +468,6 @@ export function AppShell() {
               {TASK.many}
             </NavItem>
             <NavItem to="/projects">{PROJECT.many}</NavItem>
-            {/* In-app feedback, element E: on every signed-in page. */}
-            {feedbackEnabled("problem_report") && auth.user !== null && (
-              <ReportProblem task={task.data} />
-            )}
           </div>
           {/* 026 live-check gap: the AuthApi always had signOut; nothing
               rendered it — Cognito users had no way out of a session. */}
@@ -591,6 +587,14 @@ export function AppShell() {
       <TooltipProvider delayDuration={200}>
         <TitleMarkerProvider active={hasPendingCheckIn}>
           <PublicViewProvider value={publicAccess}>
+            {/* In-app feedback, element E: in the footer of every signed-in page. */}
+            <FooterActionContext.Provider
+              value={
+                feedbackEnabled("problem_report") && auth.user !== null ? (
+                  <ReportProblem task={task.data} className={`cursor-pointer ${FOOTER_LINK}`} />
+                ) : null
+              }
+            >
             {taskId !== undefined ? (
               // `connect` stays false until the task query resolves, then
               // flips false permanently once a public-leg read identifies the
@@ -619,6 +623,7 @@ export function AppShell() {
                 <AppFooter />
               </>
             )}
+            </FooterActionContext.Provider>
           </PublicViewProvider>
         </TitleMarkerProvider>
       </TooltipProvider>

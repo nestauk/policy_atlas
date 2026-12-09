@@ -1,8 +1,8 @@
 /**
  * "Report a problem" (in-app feedback, element E).
  *
- * A button in the app header on every signed-in page. It opens the one modal
- * of the feedback work. The report goes to the Policy Atlas team with the run,
+ * A link in the footer of every signed-in page, as on GOV.UK. It opens the
+ * one modal of the feedback work. The report goes to the Policy Atlas team with the run,
  * the page and the browser attached.
  */
 import { useId, useState, type FormEvent } from "react";
@@ -49,24 +49,20 @@ export function attachedContext(task: Task | undefined, page: string, now: Date)
 }
 
 /**
- * The header button and its modal.
+ * The footer link and its modal.
  *
  * Args:
  *   task: The open task, or undefined on a page with no task (the report is
  *     then stored with no run).
+ *   className: The look of the link: the footer gives its own link style.
  */
-export function ReportProblem({ task }: { task: Task | undefined }) {
+export function ReportProblem({ task, className }: { task: Task | undefined; className?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-  variant="outline"
-  size="sm"
-  onClick={() => setOpen(true)}
-  className="whitespace-nowrap md:ml-3"
->
-  ⚠ Report a problem
-</Button>
+      <button type="button" onClick={() => setOpen(true)} className={className}>
+        Report a problem
+      </button>
       {open && (
         <Sheet open onOpenChange={(next) => !next && setOpen(false)}>
           <SheetContent
@@ -89,7 +85,6 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
   const submit = useSubmitFeedback(task?.task_id);
   const [context] = useState(() => attachedContext(task, location.pathname, new Date()));
   const [description, setDescription] = useState(DESCRIPTION_TEMPLATE);
-  const [includeQuestion, setIncludeQuestion] = useState(true);
   // The copy goes to the account's address. With no address there is no
   // checkbox and no copy.
   const hasEmail = Boolean(useMe().data?.email);
@@ -109,7 +104,8 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
       page: context.page,
       step_reached: context.stepReached,
       step_status: context.stepStatus,
-      query_text: includeQuestion ? question : null,
+      // The research question always goes with the report (review of PR #127).
+      query_text: question,
       client: { browser: context.browser, time: context.time.toISOString() },
       email_copy: hasEmail && emailCopy,
     });
@@ -132,6 +128,7 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
     ["Run", context.runId === null ? "No run" : context.runId.slice(0, SHORT_RUN_ID_CHARS)],
     ["Version", context.version],
     ["Page", context.page],
+    ...(question === null ? [] : ([["Research question", question]] as Array<[string, string]>)),
     [
       "Step reached",
       context.stepReached === null && context.stepStatus === null
@@ -169,14 +166,6 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
           ))}
         </dl>
       </div>
-
-      {question !== null && (
-        <Checkbox
-          checked={includeQuestion}
-          onChange={setIncludeQuestion}
-          label={<span className="text-body text-navy">Include my research question text</span>}
-        />
-      )}
 
       {hasEmail && (
         <Checkbox
