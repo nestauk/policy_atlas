@@ -150,6 +150,10 @@ from policy_atlas.theory_of_change.draft import toc_draft_scope
 
 log = structlog.get_logger()
 
+#: Extraction calls in flight at once on the Options scoping intervention
+#: profile; Evidence search keeps the extract default.
+SCOPING_EXTRACT_MAX_CONCURRENT = 16
+
 
 def safe_error(exc: BaseException) -> str:
     """Return the text a failed component may persist to the event log.
@@ -474,6 +478,7 @@ def _extract_interventions_scope(
         interventions_context=_scope_tagging_context(
             conn, task_id=task_id, scope_id=context.scope_id
         ),
+        max_concurrent=SCOPING_EXTRACT_MAX_CONCURRENT,
     )
 
 

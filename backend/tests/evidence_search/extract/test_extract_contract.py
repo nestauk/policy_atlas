@@ -1207,6 +1207,28 @@ def test_parallel_vs_serial_same_write_order(
     assert serial_order == expected
 
 
+def test_evidence_search_extract_runs_eight_calls_at_a_time(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An extract that names no width builds its call pool at eight."""
+    widths: list[int | None] = []
+    real_pool = extract.ThreadPoolExecutor
+
+    def recording_pool(max_workers: int | None = None, **kwargs: Any) -> Any:
+        widths.append(max_workers)
+        return real_pool(max_workers=max_workers, **kwargs)
+
+    monkeypatch.setattr(extract, "ThreadPoolExecutor", recording_pool)
+    task_id, sel_run = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    _seed_determinism_fixture(conn, task_id, sel_run, scope_id)
+
+    _run(conn, task_id, scope_id, sel_run)
+
+    assert widths
+    assert set(widths) == {8}
+
+
 # --- 13. Delete-order integrity ---------------------------------------------------
 
 
