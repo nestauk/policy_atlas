@@ -3,8 +3,8 @@
 ## 2026-12-09 (task 073, the longlist's overlapping work is not built)
 * **Update**: [OS components](capabilities/options-scoping/components.md) — spec change SC4 is put
   back. The longlist's broad search stays in the longlist walk, and the walk screens, classifies,
-  appraises and profiles the whole pool once, after the join. The build's load test showed that
-  the event log cannot take the extra appends
+  appraises and profiles the whole pool once, after the join. The build's load test, run on a
+  laptop, failed its pass rule for event-log appends; it does not show how staging behaves
   ([the contract](../tasks/073-scoping-cost-latency-quality/contract.md), § L2 conditions, point 4).
   The contract says that the spec change is put back when the item stops.
 

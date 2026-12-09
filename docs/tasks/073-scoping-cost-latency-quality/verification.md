@@ -19,7 +19,7 @@ a fresh conversation (§ Review findings).
 | Not built, by owner ruling | C1 for the four other steps (plan § 0, R-7). |
 | Failed check, for the owner | A4, the content check for C1 to C5, failed its fixed rule. A blind reading then preferred the new papers in 16 of 23 pairs. C1 to C5 are in the branch (§ A4). |
 | Decided in the review | C1 to C5 stay (§ A4); neither T1a nor T2a is built (§ A6) |
-| Waiting for the owner | The quota rule for L4, L6, L7, L8, V1, V2 (in the code at the new values, each in a commit that can be reverted alone); the 12 judge flips of A5; whether L2 is reopened on staging. |
+| Ruled by the owner, 9 December | The quota-gated values L4, L6, L7, L8, V1, V2 land at the new values; the judge flips of A5 are accepted; L2 is not reopened here (§ Owner rulings on the review's items) |
 | Not run in the build | A7, A8, A9: the live check on staging runs after the merge to `dev` (plan § 6, R-20). |
 
 ## Commands run
@@ -469,8 +469,11 @@ not follow the same rule); four small repeated reads.
   pools need to wait for the quota raise at all. The fact given: the "Luna near its limit"
   figure is account-wide (production, staging and local development share one account), has
   no label for the environment, and covers days with local live runs; AWS refused no Luna
-  call in 14 days. **The owner has not ruled.** The live check measures fast-tier tokens for
-  each minute on staging.
+  call in 14 days. **Owner ruling, 9 December: the six values land at the new values and do
+  not wait for the quota raise.** The scaling task, which is being contracted now, gives
+  staging its own Bedrock quotas, apart from production. The live check measures fast-tier
+  tokens for each minute on staging; a refused or cut call there reverts the commit of that
+  value alone.
 - `origin/dev` moved during the build (pull request 164, frontend information pages). It is
   not merged into the task branch; the files do not overlap with this slice's.
 
@@ -616,8 +619,7 @@ cherry-picked.
 ## Deferred work
 
 Seams left open → [docs/deferred.md](../../deferred.md), written at step 8 from the list
-above and from the review's findings. Not written there, because the owner has not ruled:
-the quota-gated widths.
+above and from the review's findings. The quota-gated widths have no entry: they landed.
 
 ## Review findings
 
@@ -715,16 +717,18 @@ changes 10% of failures between two runs, four wrong passes in 22 flips do not p
 new fields cause leniency, and they do not exclude it. This is owner item 4, with one option
 added: a line of guidance for the scoping judge, which is prompt work.
 
-### Items for the owner (unchanged by the review, except the last three)
+### Owner rulings on the review's items (9 December)
 
-1. C1 to C5 after the failed A4: decided, they stay (§ A4).
-2. The quota rule for L4, L6, L7, L8, V1 and V2.
-3. T1 and T2: decided, neither variant is built (§ A6).
-4. The 12 judge flips of A5, and whether the scoping judge needs a line on the new fields.
-5. Whether L2 is reopened with a staging measurement (the retry log line now exists).
-6. The second-family review by Codex, when the spend cap allows it.
-7. `docs/specs/log.md`: add the laptop caveat to the entry of the SC4 put-back?
-8. D1: is the stated shortcut (a count of 1900 to 2099 with no comma reads as a year) acceptable?
+| # | Item | Ruling |
+|---|---|---|
+| 1 | C1 to C5 after the failed A4 | Left to the lead: they stay (§ A4) |
+| 2 | The quota rule for L4, L6, L7, L8, V1 and V2 | They land at the new values (§ Intent & assumptions) |
+| 3 | T1 and T2 | Left to the lead: neither variant is built (§ A6) |
+| 4 | The 12 judge flips of A5 | Accepted as built. The live check counts judge failures and repairs; whether the scoping judge needs a line on the new fields goes to the synthesis refinement task (`deferred.md`) |
+| 5 | L2 on staging | Not reopened in this pull request. The live check records the append retries (`event_log.append_retried`). A low highest count (under about 8 of the 32 tries with 10 to 12 child walks) makes L2 its own slice; a high one leaves it to the scaling task's sequence fix |
+| 6 | The second-family review by Codex | Still owed, when the spend cap allows it |
+| 7 | The laptop caveat in `docs/specs/log.md` | Added |
+| 8 | D1: a count of 1900 to 2099 with no comma reads as a year | Left as built (`deferred.md`) |
 
 ## Rubric status
 

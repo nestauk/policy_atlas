@@ -470,7 +470,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   institutions, FWCI, field-weighted citation impact). Run each A/B on its own baseline, one after
   another. Options scoping's judge calls now carry each document's title, year and publisher under
   their own envelope version (`scoping_envelope_v1`); the Evidence search judge request is
-  unchanged. Condition: synthesis refinement.
+  unchanged. A replay of stored claims with the new fields flipped 22 failures to passes, 4 of
+  them wrongly (one reason leaned on the title), against a judge that changes 10% of failures
+  between two runs; whether the scoping judge needs a line saying that these fields name the
+  document and are not evidence is open. Condition: synthesis refinement.
 - `search_chunks` scope filters exist; the writer prompt has no guidance on when to scope. Prompt
   work is lead-only. Condition: synthesis refinement.
 - `SELECTION_PRIOR_BOOST` is a flat 2.0 multiplier on the fused score. Citations record their
