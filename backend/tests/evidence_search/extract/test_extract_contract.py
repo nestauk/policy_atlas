@@ -16,6 +16,7 @@ All rows ride the ``conn`` fixture's per-test rollback.
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
 import pytest
@@ -1212,11 +1213,10 @@ def test_evidence_search_extract_runs_eight_calls_at_a_time(
 ) -> None:
     """An extract that names no width builds its call pool at eight."""
     widths: list[int | None] = []
-    real_pool = extract.ThreadPoolExecutor
 
     def recording_pool(max_workers: int | None = None, **kwargs: Any) -> Any:
         widths.append(max_workers)
-        return real_pool(max_workers=max_workers, **kwargs)
+        return ThreadPoolExecutor(max_workers=max_workers, **kwargs)
 
     monkeypatch.setattr(extract, "ThreadPoolExecutor", recording_pool)
     task_id, sel_run = seed_task_and_run(conn)
