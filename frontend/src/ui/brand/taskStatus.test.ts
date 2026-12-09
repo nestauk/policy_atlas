@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isStale, READY_WORDS, taskStatusTone, taskStatusWord } from "./taskStatus";
+import { isStale, READY_WORDS, shownStatus, taskStatusTone, taskStatusWord } from "./taskStatus";
 
 const NOW = new Date("2026-08-17T00:00:00.000Z");
 
@@ -59,18 +59,18 @@ describe("taskStatusTone", () => {
 
 describe("a shortlist waiting for its owner's review", () => {
   it("reads as a paused task, for the owner and for another viewer", () => {
-    expect(taskStatusWord("succeeded", { isOwner: true, awaitingShortlistReview: true })).toBe(
+    expect(taskStatusWord(shownStatus("succeeded", true), { isOwner: true })).toBe(
       "Paused · waiting on you",
     );
     expect(
-      taskStatusWord("degraded", { isOwner: false, ownerName: "Grace Hopper", awaitingShortlistReview: true }),
+      taskStatusWord(shownStatus("degraded", true), { isOwner: false, ownerName: "Grace Hopper" }),
     ).toBe("Paused · waiting on Grace");
-    expect(taskStatusTone("succeeded", false, true)).toBe("paused");
+    expect(taskStatusTone(shownStatus("succeeded", true), false)).toBe("paused");
   });
 
   it("reads Complete once nothing waits on the owner", () => {
-    expect(taskStatusWord("succeeded", { isOwner: true, awaitingShortlistReview: false })).toBe("Complete");
-    expect(taskStatusTone("succeeded", false, false)).toBe("complete");
+    expect(taskStatusWord(shownStatus("succeeded", false), { isOwner: true })).toBe("Complete");
+    expect(taskStatusTone(shownStatus("succeeded", false), false)).toBe("complete");
   });
 });
 

@@ -32,9 +32,6 @@ export type StatusContext = {
   archived?: boolean;
   /** A finished run old enough to read as stale (`isStale`). */
   stale?: boolean;
-  /** `TaskOut.awaiting_shortlist_review`: the shortlist waits for the
-   *  owner, so the task reads as paused. */
-  awaitingShortlistReview?: boolean;
 };
 
 /** A live run, before the caller adds its step. */
@@ -43,6 +40,21 @@ export const RUNNING_WORD = "Running";
 /** The first word of a display name ("Grace Hopper" → "Grace"). */
 function firstName(name: string | null | undefined): string {
   return name?.trim().split(/\s+/)[0] ?? "";
+}
+
+/**
+ * The status a task shows: a shortlist that waits for its owner's review
+ * (`TaskOut.awaiting_shortlist_review`) shows as paused.
+ *
+ * Args:
+ *   status: The latest run's status, or none.
+ *   awaitingShortlistReview: Whether the shortlist waits for the owner.
+ *
+ * Returns:
+ *   The status to pass to `taskStatusWord` and `taskStatusTone`.
+ */
+export function shownStatus(status: RunStatusLike, awaitingShortlistReview: boolean): RunStatusLike {
+  return awaitingShortlistReview ? "paused" : status;
 }
 
 /**
@@ -59,7 +71,7 @@ function firstName(name: string | null | undefined): string {
  */
 export function taskStatusWord(status: RunStatusLike, context: StatusContext = {}): string {
   if (context.archived === true) return "Archived";
-  switch (context.awaitingShortlistReview === true ? "paused" : status) {
+  switch (status) {
     case "running":
       return RUNNING_WORD;
     case "paused": {
@@ -87,19 +99,13 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
  * Args:
  *   status: The latest run's status, or none.
  *   archived: An archived task's mark is idle, whatever its last run.
- *   awaitingShortlistReview: The shortlist waits for the owner: the paused
- *     mark.
  *
  * Returns:
  *   The mark's tone.
  */
-export function taskStatusTone(
-  status: RunStatusLike,
-  archived = false,
-  awaitingShortlistReview = false,
-): StatusTone {
+export function taskStatusTone(status: RunStatusLike, archived = false): StatusTone {
   if (archived) return "idle";
-  switch (awaitingShortlistReview ? "paused" : status) {
+  switch (status) {
     case "running":
       return "running";
     case "paused":

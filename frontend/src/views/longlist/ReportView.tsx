@@ -40,6 +40,7 @@ import { DownloadMenu } from "../DownloadMenu";
 import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
+import { resultHref } from "../workspace/runProgress";
 import { comparisonName, comparisonRows, reportMarkdown, sectionKey } from "./assessmentPresentation";
 import { cardPath } from "./assessmentParts";
 import { CARD_FROM_REPORT } from "./OptionCard";
@@ -77,7 +78,7 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
           const name = scrub(comparisonName(row));
           // Current policy opens the baseline; an option its own assessment.
           const target = row.current_policy
-            ? { to: `/tasks/${taskId}/result?view=baseline`, state: undefined, words: READ_BASELINE }
+            ? { to: resultHref(taskId, "baseline"), state: undefined, words: READ_BASELINE }
             : row.option_id != null
               ? { to: cardPath(taskId, row.option_id), state: CARD_FROM_REPORT, words: READ_ASSESSMENT }
               : null;

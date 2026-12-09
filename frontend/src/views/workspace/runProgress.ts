@@ -476,7 +476,7 @@ export function endedLine(
   if (kind === "shortlist" && status === "degraded") return { words: NO_SHORTLIST, tone: "failed", link: false };
   if (isFinished(status) && review !== null && (kind === "longlist" || kind === "shortlist")) {
     return {
-      words: taskStatusWord(status, { ...review, awaitingShortlistReview: true }),
+      words: taskStatusWord("paused", review),
       tone: "paused",
       link: true,
       guidance: SHORTLIST_REVIEW_GUIDANCE,
