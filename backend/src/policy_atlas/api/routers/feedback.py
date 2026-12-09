@@ -31,13 +31,14 @@ from typing import Annotated, Any, NamedTuple, get_args
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from langfuse import Langfuse
-from sqlalchemy import select, true
+from sqlalchemy import or_, select, true
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.feedback import (
+    ChatAnswerRatingReason,
     CitationFlagIn,
     ClaimFlagIn,
     FeedbackIn,
@@ -53,6 +54,7 @@ from policy_atlas.api.contract.feedback import (
     RatingIn,
     ScopingChangeReason,
     ScreeningOverrideIn,
+    SectionRatingReason,
     StrengthFlagIn,
     TocChangeReason,
     UseIntentChangeReason,
@@ -79,6 +81,7 @@ from policy_atlas.api.follow_up import (
 )
 from policy_atlas.api.identity import provision_user
 from policy_atlas.api.missing_paper import PaperLookup, resolve_and_store
+from policy_atlas.api.rated_outputs import Rated, rated_chat_answer, rated_section
 from policy_atlas.api.read_models.repository import _effective_screens
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, accessible_task
 from policy_atlas.api.settings import Settings
@@ -892,28 +895,6 @@ def _claim_flag(conn: Connection, body: ClaimFlagIn, user_id: str) -> _Prepared:
     )
 
 
-class _Rated(NamedTuple):
-    """What the server read about the output of one rating.
-
-    Attributes:
-        target_id: The stored target id.
-        pin: The payload fields that say which version of the output the user
-            saw. Each rating is a label for an eval, so it must name the text.
-        capability_run_id: The run that the output came from, or ``None``.
-        component: The pipeline step that wrote the output, for the trace join.
-        trace_id: The trace, when the reader knows it. Then ``component`` is
-            not used.
-        metadata: Fields for the score metadata. No free text.
-    """
-
-    target_id: str
-    pin: dict[str, Any]
-    capability_run_id: uuid.UUID | None
-    component: str | None = None
-    trace_id: str | None = None
-    metadata: dict[str, Any] = {}
-
-
 class _RatingRules(NamedTuple):
     """What a rating is on one type of output.
 
@@ -921,17 +902,17 @@ class _RatingRules(NamedTuple):
         element: The feature flag of the thumbs on this output.
         surface: The one surface that has them.
         reasons: The permitted reasons after a thumbs-down.
-        read: Reads the output: checks that it is an output of the task, and
-            returns its pin and its run.
+        read: Reads the output for the caller: checks that it is an output of
+            the task, and returns its pin and its run.
     """
 
     element: str
     surface: str
     reasons: frozenset[str]
-    read: Callable[[Connection, RatingIn], _Rated]
+    read: Callable[[Connection, RatingIn, str], Rated]
 
 
-def _rated_claim(conn: Connection, body: RatingIn) -> _Rated:
+def _rated_claim(conn: Connection, body: RatingIn, user_id: str) -> Rated:
     """Read the claim of a rating. The trace is the synthesise step's.
 
     The grounding judge's verdict at this time is stored, as for a claim flag,
@@ -946,7 +927,7 @@ def _rated_claim(conn: Connection, body: RatingIn) -> _Rated:
     run_id = _run_of_report(conn, body.task_id, body.artefact_id)
     claim = _claim_of_report(conn, body.artefact_id, body.target_id)
     verdict = {key: claim.payload[key] for key in JUDGE_VERDICT_KEYS if key in claim.payload}
-    return _Rated(
+    return Rated(
         target_id=str(body.target_id),
         pin={
             "section_id": str(claim.block_id),
@@ -964,6 +945,12 @@ def _rated_claim(conn: Connection, body: RatingIn) -> _Rated:
 #: here takes no rating yet, and gets the 404 of a flag that is off.
 RATING_RULES: dict[str, _RatingRules] = {
     "claim": _RatingRules("claim_flag", "report_claim_sidebar", frozenset(), _rated_claim),
+    "chat_answer": _RatingRules(
+        "rating_chat", "chat_answer", frozenset(get_args(ChatAnswerRatingReason)), rated_chat_answer
+    ),
+    "section": _RatingRules(
+        "rating_section", "report_section", frozenset(get_args(SectionRatingReason)), rated_section
+    ),
 }
 #: Every feature flag that a feedback kind can be behind.
 KIND_ELEMENTS = (
@@ -989,7 +976,7 @@ def _rating(conn: Connection, body: RatingIn, user_id: str) -> _Prepared:
         raise HTTPException(status_code=422, detail="a reason is for a thumbs-down")
     if not set(body.reasons) <= rules.reasons:
         raise HTTPException(status_code=422, detail="a reason is for another output")
-    rated = rules.read(conn, body)
+    rated = rules.read(conn, body, user_id)
     payload: dict[str, Any] = {"rating": body.rating, **rated.pin}
     choice: dict[str, Any] = {"rating": body.rating, "target_type": body.target_type}
     if body.reasons:
@@ -1272,11 +1259,16 @@ def list_feedback(
         else:
             accessible_task(conn, task_id=task_id, user_id=user.user_id)
         rows = conn.execute(
-            _FEEDBACK_ROWS.join(
+            # A chat answer can have no run, so its rating names the task in
+            # the payload: the outer join keeps the row.
+            _FEEDBACK_ROWS.outerjoin(
                 capability_run,
                 capability_run.c.capability_run_id == feedback_event.c.capability_run_id,
             ).where(
-                capability_run.c.task_id == task_id,
+                or_(
+                    capability_run.c.task_id == task_id,
+                    feedback_event.c.payload["task_id"].astext == str(task_id),
+                ),
                 feedback_event.c.user_id == user.user_id,
                 feedback_event.c.kind == kind,
                 feedback_event.c.retracted_at.is_(None),

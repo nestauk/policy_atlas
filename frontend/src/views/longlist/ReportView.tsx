@@ -35,7 +35,8 @@ import {
   type OutlineSection,
 } from "../ArtefactOutline";
 import { downloadFilename, sectionNavLabel, triggerTextDownload } from "../artefactPresentation";
-import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, SourceDossier } from "../ArtefactView";
+import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, sectionCopyText, SourceDossier } from "../ArtefactView";
+import { SectionRating } from "../feedback/SectionRating";
 import { DownloadMenu } from "../DownloadMenu";
 import { OutputQuestion } from "../feedback/OutputQuestion";
 import { ReferencesMissingPaper } from "../feedback/MissingPaper";
@@ -258,6 +259,8 @@ export function ReportView({ taskId }: { taskId: string }) {
                 </div>
               )}
               <SectionDisclosure id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
+                {/* `group`: the section's action row shows on hover or focus of the section. */}
+                <div className="group">
                 {(section.blocks ?? []).map((block) => (
                   <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
                 ))}
@@ -279,6 +282,12 @@ export function ReportView({ taskId }: { taskId: string }) {
                   </ul>
                 )}
                 {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
+                <SectionRating
+                  taskId={taskId}
+                  blockId={section.blocks?.[0]?.block_id}
+                  copyText={sectionCopyText(section.blocks ?? [], page?.references ?? [])}
+                />
+                </div>
               </SectionDisclosure>
             </Fragment>
           );

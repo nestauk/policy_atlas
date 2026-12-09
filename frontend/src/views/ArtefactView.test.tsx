@@ -20,6 +20,7 @@ import {
   ProvenanceSheet,
   ReferencesSection,
   ReportToBe,
+  sectionCopyText,
   selectableClaimCount,
   settlePlan,
   settleStep,
@@ -1438,6 +1439,15 @@ describe("claimCopyText (in-app feedback: the Copy button of a claim)", () => {
 
   it("gives the claim alone when it has no citations", () => {
     expect(claimCopyText({ ...claim, citations: [] }, references)).toBe("A claim.");
+  });
+
+  it("gives a section as its prose, then each cited reference once", () => {
+    const blocks = [
+      { block_id: "b1", prose: "One.", claims: [claim] },
+      { block_id: "b2", prose: "Two.", claims: [{ ...claim, claim_id: "claim-2" }] },
+    ];
+    expect(sectionCopyText(blocks, references)).toBe(`One.\n\nTwo.\n\nSource:\n${reference}`);
+    expect(sectionCopyText([{ block_id: "b1", prose: "One." }], references)).toBe("One.");
   });
 });
 
