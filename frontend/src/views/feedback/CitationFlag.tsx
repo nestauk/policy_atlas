@@ -42,6 +42,9 @@ const REASONS = Object.keys(REASON_LABELS) as Reason[];
  *   sourceId: The document's task source identity.
  *   title: The document's title, for the buttons' names.
  *   surface: Where the row is.
+ *   beside: Put the buttons to the right of the row's text, and the panel
+ *     under both. The parent must be a flex row that wraps, with the text as
+ *     the item before this one. The default is a block under the text.
  *   className: Placement of the buttons.
  */
 export function CitationFlag({
@@ -50,6 +53,7 @@ export function CitationFlag({
   sourceId,
   title,
   surface,
+  beside = false,
   className,
 }: {
   taskId: string;
@@ -57,6 +61,7 @@ export function CitationFlag({
   sourceId: string;
   title: string;
   surface: CitationFlagBody["surface"];
+  beside?: boolean;
   className?: string;
 }) {
   const uid = useId();
@@ -96,8 +101,12 @@ export function CitationFlag({
   };
 
   return (
-    <div className={cn("print:hidden", className)}>
-      <div className="flex gap-1">
+    // `contents`: the buttons and the panel are then items of the parent's row.
+    <div className={cn("print:hidden", beside && "contents", className)}>
+      {/* Beside the text, the 44 px targets may be taller than one line of
+          it. The negative margin keeps a one-line row short, and still leaves
+          the targets of two rows apart. */}
+      <div className={cn("flex gap-1", beside && "-my-1 shrink-0")}>
         <ThumbButton
           direction="up"
           pressed={action === "useful"}
@@ -116,7 +125,7 @@ export function CitationFlag({
         />
       </div>
       {panelOpen && (
-        <div className="mt-2 flex flex-col gap-3 border border-line-2 bg-paper p-3">
+        <div className="mt-2 flex basis-full flex-col gap-3 border border-line-2 bg-paper p-3">
           <div role="group" aria-label="Why is it not relevant? (optional)" className="flex flex-wrap gap-2">
             {REASONS.map((value) => (
               <ChoiceChip
@@ -161,7 +170,7 @@ export function CitationFlag({
         </div>
       )}
       {(submit.isError || retract.isError) && (
-        <p role="alert" className="mt-1 text-meta text-red">
+        <p role="alert" className="mt-1 basis-full text-meta text-red">
           We could not save this. Try again.
         </p>
       )}

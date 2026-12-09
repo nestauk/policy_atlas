@@ -7,6 +7,9 @@
  * for an optional note. A second click on the pressed thumb retracts the
  * rating. A report is a different record for each output, so the caller gives
  * the report form. Without one, the row has no Report button.
+ *
+ * The row has a compact form for the hover preview of a claim: glyphs with no
+ * words and no panel. There, Report calls the caller, which opens the full row.
  */
 import { useId, useState, type ReactNode } from "react";
 
@@ -145,6 +148,8 @@ export function ThumbButton({
  *     Absent, the row has no Report button.
  *   reported: Whether the user has a report on this output.
  *   defaultReportOpen: Whether the report form is open at the start.
+ *   onReport: The compact form. Report calls this and opens no form here,
+ *     and a thumb is saved with no panel for a note.
  *   className: Placement.
  */
 export function OutputActions({
@@ -157,6 +162,7 @@ export function OutputActions({
   report,
   reported = false,
   defaultReportOpen = false,
+  onReport,
   className,
 }: {
   taskId: string;
@@ -168,9 +174,11 @@ export function OutputActions({
   report?: (close: () => void) => ReactNode;
   reported?: boolean;
   defaultReportOpen?: boolean;
+  onReport?: () => void;
   className?: string;
 }) {
   const uid = useId();
+  const compact = onReport !== undefined;
   const ratings = useFeedback(taskId, "rating");
   const submit = useSubmitFeedback(taskId);
   const retract = useRetractFeedback(taskId, "rating");
@@ -216,7 +224,7 @@ export function OutputActions({
     }
     send(pressed, null);
     setNote("");
-    setPanel(pressed);
+    if (!compact) setPanel(pressed);
   };
 
   return (
@@ -225,25 +233,29 @@ export function OutputActions({
         <button
           type="button"
           aria-label={`Copy ${noun}`}
+          title={compact ? `Copy ${noun}` : undefined}
           onClick={copy}
-          className={cn(TEXT_BUTTON_CLASS, IDLE_CLASS)}
+          className={cn(TEXT_BUTTON_CLASS, IDLE_CLASS, compact && "min-w-11 justify-center")}
         >
           <FeedbackGlyph name="copy" className="size-4" />
-          {copied ? "Copied" : "Copy"}
+          {/* The compact form has no words, but it must still say "Copied". */}
+          {copied ? "Copied" : !compact && "Copy"}
         </button>
-        {report !== undefined && (
+        {(report !== undefined || compact) && (
           <button
             type="button"
             aria-label={`Report ${noun}`}
-            aria-expanded={panel === "report"}
-            onClick={() => setPanel(panel === "report" ? null : "report")}
+            title={compact ? `Report ${noun}` : undefined}
+            aria-expanded={compact ? undefined : panel === "report"}
+            onClick={onReport ?? (() => setPanel(panel === "report" ? null : "report"))}
             className={cn(
               TEXT_BUTTON_CLASS,
               reported || panel === "report" ? PRESSED_CLASS : IDLE_CLASS,
+              compact && "min-w-11 justify-center",
             )}
           >
             <FeedbackGlyph name="flag" filled={reported} className="size-4" />
-            Report
+            {!compact && "Report"}
           </button>
         )}
         <span role="status" className="sr-only">

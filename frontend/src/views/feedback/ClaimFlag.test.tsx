@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ClaimActions, ClaimFlagProvider, FlagClaimButton, ViewedSource } from "./ClaimFlag";
+import { ClaimActions, ClaimFlagProvider, ClaimHoverActions, ViewedSource } from "./ClaimFlag";
 
 type Stored = { feedback_event_id: string; target_id: string; payload: object };
 const state = vi.hoisted(() => ({
@@ -139,14 +139,45 @@ describe("the claim report", () => {
   });
 });
 
-describe("FlagClaimButton", () => {
-  it("is a named button that opens the sheet at the report form", async () => {
+describe("ClaimHoverActions", () => {
+  it("saves a thumb with no note panel, and Report opens the sheet at the report form", async () => {
     const onFlag = vi.fn();
     const user = userEvent.setup();
-    render(<FlagClaimButton onFlag={onFlag} />);
+    render(
+      <ClaimHoverActions
+        taskId="task-1"
+        artefactId="report-1"
+        claimId="claim-1"
+        copyText="A claim."
+        onFlag={onFlag}
+      />,
+    );
 
-    await user.click(screen.getByRole("button", { name: "Report this claim" }));
+    await user.click(screen.getByRole("button", { name: "Good claim" }));
+    expect(state.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "rating", target_id: "claim-1", rating: "up", note: null }),
+    );
+    // The hover preview has no room for a form, and closes when the pointer leaves.
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "Report claim" }));
     expect(onFlag).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy claim" })).toBeInTheDocument();
+  });
+
+  it("shows that the reader reported the claim", () => {
+    state.flags = [{ feedback_event_id: "event-1", target_id: "claim-1", payload: {} }];
+    render(
+      <ClaimHoverActions
+        taskId="task-1"
+        artefactId="report-1"
+        claimId="claim-1"
+        copyText="A claim."
+        onFlag={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Report claim" }).className).toContain("bg-blue-tint-2");
   });
 });

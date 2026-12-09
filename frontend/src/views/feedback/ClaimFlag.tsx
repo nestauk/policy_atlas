@@ -8,9 +8,10 @@
  * - `ClaimActions` is the action row at the foot of the sheet: Copy, Report
  *   and the two thumbs (`OutputActions`). Report opens the report form, which
  *   is one text box. A report is the `claim_flag` record.
- * - `FlagClaimButton` is the small control on a claim in the report body. It
- *   opens the same sheet with the report form open: one entry point, one
- *   record.
+ * - `ClaimHoverActions` is the same row, with no words, in the hover preview
+ *   of a claim in the report body. Its Report opens the sheet at the report
+ *   form: one entry point, one record. The buttons are a shortcut for a
+ *   pointer. A keyboard and a screen reader get the row in the sheet.
  */
 import {
   createContext,
@@ -30,8 +31,7 @@ import {
   type FeedbackRecord,
 } from "../../api/feedback";
 import { Button } from "../../ui/brand/Button";
-import { cn } from "../../ui/brand/cn";
-import { FeedbackGlyph, OutputActions } from "./OutputActions";
+import { OutputActions } from "./OutputActions";
 
 interface ClaimFlagState {
   taskId: string;
@@ -256,7 +256,23 @@ export function ClaimActions({ copyText }: { copyText: string }) {
   const flag = flags.data?.find((record) => record.target_id === claimId);
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (openAtFlag) box.current?.scrollIntoView({ block: "start" });
+    const row = box.current;
+    if (!openAtFlag || row === null) return undefined;
+    const show = () => row.scrollIntoView({ block: "start" });
+    show();
+    if (typeof ResizeObserver === "undefined" || row.parentElement === null) return undefined;
+    // The sheet moves after it opens: it puts the focus at its top, and each
+    // source block above this row gets taller when its passage loads. So the
+    // row is shown again after each change, until the reader acts.
+    const observer = new ResizeObserver(show);
+    observer.observe(row.parentElement);
+    const stop = () => observer.disconnect();
+    const acts = ["pointerdown", "wheel", "touchmove", "keydown"] as const;
+    for (const act of acts) window.addEventListener(act, stop, { capture: true, once: true });
+    return () => {
+      stop();
+      for (const act of acts) window.removeEventListener(act, stop, { capture: true });
+    };
   }, [openAtFlag]);
   return (
     <section ref={box} aria-label="Feedback on this claim" className="border-t border-line pt-2">
@@ -276,26 +292,42 @@ export function ClaimActions({ copyText }: { copyText: string }) {
 }
 
 /**
- * The flag control on a claim in the report body. It shows when the pointer
- * is on the claim (the parent has the `group` class) or the control has focus.
+ * The action row in the hover preview of a claim in the report body: Copy,
+ * Report and the two thumbs, with no words.
  *
  * Args:
+ *   taskId: The task.
+ *   artefactId: The report that holds the claim.
+ *   claimId: The claim.
+ *   copyText: The text that Copy puts on the clipboard.
  *   onFlag: Opens the claim's evidence sheet with the report form open.
- *   className: Placement.
  */
-export function FlagClaimButton({ onFlag, className }: { onFlag: () => void; className?: string }) {
+export function ClaimHoverActions({
+  taskId,
+  artefactId,
+  claimId,
+  copyText,
+  onFlag,
+}: {
+  taskId: string;
+  artefactId: string;
+  claimId: string;
+  copyText: string;
+  onFlag: () => void;
+}) {
+  const flags = useFeedback(taskId, "claim_flag");
   return (
-    <button
-      type="button"
-      aria-label="Report this claim"
-      title="Report this claim"
-      onClick={onFlag}
-      className={cn(
-        "ml-0.5 inline-flex cursor-pointer items-center align-[-2px] text-grey opacity-0 transition-opacity hover:text-navy focus-visible:opacity-100 group-hover:opacity-100 print:hidden",
-        className,
-      )}
-    >
-      <FeedbackGlyph name="flag" className="size-3.5" />
-    </button>
+    <OutputActions
+      taskId={taskId}
+      artefactId={artefactId}
+      target={{ type: "claim", id: claimId }}
+      // The API has one surface for a rating of a claim.
+      surface="report_claim_sidebar"
+      noun="claim"
+      copyText={copyText}
+      reported={flags.data?.some((record) => record.target_id === claimId) ?? false}
+      onReport={onFlag}
+      className="-mx-1 mt-1 border-t border-line pt-1"
+    />
   );
 }

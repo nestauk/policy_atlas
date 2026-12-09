@@ -87,7 +87,7 @@ import { CitationFlag } from "./feedback/CitationFlag";
 import {
   ClaimActions,
   ClaimFlagProvider,
-  FlagClaimButton,
+  ClaimHoverActions,
   ViewedSource,
 } from "./feedback/ClaimFlag";
 import { MissingPaperCard } from "./feedback/MissingPaper";
@@ -1095,10 +1095,13 @@ export function CitationTooltipBody({
   sourceTitle,
   quote,
   statusLine,
+  actions,
 }: {
   sourceTitle: string;
   quote: string;
   statusLine?: string | null;
+  /** In-app feedback: the action row of a claim, in place of the click hint. */
+  actions?: ReactNode;
 }) {
   // statusLine is a plain string by design: the hover's content policy is
   // title · quote · ONE short status (tier label or unchecked wording) ·
@@ -1115,7 +1118,7 @@ export function CitationTooltipBody({
         </p>
       )}
       {statusLine != null && statusLine !== "" && <p className="text-grey">{statusLine}</p>}
-      <p className="text-meta text-grey">Click to view in context</p>
+      {actions ?? <p className="text-meta text-grey">Click to view in context</p>}
     </div>
   );
 }
@@ -1169,10 +1172,7 @@ function ClaimSpan({
   live?: boolean;
 }) {
   const swap = useContext(ReportSwapContext);
-  const isPublicView = usePublicView();
-  // A claim of the committed report, for a signed-in reader, can be flagged.
-  const canFlag =
-    feedbackEnabled("claim_flag") && !isPublicView && !live && claim.live !== true && showCitationMarker;
+  const feedback = useContext(ClaimFeedbackContext);
   const { taskId } = useParams();
   // Dev-facing markings (source-check flags, connective reasoning) carry no
   // user-facing detail: their prose renders unmarked.
@@ -1208,12 +1208,25 @@ function ClaimSpan({
     track("claim_opened", { task_id: taskId, claim_id: claim.claim_id, claim_type: claim.claim_type });
     onOpen(claim);
   };
-  const tip =
+  // In-app feedback, element D: a claim of the committed report has the
+  // action row in its hover preview. Its Report opens the sheet at the form.
+  const actions =
+    feedback !== null && taskId !== undefined && !live && claim.live !== true ? (
+      <ClaimHoverActions
+        taskId={taskId}
+        artefactId={feedback.artefactId}
+        claimId={claim.claim_id}
+        copyText={claimCopyText(claim, feedback.references)}
+        onFlag={() => onOpen({ ...claim, openAtFlag: true })}
+      />
+    ) : undefined;
+  const hint =
     first !== undefined ? (
       <CitationTooltipBody
         sourceTitle={first.source_title}
         quote={first.quote}
         statusLine={tier !== null ? TIER_LABEL[tier] : null}
+        actions={actions}
       />
     ) : (claim.claim_type === "theme" || claim.claim_type === "pattern") &&
       (claim.theme?.items?.length ?? 0) > 0 ? (
@@ -1243,18 +1256,31 @@ function ClaimSpan({
     ) : (
       <span className="text-meta">{TYPE_HINT[claim.claim_type] ?? "Claim"}</span>
     );
+  // The citation preview has the row inside it; each other preview gets it below.
+  const tip =
+    actions === undefined || first !== undefined ? (
+      hint
+    ) : (
+      <div className="max-w-[260px]">
+        {hint}
+        {actions}
+      </div>
+    );
+  // With the row, the preview has buttons. Radix keeps a hidden copy of a
+  // preview for a screen reader: the label makes that copy plain words, so
+  // the buttons are not there a second time.
+  const tipLabel = actions === undefined ? undefined : "Select the claim to see its evidence";
   const typeLabel = TYPE_LABEL[claim.claim_type];
   return (
-    // `data-claim-id` makes the claim addressable in the page; `group` shows
-    // the flag control while the pointer is on the claim.
-    <span data-claim-id={claim.claim_id} className="group">
+    // `data-claim-id` makes the claim addressable in the page.
+    <span data-claim-id={claim.claim_id}>
       {/* The words are a pointer target only: hover tints them and shows the
           preview, a click opens the panel. The marker after them is the one
           control a keyboard and a screen reader meet,
           so a claim is one tab stop and the sentence is not read as a
           button. A real <button> around the words would be an atomic inline
           block that could never wrap mid-line. */}
-      <Tooltip content={tip}>
+      <Tooltip content={tip} aria-label={tipLabel}>
         {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; the marker button after the words is the keyboard and screen reader control */}
         <span
           onClick={open}
@@ -1268,7 +1294,7 @@ function ClaimSpan({
         </span>
       </Tooltip>
       {claim.claim_type === "citation" && citationNumbers.length > 0 && showCitationMarker && (
-        <Tooltip content={tip}>
+        <Tooltip content={tip} aria-label={tipLabel}>
           <button
             type="button"
             aria-label={markerName(claim.citations ?? [])}
@@ -1295,7 +1321,7 @@ function ClaimSpan({
         </Tooltip>
       )}
       {claim.claim_type !== "citation" && typeLabel !== undefined && (
-        <Tooltip content={tip}>
+        <Tooltip content={tip} aria-label={tipLabel}>
           <button
             type="button"
             onClick={open}
@@ -1309,8 +1335,6 @@ function ClaimSpan({
           </button>
         </Tooltip>
       )}
-      {/* In-app feedback, element D: opens the same sheet at the flag form. */}
-      {canFlag && <FlagClaimButton onFlag={() => onOpen({ ...claim, openAtFlag: true })} />}
     </span>
   );
 }
@@ -2864,6 +2888,16 @@ type ReportSwap = {
 };
 const ReportSwapContext = createContext<ReportSwap>({ arriving: false, liveNumbers: new Map() });
 
+/**
+ * In-app feedback, element D: the report whose claims have the action row in
+ * their hover preview, and its reference list for Copy. Null: no row (the
+ * flag is off, a public view, or a page that is not the committed report).
+ */
+const ClaimFeedbackContext = createContext<{
+  artefactId: string;
+  references: readonly ReferenceRow[];
+} | null>(null);
+
 /** The class for an element that arrives with the committed report. */
 function useArrivingClass(): string {
   return useContext(ReportSwapContext).arriving ? "anim-swap-in" : "";
@@ -3907,9 +3941,13 @@ function ArtefactReport() {
   const baselineTitle = useRef<HTMLHeadingElement>(null);
   useOpenAtTop(baselineTitle, "baseline");
   const liveBody = (
+    // The same wrapper as the committed report below, so that React keeps the
+    // page at the swap. A claim of the live report has no action row.
+    <ClaimFeedbackContext.Provider value={null}>
     <ReportSwapContext.Provider value={swapValue}>
       <ReportPage entries={live.entries}>{live.children}</ReportPage>
     </ReportSwapContext.Provider>
+    </ClaimFeedbackContext.Provider>
   );
   // A new run over an existing report: not the replay of the run that made it.
   const rerunLive =
@@ -4137,6 +4175,13 @@ function ArtefactReport() {
   };
 
   return (
+    <ClaimFeedbackContext.Provider
+      value={
+        feedbackEnabled("claim_flag") && !isPublicView
+          ? { artefactId: data.artefact_id, references: data.references ?? [] }
+          : null
+      }
+    >
     <ReportSwapContext.Provider value={swapValue}>
       <ReportPage entries={outlineEntries}>
         {[
@@ -4317,6 +4362,7 @@ function ArtefactReport() {
                             sourceId={reference.source_id}
                             title={reference.title}
                             surface="report_references"
+                            beside
                           />
                         )
                     : undefined
@@ -4348,6 +4394,7 @@ function ArtefactReport() {
         ]}
       </ReportPage>
     </ReportSwapContext.Provider>
+    </ClaimFeedbackContext.Provider>
   );
 }
 
@@ -4385,7 +4432,7 @@ export function ReferencesSection({
   /** Absent while the report is live: the titles are not links yet. */
   onOpenReference?: (title: string) => void;
   defaultOpen?: boolean;
-  /** A block under each reference (in-app feedback: the citation flag). */
+  /** A block to the right of each reference (in-app feedback: the citation flag). */
   rowExtra?: (reference: ReferenceRow) => ReactNode;
 }) {
   const [open, setOpen] = useRememberedOpen("references", defaultOpen);
@@ -4427,8 +4474,10 @@ export function ReferencesSection({
               {rowExtra === undefined ? (
                 <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
               ) : (
-                <div className="min-w-0 flex-1">
-                  <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+                <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3">
+                  <div className="min-w-0 flex-1">
+                    <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+                  </div>
                   {rowExtra(reference)}
                 </div>
               )}
