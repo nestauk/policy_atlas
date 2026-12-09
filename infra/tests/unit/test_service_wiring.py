@@ -10,6 +10,14 @@ from tests.unit.test_synth import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
+# Every in-app feedback element (FEEDBACK_ELEMENTS in the API settings). All of
+# them are on for staging.
+STAGING_FEEDBACK = (
+    "citation_flag,missing_paper,use_intent,use_intent_toc,use_intent_scoping,"
+    "use_follow_up,claim_flag,problem_report,onboarding,rating_chat,rating_section,"
+    "rating_finding,rating_toc_link,rating_assessment"
+)
+
 
 API_ENVIRONMENT_NAMES = {
     "OIDC_ISSUER",
@@ -115,19 +123,21 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_INGEST_MODE"] == "queued"
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
-    assert environment["POLICY_ATLAS_FEEDBACK"] == ""
+    assert environment["POLICY_ATLAS_FEEDBACK"] == STAGING_FEEDBACK
     assert environment["POLICY_ATLAS_CORRECTION_SCORES"] == "0"
-    assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
+    # Staging: a new output is due for its follow-up question at once.
+    assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "0"
     assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "60"
-    assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == ""
+    assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == "2026-12-09"
     assert environment["POLICY_ATLAS_VERSION"] == ""
 
 
-def test_every_feedback_element_is_off_in_every_environment():
-    """In-app feedback ships dark: an owner turns an element on by name."""
+def test_feedback_is_on_for_staging_and_off_for_prod():
+    """Staging has every element on. Production ships dark: an owner turns an
+    element on by name."""
     config = json.loads((REPO_ROOT / "infra/pa_config.json").read_text())
     assert {env: config[env]["policy_atlas_config"]["backend"]["feedback"] for env in config} == {
-        "staging": "",
+        "staging": STAGING_FEEDBACK,
         "prod": "",
     }
     # The scores of users' corrections are off too.
