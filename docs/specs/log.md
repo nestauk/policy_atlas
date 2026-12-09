@@ -1,5 +1,38 @@
 # Spec update log
 
+## 2026-12-08 (task 073, scoping cost, latency and quality)
+Owner-accepted spec changes SC1 to SC9 of [the contract](../tasks/073-scoping-cost-latency-quality/contract.md)
+(§ Spec changes for the owner), accepted on 2026-12-08. SC10 waits on a blind test and is not applied.
+* **Update**: [OS capability § Pipeline and gates](capabilities/options-scoping/capability.md),
+  [OS components § 1 and § 8](capabilities/options-scoping/components.md) — an option named at
+  planning holds an *added by you* place that counts towards the five; an option added at the
+  review takes a place at once, beyond the five (SC1, SC2).
+* **Update**: [execution-orchestration](system/execution-orchestration.md),
+  [OS capability § Check-in points](capabilities/options-scoping/capability.md) — the trigger floor
+  stays never suppressible in Evidence search; an Options scoping walk raises none of Evidence
+  search's check-ins or floor triggers, and its own two gates stay (SC3).
+* **Update**: [OS components](capabilities/options-scoping/components.md) — the longlist's broad
+  search is a child walk like the option searches; the walk processes the documents it already
+  holds while the searches run, then the rest after the join, still once per document (SC4). The
+  first read of a document starts as its text lands; the documents read do not change (SC5).
+* **Update**: [OS capability § Depths and modes](capabilities/options-scoping/capability.md),
+  [OS components § 9](capabilities/options-scoping/components.md) — an option's document set also
+  takes the baseline's documents that bear on the option, without a second fetch or read (SC6,
+  narrowed by SC6b below).
+* **Update**: [prompting § Family-general rules](system/prompting.md) — a data block that several
+  steps share may come first, as their shared cached start (SC7).
+* **Update**: [OS components § 9](capabilities/options-scoping/components.md) — a first-read note
+  points to a line range and code takes the quote from those lines; a range outside the text is
+  removed with what rests on it, and counted (SC8). An analyst that runs out of tool calls writes
+  from what it has, and the paper says so (SC9).
+* **Update**: the same passages, after the contract's adversarial review (owner-accepted
+  2026-12-08) — every *added by you* place counts towards the five when Policy Atlas next
+  proposes (SC1b); a floor trigger that fires in an Options scoping walk does not pause it and is
+  still recorded and shown as a flag (SC3b); only the baseline's documents join an option's
+  document set, not the longlist's (SC6b).
+* **Update**: [prompting § Family-general rules](system/prompting.md) — the shared cached start is
+  for sibling calls of one step, not for several steps (SC7b, owner-accepted 2026-12-09).
+
 ## 2026-12-03 (task 072, feature access)
 Owner-accepted spec changes of [the contract](../tasks/072-capability-access/contract.md)
 (revision 4, § Spec changes; ADR 0052).

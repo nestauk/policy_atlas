@@ -1,7 +1,7 @@
 # ADR 0042 — The GPT-6 generation, one route step per model call, deliberate caching, and an Unrated appraisal
 
 - **Status:** Accepted — 2026-11-02 (Shabeer Rauf, owner, task 056 plan gate).
-- **Date:** 2026-10-30; accepted 2026-11-02
+- **Date:** 2026-10-30; accepted 2026-11-02; amended 2026-12-09 (strong tier, see below)
 - **Task:** [056-cost-latency](../tasks/056-cost-latency/contract.md)
 - **Builds on:** [ADR 0041](0041-bedrock-inference-route-and-model-route-file.md) (the
   route file and its three layers) · [ADR 0015](0015-prose-first-section-emission.md)
@@ -104,3 +104,14 @@ grey literature the owner wants citable.
 - Risks accepted by the owner: quality is guarded by the owner's read, not an eval set;
   per-step downgrades from the frontier tier rest on small replays and the owner's read,
   not on an eval set.
+
+## Amendment, 2026-12-09: the strong tier moves to GPT-6.2 Sol
+
+The owner moved the `frontier` tier from GPT-6.1 Sol to GPT-6.2 Sol on every route, for every
+capability, with no comparison test (task 073). The tier names, the step table and the
+reasoning settings of decision 1 do not change. Before the route file changes, a probe shows
+that the new model does what the strong-tier steps ask of it: structured output at the two
+reasoning settings in use, streaming, the explicit cache body, tools where a step sends them,
+and image input. The price tables take the new model's price, and the old row stays for
+stored runs. See [ADR 0053](0053-options-scoping-overlapping-work-shared-cache-start-flags-without-pauses.md)
+for the other decisions of that task.
