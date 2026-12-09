@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from policy_atlas.api.analytics import capture_run_finished, posthog_sender_from_env
+from policy_atlas.api.analytics import capture_run_finished
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.core import events, tracing
@@ -5995,9 +5995,7 @@ def _finish_run(
         and walk_scope.parent_capability_run_id is None
         and purpose != TARGETED_PURPOSE
     ):
-        capture_run_finished(
-            engine, posthog_sender_from_env(), task_id=task_id, status=status
-        )
+        capture_run_finished(engine, task_id=task_id, status=status)
     collation = render_collation(flagged_events)
     log.info("runner.collation", render=collation)
     _log_run_summary(outcomes, status=status)

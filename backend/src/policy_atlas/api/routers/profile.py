@@ -13,16 +13,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
-from policy_atlas.api.analytics import PERSON_PROPERTIES_EVENT, Sender, capture
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.profile import UserProfileIn, UserProfileOut
 from policy_atlas.api.deps import (
-    get_analytics_sender,
     get_conn,
     get_current_user,
     require_feedback,
@@ -73,9 +72,9 @@ def get_profile(
 @router.put("", response_model=UserProfileOut)
 def save_profile(
     payload: UserProfileIn,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
-    analytics: Annotated[Sender | None, Depends(get_analytics_sender)],
 ) -> UserProfileOut:
     """Complete the caller's profile, or edit a completed one.
 
@@ -88,9 +87,9 @@ def save_profile(
 
     Args:
         payload: The validated answers.
+        request: The request, whose PostHog context names the caller.
         user: The authenticated caller.
         conn: Open database connection.
-        analytics: The PostHog sender, or ``None`` when analytics is off.
 
     Returns:
         The stored profile.
@@ -110,22 +109,25 @@ def save_profile(
         )
     )
     profile = _read_profile(conn, user.user_id)
-    capture(
-        analytics,
-        # An edit of a completed profile only updates the person properties.
-        event="onboarding_completed" if first_completion else PERSON_PROPERTIES_EVENT,
-        user_id=user.user_id,
-        properties={"source": profile.source} if first_completion else None,
-        person_properties=profile.model_dump(include={"jobs", "source"}),
-    )
+    person_properties = {"$set": profile.model_dump(include={"jobs", "source"})}
+    if first_completion:
+        capture_event(
+            request,
+            "onboarding_completed",
+            properties={"source": profile.source, **person_properties},
+        )
+    else:
+        # An edit of a completed profile only updates the person properties:
+        # ``$set`` is PostHog's own event for that.
+        capture_event(request, "$set", properties=person_properties)
     return profile
 
 
 @router.post("/skip", response_model=UserProfileOut)
 def skip_profile(
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
-    analytics: Annotated[Sender | None, Depends(get_analytics_sender)],
 ) -> UserProfileOut:
     """Record the caller's one "Skip for now".
 
@@ -134,9 +136,9 @@ def skip_profile(
     offers no skip when this time is set (``frontend/src/lib/profileGate.ts``).
 
     Args:
+        request: The request, whose PostHog context names the caller.
         user: The authenticated caller.
         conn: Open database connection.
-        analytics: The PostHog sender, or ``None`` when analytics is off.
 
     Returns:
         The stored profile.
@@ -150,5 +152,5 @@ def skip_profile(
     ).first()
     if skipped is not None:
         # Only the one recorded skip is an event.
-        capture(analytics, event="onboarding_skipped", user_id=user.user_id)
+        capture_event(request, "onboarding_skipped")
     return _read_profile(conn, user.user_id)

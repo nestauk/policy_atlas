@@ -4,34 +4,6 @@
  */
 
 export interface paths {
-    "/api/v1/analytics/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Relay Event
-         * @description Forward one page event to PostHog for the caller.
-         *
-         *     Args:
-         *         body: The event name and the task that was open, if any.
-         *         user: The authenticated caller, who is the person in PostHog.
-         *         sender: The PostHog sender, or ``None`` when no project key is set.
-         *
-         *     Returns:
-         *         An empty 204 response. The event is sent on a worker thread.
-         */
-        post: operations["relay_event_api_v1_analytics_events_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/conversations/{conversation_id}": {
         parameters: {
             query?: never;
@@ -215,13 +187,13 @@ export interface paths {
          *
          *     Args:
          *         body: The validated record of one kind.
+         *         request: The request, whose PostHog context names the caller.
          *         user: The authenticated caller.
          *         engine: The process engine. The route owns its transaction, so that
          *             the mirror runs after the commit.
          *         settings: The application settings (feature flags, version).
          *         langfuse: The Langfuse client, or ``None`` when tracing is off.
          *         lookup: The OpenAlex lookups for a missing paper, or ``None``.
-         *         analytics: The PostHog sender, or ``None`` when analytics is off.
          *         mailer: The mailer, or ``None`` when the sender settings are unset.
          *         mail_settings: The sender settings; the reply address is the team inbox.
          *         background: Runs the problem report emails after the response.
@@ -436,9 +408,9 @@ export interface paths {
          *
          *     Args:
          *         payload: The validated answers.
+         *         request: The request, whose PostHog context names the caller.
          *         user: The authenticated caller.
          *         conn: Open database connection.
-         *         analytics: The PostHog sender, or ``None`` when analytics is off.
          *
          *     Returns:
          *         The stored profile.
@@ -469,9 +441,9 @@ export interface paths {
          *     offers no skip when this time is set (``frontend/src/lib/profileGate.ts``).
          *
          *     Args:
+         *         request: The request, whose PostHog context names the caller.
          *         user: The authenticated caller.
          *         conn: Open database connection.
-         *         analytics: The PostHog sender, or ``None`` when analytics is off.
          *
          *     Returns:
          *         The stored profile.
@@ -2429,19 +2401,6 @@ export interface components {
              * @enum {string}
              */
             kind: "abort";
-        };
-        /**
-         * AnalyticsEventIn
-         * @description One page event. No free text: an event name and an optional task id.
-         */
-        AnalyticsEventIn: {
-            /**
-             * Event
-             * @enum {string}
-             */
-            event: "planner_opened" | "report_opened" | "report_exported" | "sources_tab_opened";
-            /** Task Id */
-            task_id?: string | null;
         };
         /**
          * AnswerPayloadOut
@@ -10727,37 +10686,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    relay_event_api_v1_analytics_events_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AnalyticsEventIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_conversation_api_v1_conversations__conversation_id__get: {
         parameters: {
             query?: never;

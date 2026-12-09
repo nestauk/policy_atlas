@@ -34,8 +34,6 @@
                 "follow_up_delay_days": 21,
                 "follow_up_window_days": 60,
                 "follow_up_release_date": "",
-                "posthog_api_key": "",
-                "posthog_host": "",
                 "features_on": ["evidence_search", "options_scoping", "theory_of_change"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
             },
@@ -88,8 +86,6 @@
                 "follow_up_delay_days": 21,
                 "follow_up_window_days": 60,
                 "follow_up_release_date": "",
-                "posthog_api_key": "",
-                "posthog_host": "",
                 "features_on": ["evidence_search"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
             },

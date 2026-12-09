@@ -19,9 +19,7 @@ export type FeedbackElement =
   | "use_follow_up"
   | "claim_flag"
   | "problem_report"
-  | "onboarding"
-  // Product analytics: page events go to the API's relay, not to PostHog.
-  | "analytics";
+  | "onboarding";
 
 /**
  * Whether a feedback element is on in this build.

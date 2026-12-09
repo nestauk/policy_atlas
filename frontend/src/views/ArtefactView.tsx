@@ -91,7 +91,6 @@ import {
   ViewedSource,
 } from "./feedback/ClaimFlag";
 import { MissingPaperCard } from "./feedback/MissingPaper";
-import { TrackAction, TrackEvent } from "./feedback/TrackEvent";
 import { OutputQuestion } from "./feedback/OutputQuestion";
 import { REPORT_QUESTIONS } from "./feedback/questions";
 import { feedbackEnabled } from "../lib/feedback";
@@ -4142,8 +4141,6 @@ function ArtefactReport() {
       <ReportPage entries={outlineEntries}>
         {[
           <div key="notice">
-            {/* In-app feedback analytics: `report_opened`, signed-in readers only. */}
-            {!isPublicView && <TrackEvent event="report_opened" taskId={taskId} />}
             {rerunLive && rerunStartedAt !== undefined && (
               <RerunNotice taskId={taskId} artefactId={data.artefact_id} runStartedAt={rerunStartedAt} />
             )}
@@ -4155,31 +4152,25 @@ function ArtefactReport() {
                   surfaces; the Result's heading says what the reader is
                   looking at. */}
               <span className={arriving}>
-                {/* In-app feedback analytics: `report_exported`. */}
-                <TrackAction event="report_exported" taskId={taskId}>
-                  {(onExport) => (
-                    <ArtefactDownload
-                      artefact={data}
-                      question={baseline ? null : question}
-                      onExport={onExport}
-                      markdown={
-                        baseline
-                          ? () =>
-                              baselineMarkdown(
-                                data,
-                                pageTitle,
-                                baselineLead,
-                                (title) => {
-                                  const list = sectionList(title);
-                                  return list === null || baselineData === null ? [] : measuresMarkdown(baselineData, list);
-                                },
-                                baselineBasis,
-                              )
-                          : undefined
-                      }
-                    />
-                  )}
-                </TrackAction>
+                <ArtefactDownload
+                  artefact={data}
+                  question={baseline ? null : question}
+                  markdown={
+                    baseline
+                      ? () =>
+                          baselineMarkdown(
+                            data,
+                            pageTitle,
+                            baselineLead,
+                            (title) => {
+                              const list = sectionList(title);
+                              return list === null || baselineData === null ? [] : measuresMarkdown(baselineData, list);
+                            },
+                            baselineBasis,
+                          )
+                      : undefined
+                  }
+                />
               </span>
             </ReportKindRow>
             {/* A report's title is its question, live and committed, so the

@@ -29,13 +29,13 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, NamedTuple, get_args
 
 import structlog
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from langfuse import Langfuse
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-from policy_atlas.api.analytics import Sender, capture
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.feedback import (
     CitationFlagIn,
@@ -60,7 +60,6 @@ from policy_atlas.api.contract.feedback import (
     WhyNotOnlyReason,
 )
 from policy_atlas.api.deps import (
-    get_analytics_sender,
     get_current_user,
     get_engine,
     get_langfuse_client,
@@ -895,12 +894,12 @@ def _same_report(conn: Connection, user_id: str, prepared: _Prepared) -> uuid.UU
 @router.post("", response_model=FeedbackOut, status_code=status.HTTP_201_CREATED)
 def submit_feedback(
     body: FeedbackIn,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     settings: Annotated[Settings, Depends(get_settings)],
     langfuse: Annotated[Langfuse | None, Depends(get_langfuse_client)],
     lookup: Annotated[PaperLookup | None, Depends(get_paper_lookup)],
-    analytics: Annotated[Sender | None, Depends(get_analytics_sender)],
     mailer: Annotated[Mailer | None, Depends(get_optional_mailer)],
     mail_settings: Annotated[MailSettings | None, Depends(get_optional_mail_settings)],
     background: BackgroundTasks,
@@ -917,13 +916,13 @@ def submit_feedback(
 
     Args:
         body: The validated record of one kind.
+        request: The request, whose PostHog context names the caller.
         user: The authenticated caller.
         engine: The process engine. The route owns its transaction, so that
             the mirror runs after the commit.
         settings: The application settings (feature flags, version).
         langfuse: The Langfuse client, or ``None`` when tracing is off.
         lookup: The OpenAlex lookups for a missing paper, or ``None``.
-        analytics: The PostHog sender, or ``None`` when analytics is off.
         mailer: The mailer, or ``None`` when the sender settings are unset.
         mail_settings: The sender settings; the reply address is the team inbox.
         background: Runs the problem report emails after the response.
@@ -981,10 +980,9 @@ def submit_feedback(
                 raise
 
     # PostHog gets the kind and the surface only. No payload, so no free text.
-    capture(
-        analytics,
-        event="feedback_submitted",
-        user_id=user.user_id,
+    capture_event(
+        request,
+        "feedback_submitted",
         properties={"kind": body.kind, "surface": body.surface},
     )
     if recorded.replaced_id is not None:

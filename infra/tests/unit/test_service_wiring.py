@@ -32,8 +32,6 @@ API_ENVIRONMENT_NAMES = {
     "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS",
     "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS",
     "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE",
-    "POSTHOG_API_KEY",
-    "POSTHOG_HOST",
     "POLICY_ATLAS_VERSION",
     "POLICY_ATLAS_FEATURES_ON",
     "POLICY_ATLAS_INGEST_MODE",
@@ -120,8 +118,6 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
     assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "60"
     assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == ""
-    assert environment["POSTHOG_API_KEY"] == ""
-    assert environment["POSTHOG_HOST"] == ""
     assert environment["POLICY_ATLAS_VERSION"] == ""
 
 

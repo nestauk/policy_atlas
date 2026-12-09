@@ -37,8 +37,6 @@ for _egress_key in (
     "POSTHOG_HOST",
     "OVERTON_API_KEY",
     "OPENALEX_API_KEY",
-    "POSTHOG_API_KEY",
-    "POSTHOG_HOST",
 ):
     os.environ.pop(_egress_key, None)
 
