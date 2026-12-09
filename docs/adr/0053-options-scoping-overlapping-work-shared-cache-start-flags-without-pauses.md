@@ -48,8 +48,10 @@ log wait, and that a stale chat proposal could start an assessment the user did 
 > **Amendment, 2026-12-09: decision 1 is not built.** The build's load test (the plan's check on
 > event-log appends) failed its pass rule: with twelve child searches that append beside a
 > working parent, appends used up their 32 tries and the parent's steps failed. Decision 1
-> stays recorded as the intended design. It can be built after the event log allocates its
-> sequence numbers without the retry race. Decisions 2 to 5 stand.
+> stays recorded as the intended design. The test ran on a laptop, which does not show how the
+> event log behaves on staging: decision 1 can be reopened with a measurement there, or built
+> after the event log allocates its sequence numbers without the retry race. Decisions 2 to 5
+> stand.
 
 1. **The longlist works while its searches run.** The longlist's broad search becomes one more
    child walk, dispatched first. While the child searches run, the parent screens, classifies,
