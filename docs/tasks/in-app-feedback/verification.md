@@ -222,3 +222,155 @@ Small items that are not in that file:
   tasks list gets slow.
 - `noEditFormOpen` in `toc/TocResult.tsx` reads the DOM for an open edit form (its
   `ponytail:` comment says when to change it).
+
+## Output ratings, correction scores and the copy event: Phase 0 (2026-12-09)
+
+Evidence for [output-ratings-plan.md](output-ratings-plan.md), on the branch
+`task/062-3-output-ratings`. No implementation yet: the plan waits for approval.
+
+- **The answers to the ten Phase 0 questions** are in the plan, § Phase 0 answers, each
+  with the file and line that settles it.
+- **How the code was read.** I read these files in full: `api/routers/feedback.py`,
+  `api/contract/feedback.py`, `core/feedback.py`, `views/feedback/OutputActions.tsx`,
+  `lib/analytics.ts`. Three read-only searches covered the Theory of change routes and
+  tables, Options scoping and the baseline, and chat, findings and report sections. I
+  then checked these points myself, because the plan rests on them: `get_conn` commits
+  after the handler (`api/deps.py:269-288`); `conversation.task_id` is not nullable
+  (`core/schema.py`); `toc_summarise` writes its event with its `run_id`
+  (`theory_of_change/check/summarise.py:169`); the list route's join on `capability_run`
+  (`api/routers/feedback.py:1169`); the installed FastAPI is 0.139.2 (`uv.lock`).
+- **Not yet verified.** The other file and line references in the plan come from the
+  searches and I did not open each one. I check each again when its step is built. The
+  order of a background task and the commit of `get_conn` is not proved (the plan, D11).
+- **PostHog clipboard capture.** Sources: https://posthog.com/docs/libraries/js/config
+  and https://posthog.com/docs/product-analytics/autocapture (read 2026-12-09), and
+  `packages/browser-common/src/autocapture.ts` in the `posthog-js` repository. The
+  statement that `mask_all_text` does not remove the copied text is from the source
+  code, not from the documentation.
+
+## Output ratings, correction scores and the copy event: the build (2026-12-09)
+
+Branch `task/062-3-output-ratings`, from `task/062-in-app-feedback`. Plan:
+[output-ratings-plan.md](output-ratings-plan.md), approved by Rosie on 2026-12-09 (D1 to D11).
+One commit for each step:
+
+| Step | Commit | Content |
+| --- | --- | --- |
+| Plan | `c44fe666` | The plan and the Phase 0 answers. |
+| 1 | `4d84a6d2` | The contract, the migration, `OutputActions`. |
+| 2 | `32c60a4d` | The row under a chat answer and at the foot of a report section. |
+| 3 | `c2bb627a` | The row on a finding, a theory-of-change link and an assessment. |
+| 4 | `355b8850` | Part 2: the correction scores. |
+| 5 | `1d0c1174` | Part 3: `output_copied`, and the three "opened" events. |
+
+### Commands run
+
+- `make verify`, three runs on 2026-12-09:
+  1. Run 1 stopped at the backend tests: 5,671 passed, 1 failed
+     (`tests/runtime/test_capability_branch_sites.py`). `rated_section` branches on the kind of
+     task, and the test wants a written decision for each such branch. I added the decision to
+     `SITES`: a theory of change has no report sections, so it gets 404.
+  2. Run 2: the backend tests passed (5,672). It stopped at `make typecheck`: 2 errors in test
+     files of this branch (a helper returned `Any` for an `int`). I fixed both. I then ran each
+     remaining check by itself, and each passed: `typecheck` (701 files), `lint`, `eval-check`,
+     `infra test` (182 passed), `audit-paths`, `rules-check`, `prompt-guard`, `font-guard`,
+     `drift-check`.
+  3. Run 3, one full run after the fixes: exit code 0. The backend tests: 5,672 passed. Every later
+     check passed.
+
+- `make openapi-sync` made `frontend/openapi.json` and `frontend/src/api/gen/types.ts`. No one
+  edited them by hand. `make drift-check` says `OK`.
+- Frontend: `pnpm exec tsc -b` has no errors. `pnpm exec eslint src` has 0 errors and 1 warning,
+  in `SplashField.tsx`, which this branch does not touch. `pnpm exec vitest run`: 184 files,
+  2,419 tests, all pass.
+- The migration `c5e8f1a94d27` goes up and down on a database with feedback rows:
+  `tests/core/test_feedback.py::test_the_output_ratings_migration_keeps_the_earlier_rows`.
+- The five rating flags and `correction_scores` are off in each environment
+  (`infra/pa_config.json`: `"feedback": ""` and `"correction_scores": false`).
+  `infra/tests/unit/test_service_wiring.py` asserts the two values.
+
+### Where each "done when" test is
+
+| Requirement | Test |
+| --- | --- |
+| A rating of each of the five outputs is stored with its pin and joins to the trace | `tests/api/test_feedback_output_ratings.py` (one case for each output) |
+| A reason of another output, and a reason with a thumbs-up, are refused | the same file, and `test_feedback_claim_flag.py` |
+| A flag off gives 404 | the same file |
+| The row: thumbs-up opens nothing; thumbs-down saves, then opens the panel with the reason chips | `OutputActions.test.tsx` |
+| The hover form, the keyboard, the rated state | `OutputActions.test.tsx` |
+| No row on a public view or on an unfinished output | `OutputRating.test.tsx`, `ChatMessages.rating.test.tsx`, `DetailPanel.rating.test.tsx`, `FindingsView.test.tsx`, `AssessmentPage.test.tsx`, `ArtefactView.test.tsx` |
+| Each correction score: after the commit, replaced, deleted, none for a user's thing, a failure does not fail the route, the setting off | `tests/api/test_correction_scores.py` (11 tests) |
+| `output_copied` has the right `output_type` and no text | `OutputActions.test.tsx` (a claim and a finding) |
+
+### Differences from the brief and the plan
+
+Each one is a place where the code did not allow the brief as written.
+
+1. **A Task Agent answer has no row** (D1). The Task Agent stores no trace id with its answer.
+   The row is under the answers of the evidence chat only.
+2. **The score is not written by a background task** (D11). I measured the order in FastAPI
+   0.139.2: a background task runs *before* `get_conn` commits. The score is written by a
+   dependency, `corrections_after_commit`, declared before the connection in each route. FastAPI
+   leaves dependencies in reverse order, so its code runs after the commit, and it does not run
+   when the route raises. Each route keeps its own transaction. Two tests guard this:
+   `test_every_correcting_route_declares_the_scores_before_its_connection` (the order of the
+   parameters of all 14 routes) and `test_an_override_is_scored_after_the_commit_replaced_and_deleted`
+   (the fake Langfuse reads the row in its own connection when the score arrives).
+3. **"Edited" is `edited_at`, not `user_edited`** (the plan's assumption A5 was false).
+   `edit_box` and `edit_link` do not set `user_edited`. `_update` stamps `edited_at` on a content
+   edit, not on a move, and an Undo puts it back to null.
+4. **A document that the user added still gets an override score.** The judge wrote its support,
+   so a user's override corrects a model output. It gets no `toc_evidence_excluded` score: the
+   user chose the document.
+5. **A suggested edit from the review or from chat gets no score** (D4). No step run made it, so
+   no trace is stored. A suggestion from `discover` or `draft` takes the trace of the newest run
+   of its step that started before the suggestion.
+6. **An Undo of a decision on a suggested edit does not delete its score.** The edit stays
+   marked as accepted in `toc_proposal.edits` after an Undo, so the row still says "accepted".
+7. **A removed baseline measure keeps its score.** The baseline has no restore.
+8. **The case-studies section of a report has no row.** It is drawn from a stored list, not from
+   blocks, so it has no block to rate.
+9. **The list route (`GET /feedback`) changed its join.** A rating of a chat answer has no walk,
+   so the route now also finds a record by the `task_id` in its payload. It returns a rating
+   only when the flag of its type of output is on.
+10. **With `rating_chat` off, the old Copy button of a chat answer stays**, and it does not send
+    `output_copied`. The event comes from the action row only.
+11. **Three more events** (D9): `finding_opened`, `toc_link_opened`, `assessment_opened`. They
+    give the count that a rating rate is divided by. The claim already had `claim_opened`.
+
+### Deleted lines
+
+`git diff task/062-in-app-feedback...HEAD` has 109 deleted lines. None removes a behaviour.
+
+| File | Deleted | Why |
+| --- | --- | --- |
+| `api/contract/feedback.py` | 8 lines of `RatingIn` | The fields are wider now: `surface` and `target_type` take the new values, `artefact_id` is optional (a chat answer has no report), `target_id` has a longer description (still a UUID). The docstring said that a claim is the only rated output. |
+| `api/routers/feedback.py` | `"rating": "claim_flag"` and its `ponytail:` comment | The comment said to give a rating its own flag when a second output takes one. `RATING_RULES` now names the flag for each type; the claim's is still `claim_flag`. |
+| `api/routers/feedback.py` | the old `_rating` (about 20 lines) | Its claim read moved, unchanged, to `_rated_claim`. The new `_rating` calls the read of the target type. The claim's payload and score metadata are the same (`test_feedback_claim_flag.py` passes with no edit). |
+| `api/routers/feedback.py` | `KIND_ELEMENTS`, two `if` lines, the join of `list_feedback` | Rewritten to include the rating flags and difference 9. |
+| `api/routers/feedback.py` | `from sqlalchemy import select` | Replaced by an import of `select` with `or_` and `true`. |
+| `core/feedback.py` | 5 lines of the `trace_id` lookup | Same lookup, but a caller can now give the trace id (a chat answer stores its own). |
+| `core/schema.py` | `FEEDBACK_TARGET_TYPES` (1 line) | The same tuple with five more values. |
+| `lib/feedback.ts` | `\| "onboarding";` | The same line without the semicolon: five flags follow it. |
+| `ArtefactView.tsx` | 9 lines of the reference line; 4 lines of `renderSection` | The reference line moved to `referenceLine()` so that Copy can use it. The section's blocks are the same lines inside a `div.group`. |
+| `FindingsView.tsx` | 3 lines of `onToggle` | The same toggle with `finding_opened` before it. |
+| `OutputActions.tsx` | about 17 lines | The docstring and `Panel` type (a thumbs-up opens no panel now, as the brief says); `artefactId` optional; `compact` also true for the quiet form; `storedId`; the reasons in `send`. The claim's row passes `onReport`, so it stays compact with its Report button. |
+| `OutputActions.test.tsx` | `"Good claim"` (1 line) | The one assertion that the brief allows to change: the note panel now opens after a thumbs-down, so the test presses "Bad claim". |
+| `ChatMessages.tsx` | 3 long lines | Each is the same line with the `rateTaskId` prop or the row added. The old Copy button is still there when the row is not. |
+| Two test files | 1 import line each | The same import with one more name. |
+
+### Not verified
+
+- No one has seen a score in a real Langfuse project: the tests use the fake client, and
+  `correction_scores` is off everywhere.
+- I did not open the pages in a browser. The frontend tests cover the row in each of its places.
+- The `ponytail:` comments in `api/correction_scores.py` name two known limits: an Undo sends a
+  delete for a row that never had a score (one logged warning), and a baseline measure's score
+  goes to the ledger step's trace even when the analysts step changed the measure later.
+
+### Deferred seams
+
+In [docs/deferred.md](../../deferred.md) § Product and future capabilities: a rating row on search
+queries, themes and a source's appraisal; a row on a Task Agent answer; a copy score in Langfuse;
+PostHog clipboard capture (parked by Rosie, 2026-12-09); correction scores for the steps that
+store no trace.

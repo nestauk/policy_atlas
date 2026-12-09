@@ -19,10 +19,11 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api.deps import get_langfuse_client
 from policy_atlas.core.feedback import route_problem_report
 from policy_atlas.core.schema import app_user, artefact, feedback_event
+from policy_atlas.evidence_search.assess.appraise import appraisal_label
 from policy_atlas.ops.mail import MailSettings, MemoryMailer
 from tests.api.resource_support import api_client, create_task
 from tests.feedback_support import FakeLangfuse, seed_component_run
-from tests.helpers import now, seed_source, seed_walk
+from tests.helpers import now, seed_select_doc, seed_source, seed_walk
 
 URL = "/api/v1/feedback"
 DOCUMENT = {
@@ -405,3 +406,44 @@ def test_problem_reports_route_by_kind() -> None:
     assert route("stalled", trace_id=None) == ("engineering_alert", None)
     assert route("unusable") == ("eval_backlog", None)
     assert route("other") == ("eval_backlog", None)
+
+
+def test_a_strength_flag_stores_the_strength_it_disagrees_with(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """Kind ``strength_flag``: the server reads the strength; the trace is the appraise step's."""
+    with feedback_client(tmp_path, "citation_flag") as (client, owner, _other, langfuse):
+        seeded = _seed_report(engine, create_task(client, owner))
+        task_uuid = uuid.UUID(seeded["task_id"])
+        with engine.begin() as conn:
+            walk = seed_walk(conn, task_uuid, capability="evidence_search")
+            run = seed_component_run(
+                conn, task_uuid, walk.walk_id, "appraise", trace_id="trace-appraise"
+            )
+            appraised = seed_select_doc(
+                conn, task_uuid, run, walk.scope_id, title="An appraised paper", quality=4
+            )
+        body = {
+            "kind": "strength_flag",
+            "surface": "sources_all",
+            "task_id": seeded["task_id"],
+            "source_id": str(appraised),
+            "note": "A small pilot, not a trial.",
+        }
+
+        response = client.post(URL, headers=owner, json=body)
+
+        assert response.status_code == 201, response.text
+        row = _row(engine, response.json()["feedback_event_id"])
+        assert (row["kind"], row["target_type"]) == ("strength_flag", "document")
+        assert row["target_id"] == str(appraised)
+        assert row["trace_id"] == "trace-appraise"
+        assert row["payload"]["appraisal_tier"] == appraisal_label(4)
+        assert row["payload"]["note"] == "A small pilot, not a trial."
+        assert langfuse.scores[-1]["value"] == -1.0
+        assert langfuse.scores[-1]["comment"] == "A small pilot, not a trial."
+
+        # No note, or a document with no strength: refused.
+        assert client.post(URL, headers=owner, json={**body, "note": ""}).status_code == 422
+        unappraised = {**body, "source_id": seeded["source_id"]}
+        assert client.post(URL, headers=owner, json=unappraised).status_code == 422

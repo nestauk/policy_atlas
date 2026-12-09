@@ -245,3 +245,46 @@ export function answerBody(
     // The codes are checked where each question is defined, above.
   } as FeedbackBody;
 }
+
+type RatingBody = Extract<FeedbackBody, { kind: "rating" }>;
+
+/**
+ * The reasons after a thumbs-down, for each type of output that has them.
+ * The codes are the API's (`RATING_RULES` in the feedback router). A code that
+ * two outputs share has the same label, so that reasons compare across
+ * outputs. A claim has none: its Report form holds a claim's reasons.
+ */
+export const RATING_REASONS = {
+  chat_answer: {
+    not_supported: "Not supported by sources",
+    misses_question: "Doesn't answer the question",
+    wrong_fact: "Wrong fact or number",
+    other: "Other",
+  },
+  section: {
+    not_supported: "Not supported by sources",
+    missing_evidence: "Missing evidence",
+    wrong_emphasis: "Wrong emphasis",
+    other: "Other",
+  },
+  finding: {
+    wrong_direction: "Wrong direction of effect",
+    wrong_number: "Wrong number",
+    not_in_source: "Not what the source says",
+    other: "Other",
+  },
+  toc_link: {
+    verdict_too_strong: "Verdict too strong",
+    verdict_too_weak: "Verdict too weak",
+    summary_wrong: "Summary misreads the evidence",
+    other: "Other",
+  },
+  assessment: {
+    wrong_rating: "A rating seems wrong",
+    not_supported: "Not supported by sources",
+    missing_evidence: "Missing evidence",
+    other: "Other",
+  },
+} satisfies Partial<
+  Record<RatingBody["target_type"], Partial<Record<NonNullable<RatingBody["reasons"]>[number], string>>>
+>;

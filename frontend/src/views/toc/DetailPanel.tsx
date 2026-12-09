@@ -2,6 +2,8 @@ import { type ReactNode, useState } from "react";
 
 import { formatCount } from "../../lib/format";
 import { scrub } from "../../lib/scrub";
+import { OutputRating } from "../feedback/OutputRating";
+import { TrackEvent } from "../feedback/TrackEvent";
 import { BulletList } from "../../ui/brand/BulletList";
 import { CloseButton } from "../../ui/brand/CloseButton";
 import { cn } from "../../ui/brand/cn";
@@ -235,6 +237,7 @@ function LinkDetail({
   const codes = link.code !== null && source !== null && target !== null ? `${link.code} · ${source} → ${target}` : null;
   return (
     <>
+      <TrackEvent event="toc_link_opened" taskId={taskId} />
       <p className="text-meta text-grey">
         {link.critical && (
           <span className="mr-1">
@@ -345,6 +348,30 @@ function LinkDetail({
                 }}
               />
             </>
+          )}
+          {/* In-app feedback: the thumbs are about the evidence above. A link
+              takes a rating only after a check has given it evidence. */}
+          {link.evidence_sentence !== null && (
+            <OutputRating
+              taskId={taskId}
+              type="toc_link"
+              id={link.link_id}
+              storedId={`${link.link_id}:${link.evidence_version}`}
+              copyText={scrub(
+                [
+                  link.sentence,
+                  link.evidence_sentence,
+                  ...(sentenceCitations.length > 0
+                    ? [
+                        `${sentenceCitations.length === 1 ? "Source:" : "Sources:"}\n${sentenceCitations
+                          .map((citation) => citation.title)
+                          .join("\n")}`,
+                      ]
+                    : []),
+                ].join("\n\n"),
+              )}
+              className="mt-2"
+            />
           )}
         </>
       )}

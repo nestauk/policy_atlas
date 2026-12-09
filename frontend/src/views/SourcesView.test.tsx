@@ -1369,3 +1369,54 @@ describe("SourcesView — states in the table's frame", { timeout: 20_000 }, () 
     scroll.mockRestore();
   });
 });
+
+vi.mock("../api/feedback", () => ({
+  useFeedback: () => ({ data: [] }),
+  useSubmitFeedback: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
+  useRetractFeedback: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
+}));
+
+describe("SourcesView in-app feedback", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_FEEDBACK", "citation_flag,missing_paper");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("opens a sidebar with Disagree from the strength and from the relevance of a row", async () => {
+    const user = userEvent.setup();
+    renderSources(ABSTRACTED, "?status=all");
+    const table = screen.getByRole("table", { name: "Sources" });
+    // No thumbs in the table.
+    expect(within(table).queryByRole("button", { name: /^Useful/ })).not.toBeInTheDocument();
+
+    await user.click(within(table).getAllByRole("button", { name: /how strength is appraised$/ })[0]);
+    let sheet = screen.getByRole("dialog");
+    expect(within(sheet).getByText("Why this strength")).toBeInTheDocument();
+    // Progressive disclosure: the text box comes after the click on "Disagree".
+    expect(within(sheet).queryByLabelText("Why do you disagree?")).not.toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Disagree" }));
+    expect(within(sheet).getByLabelText("Why do you disagree?")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(within(table).getAllByRole("button", { name: /^Relevant, .*screening details$/ })[0]);
+    sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("button", { name: "Disagree" })).toBeInTheDocument();
+  });
+
+  it("shows the missing-paper prompt under the table on every screening choice, and no button in the filters", () => {
+    for (const status of ["all", "Included", "screened_out"]) {
+      const { unmount } = renderSources(ABSTRACTED, `?status=${status}`);
+      const prompt = screen.getByTestId("missing-paper-prompt");
+      expect(within(prompt).getByLabelText("Expected a paper that isn't here?")).toBeInTheDocument();
+      expect(within(prompt).getByRole("button", { name: "Check this search" })).toBeDisabled();
+      // After the table's foot row, not in the filter bar.
+      expect(
+        screen.getByTestId("sources-foot").compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(within(screen.getByTestId("sources-facets")).queryByRole("button", { name: /paper/i })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+});

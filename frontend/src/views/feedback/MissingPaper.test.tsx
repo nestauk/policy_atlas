@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MissingPaperForm, ScreeningOverrideButton } from "./MissingPaper";
+import { MissingPaperPrompt, ScreeningOverrideButton } from "./MissingPaper";
 
 type Resolution = { failure_stage: string | null; resolved_id: string | null };
 const record = (resolution: Resolution) => ({ feedback_event_id: "event-1", resolution });
@@ -33,7 +33,7 @@ vi.mock("../../api/feedback", () => ({
 function renderForm() {
   return render(
     <MemoryRouter>
-      <MissingPaperForm taskId="task-1" artefactId="artefact-1" surface="report_foot" />
+      <MissingPaperPrompt taskId="task-1" artefactId="artefact-1" surface="report_foot" />
     </MemoryRouter>,
   );
 }
@@ -48,27 +48,7 @@ beforeEach(() => {
   state.retract.mockReset();
 });
 
-describe("MissingPaperForm", () => {
-  it("sends the input and the optional reason, and needs an input", async () => {
-    const user = userEvent.setup();
-    renderForm();
-    const send = screen.getByRole("button", { name: "Report missing paper" });
-    expect(send).toBeDisabled();
-
-    await user.type(screen.getByLabelText("DOI, web address or title"), " 10.1000/x ");
-    await user.type(screen.getByLabelText(/Why does it matter/), "The main UK trial");
-    await user.click(send);
-
-    expect(state.submit).toHaveBeenCalledWith({
-      kind: "missing_paper",
-      surface: "report_foot",
-      task_id: "task-1",
-      artefact_id: "artefact-1",
-      raw_input: "10.1000/x",
-      why: "The main UK trial",
-    });
-  });
-
+describe("MissingPaperPrompt", () => {
   it("says that it is checking while the resolution is pending", () => {
     state.reported = record({ failure_stage: null, resolved_id: null });
 
@@ -127,13 +107,36 @@ describe("MissingPaperForm", () => {
     expect(screen.getByRole("status")).toHaveTextContent("The search did not find this paper.");
   });
 
-  it("resets the form from Add another", async () => {
-    state.reported = record({ failure_stage: "unresolved", resolved_id: null });
+  it("sends the input, with the reason only after it is opened", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const send = screen.getByRole("button", { name: "Check this search" });
+    expect(send).toBeDisabled();
+    expect(screen.queryByLabelText(/Why does it matter/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Expected a paper that isn't here?"), " 10.1000/x ");
+    await user.click(screen.getByRole("button", { name: "Add why it matters (optional)" }));
+    await user.type(screen.getByLabelText(/Why does it matter/), "The main UK trial");
+    await user.click(send);
+
+    expect(state.submit).toHaveBeenCalledWith({
+      kind: "missing_paper",
+      surface: "report_foot",
+      task_id: "task-1",
+      artefact_id: "artefact-1",
+      raw_input: "10.1000/x",
+      why: "The main UK trial",
+    });
+  });
+
+  it("replaces the row with the confirmation and Add another", async () => {
+    state.reported = record({ failure_stage: "not_cited", resolved_id: "doc-7" });
     const user = userEvent.setup();
     renderForm();
 
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open it in All sources" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add another" }));
-
     expect(state.reset).toHaveBeenCalledOnce();
   });
 });

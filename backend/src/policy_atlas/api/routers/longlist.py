@@ -39,6 +39,7 @@ from policy_atlas.api.contract import (
     ShortlistOut,
     TaskReportOut,
 )
+from policy_atlas.api.correction_scores import Correction, Corrections
 from policy_atlas.api.deps import (
     get_agent_backend,
     get_conn,
@@ -214,6 +215,7 @@ def post_exclude(
     task_id: uuid.UUID,
     option_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
     payload: Annotated[OptionExcludeIn | None, Body()] = None,
 ) -> OptionOut:
@@ -232,6 +234,7 @@ def post_exclude(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("option_excluded", option_id))
     return _card(engine, task_id, option_id)
 
 
@@ -240,6 +243,7 @@ def post_include(
     task_id: uuid.UUID,
     option_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
     payload: Annotated[OptionIncludeIn | None, Body()] = None,
 ) -> OptionOut:
@@ -258,6 +262,7 @@ def post_include(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("option_excluded", option_id))
     return _card(engine, task_id, option_id)
 
 
@@ -267,6 +272,7 @@ def post_shortlist(
     option_id: uuid.UUID,
     request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
 ) -> OptionOut:
     """Put an included option on the shortlist as the user's own place (task 055).
@@ -283,6 +289,7 @@ def post_shortlist(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("shortlist_correction", option_id))
     capture_event(request, "option_shortlisted")
     return _card(engine, task_id, option_id)
 
@@ -293,6 +300,7 @@ def post_unshortlist(
     option_id: uuid.UUID,
     request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
 ) -> OptionOut:
     """Take an option off the shortlist (task 055).
@@ -309,6 +317,7 @@ def post_unshortlist(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("shortlist_correction", option_id))
     capture_event(request, "option_unshortlisted")
     return _card(engine, task_id, option_id)
 

@@ -130,6 +130,9 @@ class PolicyAtlasStack(Stack):
         # means every element is off. scripts/deploy.sh reads the same value
         # for the frontend build (VITE_FEEDBACK), so the two sides agree.
         feedback = be_config.get("feedback", "")
+        # Copies a user's correction of a model output to Langfuse as a score
+        # (backend/src/policy_atlas/api/correction_scores.py). Off by default.
+        correction_scores = "1" if be_config.get("correction_scores", False) else "0"
         # The three-week follow-up (the "use_follow_up" element): the days
         # after an output when its question becomes due and stops being due,
         # and the first day whose outputs get one. An empty release date
@@ -283,6 +286,7 @@ class PolicyAtlasStack(Stack):
                 "POLICY_ATLAS_MODEL_ROUTE": model_route,
                 "POLICY_ATLAS_UPLOAD_BUCKET": uploads_bucket.bucket_name,
                 "POLICY_ATLAS_FEEDBACK": feedback,
+                "POLICY_ATLAS_CORRECTION_SCORES": correction_scores,
                 "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS": follow_up_delay_days,
                 "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS": follow_up_window_days,
                 "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE": follow_up_release_date,

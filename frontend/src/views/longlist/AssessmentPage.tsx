@@ -43,7 +43,11 @@ import {
   CITATION_MARKER_CLASS,
   orderSections,
   ReferencesSection,
+  sectionCopyText,
 } from "../ArtefactView";
+import { ReferencesMissingPaper } from "../feedback/MissingPaper";
+import { OutputRating } from "../feedback/OutputRating";
+import { TrackEvent } from "../feedback/TrackEvent";
 import { ReportPage } from "../reportPage";
 import { SearchPlan } from "../SearchPlan";
 import {
@@ -664,6 +668,7 @@ export function AssessmentPage({
     <ReportPage entries={assessmentEntries(assessment)}>
       <header className="mb-8">
         {header}
+        <TrackEvent key={optionId} event="assessment_opened" taskId={taskId} />
         {assessment.headline != null && assessment.headline !== "" && (
           <p className={cn("mt-3 max-w-prose-measure", REPORT_BODY_CLASS)}>
             {scrub(assessment.headline)}
@@ -723,8 +728,24 @@ export function AssessmentPage({
           <ReferencesSection
             references={references}
             onOpenReference={(title) => openSource(title, false)}
+            // In-app feedback, element B: under the open reference list.
+            foot={<ReferencesMissingPaper taskId={taskId} />}
           />
         )}
+        {/* In-app feedback: one row for the whole page, at its foot. */}
+        <OutputRating
+          taskId={taskId}
+          type="assessment"
+          id={page != null ? assessment.option_assessment_id : undefined}
+          copyText={[
+            ...(assessment.headline ? [scrub(assessment.headline)] : []),
+            sectionCopyText(
+              sections.flatMap((section) => section.blocks ?? []),
+              references,
+            ),
+          ].join("\n\n")}
+          className="mt-6"
+        />
       </FullReportExpandProvider>
 
       <ClaimPanel

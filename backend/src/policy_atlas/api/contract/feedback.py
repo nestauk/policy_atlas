@@ -33,6 +33,7 @@ FeedbackKind = Literal[
     "problem_report",
     "rating",
     "use_outcome",
+    "strength_flag",
 ]
 
 MissingPaperFailureStage = Literal[
@@ -181,6 +182,25 @@ class ScreeningOverrideIn(BaseModel):
     source_id: uuid.UUID = Field(description="The document: its task source identity.")
 
 
+class StrengthFlagIn(BaseModel):
+    """Disagreement with the evidence strength of one document, on the Sources tab.
+
+    A toggle: one flag per user and document, which the user can change or
+    retract. The note is the only input, so it is required. The server reads
+    the strength that the document has at this time.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["strength_flag"]
+    surface: Literal["sources_all"]
+    task_id: uuid.UUID
+    source_id: uuid.UUID = Field(description="The document: its task source identity.")
+    note: str = Field(
+        min_length=1, max_length=FEEDBACK_NOTE_MAX, description="Why the user disagrees."
+    )
+
+
 class UseIntentIn(BaseModel):
     """Element C: "Would you use this in your work?", on a completed output.
 
@@ -280,24 +300,66 @@ class ClaimFlagIn(BaseModel):
     note: str | None = Field(default=None, max_length=FEEDBACK_NOTE_MAX)
 
 
+#: The outputs that take a rating. The route's table of rules by target type
+#: (``RATING_RULES``) names the flag, the surface and the reasons of each one.
+RatingTargetType = Literal["claim", "chat_answer", "section", "finding", "toc_link", "assessment"]
+RatingSurface = Literal[
+    "report_claim_sidebar",
+    "chat_answer",
+    "report_section",
+    "findings_row",
+    "toc_link_panel",
+    "scoping_assessment",
+]
+#: The reasons after a thumbs-down, for each output. A code that two outputs
+#: share has the same spelling, so that reasons compare across outputs. A claim
+#: has none: its Report form holds a claim's reasons.
+ChatAnswerRatingReason = Literal["not_supported", "misses_question", "wrong_fact", "other"]
+SectionRatingReason = Literal["not_supported", "missing_evidence", "wrong_emphasis", "other"]
+FindingRatingReason = Literal["wrong_direction", "wrong_number", "not_in_source", "other"]
+TocLinkRatingReason = Literal[
+    "verdict_too_strong", "verdict_too_weak", "summary_wrong", "other"
+]
+AssessmentRatingReason = Literal["wrong_rating", "not_supported", "missing_evidence", "other"]
+
+
 class RatingIn(BaseModel):
-    """A thumbs-up or a thumbs-down on one output, with an optional note.
+    """A thumbs-up or a thumbs-down on one output, with optional reasons and a note.
 
     A toggle: one rating per user and output, which the user can change or
-    retract. A claim of a report is the only output that takes a rating now.
-    Another output needs a value in ``target_type`` and its own read in the
-    route.
+    retract. The server checks the fields against the target type: the
+    surface, whether ``artefact_id`` is given, and each reason. The browser
+    does not send the feature flag or the trace: the server reads both from
+    the target type.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["rating"]
-    surface: Literal["report_claim_sidebar"]
+    surface: RatingSurface
     task_id: uuid.UUID
-    artefact_id: uuid.UUID = Field(description="The report that holds the output.")
-    target_type: Literal["claim"]
-    target_id: uuid.UUID = Field(description="The output: for a claim, its claim id.")
+    artefact_id: uuid.UUID | None = Field(
+        default=None,
+        description="The report that holds the output. Required for a claim. "
+        "Absent for each other output: the server finds the output by its id.",
+    )
+    target_type: RatingTargetType
+    target_id: uuid.UUID = Field(
+        description="The output: a claim id, a chat turn id, the block id of a "
+        "section, a finding id, a link id, or the id of an option assessment."
+    )
     rating: Literal["up", "down"]
+    reasons: list[
+        ChatAnswerRatingReason
+        | SectionRatingReason
+        | FindingRatingReason
+        | TocLinkRatingReason
+        | AssessmentRatingReason
+    ] = Field(
+        default_factory=list,
+        description="Why the output is bad. Optional, and only with a thumbs-down. "
+        "Each code must belong to the target type.",
+    )
     note: str | None = Field(default=None, max_length=FEEDBACK_NOTE_MAX)
 
 
@@ -309,7 +371,8 @@ FeedbackIn = Annotated[
     | UseIntentIn
     | ClaimFlagIn
     | RatingIn
-    | UseOutcomeIn,
+    | UseOutcomeIn
+    | StrengthFlagIn,
     Field(discriminator="kind"),
 ]
 

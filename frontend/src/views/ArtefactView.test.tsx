@@ -20,6 +20,7 @@ import {
   ProvenanceSheet,
   ReferencesSection,
   ReportToBe,
+  sectionCopyText,
   selectableClaimCount,
   settlePlan,
   settleStep,
@@ -1354,6 +1355,14 @@ describe("ReferencesSection", () => {
     expect(screen.getByText("[1]")).toBeInTheDocument();
   });
 
+  it("shows its foot only while the list is open", async () => {
+    const user = userEvent.setup();
+    render(<ReferencesSection references={references} onOpenReference={() => {}} foot={<p>Foot block</p>} />);
+    expect(screen.queryByText("Foot block")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "References" }));
+    expect(screen.getByText("Foot block")).toBeInTheDocument();
+  });
+
   it("sets each reference in the citation form, authors and year first, nothing invented when absent", async () => {
     const user = userEvent.setup();
     render(<ReferencesSection references={references} onOpenReference={() => {}} />);
@@ -1430,6 +1439,15 @@ describe("claimCopyText (in-app feedback: the Copy button of a claim)", () => {
 
   it("gives the claim alone when it has no citations", () => {
     expect(claimCopyText({ ...claim, citations: [] }, references)).toBe("A claim.");
+  });
+
+  it("gives a section as its prose, then each cited reference once", () => {
+    const blocks = [
+      { block_id: "b1", prose: "One.", claims: [claim] },
+      { block_id: "b2", prose: "Two.", claims: [{ ...claim, claim_id: "claim-2" }] },
+    ];
+    expect(sectionCopyText(blocks, references)).toBe(`One.\n\nTwo.\n\nSource:\n${reference}`);
+    expect(sectionCopyText([{ block_id: "b1", prose: "One." }], references)).toBe("One.");
   });
 });
 

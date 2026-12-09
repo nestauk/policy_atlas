@@ -308,3 +308,22 @@ def test_a_rating_is_off_without_the_claim_flag_element(tmp_path: Path, engine: 
         claim = _seed_claim(engine, seeded)
 
         assert client.post(URL, headers=owner, json=_rating(seeded, claim)).status_code == 404
+
+
+def test_a_rating_obeys_the_rules_of_its_type_of_output(tmp_path: Path, engine: Engine) -> None:
+    """A claim has no reasons and one surface, and needs its report."""
+    with feedback_client(tmp_path, "claim_flag") as (client, owner, _other, _langfuse):
+        seeded = _seed_report(engine, create_task(client, owner))
+        claim = _seed_claim(engine, seeded)
+
+        def status(**overrides: Any) -> int:
+            body = _rating(seeded, claim, **overrides)
+            return int(client.post(URL, headers=owner, json=body).status_code)
+
+        assert status(rating="down", reasons=["other"]) == 422
+        assert status(rating="up", reasons=["other"]) == 422
+        assert status(surface="chat_answer") == 422
+        assert status(artefact_id=None) == 422
+        # Another type of output has its own flag, which is off here.
+        assert status(target_type="finding", surface="findings_row") == 404
+        assert status() == 201

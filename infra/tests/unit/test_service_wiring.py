@@ -29,6 +29,7 @@ API_ENVIRONMENT_NAMES = {
     "POLICY_ATLAS_MODEL_ROUTE",
     "POLICY_ATLAS_UPLOAD_BUCKET",
     "POLICY_ATLAS_FEEDBACK",
+    "POLICY_ATLAS_CORRECTION_SCORES",
     "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS",
     "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS",
     "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE",
@@ -115,6 +116,7 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
     assert environment["POLICY_ATLAS_FEEDBACK"] == ""
+    assert environment["POLICY_ATLAS_CORRECTION_SCORES"] == "0"
     assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
     assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "60"
     assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == ""
@@ -128,6 +130,10 @@ def test_every_feedback_element_is_off_in_every_environment():
         "staging": "",
         "prod": "",
     }
+    # The scores of users' corrections are off too.
+    assert not any(
+        config[env]["policy_atlas_config"]["backend"]["correction_scores"] for env in config
+    )
 
 
 def _environment(family: str, template: dict) -> dict[str, object]:

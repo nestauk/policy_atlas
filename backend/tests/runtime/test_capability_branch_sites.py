@@ -96,6 +96,11 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("api/routers/feedback.py", "_use_target"): (
         1, "use-intent: OS takes the comparison report only; ToC has its own branch (the task)"
     ),
+    ("api/rated_outputs.py", "rated_section"): (
+        2,
+        "a rating of a report section: ES and the OS comparison report have sections; a ToC "
+        "has none and is 404 (its rated output is the link, rated_toc_link)",
+    ),
 }
 
 

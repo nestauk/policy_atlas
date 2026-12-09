@@ -205,7 +205,8 @@ export interface paths {
          *         HTTPException: 404 when the element is off, or when the task, the
          *             report or the document is absent or not readable by the caller.
          *             404 for a follow-up answer that is not due or not the owner's.
-         *             422 for an override of a document that was not screened out.
+         *             422 for an override of a document that was not screened out, and
+         *             for a strength flag on a document that has no strength.
          */
         post: operations["submit_feedback_api_v1_feedback_post"];
         delete?: never;
@@ -310,8 +311,8 @@ export interface paths {
          *         The record, with its resolution for a missing paper.
          *
          *     Raises:
-         *         HTTPException: 404 when no feedback kind is on, or when the caller has
-         *             no record with this id.
+         *         HTTPException: 404 when the element of the record's kind is off, or
+         *             when the caller has no record with this id.
          */
         get: operations["get_feedback_api_v1_feedback__feedback_event_id__get"];
         put?: never;
@@ -331,8 +332,8 @@ export interface paths {
          *         An empty 204 response.
          *
          *     Raises:
-         *         HTTPException: 404 when no feedback kind is on, or when the caller has
-         *             no active record with this id.
+         *         HTTPException: 404 when the element of the record's kind is off, or
+         *             when the caller has no active record with this id.
          */
         delete: operations["retract_api_v1_feedback__feedback_event_id__delete"];
         options?: never;
@@ -4469,7 +4470,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome";
+            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome" | "strength_flag";
             /** Payload */
             payload: {
                 [key: string]: unknown;
@@ -6986,20 +6987,20 @@ export interface components {
         };
         /**
          * RatingIn
-         * @description A thumbs-up or a thumbs-down on one output, with an optional note.
+         * @description A thumbs-up or a thumbs-down on one output, with optional reasons and a note.
          *
          *     A toggle: one rating per user and output, which the user can change or
-         *     retract. A claim of a report is the only output that takes a rating now.
-         *     Another output needs a value in ``target_type`` and its own read in the
-         *     route.
+         *     retract. The server checks the fields against the target type: the
+         *     surface, whether ``artefact_id`` is given, and each reason. The browser
+         *     does not send the feature flag or the trace: the server reads both from
+         *     the target type.
          */
         RatingIn: {
             /**
              * Artefact Id
-             * Format: uuid
-             * @description The report that holds the output.
+             * @description The report that holds the output. Required for a claim. Absent for each other output: the server finds the output by its id.
              */
-            artefact_id: string;
+            artefact_id?: string | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -7013,21 +7014,26 @@ export interface components {
              */
             rating: "up" | "down";
             /**
-             * Surface
-             * @constant
+             * Reasons
+             * @description Why the output is bad. Optional, and only with a thumbs-down. Each code must belong to the target type.
              */
-            surface: "report_claim_sidebar";
+            reasons?: (("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other"))[];
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_claim_sidebar" | "chat_answer" | "report_section" | "findings_row" | "toc_link_panel" | "scoping_assessment";
             /**
              * Target Id
              * Format: uuid
-             * @description The output: for a claim, its claim id.
+             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, or the id of an option assessment.
              */
             target_id: string;
             /**
              * Target Type
-             * @constant
+             * @enum {string}
              */
-            target_type: "claim";
+            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment";
             /**
              * Task Id
              * Format: uuid
@@ -8384,6 +8390,42 @@ export interface components {
             verdict: string;
         };
         /**
+         * StrengthFlagIn
+         * @description Disagreement with the evidence strength of one document, on the Sources tab.
+         *
+         *     A toggle: one flag per user and document, which the user can change or
+         *     retract. The note is the only input, so it is required. The server reads
+         *     the strength that the document has at this time.
+         */
+        StrengthFlagIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "strength_flag";
+            /**
+             * Note
+             * @description Why the user disagrees.
+             */
+            note: string;
+            /**
+             * Source Id
+             * Format: uuid
+             * @description The document: its task source identity.
+             */
+            source_id: string;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "sources_all";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * TaggedOut
          * @description One scoping plan field with the origin tag the user sees.
          *
@@ -9625,6 +9667,8 @@ export interface components {
             evidence_cites: string[];
             /** Evidence Sentence */
             evidence_sentence: string | null;
+            /** Evidence Version */
+            evidence_version?: string | null;
             /** For Text */
             for_text: string;
             /** If Text */
@@ -10919,7 +10963,7 @@ export interface operations {
         parameters: {
             query: {
                 task_id: string;
-                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome";
+                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome" | "strength_flag";
             };
             header?: never;
             path?: never;
@@ -10956,7 +11000,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"] | components["schemas"]["RatingIn"] | components["schemas"]["UseOutcomeIn"];
+                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"] | components["schemas"]["RatingIn"] | components["schemas"]["UseOutcomeIn"] | components["schemas"]["StrengthFlagIn"];
             };
         };
         responses: {

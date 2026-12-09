@@ -29,6 +29,7 @@ import { ReferenceUrl } from "../ui/brand/ReferenceUrl";
 import type { SidebarEntry } from "./ArtefactOutline";
 import { ArtefactDownload } from "./ArtefactDownload";
 import { BaselineMeasures } from "./baseline/BaselineMeasures";
+import { OutputRating } from "./feedback/OutputRating";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
 import { SearchPlan } from "./SearchPlan";
@@ -90,7 +91,7 @@ import {
   ClaimHoverActions,
   ViewedSource,
 } from "./feedback/ClaimFlag";
-import { MissingPaperCard } from "./feedback/MissingPaper";
+import { ReferencesMissingPaper } from "./feedback/MissingPaper";
 import { OutputQuestion } from "./feedback/OutputQuestion";
 import { REPORT_QUESTIONS } from "./feedback/questions";
 import { feedbackEnabled } from "../lib/feedback";
@@ -833,19 +834,51 @@ export function claimCopyText(claim: ClaimLike, references: readonly ReferenceRo
     const parts = reference !== undefined ? referenceParts(reference) : null;
     return [
       group.map((citation) => `“${citation.quote}”`).join("\n"),
-      parts === null
-        ? group[0].source_title
-        : [
-            `${parts.lead ?? ""}${parts.title}${parts.afterTitle}`,
-            parts.venue,
-            parts.url !== null ? `[${parts.url}]` : null,
-          ]
-            .filter((part) => part !== null)
-            .join(" "),
+      parts === null ? group[0].source_title : referenceLine(parts),
     ];
   });
   const label = groups.length === 1 ? "Source:" : "Sources:";
   return scrub(`${claim.text}\n\n${label}\n${sources.join("\n\n")}`);
+}
+
+/** One reference as a line of copied text: the names, the title, the venue, the address. */
+function referenceLine(parts: NonNullable<ReturnType<typeof referenceParts>>): string {
+  return [
+    `${parts.lead ?? ""}${parts.title}${parts.afterTitle}`,
+    parts.venue,
+    parts.url !== null ? `[${parts.url}]` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" ");
+}
+
+/**
+ * The text that Copy puts on the clipboard for one report section: its
+ * prose, then the references that its claims cite, in the claim's format.
+ *
+ * Args:
+ *   blocks: The blocks of the section.
+ *   references: The report's reference list.
+ *
+ * Returns:
+ *   The text. A section with no citations gives the prose alone.
+ */
+export function sectionCopyText(
+  blocks: readonly BlockLike[],
+  references: readonly ReferenceRow[],
+): string {
+  const prose = blocks.map((block) => block.prose).join("\n\n");
+  const cited = new Set(
+    blocks.flatMap((block) =>
+      (block.claims ?? []).flatMap((claim) => (claim.citations ?? []).map((citation) => citation.n)),
+    ),
+  );
+  const sources = references
+    .filter((reference) => cited.has(reference.n))
+    .map((reference) => referenceLine(referenceParts(reference)));
+  if (sources.length === 0) return scrub(prose);
+  const label = sources.length === 1 ? "Source:" : "Sources:";
+  return scrub(`${prose}\n\n${label}\n${sources.join("\n")}`);
 }
 
 function nonEmpty(value: string | null | undefined): string | null {
@@ -4166,10 +4199,22 @@ function ArtefactReport() {
         arrivingClass={arriving}
         level={level}
       >
-        {sectionBlocks(section)}
-        {/* The baseline's measures and changes are drawn from its stored
-            list, after the section's prose. */}
-        {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
+        {/* `group`: the section's action row shows on hover or focus of the section. */}
+        <div className="group">
+          {sectionBlocks(section)}
+          {/* The baseline's measures and changes are drawn from its stored
+              list, after the section's prose. */}
+          {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
+          {!baseline && (
+            <OutputRating
+              taskId={taskId}
+              type="section"
+              id={section.blocks?.[0]?.block_id}
+              copyText={sectionCopyText(section.blocks ?? [], data.references ?? [])}
+              className="mt-2"
+            />
+          )}
+        </div>
       </SectionDisclosure>
     );
   };
@@ -4367,11 +4412,9 @@ function ArtefactReport() {
                         )
                     : undefined
                 }
+                // In-app feedback, element B: under the open reference list.
+                foot={<ReferencesMissingPaper taskId={taskId} artefactId={data.artefact_id} />}
               />
-            )}
-            {/* In-app feedback, element B: at the foot of the reference list. */}
-            {feedbackEnabled("missing_paper") && !isPublicView && (
-              <MissingPaperCard taskId={taskId} artefactId={data.artefact_id} />
             )}
 
             <div className={arriving}>
@@ -4427,6 +4470,7 @@ export function ReferencesSection({
   onOpenReference,
   defaultOpen = false,
   rowExtra,
+  foot,
 }: {
   references: ReferenceRow[];
   /** Absent while the report is live: the titles are not links yet. */
@@ -4434,6 +4478,9 @@ export function ReferencesSection({
   defaultOpen?: boolean;
   /** A block to the right of each reference (in-app feedback: the citation flag). */
   rowExtra?: (reference: ReferenceRow) => ReactNode;
+  /** A block under the list, shown only while the list is open (in-app
+   *  feedback: the missing-paper prompt). */
+  foot?: ReactNode;
 }) {
   const [open, setOpen] = useRememberedOpen("references", defaultOpen);
   const arriving = useArrivingClass();
@@ -4485,6 +4532,7 @@ export function ReferencesSection({
           ))}
         </ol>
       )}
+      {open && foot}
       {open && <MobileDisclosureToggle expanded onToggle={() => setOpen(false)} />}
     </section>
   );

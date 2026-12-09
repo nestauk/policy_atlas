@@ -193,6 +193,16 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+/** A paper to add: a document with a plus (the sources' missing-paper prompt). */
+export function DocumentPlusIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M9 2H4v12h8V5L9 2z" />
+      <path d="M8 7.5v4M6 9.5h4" />
+    </Glyph>
+  );
+}
+
 /** Shortlist: a circled check, an outline circle when the
  *  option holds no place, a filled circle with a white check when it does;
  *  the fill eases over 150 ms (none under reduced motion). */

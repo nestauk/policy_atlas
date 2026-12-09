@@ -2810,6 +2810,7 @@ FEEDBACK_KINDS: tuple[str, ...] = (
     "problem_report",
     "rating",
     "use_outcome",
+    "strength_flag",
 )
 #: Kinds where a second submit changes or retracts the first. One active row
 #: per (user, target, kind): `uq_feedback_event_active_toggle`.
@@ -2820,6 +2821,7 @@ FEEDBACK_TOGGLE_KINDS: tuple[str, ...] = (
     "claim_flag",
     "rating",
     "use_outcome",
+    "strength_flag",
 )
 FEEDBACK_SURFACES: tuple[str, ...] = (
     "report_references",
@@ -2834,8 +2836,26 @@ FEEDBACK_SURFACES: tuple[str, ...] = (
     "scoping_report",
     "tasks_list_follow_up",
     "output_follow_up",
+    # The action row (a rating) on the five smaller outputs.
+    "chat_answer",
+    "report_section",
+    "findings_row",
+    "toc_link_panel",
+    "scoping_assessment",
 )
-FEEDBACK_TARGET_TYPES: tuple[str, ...] = ("document", "run", "report", "claim", "task")
+FEEDBACK_TARGET_TYPES: tuple[str, ...] = (
+    "document",
+    "run",
+    "report",
+    "claim",
+    "task",
+    # The five smaller outputs that take a rating.
+    "chat_answer",
+    "section",
+    "finding",
+    "toc_link",
+    "assessment",
+)
 #: What a follow-up ("Did you use this in your work?") can be about: a report,
 #: or the task for a theory of change, which has no report row.
 FOLLOW_UP_TARGET_TYPES: tuple[str, ...] = ("report", "task")

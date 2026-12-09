@@ -27,6 +27,8 @@ from tests.helpers import delete_task_data, now, seed_task_and_run, seed_walk
 PREVIOUS_REVISION = "a3c9e1f7b2d4"
 #: The revision before the one that adds the follow-up values and table.
 BEFORE_FOLLOW_UP = "974c52e17e31"
+#: The revision before the one that adds the rating of five more outputs.
+BEFORE_OUTPUT_RATINGS = "a7d1e4b62c93"
 
 
 def _user(conn: Connection) -> str:
@@ -341,3 +343,37 @@ def test_the_follow_up_migration_keeps_the_earlier_rows(engine: Engine) -> None:
             target_id="task-1",
             payload={"use_outcome": "not_yet"},
         )
+
+
+def test_the_output_ratings_migration_keeps_the_earlier_rows(engine: Engine) -> None:
+    """Down: a row with a new value goes and an earlier row stays. Up: new values are accepted."""
+    finding_rating: dict[str, Any] = {
+        "surface": "findings_row",
+        "kind": "rating",
+        "target_type": "finding",
+        "target_id": "finding-1",
+        "payload": {"rating": "down"},
+    }
+    # Committed before alembic runs: an open transaction would block the change.
+    with engine.begin() as conn:
+        user_id = _user(conn)
+        earlier = _flag(conn, user_id).feedback_event_id
+        record_feedback(conn, user_id=user_id, **finding_rating)
+    cfg = _alembic_cfg()
+    try:
+        command.downgrade(cfg, BEFORE_OUTPUT_RATINGS)
+        with engine.connect() as conn:
+            kept = conn.execute(
+                select(feedback_event.c.feedback_event_id).where(
+                    feedback_event.c.user_id == user_id
+                )
+            ).scalars().all()
+        assert kept == [earlier]
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            record_feedback(conn, user_id=user_id, **finding_rating)
+    finally:
+        command.upgrade(cfg, "head")
+    with engine.begin() as conn:
+        given = record_feedback(conn, user_id=user_id, trace_id="trace-known", **finding_rating)
+    # A trace that the caller knows is stored with no run.
+    assert given.trace_id == "trace-known"
