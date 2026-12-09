@@ -45,9 +45,8 @@ guidance in the prompt, and no stage has a coded rule for what the model must co
 
 ```
 [0 inherit] ─▶ 1 plan ──▶ ⟨baseline⟩ ══gate: confirm plan against baseline══▶
-   suggest ─▶ 2 acquire: broad search + option searches (child walks, acquire only) ∥ 3–5, 10 on held documents
-     ─▶ join ─▶ 3 screen ─▶ 4 classify ─▶ 5 appraise ─▶ 10 extract(interventions) on new documents
-     ─▶ 6 longlist ─▶ 6a option_profile ─▶ 7 constrain ─▶ 7a theme ─▶ 8 shortlist
+   suggest ─▶ option searches (child walks, acquire only) ∥ 2 acquire ─▶ join ─▶ 3 screen ─▶ 4 classify ─▶ 5 appraise
+     ─▶ 10 extract(interventions) ─▶ 6 longlist ─▶ 6a option_profile ─▶ 7 constrain ─▶ 7a theme ─▶ 8 shortlist
                                        (the ES spine as is, then the longlist; runs over every option)
      (the shortlist walk runs `shortlist` alone, on an appetite change or Suggest more)
    ══gate: "Assess these N"══▶ ⟨assess⟩ per shortlisted option, in parallel ─▶ 11 report ─▶ export (Share seam)
@@ -98,7 +97,7 @@ guidance in the prompt, and no stage has a coded rule for what the model must co
 | Composition | Made of | Runs |
 |---|---|---|
 | ⟨baseline⟩ | acquire (searches planned across the lead department, the other departments that bear on the problem, and each nation or tier with relevant powers; Overton and OpenAlex only in v1; the coverage statement names live official statistics and departmental pages as not searched — ruling 43) → screen → fetch and parse full text with line numbers, no embedding, with a **first read** of every document that passed, which starts as the document's text lands → **measures ledger** (in batches, then merged) → **analysts** (the problem now and the gap to any target; the drivers and their sizes; what is in place, what is changing and who holds the powers, which checks and corrects the ledger; how well current measures work, the trend and the cost of inaction — side by side; then what is contested, which receives them) → **one writer**; stores the drivers, the corrected ledger and the powers by level beside the text | once, after plan confirmation; the run pauses after it |
-| ⟨longlist depth⟩ | suggest → the broad search and an **option search** per entrant (child walks, acquire only, in parallel), while screen → classify → appraise → extract(**intervention profile**) run over the documents the task already holds → *join* → the same steps over the new documents only, so every screened-in document passes once → longlist → option_profile → constrain → theme → shortlist (task 045, deliverable 3; task 046, R13, R18, R28, R37) | over every option; the Result is the longlist until assessment (ruling 50) |
+| ⟨longlist depth⟩ | suggest → an **option search** per entrant (child walks, acquire only, in parallel) beside the broad acquire → *join* → screen → classify → appraise → extract(**intervention profile**) over every screened-in document → longlist → option_profile → constrain → theme → shortlist (task 045, deliverable 3; task 046, R13, R18, R28, R37) | over every option; the Result is the longlist until assessment (ruling 50) |
 | ⟨assess⟩ | **plan the searches** in six lanes → **option search** → screen → fetch and parse full text, no embedding, with a **first read** of every held document, which starts as the document's text lands → **scheme ledger** → orientation for the analysts → **six working papers** → the chain's claims, their placements and the computed balance → **one writer** writes the page → the preference checks; then, after every option, the **report**. "How sure" = the analyst's judgement in words, with the computed balance as a cross-check; schemes are counted, not documents | per shortlisted option, at most ten, in parallel, on "Assess these N" |
 | ⏸ ⟨full run⟩ (deferred) | the whole ES chain (incl. classify, select, stage-2, full extract, group) as a **child Evidence search task**, opened by the child's `inherit` from the scoping task (the option's design, documents, light findings, user context and evidence scope — ruling 48) with the profile template; its report **is** the option profile, shown in place in the scoping task (ruling 47) | per option, user-triggered (ruling 9) |
 | export | the Share/export seam (arch §10; no contract yet), not a component | user-triggered |
@@ -249,11 +248,9 @@ Evidence search direction (from a scoping task, the child full run's normal case
   intent is its specified design — get their own **option search**, so
   every entrant is treated the same (concept § Shape 2). (Task 045, D6, D25, D26: the option
   search is a tool that takes the specified design as its only input and runs as a **child walk**
-  under its own targeted intent record. In a longlist walk the child **only acquires**, and the
-  longlist's broad search is a child walk too; their documents join the pool. The longlist walk
-  screens, classifies, appraises and profiles the documents it already holds while the searches
-  run, then the rest after the join, so it processes the whole pool **once**, against the plan
-  (task 046, R18). The entrant is a seed in the
+  under its own targeted intent record. In a longlist walk the child **only acquires**; its
+  documents join the pool, and the longlist walk then screens, classifies, appraises and profiles
+  the whole pool **once**, against the plan (task 046, R18). The entrant is a seed in the
   clustering. The option search that *Add an option* starts keeps the full chain, without
   ingest, and screens the documents it acquired (R16). Owner: "We should have targeted acquire at the longlist stage … if we don't do top-down searches
   at the longlist stage we could omit options that the user might be interested in"; "I was
