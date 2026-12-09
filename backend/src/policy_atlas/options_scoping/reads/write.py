@@ -81,7 +81,6 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
-    ENVELOPE_VERSION,
     JUDGE_MODEL,
     JUDGE_PROMPT_VERSION,
     GroundingJudgeBackend,
@@ -116,6 +115,10 @@ log = structlog.get_logger()
 
 #: Judge and summary-judge calls one write makes at once.
 JUDGE_WIDTH = 12
+
+#: This writer's judge envelope: Evidence search's, with each cited chunk's
+#: document ``title``, ``year`` and ``publisher`` (null when not known).
+SCOPING_ENVELOPE_VERSION = "scoping_envelope_v1"
 
 _CITE = re.compile(r"^\s*(D[0-9A-F]{8})\s+L(\d{1,7})(?:\s*[-–—]\s*L?(\d{1,7}))?\s*$", re.I)
 
@@ -683,13 +686,27 @@ def _envelope(
     intent: str,
     heading: str,
 ) -> dict[str, Any]:
+    # Imported here: first_read imports the baseline text, which imports this module.
+    from policy_atlas.options_scoping.reads.first_read import document_metadata
+
     contents: dict[uuid.UUID, str] = {}
+    owners: dict[uuid.UUID, uuid.UUID] = {}
     for s in judged:
         for cite in s.cites:
             for part in cite.parts:
                 contents[part.chunk_id] = writer.chunk_content(cite, part.chunk_id)
+                owners[part.chunk_id] = cite.tss_id
     facts = writer.chunk_facts(contents)
-    return build_envelope(
+    # The judge sees each chunk's document as the first read's "THE DOCUMENT" line names it.
+    metadata = document_metadata(
+        writer.conn, task_id=writer.task_id, ids=sorted(set(owners.values()), key=str)
+    )
+
+    def known(cid: uuid.UUID, key: str) -> Any:
+        value = metadata.get(owners[cid], {}).get(key)
+        return value if value not in (None, "") else None
+
+    envelope = build_envelope(
         claims=[
             {
                 "claim_id": s.sid,
@@ -708,6 +725,9 @@ def _envelope(
                 "chunk_record_id": str(cid),
                 "segmentation_policy": facts.get(cid, ("", ""))[0],
                 "text_basis": facts.get(cid, ("", ""))[1],
+                "title": known(cid, "title"),
+                "year": known(cid, "year"),
+                "publisher": known(cid, "publisher_org"),
                 "content": contents[cid],
             }
             for cid in sorted(contents, key=str)
@@ -721,6 +741,8 @@ def _envelope(
         intent=intent,
         section_focus=heading,
     )
+    envelope["envelope_version"] = SCOPING_ENVELOPE_VERSION
+    return envelope
 
 
 def _apply_verdicts(
@@ -935,7 +957,7 @@ def _payload(sentence: _Sentence) -> dict[str, Any]:
         payload.update(
             judge_model=JUDGE_MODEL,
             judge_prompt_version=JUDGE_PROMPT_VERSION,
-            envelope_version=ENVELOPE_VERSION,
+            envelope_version=SCOPING_ENVELOPE_VERSION,
         )
     return cast(dict[str, Any], scrub_nul_deep(payload))
 

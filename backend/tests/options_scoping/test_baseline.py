@@ -32,7 +32,11 @@ from policy_atlas.core.schema import (
     synthesis_result,
     task_source_snapshot,
 )
-from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
+from policy_atlas.evidence_search.synthesis.grounding_judge import (
+    ENVELOPE_VERSION,
+    StubGroundingJudgeBackend,
+    build_judge_messages,
+)
 from policy_atlas.evidence_search.synthesis.section_prompt import SummaryJudgeWire
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
 from policy_atlas.options_scoping.assess.page_prompt import OPTION_PAGE_SYSTEM_PROMPT
@@ -79,7 +83,12 @@ from policy_atlas.options_scoping.reads.reads_backend import (
 )
 from policy_atlas.options_scoping.reads.repair_prompt import SummaryRepairWire, WrittenRepairWire
 from policy_atlas.options_scoping.reads.tools import DocumentTools
-from policy_atlas.options_scoping.reads.write import WriteFailed, number_in_text, numbers_in
+from policy_atlas.options_scoping.reads.write import (
+    SCOPING_ENVELOPE_VERSION,
+    WriteFailed,
+    number_in_text,
+    numbers_in,
+)
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
 from policy_atlas.runtime.steering import PausePoint
@@ -296,6 +305,57 @@ def test_every_sentence_is_stored_with_its_kind(conn: Connection) -> None:
     assert [citation.quote for citation in sourced.citations] == [
         "Fares rose by 12 percent in 2023."
     ]
+
+
+class _EnvelopeJudge(StubGroundingJudgeBackend):
+    def __init__(self) -> None:
+        super().__init__()
+        self.envelopes: list[dict[str, Any]] = []
+
+    def judge_block(self, envelope: dict[str, Any]) -> Any:
+        self.envelopes.append(envelope)
+        return super().judge_block(envelope)
+
+
+def _judged_write(conn: Connection) -> tuple[_EnvelopeJudge, Connection]:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    cite = f"{document_handle(doc)} L1-1"
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence("Fares rose by 12 percent in 2023.", "sourced", [cite])]
+            )
+        }
+    )
+    judge = _EnvelopeJudge()
+    _write(conn, task_id, walk, backend, judge=judge)
+    return judge, conn
+
+
+def test_the_scoping_judge_request_gives_each_chunks_title_year_and_publisher(
+    conn: Connection,
+) -> None:
+    judge, _ = _judged_write(conn)
+
+    (envelope,) = judge.envelopes
+    request = str(build_judge_messages(envelope)[1]["content"])
+    (chunk_entry,) = envelope["chunks"]
+    assert (chunk_entry["title"], chunk_entry["year"], chunk_entry["publisher"]) == (
+        "A council report", 2024, None
+    )
+    assert '"title": "A council report"' in request
+    assert '"year": 2024' in request
+    assert '"publisher": null' in request
+
+
+def test_a_judged_scoping_sentence_stores_the_scoping_envelope_version(conn: Connection) -> None:
+    _, conn = _judged_write(conn)
+
+    payload = _payloads(conn)["Fares rose by 12 percent in 2023."][1]
+    assert payload["envelope_version"] == SCOPING_ENVELOPE_VERSION
+    assert payload["envelope_version"] != ENVELOPE_VERSION
 
 
 def test_the_whole_baseline_reads_with_citations_for_the_report_and_without_for_an_option(
