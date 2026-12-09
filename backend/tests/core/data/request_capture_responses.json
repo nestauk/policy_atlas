@@ -263,7 +263,7 @@
     "user:1043fa45bb1bf72c"
    ],
    "max_output_tokens": 32000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -930,7 +930,7 @@
     "user:cd2e431e4e8c2cdd"
    ],
    "max_output_tokens": 16384,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -984,7 +984,7 @@
     "user:25799292f0ba39a2"
    ],
    "max_output_tokens": 4096,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -1614,7 +1614,7 @@
     "user:2a938b1a9a449715"
    ],
    "max_output_tokens": 32000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -2707,7 +2707,7 @@
     "user:d7d1a5c58ddaab12"
    ],
    "max_output_tokens": 12000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -2761,7 +2761,7 @@
     "user:0d392231f8339c47"
    ],
    "max_output_tokens": 32000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -2788,7 +2788,7 @@
     "user:0d392231f8339c47"
    ],
    "max_output_tokens": 32000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -2843,7 +2843,7 @@
     "user:094bcc06c0bdba08"
    ],
    "max_output_tokens": 16000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -2897,7 +2897,7 @@
     "user:050c2f5c59c95fdc"
    ],
    "max_output_tokens": 16000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -2924,7 +2924,7 @@
     "user:5c939b276dec6845"
    ],
    "max_output_tokens": 12000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -2978,7 +2978,7 @@
     "user:b934e1ae800ed2fe"
    ],
    "max_output_tokens": 12000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -3005,7 +3005,7 @@
     "user:b934e1ae800ed2fe"
    ],
    "max_output_tokens": 12000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -3033,7 +3033,7 @@
     "user:3f980c31994feba6"
    ],
    "max_output_tokens": 8000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
@@ -3114,7 +3114,7 @@
     "user:8ab292e60aacbc25"
    ],
    "max_output_tokens": 4000,
-   "model": "global.openai.gpt-6.1-sol",
+   "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
    },
