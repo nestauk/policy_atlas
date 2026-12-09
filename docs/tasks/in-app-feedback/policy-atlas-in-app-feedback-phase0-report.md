@@ -152,6 +152,8 @@ An OpenAlex client exists for the resolver [agent]: `OpenAlexLiveBackend` in `ba
 
 Not integrated [agent, and checked for `frontend/package.json`]. No dependency, no code, no infra. It appears only in documents as a later item (`docs/tasks/058-perceived-latency/contract.md:256`, `docs/deferred.md:3537`). There is no `identify()` call and no person properties.
 
+> **Update (2026-12-09).** This is no longer true. The `add-posthog` branch added PostHog to the browser (`posthog-js`) and to the API, and this branch merged it. Both identify the person by the `sub` claim of the sign-in token. The feedback events use that integration: see the "As built" note in the brief (§ Analytics events) and [docs/posthog.md](../../posthog.md). The privacy notice now names PostHog (`frontend/src/views/legal/PrivacyView.tsx`, section 3), so the PostHog part of the conflict under "Privacy" below is closed.
+
 ### 8. Existing feedback code
 
 - None on this branch. `frontend/src/ui/feedback/` holds error and empty-state components only [agent].

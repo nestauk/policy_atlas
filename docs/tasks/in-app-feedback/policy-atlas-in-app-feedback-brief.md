@@ -150,6 +150,14 @@ The J1–J7 labels will be revised after user testing; keep them in one constant
 
 Emit, with `user_id` identified and no free text: `planner_opened`, `taskplan_approved`, `run_started`, `run_completed`, `run_failed`, `report_opened`, `report_exported`, `sources_tab_opened`, `feedback_submitted {kind, surface}`, `onboarding_completed {source}`, `onboarding_skipped`. These feed abandonment analysis; do not add more without reason.
 
+> **As built (2026-12-09).** The events go through the repository's one PostHog integration, which came from the `add-posthog` branch. The guide is [docs/posthog.md](../../posthog.md); its "Named events" table has each event, its sender and its properties.
+>
+> - The API sends `taskplan_approved`, `run_started`, `run_completed`, `run_failed`, `feedback_submitted`, `onboarding_completed` and `onboarding_skipped`. The app has no separate approval step, so `taskplan_approved` and `run_started` go together when a person starts a run.
+> - The browser sends `planner_opened` and `sources_tab_opened`.
+> - `report_opened` and `report_exported` are not sent. The integration already has `report_viewed` (the Result tab opens) and `file_downloaded` (an export) for the same two actions. Use those in the funnel. `file_downloaded` has no `task_id`.
+> - The events have no feedback flag of their own. They are on in an environment where PostHog is on.
+> - The person properties are `jobs` and `source` (codes). The workplace and the role are typed text, so they stay in Postgres.
+
 ## Deliverables and sequence
 
 1. Phase 0 report. Stop.
