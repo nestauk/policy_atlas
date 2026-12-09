@@ -571,6 +571,11 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
     Returns:
         Ordered, deduplicated candidate URLs (possibly empty).
     """
+    return _cascade(metadata, open_copies=True)
+
+
+def _cascade(metadata: dict[str, Any], *, open_copies: bool) -> list[str]:
+    """:func:`candidate_urls`, with or without the open copies."""
     fields = metadata.get("provider_fields") or {}
     backend = metadata.get("backend")
     raw: list[Any]
@@ -583,7 +588,7 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
             primary.get("pdf_url"),
             open_access.get("oa_url"),
             primary.get("landing_page_url"),
-            *open_copy_urls(metadata),
+            *(open_copy_urls(metadata) if open_copies else []),
         ]
     elif backend == "overton":
         raw = [fields.get("pdf_url"), fields.get("document_url")]
@@ -672,13 +677,10 @@ def _route_of(
     """Name the route that served a document: Europe PMC XML, an open copy, PDF, HTML or plain."""
     if xml_url is not None and fetched_from == xml_url:
         return ROUTE_EUROPE_PMC_XML
-    if fetched_from in open_copy_urls(metadata):
-        fields = {
-            k: v for k, v in (metadata.get("provider_fields") or {}).items()
-            if k != "open_copy_urls"
-        }
-        if fetched_from not in candidate_urls({**metadata, "provider_fields": fields}):
-            return ROUTE_OPEN_COPY
+    if fetched_from in open_copy_urls(metadata) and fetched_from not in _cascade(
+        metadata, open_copies=False
+    ):
+        return ROUTE_OPEN_COPY
     base_type = _base_content_type(content_type)
     if base_type == "application/pdf":
         return "pdf"
@@ -1525,16 +1527,18 @@ def _status_counts(conn: Connection, tss_ids: list[uuid.UUID]) -> dict[str, int]
     return {status: int(n) for status, n in rows}
 
 
-def _ingested_snapshot_ids(conn: Connection, tss_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """The full-text snapshots the ``ingested`` rows among ``tss_ids`` link (a fresh read)."""
+def _ids_at_status(
+    conn: Connection, tss_ids: list[uuid.UUID], statuses: tuple[str, ...], column: Any
+) -> set[uuid.UUID]:
+    """``column`` of the rows among ``tss_ids`` at one of ``statuses`` (a fresh read)."""
     if not tss_ids:
         return set()
     return set(
         conn.execute(
-            select(task_source_snapshot.c.full_text_snapshot_id)
+            select(column)
             .where(task_source_snapshot.c.task_source_snapshot_id.in_(tss_ids))
-            .where(task_source_snapshot.c.full_text_status == "ingested")
-            .where(task_source_snapshot.c.full_text_snapshot_id.is_not(None))
+            .where(task_source_snapshot.c.full_text_status.in_(statuses))
+            .where(column.is_not(None))
         ).scalars()
     )
 
@@ -1681,19 +1685,6 @@ class LandedReader(Protocol):
 
 #: The statuses a document does not leave in this stage.
 _FINAL_STATUSES = ("ingested", "fetch_failed", "parse_failed")
-
-
-def _final_ids(conn: Connection, tss_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """The rows among ``tss_ids`` that reached a final status (a fresh read)."""
-    if not tss_ids:
-        return set()
-    return set(
-        conn.execute(
-            select(task_source_snapshot.c.task_source_snapshot_id)
-            .where(task_source_snapshot.c.task_source_snapshot_id.in_(tss_ids))
-            .where(task_source_snapshot.c.full_text_status.in_(_FINAL_STATUSES))
-        ).scalars()
-    )
 
 
 def ingest_full_text_sources(
@@ -1967,6 +1958,7 @@ def _run_stage(
 
     deadline = None if stage_deadline_s is None else clock() + stage_deadline_s
     send_failures_closed = False
+    handed_to_reader: set[uuid.UUID] = set()
     while True:
         if sender is not None:
             sender.join(timeout=poll_interval_s)
@@ -1988,10 +1980,23 @@ def _run_stage(
         publish(counts_now.get("ingested", 0))
         if stage_embedder is not None:
             # Documents that arrived since the last tick go to the embedding thread.
-            stage_embedder.hand(_ingested_snapshot_ids(conn, eligible_ids))
+            stage_embedder.hand(
+                _ids_at_status(
+                    conn, eligible_ids, ("ingested",),
+                    task_source_snapshot.c.full_text_snapshot_id,
+                )
+            )
         if reader is not None:
-            # A row still ``queued`` may yet be fetched again, so only final rows go.
-            reader.hand(_final_ids(conn, eligible_ids))
+            # A row still ``queued`` may yet be fetched again, so only final rows go;
+            # a final row never leaves its status, so it is read and handed once.
+            final = _ids_at_status(
+                conn,
+                [i for i in eligible_ids if i not in handed_to_reader],
+                _FINAL_STATUSES,
+                task_source_snapshot.c.task_source_snapshot_id,
+            )
+            handed_to_reader |= final
+            reader.hand(final)
         if send_done and counts_now.get("queued", 0) == 0:
             break
         if deadline is None and send_done:

@@ -1387,9 +1387,10 @@ PoolEntry = tuple[dict[str, Any], str, str]
 """One record handed to acquire: ``(record, query_origin, verb)``."""
 
 Fetch = Callable[[int], list[dict[str, Any]]]
+"""A bound provider call: give it the page size, get the records."""
+
 # One call's records, then the backend's page count and filter-dropped count for it.
 _Fetched = tuple[list[dict[str, Any]], int | None, int | None]
-"""A bound provider call: give it the page size, get the records."""
 
 
 def _search_fetch(backend: acquire.SearchBackendBase, query: str, wire: dict[str, str]) -> Fetch:
