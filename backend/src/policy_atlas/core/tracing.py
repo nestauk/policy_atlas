@@ -1140,6 +1140,43 @@ def score_feedback(
         client.create_score(value=value, data_type="NUMERIC", **common)
 
 
+def score_correction(
+    client: Langfuse | None,
+    *,
+    score_id: uuid.UUID,
+    trace_id: str | None,
+    name: str,
+    value: str,
+    metadata: dict[str, Any],
+) -> None:
+    """Write the score of one correction that a user made to a model output.
+
+    The corrected row in Postgres is the record; the score is a copy on the
+    trace of the step that wrote the corrected thing. A second call with the
+    same id replaces the score. To delete it, give the same id to
+    :func:`delete_feedback_score`.
+
+    Args:
+        client: Langfuse client, or ``None`` for no-op tracing.
+        score_id: The id of the score, made from the corrected row and the name.
+        trace_id: The trace to score, or ``None`` when the step has no stored
+            trace. Then no score is written.
+        name: The score name.
+        value: The label (a CATEGORICAL score).
+        metadata: Fields for filters in Langfuse. No free text.
+    """
+    if client is None or trace_id is None:
+        return
+    client.create_score(
+        score_id=str(score_id),
+        trace_id=trace_id,
+        name=name,
+        value=value,
+        data_type="CATEGORICAL",
+        metadata=metadata,
+    )
+
+
 def delete_feedback_score(client: Langfuse | None, feedback_event_id: uuid.UUID) -> None:
     """Delete the mirrored score of a retracted feedback event.
 

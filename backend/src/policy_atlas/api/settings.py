@@ -89,6 +89,10 @@ class Settings:
             (``POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE``, an ISO date; the day
             starts at 00:00 UTC). None by default: no output is ever due, so a
             missing value never opens the feature.
+        correction_scores: Whether a user's correction of a model output is
+            copied to Langfuse as a score
+            (``POLICY_ATLAS_CORRECTION_SCORES=1``; off by default). See
+            :mod:`policy_atlas.api.correction_scores`.
         pa_version: The version of the running application
             (``POLICY_ATLAS_VERSION``, set from the git tag or commit at
             deploy time). Stored on each feedback event. None when unset.
@@ -145,6 +149,7 @@ class Settings:
     follow_up_delay_days: int = 21
     follow_up_window_days: int = 60
     follow_up_release_date: date | None = None
+    correction_scores: bool = False
     pa_version: str | None = None
     posthog_project_token: str | None = None
     posthog_host: str | None = None
@@ -226,6 +231,7 @@ def load_settings() -> Settings:
         follow_up_delay_days=follow_up_delay_days,
         follow_up_window_days=follow_up_window_days,
         follow_up_release_date=follow_up_release_date_from_env(),
+        correction_scores=_optional("POLICY_ATLAS_CORRECTION_SCORES") == "1",
         pa_version=_optional("POLICY_ATLAS_VERSION"),
         posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
         posthog_host=_optional("POSTHOG_HOST"),
