@@ -90,7 +90,7 @@ import {
   ClaimHoverActions,
   ViewedSource,
 } from "./feedback/ClaimFlag";
-import { MissingPaperCard } from "./feedback/MissingPaper";
+import { MissingPaperPrompt } from "./feedback/MissingPaper";
 import { OutputQuestion } from "./feedback/OutputQuestion";
 import { REPORT_QUESTIONS } from "./feedback/questions";
 import { feedbackEnabled } from "../lib/feedback";
@@ -4367,11 +4367,13 @@ function ArtefactReport() {
                         )
                     : undefined
                 }
+                // In-app feedback, element B: under the open reference list.
+                foot={
+                  feedbackEnabled("missing_paper") && !isPublicView && (
+                    <MissingPaperPrompt taskId={taskId} artefactId={data.artefact_id} surface="report_foot" />
+                  )
+                }
               />
-            )}
-            {/* In-app feedback, element B: at the foot of the reference list. */}
-            {feedbackEnabled("missing_paper") && !isPublicView && (
-              <MissingPaperCard taskId={taskId} artefactId={data.artefact_id} />
             )}
 
             <div className={arriving}>
@@ -4427,6 +4429,7 @@ export function ReferencesSection({
   onOpenReference,
   defaultOpen = false,
   rowExtra,
+  foot,
 }: {
   references: ReferenceRow[];
   /** Absent while the report is live: the titles are not links yet. */
@@ -4434,6 +4437,9 @@ export function ReferencesSection({
   defaultOpen?: boolean;
   /** A block to the right of each reference (in-app feedback: the citation flag). */
   rowExtra?: (reference: ReferenceRow) => ReactNode;
+  /** A block under the list, shown only while the list is open (in-app
+   *  feedback: the missing-paper prompt). */
+  foot?: ReactNode;
 }) {
   const [open, setOpen] = useRememberedOpen("references", defaultOpen);
   const arriving = useArrivingClass();
@@ -4485,6 +4491,7 @@ export function ReferencesSection({
           ))}
         </ol>
       )}
+      {open && foot}
       {open && <MobileDisclosureToggle expanded onToggle={() => setOpen(false)} />}
     </section>
   );

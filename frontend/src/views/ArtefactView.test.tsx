@@ -1354,6 +1354,14 @@ describe("ReferencesSection", () => {
     expect(screen.getByText("[1]")).toBeInTheDocument();
   });
 
+  it("shows its foot only while the list is open", async () => {
+    const user = userEvent.setup();
+    render(<ReferencesSection references={references} onOpenReference={() => {}} foot={<p>Foot block</p>} />);
+    expect(screen.queryByText("Foot block")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "References" }));
+    expect(screen.getByText("Foot block")).toBeInTheDocument();
+  });
+
   it("sets each reference in the citation form, authors and year first, nothing invented when absent", async () => {
     const user = userEvent.setup();
     render(<ReferencesSection references={references} onOpenReference={() => {}} />);

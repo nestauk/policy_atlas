@@ -573,7 +573,7 @@ export function SourcesView() {
 
         {/* In-app feedback, element B: the missing-paper prompt, under the
             table or its empty state, on every screening choice. */}
-        {missingPaperOn && !waiting && !evidence.isPending && <MissingPaperPrompt taskId={taskId} />}
+        {missingPaperOn && !waiting && !evidence.isPending && <MissingPaperPrompt taskId={taskId} surface="sources_tab" />}
       </div>
 
       <SourceDossier
