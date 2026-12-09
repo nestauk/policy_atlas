@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -481,6 +482,53 @@ def test_search_finds_a_phrase_across_a_line_break_with_the_lines_around_it(
     (hit,) = result["hits"]
     assert (hit["document"], hit["line"]) == (document_handle(own), 2)
     assert hit["lines"] == "1| Intro.\n2| The bus\n3| fare cap held.\n4| End."
+
+
+def test_two_search_hits_five_lines_apart_give_an_analyst_one_window_with_every_line_once(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    lines = [f"Line {n}." for n in range(1, 13)]
+    lines[2], lines[7] = "The fare cap.", "A fare rise."
+    own = _document_row(conn, task_id, walk, ["\n".join(lines)])
+
+    result = _tools(conn, task_id, {own}).search_text("fare")
+
+    (hit,) = result["hits"]
+    assert result["total"] == 2
+    assert (hit["line"], hit["also_at"]) == (3, [8])
+    assert hit["lines"] == "\n".join(f"{n}| {lines[n - 1]}" for n in range(1, 11))
+
+
+def test_search_hits_five_lines_apart_stay_two_windows_for_chat(conn: Connection) -> None:
+    task_id, walk = _scoping_walk(conn)
+    lines = [f"Line {n}." for n in range(1, 13)]
+    lines[2], lines[7] = "The fare cap.", "A fare rise."
+    own = _document_row(conn, task_id, walk, ["\n".join(lines)])
+    tools = replace(_tools(conn, task_id, {own}), purpose="chat")
+
+    result = tools.search_text("fare")
+
+    assert [hit["line"] for hit in result["hits"]] == [3, 8]
+
+
+def test_notes_give_an_analyst_the_quotes_without_the_card_and_chat_the_card(
+    conn: Connection,
+) -> None:
+    task_id, walk = _scoping_walk(conn)
+    own = _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
+    _first_read(conn, task_id, walk, StubReadsBackend())
+    analyst = _tools(conn, task_id, {own})
+
+    for_analyst = analyst.document_notes(document_handle(own))
+    for_chat = replace(analyst, purpose="chat").document_notes(document_handle(own))
+
+    assert "card" not in for_analyst
+    assert [note["quote"] for note in for_analyst["notes"]] == [
+        "Fares rose by 12 percent in 2023."
+    ]
+    assert for_chat["card"] == "Stub card."
+    assert for_chat["notes"] == for_analyst["notes"]
 
 
 def test_search_refuses_too_few_letters_and_too_many_words(conn: Connection) -> None:
