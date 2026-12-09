@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import replace
 from types import SimpleNamespace
@@ -12,10 +13,21 @@ from openai.types.chat import ChatCompletionMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.core import events, liveness
+from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
 from policy_atlas.core.inference import StubEchoProvider
 from policy_atlas.core.openai_client import AnswerCutOff
 from policy_atlas.core.schema import chunk, document_read, source_snapshot, task_source_snapshot
+from policy_atlas.core.usage import TokenUsage
+from policy_atlas.evidence_search.sourcing import ingest_full_text as ingest_full_text_module
+from policy_atlas.evidence_search.sourcing.ingest_full_text import (
+    IngestFullTextContext,
+    ingest_full_text_sources,
+)
+from policy_atlas.evidence_search.sourcing.ingest_queue import SendResult
+from policy_atlas.options_scoping.assess.first_read import landed_reader
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.options_scoping.reads import first_read as first_read_module
 from policy_atlas.options_scoping.reads.first_read import chosen_documents, first_read_scope
 from policy_atlas.options_scoping.reads.first_read_prompt import FirstReadWire, ReadNote
 from policy_atlas.options_scoping.reads.handles import document_handle, resolve_handle
@@ -424,6 +436,253 @@ def test_document_text_holding_template_braces_reaches_the_model_unchanged(
     (messages,) = backend.calls
     assert f"1| {text}" in messages[-1]["content"]
     assert "The {title} {{report}}" in messages[-1]["content"]
+
+
+# --- the first read as documents land -----------------------------------------
+
+
+class _LandingQueue:
+    """A queue whose documents land one at a time, one at each poll wait.
+
+    Landing writes a final status on its own committed transaction, as a fetch
+    worker does. ``at_wait`` runs a check before the n-th wait's landing.
+    """
+
+    stage_deadline_s = 600.0
+
+    def __init__(self, engine: Engine, order: list[uuid.UUID]) -> None:
+        self.engine = engine
+        self.order = order
+        self.waits = 0
+        self.at_wait: dict[int, Any] = {}
+
+    def send(self, messages: Any) -> SendResult:
+        return SendResult(sent=[m["link_row_id"] for m in messages])
+
+    def clock(self) -> float:
+        return float(self.waits)
+
+    def sleep(self, _seconds: float) -> None:
+        self.waits += 1
+        if self.waits in self.at_wait:
+            self.at_wait[self.waits]()
+        if self.waits <= len(self.order):
+            with self.engine.begin() as c:
+                c.execute(
+                    task_source_snapshot.update()
+                    .where(
+                        task_source_snapshot.c.task_source_snapshot_id
+                        == self.order[self.waits - 1]
+                    )
+                    .values(full_text_status="fetch_failed", full_text_error="paywall")
+                )
+
+
+class _PricedReads(StubReadsBackend):
+    """The stub reads backend, with a token count on each first read."""
+
+    def first_read(self, messages: list[ChatCompletionMessageParam]) -> Any:
+        wire, _ = super().first_read(messages)
+        return wire, TokenUsage(prompt=100, completion=10, total=110)
+
+
+def _landing_walk(engine: Engine, n: int) -> tuple[uuid.UUID, Any, list[uuid.UUID]]:
+    """A committed baseline walk with no embedding and ``n`` screened-in documents."""
+    with engine.begin() as conn:
+        task_id, _ = seed_task_and_run(conn)
+        walk = seed_walk(
+            conn,
+            task_id,
+            purpose="baseline",
+            plan_payload=scoping_plan().model_dump(mode="json"),
+            context={NO_EMBEDDING_KEY: True},
+            with_run=True,
+        )
+        docs = [
+            _document_row(conn, task_id, walk, [f"Document {i}: fares rose by {i} percent."])
+            for i in range(n)
+        ]
+    return task_id, walk, docs
+
+
+def _ingest_with_reader(
+    engine: Engine, task_id: uuid.UUID, walk: Any, queue: _LandingQueue, backend: Any
+) -> dict[str, Any]:
+    context = ScopeContext(
+        scope_id=walk.scope_id, intent="baseline", context={NO_EMBEDDING_KEY: True}
+    )
+    with engine.connect() as conn:
+        reader = landed_reader(
+            conn, task_id=task_id, run_id=walk.run_id, context=context, backend=backend,
+            connect=engine.begin,
+        )
+        summary = ingest_full_text_sources(
+            conn,
+            task_id=task_id,
+            run_id=walk.run_id,
+            context=IngestFullTextContext(
+                scope_id=walk.scope_id, intent="baseline", context=context.context
+            ),
+            fetcher=None,  # type: ignore[arg-type]  # the queue never fetches
+            queue=queue,
+            connect=engine.begin,
+            poll_interval_s=1.0,
+            clock=queue.clock,
+            sleep=queue.sleep,
+            reader=reader,
+        )
+        conn.commit()
+    return summary
+
+
+def _wait_for_read(engine: Engine, task_id: uuid.UUID, tss_id: uuid.UUID) -> bool:
+    for _ in range(200):
+        with engine.connect() as conn:
+            rows = _reads(conn, task_id, "first_read")
+        if any(row.task_source_snapshot_id == tss_id for row in rows):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_landed_document_is_read_before_the_fetch_stage_returns(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+        queue = _LandingQueue(engine, docs)
+        seen: list[bool] = []
+        # The first document lands at the first wait; at the second wait the
+        # second has not landed and the stage is still polling.
+        queue.at_wait[2] = lambda: seen.append(_wait_for_read(engine, task_id, docs[0]))
+
+        summary = _ingest_with_reader(engine, task_id, walk, queue, StubReadsBackend())
+
+        assert seen == [True]
+        assert summary["first_read"]["read"] == 2
+        assert summary["fetch_failed"] == 2
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_the_landed_reader_publishes_no_progress_line_of_its_own(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id: uuid.UUID | None = None
+    lines: list[str] = []
+    monkeypatch.setattr(
+        liveness, "publish_progress", lambda **kwargs: lines.append(kwargs["activity"])
+    )
+    monkeypatch.setattr(
+        ingest_full_text_module, "publish_progress", lambda **kwargs: lines.append("ingest")
+    )
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        summary = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), StubReadsBackend()
+        )
+
+        assert summary["first_read"]["read"] == 2
+        assert lines and set(lines) == {"ingest"}
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_after_early_reads_the_step_reads_each_document_once_and_counts_them_read(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+        backend = StubReadsBackend()
+        _ingest_with_reader(engine, task_id, walk, _LandingQueue(engine, docs), backend)
+
+        with engine.connect() as conn:
+            summary = _first_read(conn, task_id, walk, backend)
+            rows = _reads(conn, task_id, "first_read")
+
+        assert sorted(r.task_source_snapshot_id for r in rows) == sorted(docs)
+        assert (summary["read"], summary["already_read"]) == (0, 2)
+        assert len(backend.calls) == 2
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_the_fetch_stage_summary_carries_the_early_reads_usage(engine: Engine) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        summary = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), _PricedReads()
+        )
+
+        assert summary["usage_totals"]["prompt"] == 200
+        assert summary["usage_totals"]["total"] == 220
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_document_whose_early_read_failed_is_not_read_again_by_the_step(
+    engine: Engine,
+) -> None:
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+            if "Document 0" in str(messages[-1]["content"]):
+                raise RuntimeError("provider down")
+            return _wire([])
+
+        stage = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), StubReadsBackend(answer)
+        )
+        with engine.begin() as conn:  # as the runner records the stage's end
+            events.append(
+                conn, task_id=task_id, run_id=walk.run_id, event_type="component.completed",
+                payload={"component": "ingest_full_text", **stage},
+            )
+        backend = StubReadsBackend()
+        with engine.connect() as conn:
+            summary = _first_read(conn, task_id, walk, backend)
+
+        assert stage["first_read"]["failed"] == 1
+        assert backend.calls == []
+        assert (summary["read"], summary["already_read"], summary["failed"]) == (0, 1, 1)
+        assert summary["failed_documents"] == ["A document"]
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_reader_error_leaves_the_fetch_stage_counts_and_statuses_unchanged(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id: uuid.UUID | None = None
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the reader's load failed")
+
+    monkeypatch.setattr(first_read_module, "load_documents", broken)
+    try:
+        task_id, walk, docs = _landing_walk(engine, 2)
+
+        summary = _ingest_with_reader(
+            engine, task_id, walk, _LandingQueue(engine, docs), StubReadsBackend()
+        )
+
+        assert (summary["eligible"], summary["attempted"]) == (2, 2)
+        assert (summary["fetch_failed"], summary["by_reason"]) == (2, {"paywall": 2})
+        assert summary["first_read"]["read"] == 0
+        with engine.connect() as conn:
+            statuses = conn.execute(
+                select(task_source_snapshot.c.full_text_status).where(
+                    task_source_snapshot.c.task_source_snapshot_id.in_(docs)
+                )
+            ).scalars().all()
+        assert statuses == ["fetch_failed", "fetch_failed"]
+    finally:
+        _cleanup(engine, task_id)
 
 
 # --- the tools ----------------------------------------------------------------

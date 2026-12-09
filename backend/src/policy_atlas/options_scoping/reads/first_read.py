@@ -12,14 +12,22 @@ is found on. The read is stored as one ``document_read`` row and the card on the
 task's document row, in a short transaction of its own when the caller gives
 one, so reads already made outlast a failure of the step. A failed call for one
 document is counted and logged; it does not fail the step.
+
+The same reads can start earlier: :class:`LandedFirstReader` is handed each
+document as the full-text stage lands it and reads it on its own thread, while
+the stage still runs. The ``first_read`` step then reads what is left; a
+document whose early read failed is not tried again by the step of the same walk.
 """
 
 from __future__ import annotations
 
+import contextvars
+import queue as queue_module
+import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -34,6 +42,7 @@ from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import (
     document_read,
+    event_log,
     runs,
     source_snapshot,
     task_source_snapshot,
@@ -63,19 +72,38 @@ from policy_atlas.options_scoping.reads.lines import (
 )
 from policy_atlas.options_scoping.reads.reads_backend import FIRST_READ_STEP, ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.scoping_plan import ScopingPlan
 
 log = structlog.get_logger()
 
 #: What the analyst is working on, when the caller names nothing else.
 CURRENT_SITUATION = "the current situation"
 
+#: The registry name of the full-text stage whose summary carries the early reads.
+_INGEST_COMPONENT = "ingest_full_text"
+
 
 @dataclass(frozen=True)
 class _Job:
     tss_id: uuid.UUID
+    title: str
     document: DocumentText
     sent: int
     messages: list[ChatCompletionMessageParam]
+
+
+@dataclass
+class _Tally:
+    """What the reads came to, for one summary."""
+
+    read: int = 0
+    failed: int = 0
+    raced: int = 0
+    empty: int = 0
+    cut: int = 0
+    quotes_removed: int = 0
+    failed_documents: list[str] = field(default_factory=list)
+    usage: UsageAccumulator = field(default_factory=UsageAccumulator)
 
 
 def chosen_documents(
@@ -225,53 +253,34 @@ def first_read_scope(
     Returns:
         Counts: ``documents`` (the chosen set), ``read`` (new reads stored),
         ``already_read`` (a read another walk stored while this one's call ran
-        included), ``failed`` (a call that failed twice, an answer cut
-        off at the output limit included), ``failed_documents`` (their titles),
+        included, and so a read made while the fetch stage ran), ``failed``
+        (a call that failed twice, an answer cut off at the output limit
+        included, and a read that failed while the walk's fetch stage ran,
+        which is not tried again), ``failed_documents`` (their titles),
         ``empty`` (no text to read), ``cut`` (texts cut at the line limit),
         ``quotes_removed``, and ``usage_totals``.
     """
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    capability_run_id = conn.execute(
-        select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
-    ).scalar_one_or_none()
+    capability_run_id = _capability_run_id(conn, run_id)
     chosen = chosen_documents(conn, task_id=task_id, scope_id=context.scope_id, limit=limit)
     done = _already_read(conn, task_id=task_id, ids=chosen)
-    todo = [tss_id for tss_id in chosen if tss_id not in done]
-    documents = load_documents(conn, task_id=task_id, task_source_snapshot_ids=todo)
-    metadata = document_metadata(conn, task_id=task_id, ids=todo)
-
-    jobs: list[_Job] = []
-    empty = cut = 0
-    for tss_id in todo:
-        document = documents.get(tss_id)
-        if document is None or not document.lines:
-            empty += 1
+    failed_early = _failed_early(conn, task_id=task_id, capability_run_id=capability_run_id)
+    tally = _Tally()
+    todo: list[uuid.UUID] = []
+    for tss_id in chosen:
+        if tss_id in done:
             continue
-        total = len(document.lines)
-        sent = min(total, FIRST_READ_MAX_LINES)
-        text_kind = str(document.text_kind)
-        if sent < total:
-            cut += 1
-            text_kind = f"{text_kind}, cut at line {sent} of {total}"
-        meta = metadata.get(tss_id, {})
-        messages = build_first_read_messages(
-            question=plan.question,
-            where=plan.where.text,
-            focus=focus,
-            title=_text(meta.get("title"), "title not known"),
-            year=_text(meta.get("year"), "year not known"),
-            publisher=_text(meta.get("publisher_org"), "publisher not known"),
-            text_kind=text_kind,
-            numbered_text=render_lines(document.lines[:sent]),
-        )
-        jobs.append(_Job(tss_id, document, sent, messages))
-
-    usage = UsageAccumulator()
-    read = failed = raced = quotes_removed = 0
-    failed_documents: list[str] = []
+        if tss_id in failed_early:
+            # Its read failed while the fetch stage ran: no second try in this walk.
+            tally.failed += 1
+            tally.failed_documents.append(failed_early[tss_id])
+            continue
+        todo.append(tss_id)
+    jobs = _jobs(conn, task_id=task_id, todo=todo, plan=plan, focus=focus, tally=tally)
+    early = tally.failed
 
     def progress() -> None:
-        finished = read + failed + raced
+        finished = tally.read + tally.failed - early + tally.raced
         liveness.publish_progress(
             activity=activity("first_read.progress", done=finished, total=len(jobs)),
             done=finished,
@@ -288,71 +297,331 @@ def first_read_scope(
             for job in jobs
         }
         for future in as_completed(futures):
-            job = futures[future]
-            outcome = future.result()
-            for call_usage in outcome.usages:
-                usage.add(call_usage)
-            if outcome.value is None:
-                failed += 1
-                title = _text(metadata.get(job.tss_id, {}).get("title"), str(job.tss_id))
-                failed_documents.append(title)
-                log.warning(
-                    "first_read.document_failed",
-                    task_source_snapshot_id=str(job.tss_id),
-                )
-                progress()
-                continue
-            content = _content(job, outcome.value)
-            quotes_removed += content["quotes_removed"]
-            now = datetime.now(UTC)
-            with connect() if connect is not None else nullcontext(conn) as db:
-                # Another walk on the task may have read it meanwhile: the
-                # document's row lock orders the two stores, then the check.
-                db.execute(
-                    select(task_source_snapshot.c.task_source_snapshot_id)
-                    .where(task_source_snapshot.c.task_id == task_id)
-                    .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
-                    .with_for_update()
-                )
-                if _already_read(db, task_id=task_id, ids=[job.tss_id]):
-                    raced += 1
-                    progress()
-                    continue
-                db.execute(
-                    document_read.insert().values(
-                        document_read_id=uuid.uuid4(),
-                        task_id=task_id,
-                        task_source_snapshot_id=job.tss_id,
-                        purpose="first_read",
-                        step=FIRST_READ_STEP,
-                        prompt_version=FIRST_READ_PROMPT_VERSION,
-                        line_policy=LINE_POLICY,
-                        line_from=1,
-                        line_to=job.sent,
-                        content=content,
-                        capability_run_id=capability_run_id,
-                        created_at=now,
-                    )
-                )
-                db.execute(
-                    task_source_snapshot.update()
-                    .where(task_source_snapshot.c.task_id == task_id)
-                    .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
-                    .values(card=content["card"])
-                )
-            read += 1
+            _settle(
+                futures[future],
+                future.result(),
+                tally,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                store=connect if connect is not None else lambda: nullcontext(conn),
+            )
             progress()
 
     summary = {
         "documents": len(chosen),
-        "read": read,
-        "already_read": len(done) + raced,
-        "failed": failed,
-        "failed_documents": sorted(failed_documents),
-        "empty": empty,
-        "cut": cut,
-        "quotes_removed": quotes_removed,
-        "usage_totals": usage.payload(),
+        "read": tally.read,
+        "already_read": len(done) + tally.raced,
+        "failed": tally.failed,
+        "failed_documents": sorted(tally.failed_documents),
+        "empty": tally.empty,
+        "cut": tally.cut,
+        "quotes_removed": tally.quotes_removed,
+        "usage_totals": tally.usage.payload(),
     }
     log.info("first_read.summary", **summary)
     return summary
+
+
+def _capability_run_id(conn: Connection, run_id: uuid.UUID) -> uuid.UUID | None:
+    return conn.execute(
+        select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
+    ).scalar_one_or_none()
+
+
+def _failed_early(
+    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID | None
+) -> dict[uuid.UUID, str]:
+    """The documents whose read failed during the walk's last full-text stage, with titles."""
+    if capability_run_id is None:
+        return {}
+    payload = conn.execute(
+        select(event_log.c.payload)
+        .select_from(event_log.join(runs, runs.c.run_id == event_log.c.run_id))
+        .where(event_log.c.task_id == task_id)
+        .where(event_log.c.event_type == "component.completed")
+        .where(event_log.c.payload["component"].astext == _INGEST_COMPONENT)
+        .where(runs.c.capability_run_id == capability_run_id)
+        .order_by(event_log.c.sequence.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    reads = payload.get("first_read") if isinstance(payload, dict) else None
+    if not isinstance(reads, dict):
+        return {}
+    return {
+        uuid.UUID(str(tss_id)): str(title)
+        for tss_id, title in (reads.get("failed_ids") or {}).items()
+    }
+
+
+def _jobs(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    todo: list[uuid.UUID],
+    plan: ScopingPlan,
+    focus: str,
+    tally: _Tally,
+) -> list[_Job]:
+    """Build one call for each document of ``todo`` that has text; count the rest."""
+    documents = load_documents(conn, task_id=task_id, task_source_snapshot_ids=todo)
+    metadata = document_metadata(conn, task_id=task_id, ids=todo)
+    jobs: list[_Job] = []
+    for tss_id in todo:
+        document = documents.get(tss_id)
+        if document is None or not document.lines:
+            tally.empty += 1
+            continue
+        total = len(document.lines)
+        sent = min(total, FIRST_READ_MAX_LINES)
+        text_kind = str(document.text_kind)
+        if sent < total:
+            tally.cut += 1
+            text_kind = f"{text_kind}, cut at line {sent} of {total}"
+        meta = metadata.get(tss_id, {})
+        messages = build_first_read_messages(
+            question=plan.question,
+            where=plan.where.text,
+            focus=focus,
+            title=_text(meta.get("title"), "title not known"),
+            year=_text(meta.get("year"), "year not known"),
+            publisher=_text(meta.get("publisher_org"), "publisher not known"),
+            text_kind=text_kind,
+            numbered_text=render_lines(document.lines[:sent]),
+        )
+        title = _text(meta.get("title"), str(tss_id))
+        jobs.append(_Job(tss_id, title, document, sent, messages))
+    return jobs
+
+
+def _settle(
+    job: _Job,
+    outcome: CallOutcome[FirstReadWire],
+    tally: _Tally,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID | None,
+    store: ConnectFactory,
+) -> None:
+    """Count one finished call and store its read, unless another walk stored one."""
+    for call_usage in outcome.usages:
+        tally.usage.add(call_usage)
+    if outcome.value is None:
+        tally.failed += 1
+        tally.failed_documents.append(job.title)
+        log.warning("first_read.document_failed", task_source_snapshot_id=str(job.tss_id))
+        return
+    content = _content(job, outcome.value)
+    tally.quotes_removed += content["quotes_removed"]
+    now = datetime.now(UTC)
+    with store() as db:
+        # Another walk on the task may have read it meanwhile: the
+        # document's row lock orders the two stores, then the check.
+        db.execute(
+            select(task_source_snapshot.c.task_source_snapshot_id)
+            .where(task_source_snapshot.c.task_id == task_id)
+            .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
+            .with_for_update()
+        )
+        if _already_read(db, task_id=task_id, ids=[job.tss_id]):
+            tally.raced += 1
+            return
+        db.execute(
+            document_read.insert().values(
+                document_read_id=uuid.uuid4(),
+                task_id=task_id,
+                task_source_snapshot_id=job.tss_id,
+                purpose="first_read",
+                step=FIRST_READ_STEP,
+                prompt_version=FIRST_READ_PROMPT_VERSION,
+                line_policy=LINE_POLICY,
+                line_from=1,
+                line_to=job.sent,
+                content=content,
+                capability_run_id=capability_run_id,
+                created_at=now,
+            )
+        )
+        db.execute(
+            task_source_snapshot.update()
+            .where(task_source_snapshot.c.task_id == task_id)
+            .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
+            .values(card=content["card"])
+        )
+    tally.read += 1
+
+
+class LandedFirstReader:
+    """Gives each chosen document its first read as the full-text stage lands it.
+
+    The full-text stage's ``LandedReader``: the stage hands over the documents
+    that reached a final status at each tick; a thread of its own loads the
+    chosen ones on its own connection and sends their calls to a pool of
+    :data:`FIRST_READ_WIDTH`; each read commits on its own (``connect``), so a
+    read outlasts a failed stage. It publishes no progress line: the stage's
+    own line stays. No error of a read or a load reaches the stage.
+
+    Args:
+        connect: Opens one short committed transaction.
+        backend: The reads model seam.
+        task_id: The task.
+        plan: The walk's scoping plan.
+        focus: What the analyst is working on, for the prompt.
+        chosen: The documents to read: the walk's chosen set, less those read.
+        capability_run_id: The walk, stored on each read.
+    """
+
+    def __init__(
+        self,
+        *,
+        connect: ConnectFactory,
+        backend: ReadsBackend,
+        task_id: uuid.UUID,
+        plan: ScopingPlan,
+        focus: str,
+        chosen: set[uuid.UUID],
+        capability_run_id: uuid.UUID | None,
+    ) -> None:
+        self._connect = connect
+        self._backend = backend
+        self._task_id = task_id
+        self._plan = plan
+        self._focus = focus
+        self._chosen = chosen
+        self._capability_run_id = capability_run_id
+        self._handed: set[uuid.UUID] = set()
+        self._tally = _Tally()
+        self._failed_titles: dict[uuid.UUID, str] = {}
+        self._lock = threading.Lock()
+        self._inbox: queue_module.SimpleQueue[list[uuid.UUID] | None] = (
+            queue_module.SimpleQueue()
+        )
+        self._pool = ThreadPoolExecutor(
+            max_workers=FIRST_READ_WIDTH, thread_name_prefix="policy-atlas-landed-read"
+        )
+        # A copy of the caller's context, so log lines and traces keep the run.
+        self._thread = threading.Thread(
+            target=contextvars.copy_context().run,
+            args=(self._loop,),
+            name="policy-atlas-landed-reader",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while (ids := self._inbox.get()) is not None:
+            try:
+                with self._connect() as db, self._lock:
+                    jobs = _jobs(
+                        db, task_id=self._task_id, todo=ids, plan=self._plan,
+                        focus=self._focus, tally=self._tally,
+                    )
+                for job in jobs:
+                    tracing.submit_with_context(self._pool, self._read, job)
+            except Exception:  # noqa: BLE001 - the step reads them later
+                log.warning("first_read.landed_load_failed", count=len(ids), exc_info=True)
+
+    def _read(self, job: _Job) -> None:
+        try:
+            outcome = _call(self._backend, job.messages)
+            with self._lock:
+                before = self._tally.failed
+                _settle(
+                    job, outcome, self._tally, task_id=self._task_id,
+                    capability_run_id=self._capability_run_id, store=self._connect,
+                )
+                if self._tally.failed > before:
+                    self._failed_titles[job.tss_id] = job.title
+        except Exception:  # noqa: BLE001 - a store failure leaves it to the step
+            log.warning(
+                "first_read.landed_store_failed",
+                task_source_snapshot_id=str(job.tss_id),
+                exc_info=True,
+            )
+
+    def hand(self, task_source_snapshot_ids: set[uuid.UUID]) -> None:
+        """Queue the chosen documents not handed over before.
+
+        Args:
+            task_source_snapshot_ids: Documents that reached a final status.
+        """
+        new = sorted((task_source_snapshot_ids & self._chosen) - self._handed)
+        if new:
+            self._handed.update(new)
+            self._inbox.put(new)
+
+    def stop(self) -> None:
+        """Stop loading, drop the calls not started, and wait for those running."""
+        self._inbox.put(None)
+        self._thread.join()
+        self._pool.shutdown(wait=True, cancel_futures=True)
+
+    def finish(self) -> dict[str, Any]:
+        """Wait for every read handed over and return the counts.
+
+        Returns:
+            ``read``, ``already_read`` (stored by another walk meanwhile),
+            ``failed`` with ``failed_documents`` (titles) and ``failed_ids``
+            (titles by document id, which the ``first_read`` step of this walk
+            does not try again), ``empty``, ``cut``, ``quotes_removed`` and
+            ``usage_totals``.
+        """
+        self._inbox.put(None)
+        self._thread.join()
+        self._pool.shutdown(wait=True)
+        tally = self._tally
+        counts = {
+            "read": tally.read,
+            "already_read": tally.raced,
+            "failed": tally.failed,
+            "failed_documents": sorted(tally.failed_documents),
+            "failed_ids": {str(k): v for k, v in self._failed_titles.items()},
+            "empty": tally.empty,
+            "cut": tally.cut,
+            "quotes_removed": tally.quotes_removed,
+            "usage_totals": tally.usage.payload(),
+        }
+        log.info("first_read.landed_summary", **counts)
+        return counts
+
+
+def start_landed_reader(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    scope_id: uuid.UUID,
+    backend: ReadsBackend,
+    connect: ConnectFactory,
+    limit: int,
+    focus: str,
+) -> LandedFirstReader:
+    """Start a reader for the walk's chosen documents that have no first read yet.
+
+    The chosen set is fixed now, from the screen (which the fetch stage does
+    not change), with the same order and limit as :func:`first_read_scope`.
+
+    Args:
+        conn: The full-text stage's connection (read only here).
+        task_id: The task.
+        run_id: The full-text stage's run.
+        scope_id: The walk's intent record.
+        backend: The reads model seam.
+        connect: Opens one short committed transaction.
+        limit: The most documents chosen.
+        focus: What the analyst is working on, for the prompt.
+
+    Returns:
+        The started reader.
+    """
+    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=scope_id)
+    chosen = chosen_documents(conn, task_id=task_id, scope_id=scope_id, limit=limit)
+    done = _already_read(conn, task_id=task_id, ids=chosen)
+    return LandedFirstReader(
+        connect=connect,
+        backend=backend,
+        task_id=task_id,
+        plan=plan,
+        focus=focus,
+        chosen=set(chosen) - done,
+        capability_run_id=_capability_run_id(conn, run_id),
+    )

@@ -1663,6 +1663,39 @@ class _StageEmbedder:
         return counts
 
 
+class LandedReader(Protocol):
+    """Reads documents while the stage still runs, as each reaches a final status.
+
+    Options scoping passes one (its first read); Evidence search passes none.
+    """
+
+    def hand(self, task_source_snapshot_ids: set[uuid.UUID]) -> None:
+        """Take the documents that reached a final status (some handed before)."""
+
+    def stop(self) -> None:
+        """Stop after a failure of the stage, without reading what is left."""
+
+    def finish(self) -> dict[str, Any]:
+        """Wait for the reads handed over; return their counts and ``usage_totals``."""
+
+
+#: The statuses a document does not leave in this stage.
+_FINAL_STATUSES = ("ingested", "fetch_failed", "parse_failed")
+
+
+def _final_ids(conn: Connection, tss_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """The rows among ``tss_ids`` that reached a final status (a fresh read)."""
+    if not tss_ids:
+        return set()
+    return set(
+        conn.execute(
+            select(task_source_snapshot.c.task_source_snapshot_id)
+            .where(task_source_snapshot.c.task_source_snapshot_id.in_(tss_ids))
+            .where(task_source_snapshot.c.full_text_status.in_(_FINAL_STATUSES))
+        ).scalars()
+    )
+
+
 def ingest_full_text_sources(
     conn: Connection,
     *,
@@ -1680,6 +1713,7 @@ def ingest_full_text_sources(
     poll_interval_s: float = STAGE_POLL_SECONDS,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    reader: LandedReader | None = None,
 ) -> dict[str, Any]:
     """Ingest full text for a scope's screened-in acquired sources.
 
@@ -1734,6 +1768,12 @@ def ingest_full_text_sources(
         poll_interval_s: Seconds between status polls.
         clock: Monotonic clock (a test seam for the deadline).
         sleep: Sleep function (a test seam for the deadline).
+        reader: Optional reader of landed documents. At each tick it is handed
+            the rows that reached a final status; before returning, the stage
+            waits for it and adds its counts as ``first_read`` and its model
+            usage as ``usage_totals`` to the summary. It publishes no progress
+            of its own and its errors never fail the stage. ``None`` (Evidence
+            search) leaves the stage and its summary as they were.
 
     Returns:
         Counts dict: ``eligible``, ``attempted`` (documents queued this run),
@@ -1795,10 +1835,13 @@ def ingest_full_text_sources(
             embedder=embedder if embeds else None,
             pool=pool,
             stage_embedder=stage_embedder,
+            reader=reader,
         )
     except BaseException:
         if stage_embedder is not None:
             stage_embedder.stop()
+        if reader is not None:
+            reader.stop()
         raise
 
 
@@ -1819,6 +1862,7 @@ def _run_stage(
     embedder: EmbeddingBackend | None,
     pool: AdaptivePool,
     stage_embedder: _StageEmbedder | None,
+    reader: LandedReader | None,
 ) -> dict[str, Any]:
     """The body of :func:`ingest_full_text_sources` (see there)."""
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
@@ -1945,6 +1989,9 @@ def _run_stage(
         if stage_embedder is not None:
             # Documents that arrived since the last tick go to the embedding thread.
             stage_embedder.hand(_ingested_snapshot_ids(conn, eligible_ids))
+        if reader is not None:
+            # A row still ``queued`` may yet be fetched again, so only final rows go.
+            reader.hand(_final_ids(conn, eligible_ids))
         if send_done and counts_now.get("queued", 0) == 0:
             break
         if deadline is None and send_done:
@@ -2037,5 +2084,9 @@ def _run_stage(
         "wall_clock_s": round(clock() - started_at, 2),
         "embed": embed_counts,
     }
+    if reader is not None:
+        reads = reader.finish()
+        summary["usage_totals"] = reads.pop("usage_totals")
+        summary["first_read"] = reads
     log.info("fulltext.summary", **summary)
     return summary
