@@ -38,6 +38,7 @@ from sqlalchemy.exc import IntegrityError
 from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.feedback import (
+    AssessmentRatingReason,
     ChatAnswerRatingReason,
     CitationFlagIn,
     ClaimFlagIn,
@@ -45,6 +46,7 @@ from policy_atlas.api.contract.feedback import (
     FeedbackKind,
     FeedbackListOut,
     FeedbackOut,
+    FindingRatingReason,
     FollowUpListOut,
     FollowUpOut,
     FollowUpShownIn,
@@ -57,6 +59,7 @@ from policy_atlas.api.contract.feedback import (
     SectionRatingReason,
     StrengthFlagIn,
     TocChangeReason,
+    TocLinkRatingReason,
     UseIntentChangeReason,
     UseIntentIn,
     UseOutcomeIn,
@@ -81,7 +84,14 @@ from policy_atlas.api.follow_up import (
 )
 from policy_atlas.api.identity import provision_user
 from policy_atlas.api.missing_paper import PaperLookup, resolve_and_store
-from policy_atlas.api.rated_outputs import Rated, rated_chat_answer, rated_section
+from policy_atlas.api.rated_outputs import (
+    Rated,
+    rated_assessment,
+    rated_chat_answer,
+    rated_finding,
+    rated_section,
+    rated_toc_link,
+)
 from policy_atlas.api.read_models.repository import _effective_screens
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, accessible_task
 from policy_atlas.api.settings import Settings
@@ -941,8 +951,7 @@ def _rated_claim(conn: Connection, body: RatingIn, user_id: str) -> Rated:
 
 
 #: The rating of each type of output. The flag and the trace step come from
-#: the target type: the browser does not send them. A target type that is not
-#: here takes no rating yet, and gets the 404 of a flag that is off.
+#: the target type: the browser does not send them.
 RATING_RULES: dict[str, _RatingRules] = {
     "claim": _RatingRules("claim_flag", "report_claim_sidebar", frozenset(), _rated_claim),
     "chat_answer": _RatingRules(
@@ -950,6 +959,21 @@ RATING_RULES: dict[str, _RatingRules] = {
     ),
     "section": _RatingRules(
         "rating_section", "report_section", frozenset(get_args(SectionRatingReason)), rated_section
+    ),
+    "finding": _RatingRules(
+        "rating_finding", "findings_row", frozenset(get_args(FindingRatingReason)), rated_finding
+    ),
+    "toc_link": _RatingRules(
+        "rating_toc_link",
+        "toc_link_panel",
+        frozenset(get_args(TocLinkRatingReason)),
+        rated_toc_link,
+    ),
+    "assessment": _RatingRules(
+        "rating_assessment",
+        "scoping_assessment",
+        frozenset(get_args(AssessmentRatingReason)),
+        rated_assessment,
     ),
 }
 #: Every feature flag that a feedback kind can be behind.

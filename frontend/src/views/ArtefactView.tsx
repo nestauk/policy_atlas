@@ -29,7 +29,7 @@ import { ReferenceUrl } from "../ui/brand/ReferenceUrl";
 import type { SidebarEntry } from "./ArtefactOutline";
 import { ArtefactDownload } from "./ArtefactDownload";
 import { BaselineMeasures } from "./baseline/BaselineMeasures";
-import { SectionRating } from "./feedback/SectionRating";
+import { OutputRating } from "./feedback/OutputRating";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
 import { SearchPlan } from "./SearchPlan";
@@ -4206,10 +4206,12 @@ function ArtefactReport() {
               list, after the section's prose. */}
           {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
           {!baseline && (
-            <SectionRating
+            <OutputRating
               taskId={taskId}
-              blockId={section.blocks?.[0]?.block_id}
+              type="section"
+              id={section.blocks?.[0]?.block_id}
               copyText={sectionCopyText(section.blocks ?? [], data.references ?? [])}
+              className="mt-2"
             />
           )}
         </div>

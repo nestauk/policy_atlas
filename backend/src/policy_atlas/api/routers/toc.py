@@ -82,6 +82,7 @@ from policy_atlas.api.deps import (
     get_settings,
     get_upload_store,
 )
+from policy_atlas.api.rated_outputs import evidence_version
 from policy_atlas.api.read_models.repository import (
     _authorships,
     _clamped_quote_window,
@@ -316,6 +317,7 @@ def toc_graph_out(conn: Connection, task_id: uuid.UUID, *, public: bool = False)
                 ),
                 evidence_sentence=row.evidence_sentence,
                 evidence_cites=list(row.evidence_cites or []),
+                evidence_version=evidence_version(row.evidence_sentence, row.counted_hash),
                 edited_by=names.get(row.edited_by) if row.edited_by else None,
                 edited_at=row.edited_at,
                 pending_count=len(pending.get(key, [])),

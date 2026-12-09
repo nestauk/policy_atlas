@@ -9667,6 +9667,8 @@ export interface components {
             evidence_cites: string[];
             /** Evidence Sentence */
             evidence_sentence: string | null;
+            /** Evidence Version */
+            evidence_version?: string | null;
             /** For Text */
             for_text: string;
             /** If Text */

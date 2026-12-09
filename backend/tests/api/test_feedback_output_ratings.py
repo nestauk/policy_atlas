@@ -17,22 +17,31 @@ from typing import Any
 import pytest
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api.rated_outputs import evidence_version
+from policy_atlas.core import events
 from policy_atlas.core.hashing import content_hash
 from policy_atlas.core.schema import (
     artefact,
     block,
     chat_turn,
     conversation,
+    feedback_event,
+    intervention_outcome_finding,
+    option,
+    option_assessment,
     scoping_report,
+    source_extraction_record,
     synthesis_result,
+    toc_box,
+    toc_link,
 )
 from tests.api.resource_support import create_scoping_task, create_task
-from tests.api.test_feedback import URL, _row, feedback_client
+from tests.api.test_feedback import DOCUMENT, URL, _row, feedback_client
 from tests.feedback_support import (
     remove_tasks_and_feedback,  # noqa: F401 — autouse
     seed_component_run,
 )
-from tests.helpers import now, seed_walk
+from tests.helpers import now, seed_source, seed_walk
 
 
 def _rating(task_id: str, target_type: str, target_id: str, **overrides: Any) -> dict[str, Any]:
@@ -134,7 +143,8 @@ def _seed_section(engine: Engine, client: Any, owner: Any) -> dict[str, Any]:
                 created_at=now(),
             )
         )
-        first, second, other, loose = _seed_blocks(conn, artefact_id, ["One.", "Two.", "Three.", "Four."])
+        texts = ["One.", "Two.", "Three.", "Four."]
+        first, second, other, loose = _seed_blocks(conn, artefact_id, texts)
         heading = {"title": "What works", "role": "standard", "focus": None}
         conn.execute(
             synthesis_result.insert().values(
@@ -178,11 +188,232 @@ def _seed_section(engine: Engine, client: Any, owner: Any) -> dict[str, Any]:
     }
 
 
-SURFACE = {"chat_answer": "chat_answer", "section": "report_section"}
+def _seed_finding(engine: Engine, client: Any, owner: Any) -> dict[str, Any]:
+    """Give a task one finding, made by an extract run with a trace."""
+    task_id = create_task(client, owner)
+    task_uuid = uuid.UUID(task_id)
+    record_id, finding_id = uuid.uuid4(), uuid.uuid4()
+    with engine.begin() as conn:
+        walk = seed_walk(conn, task_uuid, capability="evidence_search")
+        run_id = seed_component_run(
+            conn, task_uuid, walk.walk_id, "extract", trace_id="trace-extract"
+        )
+        snapshot_id, source_id = seed_source(conn, task_uuid, DOCUMENT)
+        conn.execute(
+            source_extraction_record.insert().values(
+                extraction_record_id=record_id,
+                task_id=task_uuid,
+                source_snapshot_id=snapshot_id,
+                task_source_snapshot_id=source_id,
+                extraction_fingerprint="fingerprint-1",
+                status="extracted",
+                basis="full_text",
+                finding_count=1,
+                run_id=run_id,
+                created_at=now(),
+            )
+        )
+        conn.execute(
+            intervention_outcome_finding.insert().values(
+                finding_id=finding_id,
+                task_id=task_uuid,
+                extraction_record_id=record_id,
+                intervention="Tutoring",
+                outcome="Attendance",
+                effect_direction="increase",
+                stratum_qualifiers=[],
+                statistics={},
+                effect_basis="observed",
+                field_coverage={},
+                grounding=[],
+                created_at=now(),
+            )
+        )
+    return {
+        "task_id": task_id,
+        "target_id": str(finding_id),
+        "not_rateable": str(record_id),
+        "trace_id": "trace-extract",
+        "run_id": walk.walk_id,
+        "pin": {
+            "task_id": task_id,
+            "profile": "iof",
+            "extraction_record_id": str(record_id),
+            "extraction_fingerprint": "fingerprint-1",
+        },
+        "reason": "wrong_direction",
+        "foreign_reason": "misses_question",
+    }
+
+
+def _summarise(engine: Engine, task_id: str, link_id: str, sentence: str, trace_id: str) -> Any:
+    """Write a link's evidence sentence as one check does, and return the check's walk."""
+    task_uuid = uuid.UUID(task_id)
+    with engine.begin() as conn:
+        walk = seed_walk(
+            conn,
+            task_uuid,
+            capability="theory_of_change",
+            purpose="toc",
+            context={"toc_walk": "check"},
+        )
+        run_id = seed_component_run(
+            conn, task_uuid, walk.walk_id, "toc_summarise", trace_id=trace_id
+        )
+        conn.execute(
+            toc_link.update()
+            .where(toc_link.c.link_id == uuid.UUID(link_id))
+            .values(evidence_sentence=sentence, counted_hash="h1")
+        )
+        events.append(
+            conn,
+            task_id=task_uuid,
+            run_id=run_id,
+            event_type="toc.changed",
+            payload={
+                "step": "toc_summarise",
+                "created": [],
+                "before": [{"table": "toc_link", "row": {"link_id": link_id}}],
+            },
+        )
+    return walk.walk_id
+
+
+def _seed_toc_link(engine: Engine, client: Any, owner: Any) -> dict[str, Any]:
+    """Give a theory two links: one that a check gave evidence, and one with none."""
+    task_id = create_task(client, owner, capability="theory_of_change")
+    stamp = {"task_id": uuid.UUID(task_id), "created_at": now(), "updated_at": now()}
+    boxes = [uuid.uuid4(), uuid.uuid4(), uuid.uuid4()]
+    links = [uuid.uuid4(), uuid.uuid4()]
+    with engine.begin() as conn:
+        for box_id in boxes:
+            conn.execute(
+                toc_box.insert().values(
+                    box_id=box_id,
+                    layer="input",
+                    text="A box",
+                    result_criteria=[],
+                    origin="drafted",
+                    **stamp,
+                )
+            )
+        for link_id, target in zip(links, boxes[1:], strict=True):
+            conn.execute(
+                toc_link.insert().values(
+                    link_id=link_id,
+                    source_box_id=boxes[0],
+                    target_box_id=target,
+                    if_text="if",
+                    for_text="for",
+                    then_text="then",
+                    because_text="because",
+                    origin="drafted",
+                    **stamp,
+                )
+            )
+    checked = str(links[0])
+    walk_id = _summarise(engine, task_id, checked, "It holds.", "trace-summarise-1")
+    version = evidence_version("It holds.", "h1")
+    return {
+        "task_id": task_id,
+        "target_id": checked,
+        "stored_target_id": f"{checked}:{version}",
+        # No check has given this link evidence.
+        "not_rateable": str(links[1]),
+        "trace_id": "trace-summarise-1",
+        "run_id": walk_id,
+        "pin": {
+            "task_id": task_id,
+            "link_id": checked,
+            "evidence_version": version,
+            "counted_hash": "h1",
+            "revision": 1,
+        },
+        "reason": "verdict_too_strong",
+        "foreign_reason": "wrong_number",
+    }
+
+
+def _seed_assessment(engine: Engine, client: Any, owner: Any) -> dict[str, Any]:
+    """Give an options task one assessed page, and one assessment that failed."""
+    task_id = create_scoping_task(client, owner)
+    task_uuid = uuid.UUID(task_id)
+    stamp = {"task_id": task_uuid, "created_at": now(), "updated_at": now()}
+    ids = {name: uuid.uuid4() for name in ("option", "artefact", "assessed", "failed")}
+    with engine.begin() as conn:
+        walk = seed_walk(conn, task_uuid)
+        seed_component_run(conn, task_uuid, walk.walk_id, "page_write", trace_id="trace-page")
+        conn.execute(
+            option.insert().values(
+                option_id=ids["option"],
+                name="A youth guarantee",
+                description="A job or training for every young person.",
+                design={},
+                outcomes=[],
+                origin="suggested",
+                state="included",
+                secondary_lever_types=[],
+                **stamp,
+            )
+        )
+        conn.execute(
+            artefact.insert().values(
+                artefact_id=ids["artefact"],
+                task_id=task_uuid,
+                capability_run_id=walk.walk_id,
+                title="A youth guarantee",
+                created_at=now(),
+            )
+        )
+        [page_block] = _seed_blocks(conn, ids["artefact"], ["The page."])
+        for generation, (name, state) in enumerate(
+            (("assessed", "assessed"), ("failed", "failed")), start=1
+        ):
+            conn.execute(
+                option_assessment.insert().values(
+                    option_assessment_id=ids[name],
+                    option_id=ids["option"],
+                    design_version=1,
+                    generation=generation,
+                    state=state,
+                    failure_reason="It broke." if state == "failed" else None,
+                    artefact_id=ids["artefact"],
+                    plan_version=1,
+                    **stamp,
+                )
+            )
+    return {
+        "task_id": task_id,
+        "target_id": str(ids["assessed"]),
+        "not_rateable": str(ids["failed"]),
+        "trace_id": "trace-page",
+        "run_id": walk.walk_id,
+        "pin": {
+            "task_id": task_id,
+            "artefact_id": str(ids["artefact"]),
+            "generation": 1,
+            "design_version": 1,
+            "blocks": [{"block_id": page_block, "content_hash": content_hash("The page.")}],
+        },
+        "reason": "wrong_rating",
+        "foreign_reason": "wrong_number",
+    }
+
+
+SURFACE = {
+    "chat_answer": "chat_answer",
+    "section": "report_section",
+    "finding": "findings_row",
+    "toc_link": "toc_link_panel",
+    "assessment": "scoping_assessment",
+}
 #: For each type of output: its feature flag, and the function that seeds one.
 OUTPUTS: dict[str, tuple[str, Callable[[Engine, Any, Any], dict[str, Any]]]] = {
     "chat_answer": ("rating_chat", _seed_chat_answer),
     "section": ("rating_section", _seed_section),
+    "finding": ("rating_finding", _seed_finding),
+    "toc_link": ("rating_toc_link", _seed_toc_link),
+    "assessment": ("rating_assessment", _seed_assessment),
 }
 
 
@@ -316,3 +547,53 @@ def test_a_section_of_a_comparison_report_takes_a_rating_and_a_baseline_does_not
             {"block_id": blocks["report"], "content_hash": content_hash("The report.")}
         ]
         assert baseline.status_code == 404
+
+
+def test_a_rating_of_a_links_old_evidence_survives_a_new_check(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """After a new check the old rating is still a label, and the link reads as not rated."""
+    with feedback_client(tmp_path, "rating_toc_link") as (client, owner, _other, langfuse):
+        seeded = _seed_toc_link(engine, client, owner)
+        task_id, link_id = seeded["task_id"], seeded["target_id"]
+        toc_url = f"/api/v1/tasks/{task_id}/toc"
+
+        def shown_version() -> str:
+            links = client.get(toc_url, headers=owner).json()["links"]
+            [link] = [link for link in links if link["link_id"] == link_id]
+            return f"{link_id}:{link['evidence_version']}"
+
+        def rated_targets() -> list[str]:
+            params = {"task_id": task_id, "kind": "rating"}
+            listing = client.get(URL, headers=owner, params=params).json()["data"]
+            return [record["target_id"] for record in listing]
+
+        old = client.post(URL, headers=owner, json=_rating(task_id, "toc_link", link_id)).json()
+        assert rated_targets() == [shown_version()]
+
+        _summarise(engine, task_id, link_id, "It holds less.", "trace-summarise-2")
+
+        # The link that the page shows now has no rating of the caller.
+        assert shown_version() not in rated_targets()
+        # The old rating is active, on the old trace, and its score was not deleted.
+        assert _row(engine, old["feedback_event_id"])["retracted_at"] is None
+        assert langfuse.score_api.deleted == []
+
+        new = client.post(
+            URL, headers=owner, json=_rating(task_id, "toc_link", link_id, rating="up")
+        ).json()
+        assert _row(engine, new["feedback_event_id"])["trace_id"] == "trace-summarise-2"
+        assert _row(engine, old["feedback_event_id"])["retracted_at"] is None
+        assert [score["trace_id"] for score in langfuse.scores] == [
+            "trace-summarise-1",
+            "trace-summarise-2",
+        ]
+        with engine.connect() as conn:
+            active = conn.execute(
+                feedback_event.select().where(
+                    feedback_event.c.target_type == "toc_link",
+                    feedback_event.c.retracted_at.is_(None),
+                    feedback_event.c.payload["link_id"].astext == link_id,
+                )
+            ).all()
+        assert len(active) == 2

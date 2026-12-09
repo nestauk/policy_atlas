@@ -147,6 +147,8 @@ export function ThumbButton({
  *   taskId: The task.
  *   artefactId: The report that holds the output. A claim only.
  *   target: The output that a rating is about: its type and its id.
+ *     `storedId` is the target id of a stored rating, when the server stores
+ *     another id than the one it takes.
  *   surface: Where the row is.
  *   noun: What the output is, for the names of the buttons ("claim").
  *   copyText: The text that Copy puts on the clipboard.
@@ -179,7 +181,7 @@ export function OutputActions({
 }: {
   taskId: string;
   artefactId?: string;
-  target: { type: RatingBody["target_type"]; id: string };
+  target: { type: RatingBody["target_type"]; id: string; storedId?: string };
   surface: RatingBody["surface"];
   noun: string;
   copyText: string;
@@ -196,7 +198,9 @@ export function OutputActions({
   const submit = useSubmitFeedback(taskId);
   const retract = useRetractFeedback(taskId, "rating");
   const record = ratings.data?.find(
-    (candidate) => candidate.target_type === target.type && candidate.target_id === target.id,
+    (candidate) =>
+      candidate.target_type === target.type &&
+      candidate.target_id === (target.storedId ?? target.id),
   );
   const rating = record?.payload.rating as Rating | undefined;
 

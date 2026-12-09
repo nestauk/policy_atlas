@@ -36,7 +36,7 @@ import {
 } from "../ArtefactOutline";
 import { downloadFilename, sectionNavLabel, triggerTextDownload } from "../artefactPresentation";
 import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, sectionCopyText, SourceDossier } from "../ArtefactView";
-import { SectionRating } from "../feedback/SectionRating";
+import { OutputRating } from "../feedback/OutputRating";
 import { DownloadMenu } from "../DownloadMenu";
 import { OutputQuestion } from "../feedback/OutputQuestion";
 import { ReferencesMissingPaper } from "../feedback/MissingPaper";
@@ -282,10 +282,12 @@ export function ReportView({ taskId }: { taskId: string }) {
                   </ul>
                 )}
                 {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
-                <SectionRating
+                <OutputRating
                   taskId={taskId}
-                  blockId={section.blocks?.[0]?.block_id}
+                  type="section"
+                  id={section.blocks?.[0]?.block_id}
                   copyText={sectionCopyText(section.blocks ?? [], page?.references ?? [])}
+                  className="mt-2"
                 />
                 </div>
               </SectionDisclosure>

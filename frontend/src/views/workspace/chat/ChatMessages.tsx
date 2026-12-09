@@ -25,10 +25,7 @@ import { ActionLine } from "../ActionLine";
 import { PacedReply, usePacedText } from "../PacedReply";
 import { LABEL_CLASS } from "../../../ui/brand/label";
 import { cn } from "../../../ui/brand/cn";
-import { feedbackEnabled } from "../../../lib/feedback";
-import { OutputActions } from "../../feedback/OutputActions";
-import { RATING_REASONS } from "../../feedback/questions";
-import { usePublicView } from "../../publicView";
+import { OutputRating, useOutputRating } from "../../feedback/OutputRating";
 import { DisclosureChevron } from "../../../ui/brand/Disclosure";
 
 interface ChatCitation {
@@ -96,8 +93,7 @@ type ActiveProvenance =
 export function ChatMessages({ taskId, rows, onOpenTaskAgent, onRetry }: { taskId: string; rows: ChatConversationRow[]; onOpenTaskAgent: () => void; onRetry: (clientTurnId: string) => void }) {
   const [active, setActive] = useState<ActiveProvenance | null>(null);
   const [dossierRef, setDossierRef] = useState<string | null>(null);
-  const publicView = usePublicView();
-  const rateTaskId = feedbackEnabled("rating_chat") && !publicView ? taskId : undefined;
+  const rateTaskId = useOutputRating("chat_answer") ? taskId : undefined;
   const datedRows = useMemo(() => rows.map((row, index) => ({ row, showDate: index === 0 || dayOf(createdAt(row)) !== dayOf(createdAt(rows[index - 1])) })), [rows]);
   return <div className="space-y-5">{datedRows.map(({ row, showDate }) => <div key={keyOf(row)} className="space-y-3">{showDate && <DateDivider value={createdAt(row)} />}<UserBubble text={userMessageOf(row)} /><AssistantMessage turn={row} rateTaskId={rateTaskId} onCitation={(citation) => setActive({ kind: "citation", turn: row, citation })} onClaim={(claim) => setActive({ kind: "claim", turn: row, claim })} onOpenDossier={setDossierRef} onOpenTaskAgent={onOpenTaskAgent} onRetry={onRetry} /></div>)}{active !== null && <ChatProvenanceSheet taskId={taskId} active={active} onClose={() => setActive(null)} onOpenDossier={setDossierRef} />}{dossierRef !== null && <SourceDossier taskId={taskId} sourceRef={dossierRef} onClose={() => setDossierRef(null)} />}</div>;
 }
@@ -177,7 +173,7 @@ function AssistantMessage({ turn, rateTaskId, onCitation, onClaim, onOpenDossier
   const labels = activityOf(turn);
   const working = streaming ? (labels.length > 0 ? activitySummary(labels) : null) : checking ? "Checking the evidence…" : null;
   if (!answer && !streaming && !checking) return null;
-  return <div className="group mr-8 space-y-2">{answer && <p className="max-w-prose-measure whitespace-pre-wrap text-lead text-ink">{streaming ? <PacedReply turnId={clientTurnIdOf(turn)} text={answer} streamed /> : <PacedChatProse turn={turn} text={answer} citations={citations} claims={claims} disabled={cancelled} onCitation={onCitation} onClaim={onClaim} />}</p>}{(streaming || checking) && <ActionLine label={working} live arrivalId={`chat-action:${clientTurnIdOf(turn)}`} />}{cancelled && <NoticeLine>Stopped before evidence check</NoticeLine>}{warning && <NoticeLine>Not evidence-checked</NoticeLine>}{handoff && <div className="border-l-2 border-yellow bg-yellow-tint/50 p-3 text-body text-navy">The evidence base does not hold this.<Button size="sm" variant="secondary" className="ml-2" onClick={onOpenTaskAgent}>Open Task Agent</Button></div>}{citations.length > 0 && <References citations={citations} turn={turn} onCitation={onCitation} onOpenDossier={onOpenDossier} />}{answer && (rateTaskId !== undefined && "id" in turn && turn.status === "completed" ? <OutputActions taskId={rateTaskId} target={{ type: "chat_answer", id: turn.id }} surface="chat_answer" noun="answer" copyText={copyText(answer, citations, turn)} reasons={RATING_REASONS.chat_answer} quiet /> : <button type="button" aria-label="Copy answer" title="Copy answer" onClick={() => void copy()} className="text-grey hover:text-blue"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="9" height="10" rx="1" /><path d="M11 5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h2" /></svg></button>)}</div>;
+  return <div className="group mr-8 space-y-2">{answer && <p className="max-w-prose-measure whitespace-pre-wrap text-lead text-ink">{streaming ? <PacedReply turnId={clientTurnIdOf(turn)} text={answer} streamed /> : <PacedChatProse turn={turn} text={answer} citations={citations} claims={claims} disabled={cancelled} onCitation={onCitation} onClaim={onClaim} />}</p>}{(streaming || checking) && <ActionLine label={working} live arrivalId={`chat-action:${clientTurnIdOf(turn)}`} />}{cancelled && <NoticeLine>Stopped before evidence check</NoticeLine>}{warning && <NoticeLine>Not evidence-checked</NoticeLine>}{handoff && <div className="border-l-2 border-yellow bg-yellow-tint/50 p-3 text-body text-navy">The evidence base does not hold this.<Button size="sm" variant="secondary" className="ml-2" onClick={onOpenTaskAgent}>Open Task Agent</Button></div>}{citations.length > 0 && <References citations={citations} turn={turn} onCitation={onCitation} onOpenDossier={onOpenDossier} />}{answer && (rateTaskId !== undefined && "id" in turn && turn.status === "completed" ? <OutputRating taskId={rateTaskId} type="chat_answer" id={turn.id} copyText={copyText(answer, citations, turn)} /> : <button type="button" aria-label="Copy answer" title="Copy answer" onClick={() => void copy()} className="text-grey hover:text-blue"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="9" height="10" rx="1" /><path d="M11 5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h2" /></svg></button>)}</div>;
 }
 
 /** A stored answer's prose, paced: one that was streamed

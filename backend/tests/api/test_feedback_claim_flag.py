@@ -324,6 +324,6 @@ def test_a_rating_obeys_the_rules_of_its_type_of_output(tmp_path: Path, engine: 
         assert status(rating="up", reasons=["other"]) == 422
         assert status(surface="chat_answer") == 422
         assert status(artefact_id=None) == 422
-        # A type of output with no rule yet is as if its flag were off.
+        # Another type of output has its own flag, which is off here.
         assert status(target_type="finding", surface="findings_row") == 404
         assert status() == 201

@@ -43,8 +43,10 @@ import {
   CITATION_MARKER_CLASS,
   orderSections,
   ReferencesSection,
+  sectionCopyText,
 } from "../ArtefactView";
 import { ReferencesMissingPaper } from "../feedback/MissingPaper";
+import { OutputRating } from "../feedback/OutputRating";
 import { ReportPage } from "../reportPage";
 import { SearchPlan } from "../SearchPlan";
 import {
@@ -728,6 +730,20 @@ export function AssessmentPage({
             foot={<ReferencesMissingPaper taskId={taskId} />}
           />
         )}
+        {/* In-app feedback: one row for the whole page, at its foot. */}
+        <OutputRating
+          taskId={taskId}
+          type="assessment"
+          id={page != null ? assessment.option_assessment_id : undefined}
+          copyText={[
+            ...(assessment.headline ? [scrub(assessment.headline)] : []),
+            sectionCopyText(
+              sections.flatMap((section) => section.blocks ?? []),
+              references,
+            ),
+          ].join("\n\n")}
+          className="mt-6"
+        />
       </FullReportExpandProvider>
 
       <ClaimPanel

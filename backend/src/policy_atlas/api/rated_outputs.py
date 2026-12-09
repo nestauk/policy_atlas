@@ -27,16 +27,27 @@ from policy_atlas.core.schema import (
     block,
     chat_turn,
     conversation,
+    event_log,
+    implementation_context_finding,
+    intervention_outcome_finding,
+    option_assessment,
+    runs,
     scoping_report,
+    source_extraction_record,
     synthesis_result,
     task,
+    toc_link,
 )
 from policy_atlas.runtime.capability_registry import EVIDENCE_SEARCH, OPTIONS_SCOPING
+from policy_atlas.theory_of_change.store import TOC_CHANGED_EVENT
 
 #: The keys of a section's entry in ``synthesis_result.blocks`` that the read
 #: model joins blocks by (``api/read_models/repository.py``): blocks with the
 #: same four values are one section of the report.
 SECTION_KEYS = ("title", "role", "focus", "nav_label")
+#: The two finding tables that the Findings view reads, by the profile name
+#: that the read model gives each one.
+FINDING_TABLES = {"iof": intervention_outcome_finding, "icf": implementation_context_finding}
 
 
 class Rated(NamedTuple):
@@ -207,4 +218,193 @@ def rated_section(conn: Connection, body: RatingIn, user_id: str) -> Rated:
         capability_run_id=found.capability_run_id,
         component=component,
         metadata=name,
+    )
+
+
+def rated_finding(conn: Connection, body: RatingIn, user_id: str) -> Rated:
+    """Read the finding of a rating. The trace is the extract step's.
+
+    A finding names its extraction record, and the record names the component
+    run that made it. That run can belong to an earlier walk of the task: an
+    extraction record is used again by later walks.
+
+    Args:
+        conn: Open database connection.
+        body: The rating. Its target is a row of one of the two finding tables.
+        user_id: The caller. Not used: the route has checked the task.
+
+    Returns:
+        The pin: the finding table, the extraction record and its fingerprint
+        (the fingerprint covers the prompt, the model and the schema). A
+        finding has no hash: the extract step writes it one time.
+
+    Raises:
+        HTTPException: 404 when the task has no finding with this id.
+    """
+    for profile, table in FINDING_TABLES.items():
+        found = conn.execute(
+            select(
+                source_extraction_record.c.extraction_record_id,
+                source_extraction_record.c.extraction_fingerprint,
+                runs.c.capability_run_id,
+                runs.c.trace_id,
+            )
+            .select_from(
+                table.join(
+                    source_extraction_record,
+                    source_extraction_record.c.extraction_record_id == table.c.extraction_record_id,
+                ).join(runs, runs.c.run_id == source_extraction_record.c.run_id)
+            )
+            .where(table.c.finding_id == body.target_id, table.c.task_id == body.task_id)
+        ).first()
+        if found is not None:
+            return Rated(
+                target_id=str(body.target_id),
+                pin={
+                    "task_id": str(body.task_id),
+                    "profile": profile,
+                    "extraction_record_id": str(found.extraction_record_id),
+                    "extraction_fingerprint": found.extraction_fingerprint,
+                },
+                capability_run_id=found.capability_run_id,
+                trace_id=found.trace_id,
+                metadata={"profile": profile},
+            )
+    raise _not_found()
+
+
+def evidence_version(evidence_sentence: str | None, counted_hash: str | None) -> str | None:
+    """Name the version of a link's evidence that a reader sees.
+
+    A check writes a link's evidence sentence over the old one, and the link
+    has no column that says which check wrote it. This value changes when the
+    sentence changes, or when the set of judgements that count changes
+    (``toc_link.counted_hash``). It is computed on read and not stored.
+
+    Args:
+        evidence_sentence: The link's evidence sentence.
+        counted_hash: The hash of the link wording whose judgements count.
+
+    Returns:
+        The version, or ``None`` for a link that no check has given evidence.
+    """
+    if evidence_sentence is None:
+        return None
+    return content_hash(f"{counted_hash or ''}\n{evidence_sentence}")
+
+
+def rated_toc_link(conn: Connection, body: RatingIn, user_id: str) -> Rated:
+    """Read the theory-of-change link of a rating. The trace is the summarise step's.
+
+    The stored target id is the link id and the version of its evidence. So a
+    rating of the old evidence is not replaced by a rating after a new check:
+    it stays a label on the old trace, and the link with new evidence has no
+    rating. The trace is the run of the newest ``toc_summarise`` event that
+    changed the link.
+
+    Args:
+        conn: Open database connection.
+        body: The rating. Its target is the link.
+        user_id: The caller. Not used: the route has checked the task.
+
+    Returns:
+        The pin: the link, its evidence version, the hash of the judgements
+        that count, and the link's revision.
+
+    Raises:
+        HTTPException: 404 when the link is not a link of the task, or when no
+            check has given it evidence.
+    """
+    link = conn.execute(
+        select(toc_link.c.evidence_sentence, toc_link.c.counted_hash, toc_link.c.revision).where(
+            toc_link.c.link_id == body.target_id, toc_link.c.task_id == body.task_id
+        )
+    ).first()
+    version = evidence_version(link.evidence_sentence, link.counted_hash) if link else None
+    if link is None or version is None:
+        raise _not_found()
+    link_id = str(body.target_id)
+    wrote = conn.execute(
+        select(runs.c.capability_run_id, runs.c.trace_id)
+        .select_from(event_log.join(runs, runs.c.run_id == event_log.c.run_id))
+        .where(
+            event_log.c.task_id == body.task_id,
+            event_log.c.event_type == TOC_CHANGED_EVENT,
+            event_log.c.payload["step"].astext == "toc_summarise",
+            event_log.c.payload["before"].contains([{"row": {"link_id": link_id}}]),
+        )
+        .order_by(event_log.c.sequence.desc())
+        .limit(1)
+    ).first()
+    return Rated(
+        target_id=f"{link_id}:{version}",
+        pin={
+            "task_id": str(body.task_id),
+            "link_id": link_id,
+            "evidence_version": version,
+            "counted_hash": link.counted_hash,
+            "revision": link.revision,
+        },
+        capability_run_id=wrote.capability_run_id if wrote else None,
+        trace_id=wrote.trace_id if wrote else None,
+    )
+
+
+def rated_assessment(conn: Connection, body: RatingIn, user_id: str) -> Rated:
+    """Read the options-scoping assessment of a rating. The trace is the page step's.
+
+    The walk is the walk of the page's artefact, not the walk of the
+    assessment row: a later walk can copy an earlier page with no model call,
+    and its ``page_write`` trace then has no writer in it.
+
+    Args:
+        conn: Open database connection.
+        body: The rating. Its target is the ``option_assessment`` row.
+        user_id: The caller. Not used: the route has checked the task.
+
+    Returns:
+        The pin: the page's artefact, the generation, the design version, and
+        the blocks of the page with their hashes.
+
+    Raises:
+        HTTPException: 404 when the task has no assessed page with this id.
+    """
+    page = conn.execute(
+        select(
+            option_assessment.c.artefact_id,
+            option_assessment.c.generation,
+            option_assessment.c.design_version,
+            artefact.c.capability_run_id,
+        )
+        .select_from(
+            option_assessment.join(
+                artefact, artefact.c.artefact_id == option_assessment.c.artefact_id
+            )
+        )
+        .where(
+            option_assessment.c.option_assessment_id == body.target_id,
+            option_assessment.c.task_id == body.task_id,
+            option_assessment.c.state == "assessed",
+        )
+    ).first()
+    if page is None:
+        raise _not_found()
+    blocks = conn.execute(
+        select(block.c.block_id, block.c.content_hash)
+        .where(block.c.artefact_id == page.artefact_id)
+        .order_by(block.c.created_at, block.c.block_id)
+    ).all()
+    return Rated(
+        target_id=str(body.target_id),
+        pin={
+            "task_id": str(body.task_id),
+            "artefact_id": str(page.artefact_id),
+            "generation": page.generation,
+            "design_version": page.design_version,
+            "blocks": [
+                {"block_id": str(row.block_id), "content_hash": row.content_hash} for row in blocks
+            ],
+        },
+        capability_run_id=page.capability_run_id,
+        component="page_write",
     )

@@ -14708,6 +14708,17 @@
             ],
             "title": "Evidence Sentence"
           },
+          "evidence_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Version"
+          },
           "for_text": {
             "title": "For Text",
             "type": "string"
