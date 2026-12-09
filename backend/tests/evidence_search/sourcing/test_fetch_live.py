@@ -863,6 +863,29 @@ def test_europe_pmc_is_not_tried_again_when_the_deadline_leaves_no_room() -> Non
     assert len(requests) == 1
 
 
+def test_a_refusal_logs_status_final_host_and_header_names_only() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "example.com":
+            return httpx.Response(302, headers={"location": "https://publisher.example.org/a"})
+        return httpx.Response(
+            403,
+            headers={"set-cookie": "session=SECRET-COOKIE", "x-request-token": "SECRET-TOKEN"},
+            content=b"Forbidden",
+        )
+
+    fetcher, _, _ = _fetcher(handler)
+    with capture_logs() as logs:
+        result = fetcher.fetch("https://example.com/doc")
+
+    assert result.error == "blocked_by_host"
+    refused = [line for line in logs if line["event"] == "fetch_live.refused"]
+    assert len(refused) == 1
+    assert refused[0]["status_code"] == 403
+    assert refused[0]["host"] == "publisher.example.org"
+    assert {"set-cookie", "x-request-token"} <= set(refused[0]["header_names"])
+    assert "SECRET" not in repr(refused[0])
+
+
 def test_europe_pmc_is_not_tried_again_after_a_refusal() -> None:
     fetcher, requests, _ = _fetcher(lambda _request: httpx.Response(403))
 

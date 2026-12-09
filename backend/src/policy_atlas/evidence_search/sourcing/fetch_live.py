@@ -610,8 +610,10 @@ class LiveDocumentFetcher:
             )
             return _RetryableStatus(status_code, retry_after_s)
         if status_code in {401, 402}:
+            _log_refusal(url, response)
             return FetchResult(status="error", error="paywall")
         if status_code == 403:
+            _log_refusal(url, response)
             body_result = self._read_capped_body(response)
             if isinstance(body_result, FetchResult):
                 return body_result
@@ -634,6 +636,7 @@ class LiveDocumentFetcher:
             return FetchResult(status="error", error="empty")
         content_type = _classify_content(response.headers.get("content-type"), body)
         if content_type == "text/html" and _has_paywall_marker(body):
+            _log_refusal(url, response)
             self._release_accounted_bytes(len(body))
             return FetchResult(status="error", error="paywall")
         return FetchResult(status="ok", content_type=content_type, body=body)
@@ -901,6 +904,17 @@ def _unwraps_blocked_url(exc: BaseException) -> bool:
         seen.add(id(current))
         current = current.__cause__ or current.__context__
     return False
+
+
+def _log_refusal(url: str, response: httpx.Response) -> None:
+    """Log a host's refusal: its HTTP status, the host that answered, and the
+    names of its response headers. Never a header value (a cookie or a token)."""
+    log.info(
+        "fetch_live.refused",
+        status_code=response.status_code,
+        host=urlsplit(url).hostname,
+        header_names=sorted(set(response.headers.keys())),
+    )
 
 
 def _is_timeout_error(exc: Exception) -> bool:
