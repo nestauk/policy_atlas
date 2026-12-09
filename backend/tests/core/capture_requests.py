@@ -143,7 +143,10 @@ from policy_atlas.options_scoping.baseline.write_prompt import (
     BaselineWire,
     build_baseline_write_messages,
 )
-from policy_atlas.options_scoping.reads.analyst_prompt import build_analyst_messages
+from policy_atlas.options_scoping.reads.analyst_prompt import (
+    AnalystBrief,
+    build_analyst_messages,
+)
 from policy_atlas.options_scoping.reads.first_read_prompt import build_first_read_messages
 from policy_atlas.options_scoping.reads.reads_backend import OpenAIReadsBackend
 from policy_atlas.options_scoping.reads.repair_prompt import (
@@ -792,7 +795,9 @@ ENTRIES: tuple[Entry, ...] = (
     )),
     Entry("baseline_analyst", "", lambda: _reads().analyst_turn(
         step="baseline_analyst",
-        opening=build_analyst_messages(brief="YOUR QUESTION: What is in place?"),
+        opening=build_analyst_messages(
+            brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: What is in place?")
+        ),
         transcript=[],
         wire=InPlacePaperWire,
         final_message=None,
@@ -800,7 +805,9 @@ ENTRIES: tuple[Entry, ...] = (
     )),
     Entry("baseline_analyst", "final", lambda: _reads().analyst_turn(
         step="baseline_analyst",
-        opening=build_analyst_messages(brief="YOUR QUESTION: What is in place?"),
+        opening=build_analyst_messages(
+            brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: What is in place?")
+        ),
         transcript=[
             {"tool": "catalogue", "arguments": {}, "result": {"documents": []}},
         ],

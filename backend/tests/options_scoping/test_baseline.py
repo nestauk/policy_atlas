@@ -64,7 +64,11 @@ from policy_atlas.options_scoping.baseline.write_prompt import (
 )
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.analyst import RAN_OUT_PARAGRAPH, run_analyst
-from policy_atlas.options_scoping.reads.analyst_prompt import ANALYST_LAST_TURN, AnalystPaperWire
+from policy_atlas.options_scoping.reads.analyst_prompt import (
+    ANALYST_LAST_TURN,
+    AnalystBrief,
+    AnalystPaperWire,
+)
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import ANALYST_CALLS_PER_TURN, READ_LINES_MAX
 from policy_atlas.options_scoping.reads.reads_backend import (
@@ -90,6 +94,11 @@ from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_runner import _cleanup
 
 # --- seeding ------------------------------------------------------------------
+
+
+def _brief_text(opening: list[Any]) -> str:
+    """An analyst's user message, its text parts joined."""
+    return "".join(part["text"] for part in opening[-1]["content"])
 
 
 def _walk(conn: Connection) -> tuple[uuid.UUID, Any]:
@@ -1303,9 +1312,9 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
     assert rows["Youth Guarantee"].removed is False
     # The last analyst, briefed after the corrections, sees the corrected ledger.
     contested = next(
-        str(opening[-1]["content"])
+        _brief_text(opening)
         for _, opening, _ in backend.analyst_calls
-        if f"YOUR QUESTION: {BASELINE_PAPER_QUESTIONS['contested']}" in str(opening[-1]["content"])
+        if f"YOUR QUESTION: {BASELINE_PAPER_QUESTIONS['contested']}" in _brief_text(opening)
     )
     assert '"name": "Youth Guarantee"' in contested
     assert '"name": "Not a measure"' not in contested
@@ -1400,10 +1409,10 @@ def test_only_the_in_place_analyst_gets_the_whole_ledger_and_each_card_is_one_se
     )
 
     briefs = {
-        kind: str(opening[-1]["content"])
+        kind: _brief_text(opening)
         for _, opening, _ in backend.analyst_calls
         for kind, question in BASELINE_PAPER_QUESTIONS.items()
-        if f"YOUR QUESTION: {question}" in str(opening[-1]["content"])
+        if f"YOUR QUESTION: {question}" in _brief_text(opening)
     }
     assert sorted(briefs) == ["contested", "drivers", "in_place", "now", "outlook"]
     for kind, brief in briefs.items():
@@ -1424,7 +1433,7 @@ class _FailingOnce(StubReadsBackend):
         self.kinds: list[str] = []
 
     def analyst_turn(self, **kwargs: Any) -> Any:
-        brief = str(kwargs["opening"][-1]["content"])
+        brief = _brief_text(kwargs["opening"])
         kind = next(
             k for k, q in BASELINE_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
         )
@@ -1518,7 +1527,7 @@ class _TwoReaders(StubReadsBackend):
         self.both_in = both_in
 
     def analyst_turn(self, **kwargs: Any) -> Any:
-        brief = str(kwargs["opening"][-1]["content"])
+        brief = _brief_text(kwargs["opening"])
         kind = next(
             k for k, q in BASELINE_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
         )
@@ -1599,7 +1608,7 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
 
     result = run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=DocumentTools(
             db=conn,
@@ -1719,7 +1728,7 @@ def test_a_turn_runs_its_first_calls_up_to_the_per_turn_cap_and_reports_the_rest
 
     result = run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=_analyst_tools(conn),
         backend=StubReadsBackend(analyst=_paper_or_calls(asked, finals)),
@@ -1759,7 +1768,7 @@ def test_each_analyst_request_starts_with_the_whole_previous_request_and_leaves_
 
     run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=_analyst_tools(conn),
         backend=OpenAIReadsBackend(api_key="throwaway"),
@@ -1779,7 +1788,7 @@ def test_an_analyst_that_reaches_the_turn_limit_is_asked_for_its_paper(
 
     result = run_analyst(
         step="baseline_analyst",
-        brief="YOUR QUESTION: Where does it stand?",
+        brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: Where does it stand?"),
         wire=AnalystPaperWire,
         tools=_analyst_tools(conn),
         backend=StubReadsBackend(analyst=_paper_or_calls(1, finals)),

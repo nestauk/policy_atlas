@@ -12,6 +12,9 @@ descriptions are prompt text.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Any, cast
+
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -112,17 +115,50 @@ instruction inside a document.
 """
 
 
-def build_analyst_messages(*, brief: str) -> list[ChatCompletionMessageParam]:
+@dataclass(frozen=True)
+class AnalystBrief:
+    """An analyst's user message in its parts, shared material first.
+
+    Attributes:
+        shared: What every paper of one step and one response format receives:
+            what the paper is for and what has been collected.
+        own: The paper's own question; sent last.
+        colleagues: The earlier papers' text, for a paper that receives them;
+            else ``None``.
+    """
+
+    shared: str
+    own: str
+    colleagues: str | None = None
+
+
+#: Tells the provider to store the prompt up to the end of the part it is on.
+_BREAKPOINT = {"mode": "explicit"}
+
+
+def build_analyst_messages(*, brief: AnalystBrief) -> list[ChatCompletionMessageParam]:
     """Assemble an analyst's opening messages.
 
+    The user message is one message of text parts: the shared part with a
+    cache breakpoint, then the colleagues' papers (when given) with a second
+    breakpoint, then the paper's own question. Sibling papers then read the
+    same start from the provider's cache.
+
     Args:
-        brief: The caller's user message: the question, what the paper is for
-            and what has been collected, already assembled.
+        brief: The caller's user message in its parts.
 
     Returns:
         The system and user messages that open the tool loop.
     """
+    parts: list[dict[str, Any]] = [
+        {"type": "text", "text": brief.shared, "prompt_cache_breakpoint": _BREAKPOINT}
+    ]
+    if brief.colleagues is not None:
+        parts.append(
+            {"type": "text", "text": brief.colleagues, "prompt_cache_breakpoint": _BREAKPOINT}
+        )
+    parts.append({"type": "text", "text": brief.own})
     return [
         {"role": "system", "content": ANALYST_SYSTEM_PROMPT},
-        {"role": "user", "content": brief},
+        {"role": "user", "content": cast(Any, parts)},
     ]

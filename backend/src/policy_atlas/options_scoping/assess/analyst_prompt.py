@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
+from policy_atlas.options_scoping.reads.analyst_prompt import AnalystBrief, AnalystPaperWire
 
 OPTION_ANALYST_PROMPT_VERSION = "option_analyst_v2"
 
@@ -160,7 +160,7 @@ OPTION_PAPER_QUESTIONS: dict[OptionPaperKind, str] = {
     ),
 }
 
-#: Guidance every option analyst gets after its question.
+#: Guidance every option analyst gets before its question.
 OPTION_ANALYST_GUIDANCE = """\
 How well tested the option is and how promising it is are two different
 things. First judge what kind of evidence base this is, and work accordingly.
@@ -199,7 +199,8 @@ strongest objection really rests on, what a number does and does not show. A
 thin evidence base gives a shorter paper that says precisely what is thin.
 """
 
-OPTION_ANALYST_BRIEF_TEMPLATE = """\
+#: What the six papers of one option share; it opens each brief.
+OPTION_ANALYST_SHARED_TEMPLATE = """\
 THE PAPER IS FOR: the assessment of one policy option, for a senior official
 or their analyst who is choosing which options to take forward.
 
@@ -215,8 +216,6 @@ THE CURRENT SITUATION (data; the whole account of current policy, then its
 drivers and measures):
 {baseline}
 
-YOUR QUESTION: {paper_question}
-
 {guidance}
 WHAT HAS BEEN COLLECTED
 Counts (data): {counts}
@@ -228,10 +227,13 @@ Map of the documents (data; themes by question, core documents, where
 publishers split, what is thin). The full list of documents is in the
 `catalogue` tool:
 {map_json}
-{other_papers}"""
+"""
 
-#: Opens the block that the last two analysts receive.
-OTHER_PAPERS_HEADING = "\nYOUR COLLEAGUES' FOUR PAPERS (data):\n"
+#: The four first papers, for the last two analysts; after the shared part.
+OPTION_ANALYST_COLLEAGUES_TEMPLATE = "YOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}"
+
+#: The paper's own question; it ends each brief.
+OPTION_ANALYST_OWN_TEMPLATE = "YOUR QUESTION: {paper_question}"
 
 
 def build_option_analyst_brief(
@@ -248,8 +250,8 @@ def build_option_analyst_brief(
     ledger_json: str,
     map_json: str,
     other_papers: str = "",
-) -> str:
-    """Assemble one option analyst's brief.
+) -> AnalystBrief:
+    """Assemble one option analyst's brief, in its parts.
 
     Args:
         kind: Which paper.
@@ -267,9 +269,10 @@ def build_option_analyst_brief(
             empty for the others.
 
     Returns:
-        The user message that opens the analyst's tool loop.
+        The shared part (the same for every paper of the option), the
+        colleagues' papers when given, and the paper's own question.
     """
-    return OPTION_ANALYST_BRIEF_TEMPLATE.format(
+    shared = OPTION_ANALYST_SHARED_TEMPLATE.format(
         question=question,
         where=where,
         today=today,
@@ -277,12 +280,19 @@ def build_option_analyst_brief(
         mechanism=mechanism,
         status=status,
         baseline=baseline,
-        paper_question=OPTION_PAPER_QUESTIONS[kind],
         guidance=OPTION_ANALYST_GUIDANCE,
         counts=counts,
         ledger_json=ledger_json,
         map_json=map_json,
-        other_papers=(OTHER_PAPERS_HEADING + other_papers) if other_papers else "",
+    )
+    return AnalystBrief(
+        shared=shared,
+        own=OPTION_ANALYST_OWN_TEMPLATE.format(paper_question=OPTION_PAPER_QUESTIONS[kind]),
+        colleagues=(
+            OPTION_ANALYST_COLLEAGUES_TEMPLATE.format(other_papers=other_papers)
+            if other_papers
+            else None
+        ),
     )
 
 

@@ -7,13 +7,17 @@ its own records and the stub reads backend, then reads the stored rows.
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import httpx
+import openai
 import pytest
 from openai.lib._parsing._completions import type_to_response_format_param
 from openai.types.chat import ChatCompletionMessageParam
@@ -38,6 +42,8 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
     OPTION_FIRST_PAPERS,
     OPTION_PAPER_QUESTIONS,
     HappenedPaperWire,
+    OptionPaperKind,
+    build_option_analyst_brief,
     option_paper_wire,
 )
 from policy_atlas.options_scoping.assess.limits import OPTION_LANE_SEARCH_LIMIT
@@ -50,8 +56,13 @@ from policy_atlas.options_scoping.assess.scheme_ledger_prompt import SchemeLedge
 from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
 from policy_atlas.options_scoping.assess.search_plan import planned_groups
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
+from policy_atlas.options_scoping.reads.analyst_prompt import build_analyst_messages
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
-from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend, _data_after
+from policy_atlas.options_scoping.reads.reads_backend import (
+    OpenAIReadsBackend,
+    StubReadsBackend,
+    _data_after,
+)
 from policy_atlas.runtime.runner import RunnerBackends
 from tests.api.org_support import tenancy_client
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
@@ -59,7 +70,7 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _Built, _org_build
-from tests.helpers import oa_record, seed_baseline
+from tests.helpers import oa_record, seed_baseline, structured_response
 from tests.options_scoping.test_assessment_walks import _assess, _shortlist
 
 #: The record each lane's stub query finds; ``against`` finds one the screen drops.
@@ -174,6 +185,11 @@ def _map(messages: list[ChatCompletionMessageParam]) -> BaseModel:
     )
 
 
+def _brief_text(opening: list[Any]) -> str:
+    """An analyst's user message, its text parts joined."""
+    return "".join(part["text"] for part in opening[-1]["content"])
+
+
 def _paper_fields(kind: str) -> dict[str, Any]:
     return {
         "paper_markdown": f"The {kind} paper.",
@@ -195,7 +211,7 @@ class _Analysts(StubReadsBackend):
         self.briefs: dict[str, list[str]] = {}
 
     def analyst_turn(self, **kwargs: Any) -> Any:
-        brief = str(kwargs["opening"][-1]["content"])
+        brief = _brief_text(kwargs["opening"])
         kind = next(
             k for k, q in OPTION_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
         )
@@ -573,6 +589,146 @@ def test_the_here_and_impact_papers_share_the_status_papers_response_format() ->
     for kind in ("here", "impact"):
         assert type_to_response_format_param(option_paper_wire(kind)) == status
     assert "rows" not in OPTION_PAPER_QUESTIONS["here"]
+
+
+_BRIEF_INPUTS: dict[str, str] = {
+    "question": "What reduces rough sleeping?",
+    "where": "England",
+    "today": "2026-11-30",
+    "option": "Housing First.",
+    "mechanism": "Homes first.",
+    "status": "Not yet checked.",
+    "baseline": "No baseline sections.",
+    "counts": "1 documents held.",
+    "ledger_json": "{}",
+    "map_json": "{}",
+}
+
+
+def _first_turn_body(
+    monkeypatch: pytest.MonkeyPatch, kind: OptionPaperKind, other_papers: str = ""
+) -> dict[str, Any]:
+    """The request body of one option paper's first turn, as sent to the provider."""
+    sent: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=structured_response(_paper_fields(kind)).to_dict())
+
+    monkeypatch.setattr(
+        "policy_atlas.core.openai_client.OpenAI",
+        lambda **kwargs: openai.OpenAI(
+            **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handle))
+        ),
+    )
+    brief = build_option_analyst_brief(kind=kind, other_papers=other_papers, **_BRIEF_INPUTS)
+    OpenAIReadsBackend(api_key="throwaway").analyst_turn(
+        step="option_analyst",
+        opening=build_analyst_messages(brief=brief),
+        transcript=[],
+        wire=option_paper_wire(kind),
+        final_message=None,
+        prompt_version="v1",
+    )
+    (body,) = sent
+    return body
+
+
+def _user_parts(body: dict[str, Any]) -> list[dict[str, Any]]:
+    (user,) = [item for item in body["input"] if item.get("role") == "user"]
+    parts: list[dict[str, Any]] = user["content"]
+    return parts
+
+
+def _before_user(body: dict[str, Any]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = body["input"]
+    return items[: next(i for i, item in enumerate(items) if item.get("role") == "user")]
+
+
+def test_two_papers_of_one_format_send_the_same_start_up_to_its_breakpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    status = _first_turn_body(monkeypatch, "status")
+    views = _first_turn_body(monkeypatch, "views")
+
+    shared = _user_parts(status)[0]
+    assert "prompt_cache_breakpoint" in shared
+    assert _user_parts(views)[0] == shared
+    assert _before_user(status) == _before_user(views)
+    assert (status["text"], status["tools"]) == (views["text"], views["tools"])
+    assert _user_parts(status)[-1] != _user_parts(views)[-1]
+    assert "prompt_cache_breakpoint" not in _user_parts(status)[-1]
+
+
+@pytest.mark.parametrize("kind", ["here", "impact"])
+def test_the_last_papers_put_a_second_breakpoint_after_the_colleagues_papers(
+    monkeypatch: pytest.MonkeyPatch, kind: OptionPaperKind
+) -> None:
+    status = _first_turn_body(monkeypatch, "status")
+    last = _first_turn_body(monkeypatch, kind, other_papers="QUESTION: Q?\n\nThe status paper.")
+
+    shared, colleagues, own = _user_parts(last)
+    assert shared == _user_parts(status)[0]
+    assert "The status paper." in colleagues["text"]
+    assert "prompt_cache_breakpoint" in colleagues
+    assert own["text"].startswith("YOUR QUESTION: ")
+    assert "prompt_cache_breakpoint" not in own
+
+
+class _Staggered(_Analysts):
+    """Analysts that log each paper's first call; the ``status`` leader's first turn
+    returns only once ``happened`` has started."""
+
+    def __init__(self, failing: str | None = None) -> None:
+        super().__init__(failing=failing)
+        self.log: list[tuple[str, float]] = []
+        self.happened_started = threading.Event()
+
+    def analyst_turn(self, **kwargs: Any) -> Any:
+        brief = _brief_text(kwargs["opening"])
+        kind = next(
+            k for k, q in OPTION_PAPER_QUESTIONS.items() if f"YOUR QUESTION: {q}" in brief
+        )
+        if not kwargs["transcript"]:
+            with self._lock:
+                self.log.append((f"{kind} starts", time.monotonic()))
+            if kind == "happened":
+                self.happened_started.set()
+            if kind == "status" and self.failing != "status":
+                assert self.happened_started.wait(timeout=20)
+                with self._lock:
+                    self.log.append(("status returns", time.monotonic()))
+        return super().analyst_turn(**kwargs)
+
+
+def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_once(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    backend = _Staggered()
+    _run(engine, tmp_path, walk_executor, backend)
+
+    order = [event for event, _ in backend.log]
+    returned = order.index("status returns")
+    assert order.index("happened starts") < returned
+    assert order.index("views starts") > returned
+    assert order.index("takes starts") > returned
+
+
+def test_a_leader_that_fails_still_frees_its_followers(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("policy_atlas.options_scoping.reads.analyst.FOLLOWER_WAIT_S", 300.0)
+    backend = _Staggered(failing="status")
+    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+
+    at: dict[str, float] = {}
+    for event, when in backend.log:
+        at.setdefault(event, when)  # the first attempt of each
+    assert at["views starts"] - at["status starts"] < 60
+    assert at["takes starts"] - at["status starts"] < 60
+    (row,) = _assessments(engine, option_id)
+    assert {"views", "takes"} <= set(_papers(engine, row.option_assessment_id))
 
 
 def test_six_papers_are_stored_and_the_last_two_read_the_first_four(

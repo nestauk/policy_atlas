@@ -2,7 +2,10 @@
 
 ``status``, ``happened``, ``views`` and ``takes`` run side by side; then
 ``here`` and ``impact`` run side by side, each given the first four papers'
-text under their questions. Each analyst is the shared tool loop
+text under their questions. In each wave, the papers that share a response
+format share a cached start: the first starts at once and the others when its
+first model turn has returned (``happened`` has a format of its own). Each
+analyst is the shared tool loop
 (:func:`~policy_atlas.options_scoping.reads.analyst.run_analyst`) over the
 documents of the option's scope that passed its screen, with the four read
 tools (the catalogue among them).
@@ -58,7 +61,13 @@ from policy_atlas.options_scoping.baseline.analysts import store_paper
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
 from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.analyst import AnalystResult, run_analyst
+from policy_atlas.options_scoping.reads.analyst import (
+    AnalystResult,
+    Gate,
+    leader_gates,
+    run_analyst,
+    staggered_start,
+)
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
@@ -172,15 +181,17 @@ def option_analysts_scope(
     made: dict[str, AnalystResult] = {}
     lock = threading.Lock()
 
-    def analyse(kind: OptionPaperKind, other_papers: str) -> None:
-        result = run_analyst(
-            step=OPTION_ANALYST_STEP,
-            brief=build_option_analyst_brief(kind=kind, other_papers=other_papers, **inputs),
-            wire=option_paper_wire(kind),
-            tools=tools,
-            backend=backend,
-            prompt_version=OPTION_ANALYST_PROMPT_VERSION,
-        )
+    def analyse(kind: OptionPaperKind, other_papers: str, gate: Gate) -> None:
+        with staggered_start(gate) as on_first_turn:
+            result = run_analyst(
+                step=OPTION_ANALYST_STEP,
+                brief=build_option_analyst_brief(kind=kind, other_papers=other_papers, **inputs),
+                wire=option_paper_wire(kind),
+                tools=tools,
+                backend=backend,
+                prompt_version=OPTION_ANALYST_PROMPT_VERSION,
+                on_first_turn=on_first_turn,
+            )
         # Stored the moment it is finished.
         with connect() as db:
             store_paper(
@@ -199,11 +210,15 @@ def option_analysts_scope(
         todo = [kind for kind in kinds if kind not in texts]
         if not todo:
             return
+        # Papers of one response format share a cached start: the others wait
+        # for the first one's first turn.
+        gates = leader_gates(todo, option_paper_wire)
         # Leaving the pool waits for every analyst, so each finished paper is
         # stored before the first failure is raised.
         with ThreadPoolExecutor(max_workers=len(todo), thread_name_prefix="analyst") as pool:
             futures = [
-                tracing.submit_with_context(pool, analyse, kind, other_papers) for kind in todo
+                tracing.submit_with_context(pool, analyse, kind, other_papers, gates[kind])
+                for kind in todo
             ]
         for future in futures:
             future.result()

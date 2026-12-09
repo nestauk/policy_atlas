@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import inspect
 import threading
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Hashable, Iterator, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +34,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
 )
 from policy_atlas.options_scoping.reads.analyst_prompt import (
     ANALYST_LAST_TURN,
+    AnalystBrief,
     AnalystPaperWire,
     build_analyst_messages,
 )
@@ -126,7 +127,7 @@ def loop_tool(
 def run_analyst[P: AnalystPaperWire](
     *,
     step: str,
-    brief: str,
+    brief: AnalystBrief,
     wire: type[P],
     tools: DocumentTools,
     backend: ReadsBackend,
@@ -134,13 +135,14 @@ def run_analyst[P: AnalystPaperWire](
     lock: threading.Lock | None = None,
     tool_call_limit: int = ANALYST_TOOL_CALLS,
     turn_limit: int = ANALYST_TURNS,
+    on_first_turn: Callable[[], None] | None = None,
 ) -> AnalystResult:
     """Run one analyst to its paper.
 
     Args:
         step: The route step of this analyst's calls (one for each call site).
-        brief: The user message: the question, what the paper is for and what
-            has been collected, already assembled by the caller.
+        brief: The user message in its parts: what the paper is for and what
+            has been collected, then the paper's own question.
         wire: The paper's model (``AnalystPaperWire`` or a subclass).
         tools: The read tools, bound to the documents the caller holds.
         backend: The reads model seam.
@@ -149,6 +151,7 @@ def run_analyst[P: AnalystPaperWire](
             database connection.
         tool_call_limit: Tool calls before the paper is asked for without tools.
         turn_limit: Model turns, the last of which asks for the paper.
+        on_first_turn: Called once, when the first model turn has returned.
 
     Returns:
         The paper and its accounting.
@@ -162,8 +165,10 @@ def run_analyst[P: AnalystPaperWire](
     ran_out = False
     mapping = {name: loop_tool(method, lock) for name, method in tools.as_mapping().items()}
 
+    turns_back = 0
+
     def turn_fn(transcript: list[ToolExchange], *, force_emit: bool) -> Any:
-        nonlocal ran_out
+        nonlocal ran_out, turns_back
         carried.catch_up(transcript)
         forced = force_emit or len(transcript) >= tool_call_limit
         ran_out = ran_out or forced
@@ -177,6 +182,9 @@ def run_analyst[P: AnalystPaperWire](
             **carried.kwargs(),
         )
         carried.expect(turn.get("carried"), calls=len(turn["tool_calls"]))
+        if on_first_turn is not None and not turns_back:
+            on_first_turn()
+        turns_back += 1
         return {"emission": turn["paper"], "tool_calls": turn["tool_calls"], "malformed": 0}, usage
 
     loop = run_tool_loop(
@@ -211,3 +219,65 @@ def run_analyst[P: AnalystPaperWire](
         turns=result.turns,
     )
     return result
+
+
+#: Seconds a follower waits for its leader's first turn before it starts anyway.
+FOLLOWER_WAIT_S = 30.0
+
+#: One paper's start: the event it waits on before it starts (``None``: at
+#: once), and the event it sets once its first model turn has returned
+#: (``None``: it leads no one).
+Gate = tuple[threading.Event | None, threading.Event | None]
+
+
+def leader_gates[K: Hashable](
+    kinds: Sequence[K], group_of: Callable[[K], Hashable]
+) -> dict[K, Gate]:
+    """Stagger papers that share a cached start: a leader first, the others after its first turn.
+
+    Papers are grouped by ``group_of`` (their response format, which is part of
+    the cached start). The first paper of each group is its leader and starts at
+    once; the others wait until the leader's first model turn has returned, so
+    that they read the start the leader stored.
+
+    Args:
+        kinds: The papers still to write, in order.
+        group_of: The group of a paper.
+
+    Returns:
+        Each paper's gate, for :func:`staggered_start`.
+    """
+    leaders: dict[Hashable, threading.Event] = {}
+    gates: dict[K, Gate] = {}
+    for kind in kinds:
+        group = group_of(kind)
+        if group in leaders:
+            gates[kind] = (leaders[group], None)
+        else:
+            leaders[group] = threading.Event()
+            gates[kind] = (None, leaders[group])
+    return gates
+
+
+@contextmanager
+def staggered_start(gate: Gate) -> Iterator[Callable[[], None] | None]:
+    """Wait for this paper's leader, then yield the callback for its own first turn.
+
+    A follower waits at most :data:`FOLLOWER_WAIT_S` seconds, then starts
+    anyway. A leader's event is also set when its run ends, so a leader that
+    fails before its first turn still frees the others.
+
+    Args:
+        gate: The paper's gate from :func:`leader_gates`.
+
+    Yields:
+        The ``on_first_turn`` callback for :func:`run_analyst`, or ``None``.
+    """
+    wait, lead = gate
+    if wait is not None:
+        wait.wait(timeout=FOLLOWER_WAIT_S)
+    try:
+        yield lead.set if lead is not None else None
+    finally:
+        if lead is not None:
+            lead.set()
