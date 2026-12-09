@@ -137,6 +137,35 @@ _MIDDLE_DOT = re.compile(r"(?<=\d)·(?=\d)")
 _YEAR_RANGE = re.compile(r"(?<![\d.])((?:19|20)\d{2})(?:/(\d{4}|\d{2})|[-–](\d{2}))(?!\d)")
 # A year-group name: its number is a label, not a figure ("Year 6", "Primary 1").
 _YEAR_GROUP = re.compile(r"\b(Year|Primary|P|Reception) ?\d{1,2}(?!\d|[.,]\d)")
+_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+)
+# Numbers that carry no quantity, removed before the figures are found, in order.
+_NOT_FIGURES = (
+    # A day of the month next to a month name: "1 April", "April 1".
+    re.compile(rf"(?<![\d.,])\d{{1,2}}(?=\s+{_MONTH}\b)"),
+    re.compile(rf"\b{_MONTH}\s+\d{{1,2}}(?!\d|[.,:]\d|\s*%)"),
+    # An age or age band: "aged 4 to 5", "ages 10–11", "aged 16+", "aged 16 and over".
+    re.compile(
+        r"\b[Aa](?:ged?|ges)\s+\d{1,3}(?:\s*(?:[-–]|to|and)\s*\d{1,3})?"
+        r"(?:\s*\+|\s+(?:and|or)\s+(?:over|under|older|above))?(?!\d|\.\d|%)"
+    ),
+    # "10-11-year-olds", "5 year olds", "11-year-old".
+    re.compile(r"(?<![\d.,])\d{1,3}(?:\s*(?:[-–]|to)\s*\d{1,3})?[- ]years?[- ]olds?\b"),
+    # "under 18s", "under-5s", "over 65s".
+    re.compile(r"\b(?:[Uu]nder|[Oo]ver)[- ]\d{1,2}s\b"),
+    # A clock time: "9pm", "5.30 pm", "17:30" (two-digit hours, so a ratio "3:1" stays).
+    re.compile(r"(?<![\d.,])\d{1,2}(?:[.:][0-5]\d)?\s?(?i:am|pm)(?![A-Za-z])"),
+    re.compile(r"(?<![\d.,:])(?:[01]\d|2[0-3]):[0-5]\d(?![\d:])"),
+    # A calendar year standing alone, or a year range written in full by
+    # _full_years: no thousands comma, decimal, currency sign, percent or scale word.
+    # shortcut: a count of 1900 to 2099 written with no comma ("2000 pupils") reads as
+    # a year and is not checked; tell a count from a year by its noun if that matters.
+    re.compile(
+        r"(?<![A-Za-z0-9.,£$€])(?<![£$€] )(?:19|20)\d{2}(?:/(?:19|20)\d{2})?"
+        r"(?![0-9]|[.,][0-9]|\s?%|\s?per ?cent|\s*(?:thousand|million|billion|bn|m|k)\b)"
+    ),
+)
 _ANY_NUMBER = re.compile(r"(?<![0-9.])\d+(?:\.\d+)?(?![0-9])")
 
 
@@ -176,25 +205,37 @@ class WriteFailed(RuntimeError):
 
 
 def numbers_in(text: str) -> list[str]:
-    """The numbers a sentence states, normalised for the number check.
+    """The figures a sentence states, normalised for the number check.
+
+    Only a number that carries a quantity is a figure. These are not, and are
+    not checked: a calendar year standing alone (four digits from 1900 to 2099
+    with no thousands comma, no decimal part, no currency sign before it and no
+    percent sign or scale word after it: ``in 2019``, ``2008-2012``) and a year
+    range (``2016/17``, ``2022-23``); a day of the month next to a month name
+    (``1 April 2018``, ``April 1``); an age or age band (``aged 4 to 5``,
+    ``10-11-year-olds``, ``under 18s``, ``aged 16+``); a clock time (``9pm``,
+    ``5.30pm``, ``17:30``). Percentages, money, counts (``2,019 pupils``),
+    decimals and ratios stay figures. A count from 1900 to 2099 written with
+    no comma (``2000 pupils``) reads as a year and is not checked.
 
     Normalisation: thousands commas are removed (``12,500`` is ``12500``); a
     percent sign or a currency sign is not part of the number (``12%`` checks
     ``12``); a scale word stays a word (``1.2 million`` checks ``1.2``, so the
     cited lines must give ``1.2`` too); an ordinal (``2nd``) and digits inside a
     word or code (``PM2``) are not numbers. A middle-dot decimal (``1·002``) is
-    read as ``1.002``; a year range is one number written in full (``2016/17``
-    checks ``2016/2017``); the number of a year-group name (``Year 6``,
+    read as ``1.002``; the number of a year-group name (``Year 6``,
     ``Primary 1``, ``P1``, ``Reception 2``) is a label and is not checked.
 
     Args:
         text: The sentence.
 
     Returns:
-        Each number once, in order.
+        Each figure once, in order.
     """
     text = _full_years(_MIDDLE_DOT.sub(".", text))
     text = _YEAR_GROUP.sub(lambda match: match.group(1), text)
+    for pattern in _NOT_FIGURES:
+        text = pattern.sub(" ", text)
     found: list[str] = []
     for match in _NUMBER.finditer(text):
         number = match.group(0).replace(",", "")
@@ -550,6 +591,36 @@ def cited_prose(conn: Connection, block_ids: Collection[uuid.UUID]) -> dict[uuid
             text = text[:end] + mark + text[end:]
         texts[block_id] = text
     return texts
+
+
+#: The most flagged sentences a later writer is given, to bound its prompt.
+FLAGGED_SENTENCE_LIMIT = 40
+
+
+def flagged_sentences(conn: Connection, block_ids: Collection[uuid.UUID]) -> list[str]:
+    """The text of the stored sentences that failed a check, newest first.
+
+    How a later writer learns what it must not restate: a sentence whose
+    annotation is ``flagged`` (see "How a flag is stored" above).
+
+    Args:
+        conn: Open connection.
+        block_ids: The blocks of the earlier texts.
+
+    Returns:
+        At most :data:`FLAGGED_SENTENCE_LIMIT` sentences, the most recent first.
+    """
+    if not block_ids:
+        return []
+    rows = conn.execute(
+        select(addressable_unit.c.content)
+        .join(annotation, annotation.c.unit_id == addressable_unit.c.unit_id)
+        .where(annotation.c.block_id.in_(list(block_ids)))
+        .where(annotation.c.payload["flagged"].as_boolean().is_(True))
+        .order_by(annotation.c.created_at.desc(), annotation.c.annotation_id)
+        .limit(FLAGGED_SENTENCE_LIMIT)
+    ).scalars()
+    return [text for text in (_clean(row or "") for row in rows) if text]
 
 
 def _layout(section: Section, counter: list[int]) -> list[_Item]:

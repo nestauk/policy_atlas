@@ -23,6 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.core.schema import (
+    addressable_unit,
     annotation,
     block,
     event_log,
@@ -68,7 +69,7 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _Built
-from tests.helpers import oa_record, seed_baseline
+from tests.helpers import now, oa_record, seed_baseline
 from tests.options_scoping.test_option_assessment import (
     _Analysts,
     _assessments,
@@ -421,6 +422,66 @@ def test_the_page_of_an_option_in_place_in_part_receives_what_exists_and_what_wo
                       if step == "page_write")
     assert "What exists: a guarantee for under-19s in Wales." in page_input
     assert "What would be new: It would cover everyone under 25." in page_input
+
+
+_FLAGGED_BLOCK = "SENTENCES THAT FAILED A SOURCE CHECK"
+
+
+def store_sentence(conn: Any, block_id: uuid.UUID, text: str, *, flagged: bool) -> None:
+    """Store one sentence of a block with its annotation, flagged or not, as a writer does."""
+    unit_id = uuid.uuid4()
+    conn.execute(
+        addressable_unit.insert().values(
+            unit_id=unit_id, block_id=block_id, unit_type="text_span",
+            locator={"start": 0, "end": len(text)}, content=text, created_at=now(),
+        )
+    )
+    conn.execute(
+        annotation.insert().values(
+            annotation_id=uuid.uuid4(), block_id=block_id, unit_id=unit_id,
+            annotation_type="citation",
+            payload={"flagged": flagged, "flags": ["judge"] if flagged else []},
+            created_at=now(),
+        )
+    )
+
+
+def test_a_flagged_baseline_sentence_reaches_the_page_writer_as_one_not_to_restate(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    flagged, checked = "Youth unemployment rose 40% in 2023.", "Youth unemployment is high."
+
+    def baseline(built: _Built, option_id: uuid.UUID) -> None:
+        with engine.begin() as conn:
+            seed_baseline(conn, task_id=built.task_id, scope_id=built.scope_id,
+                          run_id=built.run_id, key_findings=f"{checked} {flagged}")
+            specs = conn.execute(
+                select(synthesis_result.c.blocks)
+                .where(synthesis_result.c.task_id == built.task_id)
+            ).scalar_one()
+            block_id = uuid.UUID(specs[0]["block_id"])
+            store_sentence(conn, block_id, checked, flagged=False)
+            store_sentence(conn, block_id, flagged, flagged=True)
+
+    backend = _Chained()
+    _run(engine, tmp_path, walk_executor, backend, before=baseline)
+
+    page_input = next(_user_message(m) for step, m in backend.structured_calls
+                      if step == "page_write")
+    block = page_input.split(_FLAGGED_BLOCK, 1)[1]
+    assert f"- {flagged}" in block
+    assert checked not in block
+
+
+def test_with_no_flagged_sentence_the_page_writer_is_told_none(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    backend = _Chained()
+    _run(engine, tmp_path, walk_executor, backend)
+
+    page_input = next(_user_message(m) for step, m in backend.structured_calls
+                      if step == "page_write")
+    assert page_input.split(_FLAGGED_BLOCK, 1)[1].rstrip().endswith(":\nnone")
 
 
 def test_the_page_stores_no_synthesis_result_and_the_artefact_read_stays_the_baseline(

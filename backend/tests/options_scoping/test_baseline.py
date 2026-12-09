@@ -35,6 +35,8 @@ from policy_atlas.core.schema import (
 from policy_atlas.evidence_search.synthesis.grounding_judge import StubGroundingJudgeBackend
 from policy_atlas.evidence_search.synthesis.section_prompt import SummaryJudgeWire
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
+from policy_atlas.options_scoping.assess.page_prompt import OPTION_PAGE_SYSTEM_PROMPT
+from policy_atlas.options_scoping.assess.report_prompt import SCOPING_REPORT_SYSTEM_PROMPT
 from policy_atlas.options_scoping.baseline.analyst_prompt import (
     BASELINE_PAPER_QUESTIONS,
     InPlacePaperWire,
@@ -56,6 +58,7 @@ from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.baseline.write import baseline_write_scope
 from policy_atlas.options_scoping.baseline.write_prompt import (
     BASELINE_SECTIONS,
+    BASELINE_WRITE_SYSTEM_PROMPT,
     BaselineWire,
     DriverLink,
 )
@@ -761,7 +764,6 @@ def test_the_number_check_reads_the_forms_the_cited_lines_write(
             ["24", "29", "13"],
         ),
         ("The change was 0.97 points.", "| Treat*Post | −0.961 (0.981) |", ["0.97"]),
-        ("Spending fell in 2016/17.", "Spending fell in 2016 and 2017.", ["2016/2017"]),
     ],
 )
 def test_the_number_check_still_flags_a_figure_the_lines_do_not_give(
@@ -772,7 +774,62 @@ def test_the_number_check_still_flags_a_figure_the_lines_do_not_give(
 
 def test_an_ordinal_gives_no_number_not_even_its_leading_digits() -> None:
     assert numbers_in("at or above the 95th centile, the 2nd and the 103rd") == []
-    assert numbers_in("the 12th of 300 cases in 2023.") == ["300", "2023"]
+    assert numbers_in("the 12th of 300 cases in 2023.") == ["300"]
+
+
+@pytest.mark.parametrize(
+    "system",
+    [BASELINE_WRITE_SYSTEM_PROMPT, OPTION_PAGE_SYSTEM_PROMPT, SCOPING_REPORT_SYSTEM_PROMPT],
+)
+def test_each_writer_is_told_to_name_a_person_only_in_a_public_role(system: str) -> None:
+    assert "Name a person only in a public role" in system
+    assert "Do not name a private individual." in system
+
+
+@pytest.mark.parametrize(
+    ("sentence", "figures"),
+    [
+        ("Fares rose in 2019, since 2008 and by 2030.", []),
+        ("Spending fell over 2008-2012, 2016/17, 2022-23 and 2016/2017.", []),
+        ("It started on 1 April 2018, on April 1 and on 31 March.", []),
+        ("Children aged 4-5, aged 4 to 5, ages 10–11 and age 7.", []),
+        ("For 10-11-year-olds, 5 year olds and each 11-year-old.", []),
+        ("For under 18s, under-5s, over 65s, those aged 16 and over and aged 16+.", []),
+        ("Sales stop at 9pm, 9 pm, 5.30pm, 17:30, 21:00 or 9am.", []),
+        ("It reached 43.6% of 12,500 children.", ["43.6", "12500"]),
+        ("It cost £2,019, then £1.2 million, for 2,019 pupils.", ["2019", "1.2"]),
+        ("The ratio was 3:1 and the effect 0.32 in 2 million people.", ["3", "1", "0.32", "2"]),
+        ("A rise of 2019% on £2019 and 2019 million.", ["2019"]),
+    ],
+)
+def test_the_number_check_counts_only_figures_that_carry_a_quantity(
+    sentence: str, figures: list[str]
+) -> None:
+    assert numbers_in(sentence) == figures
+
+
+def test_a_sourced_sentence_whose_only_numbers_carry_no_quantity_is_not_flagged(
+    conn: Connection,
+) -> None:
+    task_id, walk = _walk(conn)
+    _papers(conn, task_id, walk)
+    doc = _document(conn, task_id, walk, ["Fares rose by 12 percent for older children."])
+    dated = "Fares rose for children aged 10-11 after 9pm from 2019."
+    figure = "Fares rose by 15 percent for older children."
+    cite = [f"{document_handle(doc)} L1-1"]
+    backend = StubReadsBackend(
+        answers={
+            "baseline_write": lambda _m: _baseline(
+                [_sentence(dated, "sourced", cite), _sentence(figure, "sourced", cite)]
+            )
+        }
+    )
+
+    _write(conn, task_id, walk, backend)
+
+    payloads = _payloads(conn)
+    assert "numbers" not in payloads[dated][1]["flags"]
+    assert payloads[figure][1]["flags"] == ["numbers"]
 
 
 def test_the_read_model_gives_a_sentences_flags_and_the_baselines_time(

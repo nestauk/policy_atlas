@@ -64,10 +64,19 @@ from policy_atlas.options_scoping.assess.store import (
     move_state,
     stored_for_option,
 )
-from policy_atlas.options_scoping.baseline.text import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import (
+    baseline_full_text,
+    clean_text,
+    stored_baseline,
+)
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.options_scoping.reads.write import SummaryJudge, resolve_cites, write_sections
+from policy_atlas.options_scoping.reads.write import (
+    SummaryJudge,
+    flagged_sentences,
+    resolve_cites,
+    write_sections,
+)
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
 
@@ -185,6 +194,12 @@ def _write_page(
         (key, heading.replace("{where}", country_with_article(where)))
         for key, heading in OPTION_PAGE_SECTIONS
     ]
+    baseline = stored_baseline(conn, task_id)
+    baseline_blocks = [
+        uuid.UUID(spec["block_id"])
+        for spec in (baseline.blocks if baseline else [])
+        if isinstance(spec.get("block_id"), str)
+    ]
     messages = build_option_page_messages(
         question=plan.question,
         where=where,
@@ -195,6 +210,7 @@ def _write_page(
         ledger_json=ledger_json(stored.scheme_ledger),
         chain_json=json.dumps(page_chain(chain), ensure_ascii=False, indent=1),
         papers=papers_text(stored.papers),
+        flagged=[clean_text(text) for text in flagged_sentences(conn, baseline_blocks)],
     )
     result = write_sections(
         conn,

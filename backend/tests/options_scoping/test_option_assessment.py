@@ -40,6 +40,10 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
 )
 from policy_atlas.options_scoping.assess.limits import OPTION_LANE_SEARCH_LIMIT
 from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
+from policy_atlas.options_scoping.assess.placement_prompt import (
+    Placement,
+    build_option_placement_messages,
+)
 from policy_atlas.options_scoping.assess.scheme_ledger_prompt import SchemeLedgerWire
 from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
 from policy_atlas.options_scoping.assess.search_plan import planned_groups
@@ -645,3 +649,20 @@ def test_an_option_assessment_writes_no_embedding(
         ).scalar_one()
     assert len(_documents(engine, built.task_id)) >= 3
     assert vectors == 0
+
+
+# --- the claims step ----------------------------------------------------------------
+
+
+def test_the_placement_call_asks_for_the_documents_own_words_and_keeps_the_support_words() -> (
+    None
+):
+    messages = build_option_placement_messages(option="o", step="s", documents_json="[]")
+    system = str(messages[0]["content"])
+    fields = Placement.model_json_schema()["properties"]
+
+    assert "The quote is the document's own words" in system
+    assert "never from a note's summary" in system
+    assert "the document's own words" in fields["quote"]["description"]
+    for word in ("strong:", "weak:", "mixed:", "refutes:", "not_about:"):
+        assert word in fields["support"]["description"]
