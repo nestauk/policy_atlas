@@ -35,14 +35,18 @@ from policy_atlas.core.schema import (
     evidence_scope,
     feature_default,
     longlist_result,
+    option,
+    option_assessment,
     organisation,
     project_membership,
     runs,
     task,
     task_link,
+    task_plan,
 )
 from policy_atlas.core.schema import feature_access as feature_setting
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
+from policy_atlas.options_scoping.shortlist.shortlist_note import PLACE_STATES
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, THEORY_OF_CHANGE
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
@@ -805,6 +809,35 @@ def included_source_count(conn: Connection, task_id: uuid.UUID) -> int:
     )
 
 
+def _awaiting_shortlist_review(conn: Connection, task_id: uuid.UUID) -> bool:
+    """Whether the shortlist waits for its owner, in one statement.
+
+    True when an option holds a place on the shortlist, no assessment row
+    exists, and the current plan is not unattended (an unattended plan moves
+    on to its assessment by itself). The caller has already checked the
+    task's kind, its longlist, its active walk and how its latest walk ended.
+    """
+    holds_place = exists().where(
+        option.c.task_id == task_id,
+        option.c.merged_into_option_id.is_(None),
+        option.c.shortlist_state.in_(PLACE_STATES),
+    )
+    assessed = exists().where(option_assessment.c.task_id == task_id)
+    steering_mode = (
+        select(task_plan.c.payload["steering_mode"].astext)
+        .where(task_plan.c.task_id == task_id)
+        .where(task_plan.c.status == "approved")
+        .order_by(task_plan.c.version.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return bool(
+        conn.execute(
+            select(holds_place & ~assessed & steering_mode.is_distinct_from("unattended"))
+        ).scalar()
+    )
+
+
 def task_out(
     conn: Connection,
     row: RowMapping | dict[str, Any],
@@ -876,6 +909,15 @@ def task_out(
         # question has not been asked, which is not the same as a run that
         # found nothing Included.
         source_count = included_source_count(conn, row["task_id"])
+    # One more statement, only for a scoping task whose longlist walk has
+    # ended, so a listing stays bounded.
+    awaiting_shortlist_review = (
+        has_longlist
+        and active is None
+        and latest is not None
+        and latest["status"] in ("succeeded", "degraded")
+        and _awaiting_shortlist_review(conn, row["task_id"])
+    )
     # The Links are a property of the row, but each source's *name* is graded
     # against this caller (a link grants no read — ADR 0037 decision 2), which
     # is why ``links_for_tasks`` takes the subject. The public leg still omits
@@ -921,6 +963,7 @@ def task_out(
             else None
         ),
         has_longlist=has_longlist,
+        awaiting_shortlist_review=awaiting_shortlist_review,
         project_ids=project_ids,
         source_count=source_count,
         visibility=row["visibility"],
