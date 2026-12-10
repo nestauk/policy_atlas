@@ -28,6 +28,14 @@ WEB_ACL_NAME = "policy-atlas-v3-api"
 LOG_GROUP_NAME = "aws-waf-logs-policy-atlas-v3"
 WAF_MODES = ("count", "block")
 HEALTH_PATHS = ("/healthz", "/readyz")
+# What a request the general rate rule blocks gets back: 429 in the API's
+# error envelope, with how long to wait and the cross-origin headers that let
+# the app's page read both (the API itself allows no credentials, so none here).
+RATE_LIMITED_BODY_KEY = "RateLimited"
+RATE_LIMITED_BODY = (
+    '{"error": {"code": "rate_limited", '
+    '"message": "Too many requests from this address. Wait a few minutes and try again."}}'
+)
 WAITLIST_PATH = "/api/v1/waitlist"
 
 
@@ -114,9 +122,31 @@ def _visibility(name: str) -> wafv2.CfnWebACL.VisibilityConfigProperty:
     )
 
 
+def _rate_limited_block(app_origin: str) -> wafv2.CfnWebACL.RuleActionProperty:
+    """Block with 429, ``Retry-After`` (one rate window) and the app's cross-origin headers."""
+    headers = {
+        "Retry-After": str(RATE_WINDOW_SECONDS),
+        "Access-Control-Allow-Origin": app_origin,
+        "Access-Control-Expose-Headers": "Retry-After",
+    }
+    return wafv2.CfnWebACL.RuleActionProperty(
+        block=wafv2.CfnWebACL.BlockActionProperty(
+            custom_response=wafv2.CfnWebACL.CustomResponseProperty(
+                response_code=429,
+                custom_response_body_key=RATE_LIMITED_BODY_KEY,
+                response_headers=[
+                    wafv2.CfnWebACL.CustomHTTPHeaderProperty(name=name, value=value)
+                    for name, value in headers.items()
+                ],
+            )
+        )
+    )
+
+
 def _rate_rule(
     name: str, priority: int, limit: int,
-    scope_down: wafv2.CfnWebACL.StatementProperty, *, action: dict,
+    scope_down: wafv2.CfnWebACL.StatementProperty, *,
+    action: dict | wafv2.CfnWebACL.RuleActionProperty,
 ) -> wafv2.CfnWebACL.RuleProperty:
     """A rate-based rule: ``limit`` requests per address per window over ``scope_down``."""
     return wafv2.CfnWebACL.RuleProperty(
@@ -215,7 +245,8 @@ class ApiFirewall(Construct):
         if not enabled:
             return
 
-        rules = self._rules(hosts=hosts, mode=mode, captcha=captcha)
+        rules = self._rules(hosts=hosts, mode=mode, captcha=captcha,
+                            app_origin=f"https://{domain_name}")
         acl = wafv2.CfnWebACL(
             self,
             "WebAcl",
@@ -227,6 +258,11 @@ class ApiFirewall(Construct):
             visibility_config=_visibility(web_acl_name),
             token_domains=[domain_name] if captcha else None,
             rules=rules,
+            custom_response_bodies={
+                RATE_LIMITED_BODY_KEY: wafv2.CfnWebACL.CustomResponseBodyProperty(
+                    content_type="APPLICATION_JSON", content=RATE_LIMITED_BODY,
+                ),
+            },
         )
         self.web_acl = acl
         wafv2.CfnWebACLAssociation(
@@ -275,7 +311,9 @@ class ApiFirewall(Construct):
         )
         logging.node.add_dependency(group)
 
-    def _rules(self, *, hosts: list[str], mode: str, captcha: bool) -> list[wafv2.CfnWebACL.RuleProperty]:
+    def _rules(
+        self, *, hosts: list[str], mode: str, captcha: bool, app_origin: str,
+    ) -> list[wafv2.CfnWebACL.RuleProperty]:
         rules: list[wafv2.CfnWebACL.RuleProperty] = []
         if captcha:
             rules.append(wafv2.CfnWebACL.RuleProperty(
@@ -295,7 +333,7 @@ class ApiFirewall(Construct):
         ))
         rules.append(_rate_rule(
             "general-rate", 30, GENERAL_RATE_LIMIT, _protected_hosts(hosts),
-            action={"block": {}} if mode == "block" else {"count": {}},
+            action=_rate_limited_block(app_origin) if mode == "block" else {"count": {}},
         ))
         # (rule name, priority, AWS group name, rules inside it always counted)
         managed_groups = (
