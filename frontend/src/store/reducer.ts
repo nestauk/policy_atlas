@@ -1,4 +1,5 @@
 import type { SseFrame } from "../api/sseFrame";
+import type { SectionDeltaPosition } from "../api/streamFrames";
 import {
   GLOBAL_LIVENESS_KEY,
   type LiveSearchQuery,
@@ -68,6 +69,8 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
   }
 
   if (frame.type === "artefact.section_delta") {
+    const { attempt, start } = frame as typeof frame & SectionDeltaPosition;
+    if (attempt !== undefined && start !== undefined) return foldPositionedDelta(state, frame.index, attempt, start, frame.text);
     const section = state.liveSections[frame.index];
     if (section === undefined) {
       // No skeleton yet: hold the text until the skeleton arrives.
@@ -273,6 +276,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
         liveness: isNewRun ? {} : base.liveness,
         liveSections: isNewRun ? {} : base.liveSections,
         pendingDrafts: isNewRun ? {} : base.pendingDrafts,
+        pendingDraftAttempts: isNewRun ? {} : base.pendingDraftAttempts,
       };
       // A new run's notes, queries and themes start empty.
       if (isNewRun) {
@@ -349,6 +353,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
         liveSections: Object.fromEntries(
           frame.sections.map((section) => {
             const held = base.pendingDrafts[section.index];
+            const heldAttempt = base.pendingDraftAttempts?.[section.index];
             const live: LiveSection = {
               index: section.index,
               title: section.title,
@@ -357,10 +362,12 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
               state: "planned",
             };
             if (held !== undefined) live.draft = held;
+            if (heldAttempt !== undefined) live.draftAttempt = heldAttempt;
             return [section.index, live];
           }),
         ),
         pendingDrafts: {},
+        pendingDraftAttempts: {},
       };
 
     case "artefact.section_started": {
@@ -472,6 +479,50 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
     default:
       return assertNever(frame);
   }
+}
+
+/**
+ * Fold a section delta that says where its text sits: its draft's restart
+ * counter and the offset its text starts at. A higher attempt starting at
+ * 0 replaces the draft (a step cut and run again); a lower attempt is a cut
+ * attempt's late text and is dropped; text that starts past the end of the
+ * held draft leaves a gap and is dropped (the next snapshot fills it); text
+ * already held is not added twice.
+ */
+function foldPositionedDelta(state: RunStreamState, index: number, attempt: number, start: number, text: string): RunStreamState {
+  const section = state.liveSections[index];
+  if (section?.state === "filled") return state;
+  const draft = section === undefined ? state.pendingDrafts[index] : section.draft;
+  const heldAttempt = section === undefined ? state.pendingDraftAttempts?.[index] : section.draftAttempt;
+  const held = draft === undefined ? undefined : { attempt: heldAttempt ?? 0, draft };
+
+  let next: string;
+  let replaced = false;
+  if (held === undefined || attempt > held.attempt) {
+    if (start !== 0) return state;
+    next = text;
+    replaced = held !== undefined;
+  } else if (attempt < held.attempt || start > held.draft.length || start + text.length <= held.draft.length) {
+    return state;
+  } else {
+    next = held.draft + text.slice(held.draft.length - start);
+  }
+
+  if (section === undefined) {
+    return {
+      ...state,
+      pendingDrafts: { ...state.pendingDrafts, [index]: next },
+      pendingDraftAttempts: { ...state.pendingDraftAttempts, [index]: attempt },
+    };
+  }
+  const live: LiveSection = { ...section, draft: next, draftAttempt: attempt };
+  // A new attempt is new text: citations bound to the old one, and cards
+  // from the old reply, go.
+  if (replaced) {
+    delete live.claims;
+    delete live.cards;
+  }
+  return { ...state, liveSections: { ...state.liveSections, [index]: live } };
 }
 
 /** The wire's `{source_id, title}` pairs as the store keeps them. */

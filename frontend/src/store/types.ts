@@ -109,6 +109,8 @@ export interface LiveSection {
    *  ephemeral `artefact.section_delta` frames. Kept apart from `prose`
    *  (the durable record) and cleared when the section completes.*/
   draft?: string;
+  /** The draft's restart counter, when the server says it (the attempt its text belongs to). */
+  draftAttempt?: number;
   /** Character spans of `draft` the checker failed and the writer is now
    *  revising (`artefact.section_revising`); cleared on completion. */
   revising?: { start: number; end: number }[];
@@ -264,6 +266,8 @@ export interface RunStreamState {
    *  skeleton for yet. The next `artefact.skeleton` folds them into its
    *  sections, so no streamed prose is lost. */
   pendingDrafts: Record<number, string>;
+  /** The restart counter of each held draft, when the server says it. */
+  pendingDraftAttempts?: Record<number, number>;
   /** The run's source notes as each is written, in order, one per source
    *  (`artefact.source_note`; a reconnect's repeat replaces, never doubles).
    *  Absent until the first note; cleared when a new run starts.*/
