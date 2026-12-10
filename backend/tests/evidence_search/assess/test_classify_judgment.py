@@ -14,7 +14,7 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import ValidationError
 from sqlalchemy import inspect, select
 from sqlalchemy.engine import Connection
@@ -171,7 +171,7 @@ def _classified_payloads(conn: Connection, task_id: uuid.UUID) -> list[dict[str,
     ]
 
 
-def _contents(messages: list[ChatCompletionMessageParam]) -> list[str]:
+def _contents(messages: list[EasyInputMessageParam]) -> list[str]:
     return [str(cast("dict[str, Any]", message)["content"]) for message in messages]
 
 

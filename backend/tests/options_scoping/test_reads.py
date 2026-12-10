@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
@@ -346,7 +346,7 @@ def test_a_document_another_walk_read_during_the_step_is_not_stored_twice(
             raced = _document_row(conn, task_id, walk, ["Read by another walk meanwhile."])
             _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
-        def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
             if "another walk" in str(messages[-1]["content"]):
                 with engine.begin() as other:
                     other.execute(
@@ -399,7 +399,7 @@ def test_a_failed_call_is_counted_and_the_other_documents_are_read(conn: Connect
     _document_row(conn, task_id, walk, ["This document cannot be read."])
     _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
-    def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+    def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
         if "cannot be read" in str(messages[-1]["content"]):
             raise RuntimeError("provider down")
         return _wire([])
@@ -417,7 +417,7 @@ def test_a_first_read_cut_off_at_the_output_limit_is_counted_failed_and_named(
     _document_row(conn, task_id, walk, ["A very long report."], title="Healthy weight")
     _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
-    def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+    def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
         if "A very long report." in str(messages[-1]["content"]):
             raise AnswerCutOff("first_read")
         return _wire([])
@@ -486,7 +486,7 @@ class _LandingQueue:
 class _PricedReads(StubReadsBackend):
     """The stub reads backend, with a token count on each first read."""
 
-    def first_read(self, messages: list[ChatCompletionMessageParam]) -> Any:
+    def first_read(self, messages: list[EasyInputMessageParam]) -> Any:
         wire, _ = super().first_read(messages)
         return wire, TokenUsage(prompt=100, completion=10, total=110)
 
@@ -596,7 +596,7 @@ def test_a_failed_fetch_stage_drops_the_reads_still_waiting(
     monkeypatch.setattr(first_read_module, "FIRST_READ_WIDTH", 1)
     monkeypatch.setattr(first_read_module, "ThreadPoolExecutor", _Pool)
 
-    def answer(_messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+    def answer(_messages: list[EasyInputMessageParam]) -> FirstReadWire:
         calls_after_failure.append(failed.is_set())
         assert release.wait(30)
         return _wire([])
@@ -686,7 +686,7 @@ def test_a_document_whose_early_read_failed_is_not_read_again_by_the_step(
     try:
         task_id, walk, docs = _landing_walk(engine, 2)
 
-        def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
             if "Document 0" in str(messages[-1]["content"]):
                 raise RuntimeError("provider down")
             return _wire([])

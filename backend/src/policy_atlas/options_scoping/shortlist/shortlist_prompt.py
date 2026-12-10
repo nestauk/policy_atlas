@@ -17,7 +17,7 @@ checks named (:data:`SHORTLIST_REASK_TEMPLATE`).
 
 from __future__ import annotations
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 SHORTLIST_PROMPT_VERSION = "shortlist_v2"
@@ -193,7 +193,7 @@ def build_shortlist_messages(
     previous_block: str,
     candidates_block: str,
     cards_cut_note: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the proposal call's messages.
 
     The caller renders every block (the cards, the lines, the previous
@@ -214,7 +214,7 @@ def build_shortlist_messages(
         cards_cut_note: ``""`` or a note on document lines cut.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": SHORTLIST_SYSTEM_PROMPT},
@@ -237,7 +237,7 @@ def build_shortlist_messages(
     ]
 
 
-def reask_message(*, failures: list[str], to_fill: int) -> ChatCompletionMessageParam:
+def reask_message(*, failures: list[str], to_fill: int) -> EasyInputMessageParam:
     """The user turn appended for the second attempt.
 
     Args:

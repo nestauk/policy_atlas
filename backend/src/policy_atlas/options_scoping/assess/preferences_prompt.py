@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 OPTION_PREFERENCES_PROMPT_VERSION = "option_preferences_v1"
@@ -69,7 +69,7 @@ on whether it would work here, then the ratings):
 
 def build_option_preferences_messages(
     *, where: str, option: str, preferences_json: str, findings: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the preferences call's prompt.
 
     Args:
@@ -79,7 +79,7 @@ def build_option_preferences_messages(
         findings: The papers and ratings the check reads, as text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": OPTION_PREFERENCES_SYSTEM_PROMPT},

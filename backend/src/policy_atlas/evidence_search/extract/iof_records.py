@@ -58,7 +58,7 @@ assert get_args(EstimateLevel) == ESTIMATE_LEVELS
 assert get_args(CausalityByDesign) == CAUSALITY_BY_DESIGN
 
 
-# --- Wire models (drive response_format + prompt field docs) ---
+# --- Wire models (drive the answer format + prompt field docs) ---
 
 
 class IOFStratumWire(BaseModel):

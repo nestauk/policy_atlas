@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
@@ -266,7 +266,7 @@ def _checks(
     return failures
 
 
-def _input_chars(messages: Sequence[ChatCompletionMessageParam]) -> int:
+def _input_chars(messages: Sequence[EasyInputMessageParam]) -> int:
     return sum(len(str(message.get("content") or "")) for message in messages)
 
 
@@ -373,7 +373,7 @@ def shortlist_scope(
 
     def messages_for(
         kept_block: str, candidates_block: str, cards_cut_note: str
-    ) -> list[ChatCompletionMessageParam]:
+    ) -> list[EasyInputMessageParam]:
         return build_shortlist_messages(
             to_fill=to_fill,
             appetite=plan.risk_appetite,

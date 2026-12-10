@@ -688,22 +688,22 @@ def test_classify_backend_passes_model_and_reasoning_effort(
     assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
     [kwargs] = calls
     assert kwargs["model"] == CLASSIFY_MODEL
-    assert kwargs["reasoning_effort"] == "medium"  # task 056 P5: medium
-    assert kwargs["reasoning_effort"] == CLASSIFY_EFFORT
+    assert kwargs["effort"] == "medium"  # task 056 P5: medium
+    assert kwargs["effort"] == CLASSIFY_EFFORT
 
 
 def test_openai_kwargs_always_sends_reasoning_effort() -> None:
     kwargs = openai_kwargs(
-        "gpt-5.4-mini", reasoning_effort="medium", prompt_cache="auto", timeout_s=60
+        "gpt-5.4-mini", effort="medium", prompt_cache="auto", timeout_s=60
     )
-    assert kwargs == {"model": "gpt-5.4-mini", "reasoning_effort": "medium", "timeout": 60}
+    assert kwargs == {"model": "gpt-5.4-mini", "reasoning": {"effort": "medium"}, "timeout": 60}
 
 
 def test_openai_kwargs_includes_reasoning_effort_when_set() -> None:
     kwargs = openai_kwargs(
-        "gpt-5.4-mini", reasoning_effort="xhigh", prompt_cache="auto", timeout_s=60
+        "gpt-5.4-mini", effort="xhigh", prompt_cache="auto", timeout_s=60
     )
-    assert kwargs == {"model": "gpt-5.4-mini", "reasoning_effort": "xhigh", "timeout": 60}
+    assert kwargs == {"model": "gpt-5.4-mini", "reasoning": {"effort": "xhigh"}, "timeout": 60}
 
 
 # --- Live progress (task 058, N2) ---

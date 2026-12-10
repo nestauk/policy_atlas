@@ -8,7 +8,7 @@ from typing import Any, Protocol, TypedDict
 
 import structlog
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core import tracing
@@ -230,7 +230,7 @@ class OpenAIRankingBackend:
         *,
         intent: str,
     ) -> UsageResult[list[RankedDoc]]:
-        messages: list[ChatCompletionMessageParam] = [
+        messages: list[EasyInputMessageParam] = [
             {"role": "system", "content": RERANK_SYSTEM_PROMPT},
             {
                 "role": "user",
@@ -242,12 +242,12 @@ class OpenAIRankingBackend:
         ]
         parsed, usage = parse_structured(
             self._client,
-            messages=messages,
-            response_format=_RankedDocsModel,
+            input=messages,
+            text_format=_RankedDocsModel,
             usage_event="ranking.rank.usage",
             label="ranking",
             model=RERANK_MODEL,
-            reasoning_effort=RERANK_EFFORT,
+            effort=RERANK_EFFORT,
             prompt_cache=cache_mode_for("select_rerank"),
             timeout_s=route().timeout_for("select_rerank"),
         )

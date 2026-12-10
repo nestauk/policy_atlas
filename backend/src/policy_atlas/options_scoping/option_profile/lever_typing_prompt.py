@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.option_profile.lever_types import lever_types_as_data
@@ -164,7 +164,7 @@ def build_lever_typing_messages(
     options: list[dict[str, object]],
     plan: dict[str, object],
     baseline: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one typing batch's prompt.
 
     Args:
@@ -175,7 +175,7 @@ def build_lever_typing_messages(
         baseline: The baseline's short form, one fenced block for each part.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": LEVER_TYPING_SYSTEM_PROMPT},

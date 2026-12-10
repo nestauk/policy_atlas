@@ -272,11 +272,11 @@ class OpenAITaskAgentBackend:
         parsed, _usage = traced_parse(
             self._client,
             self._langfuse_client,
-            messages=messages,
-            response_format=profile.wire,
+            input=messages,
+            text_format=profile.wire,
             model=route().model_for(profile.step),
             step=profile.step,
-            reasoning_effort=route().effort_for(profile.step),
+            effort=route().effort_for(profile.step),
             timeout_s=route().timeout_for(profile.step),
             prompt_cache=cache_mode_for(profile.step),
             max_output_tokens=profile.max_output_tokens,
@@ -365,32 +365,31 @@ class OpenAITaskAgentBackend:
         """
         step = profile.step
         model = route().model_for(step)
-        reasoning_effort = route().effort_for(step)
+        effort = route().effort_for(step)
         prompt_cache = cache_mode_for(step)
 
         def _call(span: Any | None) -> Any:
             stream = stream_turn(
                 self._client,
                 label=profile.label,
-                messages=with_system_breakpoint(messages)
+                input=with_system_breakpoint(messages)
                 if prompt_cache == "breakpoint"
                 else messages,
                 # The schema ``parse`` sends for the same wire (strict mode
                 # needs every key listed as required), so the model is held to
                 # the same shape on both paths.
-                response_format={
-                    "type": "json_schema",
-                    "json_schema": {
+                text={
+                    "format": {
+                        "type": "json_schema",
                         "name": "turn",
                         "strict": True,
                         "schema": to_strict_json_schema(profile.wire),
                     },
                 },
-                stream_options={"include_usage": True},
-                max_completion_tokens=profile.max_output_tokens,
+                max_output_tokens=profile.max_output_tokens,
                 **openai_kwargs(
                     model,
-                    reasoning_effort=reasoning_effort,
+                    effort=effort,
                     prompt_cache=prompt_cache,
                     timeout_s=route().timeout_for(step),
                 ),
@@ -426,7 +425,7 @@ class OpenAITaskAgentBackend:
                     output=turn.model_dump(),
                     metadata={
                         "prompt_version": profile.prompt_version,
-                        "reasoning_effort": reasoning_effort,
+                        "reasoning_effort": effort,
                         "prompt_cache": prompt_cache,
                         "streamed": True,
                         **metadata,

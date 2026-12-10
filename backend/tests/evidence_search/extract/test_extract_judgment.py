@@ -17,7 +17,7 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
@@ -178,7 +178,7 @@ def _run_backend(
     return summary, run_id
 
 
-def _contents(messages: list[ChatCompletionMessageParam]) -> list[str]:
+def _contents(messages: list[EasyInputMessageParam]) -> list[str]:
     """The string content of each built message (mypy-safe over the union)."""
     return [str(cast("dict[str, Any]", m)["content"]) for m in messages]
 

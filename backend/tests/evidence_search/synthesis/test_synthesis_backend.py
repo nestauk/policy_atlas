@@ -123,18 +123,18 @@ def test_section_messages_split_run_and_section_seed_deterministically() -> None
     second = build_section_messages(_seed(), transcript, force_emit=True)
 
     assert first == second
-    assert [message["role"] for message in first] == [
+    assert [item.get("role") or item.get("type") for item in first] == [
         "system",
         "user",
         "user",
-        "assistant",
-        "tool",
+        "function_call",
+        "function_call_output",
         "user",
     ]
     # Task 056 D8: the run message is one text content part carrying the
     # explicit cache breakpoint; its text is unchanged.
     [run_part] = first[1]["content"]
-    assert run_part["type"] == "text"
+    assert run_part["type"] == "input_text"
     assert run_part["prompt_cache_breakpoint"] == {"mode": "explicit"}
     run_payload = _message_json(run_part["text"])
     section_payload = _message_json(first[2]["content"])
@@ -290,17 +290,15 @@ def test_live_section_turn_parses_two_read_tool_calls_in_order(
     # signal (never emit_section on an open turn, never emit_repairs).
     assert kwargs["tool_choice"] == {
         "type": "allowed_tools",
-        "allowed_tools": {
-            "mode": "required",
-            "tools": [
-                {"type": "function", "function": {"name": name}}
-                for name in ("search_chunks", "query_findings", "lookup", "write_section")
-            ],
-        },
+        "mode": "required",
+        "tools": [
+            {"type": "function", "name": name}
+            for name in ("search_chunks", "query_findings", "lookup", "write_section")
+        ],
     }
     assert kwargs["model"] == SYNTHESIS_MODEL
-    assert kwargs["reasoning_effort"] == route().effort_for("synthesise_section_turn")
-    assert kwargs["reasoning_effort"] == "low"
+    assert kwargs["reasoning"] == {"effort": route().effort_for("synthesise_section_turn")}
+    assert kwargs["reasoning"] == {"effort": "low"}
 
 
 def test_live_section_turn_drops_emit_section_alongside_reads() -> None:
@@ -367,13 +365,13 @@ def test_step_kwargs_send_the_steps_model_and_effort() -> None:
 
     assert sb._step_kwargs("synthesise_section_turn") == {
         "model": route().model_for("synthesise_section_turn"),
-        "reasoning_effort": "low",
+        "reasoning": {"effort": "low"},
         "timeout": route().timeout_for("synthesise_section_turn"),
     }
     # A "breakpoint" step also sends the body that turns the provider's own storing off.
     assert sb._step_kwargs("synthesise_write_source_note") == {
         "model": route().model_for("synthesise_write_source_note"),
-        "reasoning_effort": "medium",
+        "reasoning": {"effort": "medium"},
         "timeout": route().timeout_for("synthesise_write_source_note"),
         "extra_body": {"prompt_cache_options": {"mode": "explicit"}},
     }
@@ -931,17 +929,17 @@ def test_section_emit_stream_request_shape(
     [kwargs] = calls
     [sent] = client.calls
     assert sent["stream"] is True
-    assert kwargs["stream_options"] == {"include_usage": True}
+    assert "stream_options" not in kwargs
     # Probe 2026-11-05 (shape B): the section turns' tools stay on the request
     # with no tool allowed, so the cached prefix is reused; a structured-output
     # schema would break that prefix, so none is sent.
     assert kwargs["tools"] == section_request_tools(_seed())
     assert kwargs["tool_choice"] == "none"
-    assert "response_format" not in kwargs
+    assert "text" not in kwargs
     assert kwargs["model"] == route().model_for("synthesise_section_emit")
-    assert kwargs["reasoning_effort"] == route().effort_for("synthesise_section_emit")
+    assert kwargs["reasoning"] == {"effort": route().effort_for("synthesise_section_emit")}
     assert kwargs["timeout"] == route().timeout_for("synthesise_section_emit")
-    assert kwargs["messages"][-1] == {"role": "user", "content": SECTION_WRITE_TURN_MESSAGE}
+    assert kwargs["input"][-1] == {"role": "user", "content": SECTION_WRITE_TURN_MESSAGE}
 
 
 @pytest.mark.parametrize(

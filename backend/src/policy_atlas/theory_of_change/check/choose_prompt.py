@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
@@ -117,7 +117,7 @@ def build_choose_messages(
     recorded_conditions: list[dict[str, object]],
     max_success: int,
     max_failure: int,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the choose call's messages.
 
     Args:
@@ -131,7 +131,7 @@ def build_choose_messages(
         max_failure: The failure-pathway limit.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     system = TOC_CHOOSE_SYSTEM_PROMPT.format(max_success=max_success, max_failure=max_failure)
     return [

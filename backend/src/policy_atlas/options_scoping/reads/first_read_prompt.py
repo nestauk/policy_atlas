@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 FIRST_READ_PROMPT_VERSION = "first_read_v1"
@@ -187,7 +187,7 @@ def build_first_read_messages(
     publisher: str,
     text_kind: str,
     numbered_text: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the first-read call's prompt.
 
     Args:
@@ -203,7 +203,7 @@ def build_first_read_messages(
         numbered_text: The text with a line number before each line.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": FIRST_READ_SYSTEM_PROMPT},

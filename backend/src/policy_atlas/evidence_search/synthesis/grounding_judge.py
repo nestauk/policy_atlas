@@ -235,7 +235,7 @@ def build_judge_messages(envelope: dict[str, Any]) -> list[dict[str, Any]]:
         envelope: The ``synthesis_envelope_v1`` payload from :func:`build_envelope`.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
@@ -328,12 +328,12 @@ class OpenAIGroundingJudgeBackend:
     ) -> UsageResult[JudgeResponseWire]:
         return parse_structured(
             self._client,
-            messages=messages,
-            response_format=JudgeResponseWire,
+            input=messages,
+            text_format=JudgeResponseWire,
             usage_event="grounding_judge.judge.usage",
             label="grounding judge",
             model=JUDGE_MODEL,
-            reasoning_effort=JUDGE_EFFORT,
+            effort=JUDGE_EFFORT,
             prompt_cache=JUDGE_CACHE,
             timeout_s=route().timeout_for("judge_grounding"),
         )

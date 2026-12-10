@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 FOLDING_PROMPT_VERSION = "folding_v8"
@@ -210,7 +210,7 @@ SYSTEM_PROMPTS: dict[str, str] = {
 
 def build_folding_messages(
     *, facet: Facet, plan: dict[str, object], words: dict[str, str]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one folding call's prompt over the list's distinct words.
 
     Args:

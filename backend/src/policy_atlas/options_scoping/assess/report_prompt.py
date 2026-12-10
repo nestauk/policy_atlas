@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
@@ -229,7 +229,7 @@ def build_scoping_report_messages(
     options: str,
     failed_json: str,
     flagged: Sequence[str],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the report writer's prompt.
 
     Args:
@@ -246,7 +246,7 @@ def build_scoping_report_messages(
             ``none``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": SCOPING_REPORT_SYSTEM_PROMPT},

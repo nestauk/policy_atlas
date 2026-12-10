@@ -174,7 +174,7 @@ def test_run_message_is_a_text_part_carrying_the_breakpoint() -> None:
     assert run["role"] == "user"
     [part] = run["content"]
     assert set(part) == {"type", "text", "prompt_cache_breakpoint"}
-    assert part["type"] == "text"
+    assert part["type"] == "input_text"
     assert part["prompt_cache_breakpoint"] == {"mode": "explicit"}
     assert part["text"].startswith(SECTION_RUN_TEMPLATE.split("{", 1)[0])
     assert isinstance(task["content"], str)
@@ -199,35 +199,27 @@ def test_turns_and_repair_send_identical_tools_and_parallel_tool_calls(
 
     [turn_kwargs, forced_kwargs, repair_kwargs] = calls
     for kwargs in (turn_kwargs, forced_kwargs, repair_kwargs):
-        assert [tool["function"]["name"] for tool in kwargs["tools"]] == _REQUEST_TOOLS
+        assert [tool["name"] for tool in kwargs["tools"]] == _REQUEST_TOOLS
         assert kwargs["parallel_tool_calls"] is True
         # The breakpoint lives on the message; prompt_cache_options stays unset.
         assert "extra_body" not in kwargs
     assert turn_kwargs["tools"] == forced_kwargs["tools"] == repair_kwargs["tools"]
-    assert turn_kwargs["messages"][:3] == repair_kwargs["messages"][:3]
+    assert turn_kwargs["input"][:3] == repair_kwargs["input"][:3]
 
     assert turn_kwargs["tool_choice"] == {
         "type": "allowed_tools",
-        "allowed_tools": {
-            "mode": "required",
-            "tools": [{"type": "function", "function": {"name": n}} for n in _SECTION_TOOLS],
-        },
+        "mode": "required",
+        "tools": [{"type": "function", "name": n} for n in _SECTION_TOOLS],
     }
-    assert forced_kwargs["tool_choice"] == {
-        "type": "function",
-        "function": {"name": "emit_section"},
-    }
-    assert repair_kwargs["tool_choice"] == {
-        "type": "function",
-        "function": {"name": "emit_repairs"},
-    }
+    assert forced_kwargs["tool_choice"] == {"type": "function", "name": "emit_section"}
+    assert repair_kwargs["tool_choice"] == {"type": "function", "name": "emit_repairs"}
 
 
 def test_streamed_write_turn_keeps_the_turns_tools_and_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Task 058 (probe 2026-11-05): the streamed write sends the turns' six
-    tools with no tool allowed and no response_format, and its messages
+    tools with no tool allowed and no answer format, and its input
     extend the open turn's, so the provider reuses the cached prefix."""
     from policy_atlas.evidence_search.synthesis import synthesis_backend as sb
 
@@ -251,14 +243,14 @@ def test_streamed_write_turn_keeps_the_turns_tools_and_prefix(
 
     [turn_kwargs] = turn_calls
     [stream_kwargs] = stream_calls
-    assert [tool["function"]["name"] for tool in stream_kwargs["tools"]] == _REQUEST_TOOLS
+    assert [tool["name"] for tool in stream_kwargs["tools"]] == _REQUEST_TOOLS
     assert stream_kwargs["tools"] == turn_kwargs["tools"]
     assert stream_kwargs["tool_choice"] == "none"
-    assert "response_format" not in stream_kwargs
+    assert "text" not in stream_kwargs
     [sent] = writer_client.calls
     assert sent["stream"] is True
-    turn_messages = turn_kwargs["messages"]
-    assert stream_kwargs["messages"][: len(turn_messages)] == turn_messages
+    turn_input = turn_kwargs["input"]
+    assert stream_kwargs["input"][: len(turn_input)] == turn_input
 
 
 # --- (c) D10: several calls on a forced turn or the repair ---
@@ -343,7 +335,7 @@ def test_repair_without_emit_repairs_still_fails_loud() -> None:
 
 
 def _lookup_enum(schema: dict[str, Any]) -> list[str]:
-    return list(schema["function"]["parameters"]["properties"]["kind"]["enum"])
+    return list(schema["parameters"]["properties"]["kind"]["enum"])
 
 
 def test_run_without_characterisation_offers_no_characterisation_summary() -> None:
@@ -356,9 +348,9 @@ def test_run_without_characterisation_offers_no_characterisation_summary() -> No
 
     assert "characterisation_summary" not in _lookup_enum(schema)
     assert "grouping_groups" in _lookup_enum(schema)
-    description = schema["function"]["description"]
+    description = schema["description"]
     # The closed vocabulary sentence is unchanged; the run sentence follows it.
-    assert description == LOOKUP_TOOL_SCHEMA["function"]["description"] + LOOKUP_RUN_KINDS_SENTENCE
+    assert description == LOOKUP_TOOL_SCHEMA["description"] + LOOKUP_RUN_KINDS_SENTENCE
     assert "the characterisation summary" in description
     assert description.endswith(" Only the kinds listed here exist for this run.")
 

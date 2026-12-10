@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -61,7 +61,7 @@ TOC_PICK_USER_TEMPLATE = """\
 
 def build_pick_messages(
     *, item_text: str, candidates: list[dict[str, object]], n: int = PICK_N
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one link's pick call.
 
     Args:
@@ -72,7 +72,7 @@ def build_pick_messages(
             Find more evidence, C44).
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     shown = [
         {

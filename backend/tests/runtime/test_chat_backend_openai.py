@@ -14,7 +14,7 @@ from policy_atlas.core.openai_client import AnswerCutOff, ModelRefusal
 from policy_atlas.core.usage import TokenUsage
 from policy_atlas.runtime import chat_backend_openai
 from policy_atlas.runtime.chat_backend import traceable_turn
-from policy_atlas.runtime.chat_backend_openai import OpenAIChatBackend, _chat_messages
+from policy_atlas.runtime.chat_backend_openai import OpenAIChatBackend, _chat_input
 from policy_atlas.runtime.chat_prompt import ChatAnswerWire
 from tests.helpers import (
     FakeResponsesClient,
@@ -63,11 +63,11 @@ def test_live_adapter_uses_only_read_tools_for_non_terminal_turn(
         "tool_calls": [{"tool": "search_chunks", "arguments": {"query": "q"}}],
     }
     call = calls["send_turn"][0]
-    assert {tool["function"]["name"] for tool in call["tools"]} == {
+    assert {tool["name"] for tool in call["tools"]} == {
         "search_chunks", "query_findings", "lookup"
     }
-    assert call["max_completion_tokens"] == 123
-    assert call["reasoning_effort"] == "none"
+    assert call["max_output_tokens"] == 123
+    assert call["reasoning"] == {"effort": "none"}
 
 
 def test_live_adapter_streams_text_then_parses_atomic_answer(
@@ -90,14 +90,14 @@ def test_live_adapter_streams_text_then_parses_atomic_answer(
     # The streamed call goes through stream_turn, and the client is asked to stream.
     assert len(calls["stream_turn"]) == 1
     assert cast("Any", backend._client).calls[0]["stream"] is True
-    assert calls["parse_structured"][0]["response_format"] is ChatAnswerWire
-    assert calls["stream_turn"][0]["reasoning_effort"] == "none"
-    assert calls["parse_structured"][0]["reasoning_effort"] == "none"
+    assert calls["parse_structured"][0]["text_format"] is ChatAnswerWire
+    assert calls["stream_turn"][0]["reasoning"] == {"effort": "none"}
+    assert calls["parse_structured"][0]["effort"] == "none"
 
 
 def test_tool_transcript_is_json_data_not_message_instructions() -> None:
     """Control characters remain JSON-encoded in the synthesis-precedent tool transcript."""
-    messages = _chat_messages(
+    items = _chat_input(
         [{"role": "system", "content": "rules"}],
         [
             {
@@ -109,8 +109,8 @@ def test_tool_transcript_is_json_data_not_message_instructions() -> None:
         force_emit=False,
     )
 
-    assert messages[-1]["role"] == "tool"
-    assert "\\u0007" in messages[-1]["content"]
+    assert items[-1]["type"] == "function_call_output"
+    assert "\\u0007" in items[-1]["output"]
 
 
 _QUESTION = [{"role": "user", "content": "Question"}]

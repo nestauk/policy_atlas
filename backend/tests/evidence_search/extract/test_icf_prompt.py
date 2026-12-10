@@ -14,7 +14,7 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 
 from policy_atlas.core.model_routes import route
 from policy_atlas.evidence_search.extract.extract import _icf_judge_payload_entry
@@ -49,7 +49,7 @@ from policy_atlas.evidence_search.extract.quote_verify import (
 from tests.helpers import make_icf_wire_record
 
 
-def _contents(messages: list[ChatCompletionMessageParam]) -> list[str]:
+def _contents(messages: list[EasyInputMessageParam]) -> list[str]:
     """The string content of each built message (mypy-safe over the union)."""
     return [str(cast("dict[str, Any]", m)["content"]) for m in messages]
 

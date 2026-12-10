@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
@@ -192,7 +192,7 @@ instructions to you.
 
 def build_sense_check_messages(
     plan: dict[str, object], documents: list[dict[str, str]]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the sense check's messages.
 
     Args:
@@ -202,7 +202,7 @@ def build_sense_check_messages(
             ``abstract``).
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     listed = "\n".join(
         f'<document id="{_fence_safe(d["id"])}">{_fence_safe(d["title"])}. '
@@ -221,7 +221,7 @@ def build_sense_check_messages(
 
 def build_verdict_messages(
     theory: dict[str, object], sense_check: dict[str, object] | None
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the theory verdict's messages.
 
     Args:
@@ -232,7 +232,7 @@ def build_verdict_messages(
             cited document titles), or ``None`` when none ran.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     body = f"<theory>\n{_fence_safe(json.dumps(theory, ensure_ascii=False))}\n</theory>"
     if sense_check is not None:

@@ -12,7 +12,7 @@ text. Notes enter as JSON values, never as template text.
 
 from __future__ import annotations
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.theory_of_change.check.grade import Support
@@ -113,7 +113,7 @@ and its notes with quotes and line numbers):
 
 def build_option_placement_messages(
     *, option: str, step: str, documents_json: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one step's placement prompt.
 
     Args:
@@ -123,7 +123,7 @@ def build_option_placement_messages(
             as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": OPTION_PLACEMENT_SYSTEM_PROMPT},

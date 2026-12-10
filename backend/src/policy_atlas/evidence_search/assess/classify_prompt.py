@@ -32,7 +32,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.model_routes import route
@@ -43,7 +43,7 @@ CLASSIFY_PROMPT_VERSION = "classify_v2"
 
 # classify moved gpt-5.5 → 5.4-mini and buys back judgment depth with effort.
 # xhigh fails validation: at xhigh the
-# model exhausted the full 16K completion cap on reasoning alone
+# model exhausted the full 16K output-token cap on reasoning alone
 # (LengthFinishReasonError on a 2.2K-token doc) before emitting an answer;
 # at high, all 26 pinned-task docs completed with 4/26 plausible boundary
 # flips vs the recorded gpt-5.5 labels.
@@ -379,7 +379,7 @@ def _validated_priors(priors: dict[str, Any]) -> dict[str, Any]:
 
 def build_classify_messages(
     payload: ClassifyEnvelopePayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one classify call.
 
     Every untrusted field is sanitized at assembly (contract M10); provider
@@ -391,7 +391,7 @@ def build_classify_messages(
         payload: The document's envelope fields plus sanitized priors.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     document = {
         "title": sanitize_prompt_field(payload.title, max_chars=CLASSIFY_TITLE_MAX),

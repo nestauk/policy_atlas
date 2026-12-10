@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
@@ -133,7 +133,7 @@ def build_merge_messages(
     plan: dict[str, object],
     boxes: list[dict[str, object]],
     pathways: list[dict[str, object]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the merge call's messages.
 
     Args:
@@ -145,7 +145,7 @@ def build_merge_messages(
             target, sentence and because text).
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": TOC_MERGE_SYSTEM_PROMPT},

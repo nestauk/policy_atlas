@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
@@ -205,7 +205,7 @@ def test_the_report_title_is_the_writers_title_or_else_the_plan_question(
     title: str,
     from_question: bool,
 ) -> None:
-    def titled(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def titled(messages: list[EasyInputMessageParam]) -> BaseModel:
         reply = stub_scoping_report(messages)
         assert isinstance(reply, ScopingReportWire)
         return reply.model_copy(update={"title": title})
@@ -236,7 +236,7 @@ def test_an_answer_whose_comparison_rows_are_wrong_is_refused(
     walk_executor: ThreadPoolExecutor,
     rows: Callable[[list[str]], list[str]],
 ) -> None:
-    def wrong(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def wrong(messages: list[EasyInputMessageParam]) -> BaseModel:
         right = stub_scoping_report(messages)
         assert isinstance(right, ScopingReportWire)
         ids = [row.option for row in right.comparison[1:]]
@@ -543,7 +543,7 @@ def test_an_own_sentence_that_states_a_fact_gets_no_flag(
 ) -> None:
     fact = "Youth unemployment rose by 99 percent last year."
 
-    def report(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def report(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = stub_scoping_report(messages)
         assert isinstance(wire, ScopingReportWire)
         wire.sections[1].paragraphs[0].sentences[0].text = fact
