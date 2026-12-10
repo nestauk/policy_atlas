@@ -7,6 +7,8 @@ export type SseFrame = components["schemas"]["SseFrame"];
 // list is dropped before the reducer sees it.
 const SSE_FRAME_TYPE_RECORD: Record<SseFrame["type"], true> = {
   "run.status": true,
+  "run.resumed": true,
+  "stage.restarted": true,
   "stage.started": true,
   "stage.completed": true,
   "stage.failed": true,

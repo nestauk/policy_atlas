@@ -1,6 +1,6 @@
 import { tocEvidenceFixture, tocGraphFixture } from "../views/toc/fixture";
 import type { SseFrame } from "../api/sseFrame";
-import { REPLAY_DONE_COMMENT, type PendingFrame, type SectionDeltaPosition, type UserRunStatusFrame } from "../api/streamFrames";
+import { REPLAY_DONE_COMMENT, type PendingFrame, type UserRunStatusFrame } from "../api/streamFrames";
 import type { AuthApi } from "../auth/types";
 import type { components } from "../api/gen/types";
 import { PROJECT, TASK } from "../lib/vocabulary";
@@ -101,7 +101,6 @@ type ConversationListItemOut = components["schemas"]["ConversationListItemOut"];
 type ChatTurnOut = components["schemas"]["ChatTurnOut"];
 type StageKey = components["schemas"]["StageStartedFrame"]["stage"];
 type TaskAgentTurnOut = components["schemas"]["TaskAgentTurnOut"];
-type SectionDeltaFrame = Extract<SseFrame, { type: "artefact.section_delta" }> & SectionDeltaPosition;
 type MockFrame = SseFrame | PendingFrame;
 
 // --- The shapes the server is gaining: the user stream, cancel, model jobs
@@ -1900,7 +1899,7 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         emitTick(tick("synthesise", "Writing the key findings", { section: "Key findings" }));
         for (const chunk of chunkWords(mockArtefactSectionProse[0])) {
           await pace(100);
-          emit({ type: "artefact.section_delta", ephemeral: true, index: 0, mode: "append", text: chunk, occurred_at: frameTime() });
+          emit({ type: "artefact.section_delta", ephemeral: true, index: 0, mode: "append", text: chunk, occurred_at: frameTime(), attempt: null, start: null });
         }
         emit({ type: "artefact.section_claim", ephemeral: true, index: 0, ...mockKeyFindingsClaim, occurred_at: frameTime() });
         emitTick(tick("synthesise", "Checking claims", { section: "Key findings" }));
@@ -1959,14 +1958,15 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       const draft = mockArtefactSectionProse[1];
       let sent = 0;
       const delta = (text: string, mode: "append" | "replace"): SseFrame => {
-        const frame: SectionDeltaFrame = {
+        const frame: SseFrame = {
           type: "artefact.section_delta",
           ephemeral: true,
           index: streamed,
           mode,
           text,
           occurred_at: frameTime(),
-          ...(replay ? { attempt: 1, start: mode === "replace" ? 0 : sent } : {}),
+          attempt: replay ? 1 : null,
+          start: replay ? (mode === "replace" ? 0 : sent) : null,
         };
         sent = (mode === "replace" ? 0 : sent) + text.length;
         return frame;
@@ -2069,7 +2069,7 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       emitTick(tick("synthesise", "Writing the introduction", { section: "Introduction" }));
       for (const chunk of chunkWords(MOCK_FULL_REPORT_INTRO)) {
         await pace(100);
-        emit({ type: "artefact.section_delta", ephemeral: true, index: MOCK_INTRO_INDEX, mode: "append", text: chunk, occurred_at: frameTime() });
+        emit({ type: "artefact.section_delta", ephemeral: true, index: MOCK_INTRO_INDEX, mode: "append", text: chunk, occurred_at: frameTime(), attempt: null, start: null });
       }
       emit({
         type: "artefact.section_completed",

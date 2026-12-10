@@ -1,5 +1,4 @@
 import type { SseFrame } from "../api/sseFrame";
-import type { SectionDeltaPosition } from "../api/streamFrames";
 import {
   GLOBAL_LIVENESS_KEY,
   type LiveSearchQuery,
@@ -69,8 +68,8 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
   }
 
   if (frame.type === "artefact.section_delta") {
-    const { attempt, start } = frame as typeof frame & SectionDeltaPosition;
-    if (attempt !== undefined && start !== undefined) return foldPositionedDelta(state, frame.index, attempt, start, frame.text);
+    const { attempt, start } = frame;
+    if (attempt !== null && start !== null) return foldPositionedDelta(state, frame.index, attempt, start, frame.text);
     const section = state.liveSections[frame.index];
     if (section === undefined) {
       // No skeleton yet: hold the text until the skeleton arrives.
@@ -290,6 +289,45 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
         delete next.liveSketch;
       }
       return next;
+    }
+
+    case "run.resumed": {
+      // A run whose worker was lost goes on: it is running again.
+      const runs = { ...base.runs, [frame.capability_run_id]: "running" as const };
+      if (base.run?.id !== frame.capability_run_id) return { ...base, runs };
+      const run = { ...base.run, status: "running" as const };
+      delete run.endedAt;
+      return { ...base, run, runs };
+    }
+
+    case "stage.restarted": {
+      // The stage's cut attempt goes with everything it showed live; the
+      // stage's next `stage.started` brings its fresh entry.
+      if (isOtherRunsStage(base, frame.capability_run_id)) return base;
+      const cut = base.stages.findLastIndex((entry) => entry.stage === frame.stage && entry.status === "started");
+      const liveness = { ...base.liveness };
+      delete liveness[frame.stage];
+      const liveSections = Object.fromEntries(
+        Object.entries(base.liveSections).map(([index, section]) => {
+          if (section.state === "filled") return [index, section];
+          const fresh: LiveSection = { ...section };
+          delete fresh.draft;
+          delete fresh.draftAttempt;
+          delete fresh.revising;
+          delete fresh.sources;
+          delete fresh.claims;
+          delete fresh.cards;
+          return [index, fresh];
+        }),
+      );
+      return {
+        ...base,
+        stages: cut === -1 ? base.stages : base.stages.filter((_, index) => index !== cut),
+        liveness,
+        liveSections,
+        pendingDrafts: {},
+        pendingDraftAttempts: {},
+      };
     }
 
     case "stage.started":

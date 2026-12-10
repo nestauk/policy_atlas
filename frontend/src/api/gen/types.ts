@@ -191,12 +191,13 @@ export interface paths {
          * Stream User Events
          * @description Stream the status of the runs of every task the user owns.
          *
-         *     On connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for each
-         *     run (a parentless walk) that is queued, running or paused, and the comment
-         *     line ``: replay.done``; then one frame for each change. No cursor. The
-         *     stream reads when a run status notice names the user, and on the slow
-         *     timer (the short timer with notices off). Access to each task is checked before each frame: the verdict is kept and asked
-         *     again on an access notice for the user or the task, and on each timer read.
+         *     On connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for
+         *     each run (a parentless walk) that is queued, running or paused, and the
+         *     comment line ``: replay.done``; then one frame for each change. No cursor.
+         *     The stream reads when a run status notice names the user, and on the slow
+         *     timer (the short timer with notices off). Access to each task is checked
+         *     before each frame: the verdict is kept and asked again on an access notice
+         *     for the user or the task, and on each timer read.
          *
          *     Raises:
          *         StreamLimit: The caller already holds the most streams allowed on this

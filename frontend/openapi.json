@@ -16727,7 +16727,7 @@
     },
     "/api/v1/me/events": {
       "get": {
-        "description": "Stream the status of the runs of every task the user owns.\n\nOn connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for each\nrun (a parentless walk) that is queued, running or paused, and the comment\nline ``: replay.done``; then one frame for each change. No cursor. The\nstream reads when a run status notice names the user, and on the slow\ntimer (the short timer with notices off). Access to each task is checked before each frame: the verdict is kept and asked\nagain on an access notice for the user or the task, and on each timer read.\n\nRaises:\n    StreamLimit: The caller already holds the most streams allowed on this\n        process (answered 429 with ``Retry-After``).",
+        "description": "Stream the status of the runs of every task the user owns.\n\nOn connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for\neach run (a parentless walk) that is queued, running or paused, and the\ncomment line ``: replay.done``; then one frame for each change. No cursor.\nThe stream reads when a run status notice names the user, and on the slow\ntimer (the short timer with notices off). Access to each task is checked\nbefore each frame: the verdict is kept and asked again on an access notice\nfor the user or the task, and on each timer read.\n\nRaises:\n    StreamLimit: The caller already holds the most streams allowed on this\n        process (answered 429 with ``Retry-After``).",
         "operationId": "stream_user_events_api_v1_me_events_get",
         "responses": {
           "200": {

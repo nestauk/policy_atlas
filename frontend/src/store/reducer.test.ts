@@ -150,6 +150,8 @@ function delta(index: number, text: string, mode: "append" | "replace" = "append
     mode,
     occurred_at: "2026-07-28T10:01:05Z",
     ephemeral: true,
+    attempt: null,
+    start: null,
   };
 }
 
@@ -1610,5 +1612,54 @@ describe("reduceRunStreamFrame — a new run that starts queued", () => {
       { type: "run.status", capability_run_id: second, status: "running", occurred_at: "2026-07-28T10:01:03Z", sequence: 6 },
     ]);
     expect(running.stages).toHaveLength(1);
+  });
+});
+
+describe("reduceRunStreamFrame — a run that lost its worker", () => {
+  const RUN = "cccccccc-0000-0000-0000-000000000001";
+
+  it("a resumed run is running again, with no end time", () => {
+    const after = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "run.status", capability_run_id: RUN, status: "interrupted", occurred_at: "2026-07-28T10:00:05Z", sequence: 2 },
+      { type: "run.resumed", capability_run_id: RUN, stage: "screen", occurred_at: "2026-07-28T10:00:09Z", sequence: 3 },
+    ]);
+    expect(after.run).toMatchObject({ id: RUN, status: "running", startedAt: "2026-07-28T10:00:00Z" });
+    expect(after.run?.endedAt).toBeUndefined();
+    expect(after.runs[RUN]).toBe("running");
+  });
+
+  it("a restarted stage drops its live progress and shows once, fresh, when it starts again", () => {
+    const cut = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "stage.started", capability_run_id: RUN, stage: "synthesise", label: "Writing", blurb: "", occurred_at: "2026-07-28T10:00:01Z", sequence: 2 },
+      tick({ stage: "synthesise", done: 2, total: 5, capability_run_id: RUN }),
+      {
+        type: "artefact.skeleton",
+        sections: [{ index: 3, title: "Conclusion", focus: "What the evidence means.", role: "body" }],
+        occurred_at: "2026-07-28T10:00:02Z",
+        sequence: 3,
+      },
+      { type: "artefact.section_started", index: 3, occurred_at: "2026-07-28T10:00:03Z", sequence: 4 },
+      delta(3, "The evidence "),
+      { type: "stage.restarted", capability_run_id: RUN, stage: "synthesise", occurred_at: "2026-07-28T10:00:10Z", sequence: 5 },
+    ]);
+    expect(cut.stages).toEqual([]);
+    expect(cut.liveness.synthesise).toBeUndefined();
+    expect(cut.liveSections[3].draft).toBeUndefined();
+    expect(cut.liveSections[3].title).toBe("Conclusion");
+
+    const again = reduceRunStreamFrame(cut, {
+      type: "stage.started",
+      capability_run_id: RUN,
+      stage: "synthesise",
+      label: "Writing",
+      blurb: "",
+      occurred_at: "2026-07-28T10:00:11Z",
+      sequence: 6,
+    });
+    expect(again.stages).toEqual([
+      { stage: "synthesise", label: "Writing", status: "started", blurb: "", startedAt: "2026-07-28T10:00:11Z" },
+    ]);
   });
 });

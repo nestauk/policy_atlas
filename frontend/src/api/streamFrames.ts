@@ -14,20 +14,6 @@ interface Stored {
   sequence: number;
 }
 
-/** A run that was stopped (a deploy, a crash) and carries on from a step. */
-export interface RunResumedFrame extends Stored {
-  type: "run.resumed";
-  capability_run_id: string;
-  stage: string;
-}
-
-/** A step cut by a stop runs again: its partial output goes. */
-export interface StageRestartedFrame extends Stored {
-  type: "stage.restarted";
-  capability_run_id: string;
-  stage: string;
-}
-
 export interface AgentTurnCompletedFrame extends Stored {
   type: "agent_turn.completed";
   client_turn_id: string;
@@ -102,8 +88,6 @@ export interface TocReviewChangedFrame extends Stored {
 
 /** Frames of the task stream that the generated contract does not have yet. */
 export type PendingFrame =
-  | RunResumedFrame
-  | StageRestartedFrame
   | AgentTurnCompletedFrame
   | AgentTurnFailedFrame
   | AgentTurnDeltaFrame
@@ -118,8 +102,6 @@ export type PendingFrame =
 
 // Every pending type must have an entry, as in `sseFrame.ts`.
 const PENDING_FRAME_TYPE_RECORD: Record<PendingFrame["type"], true> = {
-  "run.resumed": true,
-  "stage.restarted": true,
   "agent_turn.completed": true,
   "agent_turn.failed": true,
   "agent_turn.delta": true,
@@ -138,17 +120,6 @@ export const PENDING_FRAME_TYPES: ReadonlySet<string> = new Set(Object.keys(PEND
 /** Whether a frame is one of the types the generated contract does not have yet. */
 export function isPendingFrame(frame: { type: string }): frame is PendingFrame {
   return PENDING_FRAME_TYPES.has(frame.type);
-}
-
-/**
- * Where a section delta's text sits, when the server says so. Absent on a
- * server that sends `mode` only; then the reducer folds by `mode` as before.
- */
-export interface SectionDeltaPosition {
-  /** The draft's restart counter: raised each time the section's step runs again. */
-  attempt?: number;
-  /** The character offset in that attempt's draft where `text` begins. */
-  start?: number;
 }
 
 /** The one frame of the user stream (`GET /me/events`): a run of one of the user's tasks. */
