@@ -18,6 +18,7 @@ file keeps only the `_snapshot` grade, which is an ordinary route response.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import uuid
@@ -42,8 +43,10 @@ from policy_atlas.core.schema import (
     chat_turn,
     conversation,
     evidence_scope,
+    model_job,
     task_agent_transcript,
     task_plan,
+    task_upload,
 )
 from policy_atlas.core.schema import task as task_table
 from policy_atlas.runtime.chat_backend import StubChatBackend
@@ -562,6 +565,70 @@ def test_get_compiled_answer_write_grade_colleague_403_outsider_404(
 
         assert forbidden.status_code == 403
         assert missing.status_code == 404
+
+
+def test_add_option_write_grade_colleague_403_outsider_404(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Adding an option is refused before any job is stored."""
+    with tenancy_client(tmp_path, count=3) as (client, (owner, colleague, outsider)):
+        with seeded(engine) as conn:
+            org_id = make_org(conn)
+            ops_enrol(conn, user_id=owner.user_id, org_id=org_id, display_name="Owner")
+            ops_enrol(conn, user_id=colleague.user_id, org_id=org_id, display_name="Colleague")
+            task_id = make_task(
+                conn,
+                owner_user_id=owner.user_id,
+                org_id=org_id,
+                visibility="org",
+                capability="options_scoping",
+            )
+
+        url = f"/api/v1/tasks/{task_id}/options"
+        forbidden = client.post(url, headers=colleague.headers, json={"text": "A wage subsidy"})
+        missing = client.post(url, headers=outsider.headers, json={"text": "A wage subsidy"})
+
+        assert forbidden.status_code == 403
+        assert missing.status_code == 404
+        with engine.connect() as conn:
+            jobs = conn.execute(select(model_job).where(model_job.c.task_id == task_id)).all()
+        assert jobs == []
+
+
+def test_upload_toc_theory_write_grade_colleague_403_outsider_404(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Uploading a theory diagram is refused before the upload or its job is stored."""
+    with tenancy_client(tmp_path, count=3) as (client, (owner, colleague, outsider)):
+        with seeded(engine) as conn:
+            org_id = make_org(conn)
+            ops_enrol(conn, user_id=owner.user_id, org_id=org_id, display_name="Owner")
+            ops_enrol(conn, user_id=colleague.user_id, org_id=org_id, display_name="Colleague")
+            task_id = make_task(
+                conn,
+                owner_user_id=owner.user_id,
+                org_id=org_id,
+                visibility="org",
+                capability="theory_of_change",
+            )
+
+        url = f"/api/v1/tasks/{task_id}/toc/uploads"
+        body = {
+            "file_name": "theory.png",
+            "content_type": "image/png",
+            "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64).decode(),
+        }
+        forbidden = client.post(url, headers=colleague.headers, json=body)
+        missing = client.post(url, headers=outsider.headers, json=body)
+
+        assert forbidden.status_code == 403
+        assert missing.status_code == 404
+        with engine.connect() as conn:
+            jobs = conn.execute(select(model_job).where(model_job.c.task_id == task_id)).all()
+            stored = conn.execute(
+                select(task_upload).where(task_upload.c.task_id == task_id)
+            ).all()
+        assert jobs == [] and stored == []
 
 
 def test_create_task_agent_turn_write_grade_colleague_403_outsider_404(

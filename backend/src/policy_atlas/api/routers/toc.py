@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextvars
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -69,9 +70,9 @@ from policy_atlas.api.contract.toc import (
     TocStudyIn,
     TocTheoryVerdictOut,
     TocUndoOut,
+    TocUploadAcceptedOut,
     TocUploadIn,
     TocUploadItemOut,
-    TocUploadOut,
     TocWeightsOut,
 )
 from policy_atlas.api.deps import (
@@ -79,6 +80,7 @@ from policy_atlas.api.deps import (
     get_current_user,
     get_engine,
     get_executor,
+    get_job_executor,
     get_optional_user,
     get_process_id,
     get_runner_backends,
@@ -1133,7 +1135,7 @@ def decide_toc_pending(
     )
 
 
-@router.post("/uploads", response_model=TocUploadOut, status_code=201)
+@router.post("/uploads", response_model=TocUploadAcceptedOut, status_code=202)
 def upload_toc_theory(
     task_id: uuid.UUID,
     body: TocUploadIn,
@@ -1142,13 +1144,18 @@ def upload_toc_theory(
     engine: Annotated[Engine, Depends(get_engine)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     upload_store: Annotated[UploadStore, Depends(get_upload_store)],
-) -> TocUploadOut:
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> TocUploadAcceptedOut:
     """Store a user's own theory diagram and read it (increment 5, C8).
 
-    The file is checked and stored first; the slow vision call runs outside any
-    transaction. Before the draft, the transcription is stored for the Task
-    Agent's next plan. Once the theory is drafted, what the diagram adds waits
-    as a suggestion, and the chat gets the message and its reply here.
+    The file is checked and stored first; then the route answers 202 with the
+    read's job id and the upload's id, and the slow vision call runs after the
+    answer, outside any transaction. Before the draft, the transcription is
+    stored for the Task Agent's next plan. Once the theory is drafted, what the
+    diagram adds waits as a suggestion, and the chat gets the message and its
+    reply. The stream then carries ``toc.upload_read`` (with ``answered`` and
+    the counts) or ``toc.upload_failed``.
     """
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
@@ -1170,37 +1177,57 @@ def upload_toc_theory(
             )
         except uploads.UploadRefused as exc:
             raise ApiUnprocessable(exc.code, str(exc)) from exc
-    try:
-        with tracing.trace_scope(user_id=user.user_id):
-            response = importing.transcribe(data, body.content_type, _toc_backend(backends))
-    except importing.NotATheory as exc:
-        # Nothing lists an unread upload: drop its row and file rather than orphan them.
-        with engine.begin() as conn:
-            conn.execute(task_upload.delete().where(task_upload.c.upload_id == saved.upload_id))
-        upload_store.delete(saved.object_key)
-        raise ApiUnprocessable("upload_not_theory", str(exc)) from exc
-    reply = None
-    with engine.begin() as conn:
-        stored = importing.store_import(
-            conn,
-            task_id=task_id,
-            upload_id=saved.upload_id,
-            file_name=saved.file_name,
-            response=response,
-        )
-        if has_graph(conn, task_id):
-            reply = importing.suggest_from_diagram(
-                conn, task_id=task_id, response=response, file_name=saved.file_name
-            )
-    if reply is not None:
-        post_agent_message(engine, task_id=task_id, text=reply, user_message=body.message or "")
-    capture_event(request, "toc_theory_uploaded", properties={"answered": reply is not None})
-    return TocUploadOut(
-        answered=reply is not None,
-        upload_id=saved.upload_id,
-        file_name=saved.file_name,
-        counts=stored["counts"],
+    job_id = model_jobs.create(
+        engine,
+        task_id=task_id,
+        kind="upload",
+        caller=user.user_id,
+        owner_process=process_id,
+        subject_id=saved.upload_id,
     )
+    backend = _toc_backend(backends)
+    # The job runs on another thread: carry this request's context (analytics, logs) there.
+    context = contextvars.copy_context()
+
+    def read_upload() -> dict[str, Any]:
+        try:
+            with tracing.trace_scope(user_id=user.user_id):
+                response = importing.transcribe(data, body.content_type, backend)
+        except importing.NotATheory as exc:
+            # Nothing lists an unread upload: drop its row and file rather than orphan them.
+            with engine.begin() as conn:
+                conn.execute(
+                    task_upload.delete().where(task_upload.c.upload_id == saved.upload_id)
+                )
+            upload_store.delete(saved.object_key)
+            raise ApiUnprocessable("upload_not_theory", str(exc)) from exc
+        reply = None
+        with engine.begin() as conn:
+            stored = importing.store_import(
+                conn,
+                task_id=task_id,
+                upload_id=saved.upload_id,
+                file_name=saved.file_name,
+                response=response,
+            )
+            if has_graph(conn, task_id):
+                reply = importing.suggest_from_diagram(
+                    conn, task_id=task_id, response=response, file_name=saved.file_name
+                )
+        if reply is not None:
+            post_agent_message(
+                engine, task_id=task_id, text=reply, user_message=body.message or ""
+            )
+        context.run(
+            capture_event,
+            request,
+            "toc_theory_uploaded",
+            properties={"answered": reply is not None},
+        )
+        return {"answered": reply is not None, "counts": stored["counts"]}
+
+    model_jobs.submit(engine, executor, job_id, read_upload)
+    return TocUploadAcceptedOut(job_id=job_id, upload_id=saved.upload_id)
 
 
 @router.get("/uploads", response_model=list[TocUploadItemOut])

@@ -5444,29 +5444,6 @@
         "title": "OptionAddIn",
         "type": "object"
       },
-      "OptionAddedOut": {
-        "description": "An option added by hand, and the option search it opened.\n\nArgs:\n    option: The new option's card.\n    opened_run: The option search (a walk with no parent) it opened, or\n        ``None`` while that search is still queued on the option-search\n        pool (task 045, A4).",
-        "properties": {
-          "opened_run": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LatestRun"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "option": {
-            "$ref": "#/components/schemas/OptionOut"
-          }
-        },
-        "required": [
-          "option"
-        ],
-        "title": "OptionAddedOut",
-        "type": "object"
-      },
       "OptionAssessmentOut": {
         "description": "An option's latest assessment: of its current design version, else of any.\n\nThe page fields are `null` (or empty) until the page is written.\n\nArgs:\n    option_assessment_id: The assessment.\n    option_id: The option.\n    state: Where the assessment stands.\n    failure_reason: Why it failed, in plain words; `null` unless `failed`.\n    generation: Which run of this option and design version it is (1 first).\n    design_version: The design version assessed.\n    current: Whether that is the option's current design version.\n    headline: The page's one-line headline.\n    ratings: The page's ratings, in plain words.\n    basis: What the page rests on, with the search plan by lane.\n    chain: The option's chain, its claims, their placements and balances.\n    preference_checks: Each plan preference, met or not, with its reason.\n    artefact_id: The page's artefact.\n    page: The page in the shape ``GET /tasks/{task_id}/artefact`` returns.\n    sections: The page's sections, with the step of each evidence paragraph.\n    schemes: The schemes table.\n    conditions: The conditions table.\n    takes: The \"What it would take\" table.",
         "properties": {
@@ -5731,6 +5708,43 @@
         "title": "OptionChainOut",
         "type": "object"
       },
+      "OptionDesignFailedFrame": {
+        "description": "An option added by hand was not added; ``code`` says why.\n\n``model_failed`` when no design came back, a refusal's code (such as\n``run_active``) when the longlist would not take it, ``lost`` when the\nserver that ran it stopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "option.design_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "code"
+        ],
+        "title": "OptionDesignFailedFrame",
+        "type": "object"
+      },
       "OptionDesignOut": {
         "description": "A specified design Policy Atlas proposed back from an option's words.\n\nArgs:\n    name: A short option name.\n    description: One sentence: what is done, by whom, for whom.\n    design_features: The features that define the option.\n    outcomes_served: Which of the plan's outcomes the option is for.\n    assumed: The features Policy Atlas supplied rather than the user\n        stated; shown as assumed.\n    version: The design's version.",
         "properties": {
@@ -5775,6 +5789,44 @@
           "design_features"
         ],
         "title": "OptionDesignOut",
+        "type": "object"
+      },
+      "OptionDesignedFrame": {
+        "description": "An option added by hand has its design and is on the longlist.\n\nArgs:\n    job_id: The job the add route answered with.\n    option_id: The new option; its card is ``GET \u2026/options/{option_id}``.",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "option_id": {
+            "format": "uuid",
+            "title": "Option Id",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "option.designed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "option_id"
+        ],
+        "title": "OptionDesignedFrame",
         "type": "object"
       },
       "OptionDocumentOut": {
@@ -10986,6 +11038,8 @@
             "checkin.compiled": "#/components/schemas/CheckinCompiledFrame",
             "checkin.pending": "#/components/schemas/CheckinPendingFrame",
             "checkin.resolved": "#/components/schemas/CheckinResolvedFrame",
+            "option.design_failed": "#/components/schemas/OptionDesignFailedFrame",
+            "option.designed": "#/components/schemas/OptionDesignedFrame",
             "plan.patch_failed": "#/components/schemas/PlanPatchFailedFrame",
             "plan.updated": "#/components/schemas/PlanUpdatedFrame",
             "run.resumed": "#/components/schemas/RunResumedFrame",
@@ -10998,7 +11052,9 @@
             "task.updated": "#/components/schemas/TaskUpdatedFrame",
             "tick": "#/components/schemas/TickFrame",
             "toc.review_changed": "#/components/schemas/TocReviewChangedFrame",
-            "toc.sketch": "#/components/schemas/TocSketchFrame"
+            "toc.sketch": "#/components/schemas/TocSketchFrame",
+            "toc.upload_failed": "#/components/schemas/TocUploadFailedFrame",
+            "toc.upload_read": "#/components/schemas/TocUploadReadFrame"
           },
           "propertyName": "type"
         },
@@ -11056,6 +11112,18 @@
           },
           {
             "$ref": "#/components/schemas/CheckinCompileFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/OptionDesignedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/OptionDesignFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/TocUploadReadFrame"
+          },
+          {
+            "$ref": "#/components/schemas/TocUploadFailedFrame"
           },
           {
             "$ref": "#/components/schemas/TocReviewChangedFrame"
@@ -16042,6 +16110,71 @@
         "title": "TocUndoOut",
         "type": "object"
       },
+      "TocUploadAcceptedOut": {
+        "additionalProperties": false,
+        "description": "The 202 body of an upload: the diagram is stored and a model reads it next.\n\nArgs:\n    job_id: The read's job. What was read arrives on the task's stream as\n        ``toc.upload_read``, a failure as ``toc.upload_failed``; both name\n        this id.\n    upload_id: The stored upload.",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "upload_id": {
+            "format": "uuid",
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "upload_id"
+        ],
+        "title": "TocUploadAcceptedOut",
+        "type": "object"
+      },
+      "TocUploadFailedFrame": {
+        "description": "An uploaded theory diagram could not be read; ``code`` says why.\n\n``upload_not_theory`` when it is not a theory of change (the upload is\nremoved), ``model_failed`` when the read failed, ``lost`` when the server\nthat ran it stopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "toc.upload_failed",
+            "title": "Type",
+            "type": "string"
+          },
+          "upload_id": {
+            "format": "uuid",
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "upload_id",
+          "code"
+        ],
+        "title": "TocUploadFailedFrame",
+        "type": "object"
+      },
       "TocUploadIn": {
         "additionalProperties": false,
         "description": "A user's own theory of change as an image or PDF (increment 5, C8): base64 in JSON.",
@@ -16109,12 +16242,10 @@
         "title": "TocUploadItemOut",
         "type": "object"
       },
-      "TocUploadOut": {
-        "additionalProperties": false,
-        "description": "What was read from an uploaded diagram, before the plan uses it.",
+      "TocUploadReadFrame": {
+        "description": "An uploaded theory diagram was read.\n\nArgs:\n    job_id: The job the upload route answered with.\n    upload_id: The upload.\n    answered: Whether the chat already has the message and its reply (an\n        upload after the draft).\n    counts: ``boxes``, ``drawn`` and ``inferred`` connections, ``groups``,\n        ``unconnected`` boxes.",
         "properties": {
           "answered": {
-            "default": false,
             "title": "Answered",
             "type": "boolean"
           },
@@ -16125,8 +16256,23 @@
             "title": "Counts",
             "type": "object"
           },
-          "file_name": {
-            "title": "File Name",
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "toc.upload_read",
+            "title": "Type",
             "type": "string"
           },
           "upload_id": {
@@ -16136,11 +16282,15 @@
           }
         },
         "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
           "upload_id",
-          "file_name",
+          "answered",
           "counts"
         ],
-        "title": "TocUploadOut",
+        "title": "TocUploadReadFrame",
         "type": "object"
       },
       "TocWeightsOut": {
@@ -19521,7 +19671,7 @@
         ]
       },
       "post": {
-        "description": "Add an option by hand: propose its design, mint it, open its option search.\n\nThe design is proposed back from the user's words (``option_design_v1``)\noutside any transaction; the option is minted *added by you* and its\noption search opened as a walk with no parent (:func:`add_option`). The\nfence is read twice: before the model call, so a refused add costs no\ncall, and again under the lock.",
+        "description": "Add an option by hand: propose its design, mint it, open its option search.\n\nAnswers 202 with a job id once the add is allowed; the model call runs\nafter the answer. The design is proposed back from the user's words\n(``option_design_v1``) outside any transaction; then the option is minted\n*added by you* and its option search opened as a walk with no parent\n(:func:`add_option`). The result arrives on the task's stream as\n``option.designed`` (with the new option's id) or ``option.design_failed``.\nThe fence is read twice: here, so a refused add costs no call and answers\nits usual error, and again under the lock when the option is minted.",
         "operationId": "post_option_api_v1_tasks__task_id__options_post",
         "parameters": [
           {
@@ -19546,11 +19696,11 @@
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OptionAddedOut"
+                  "$ref": "#/components/schemas/JobAcceptedOut"
                 }
               }
             },
@@ -22398,7 +22548,7 @@
         ]
       },
       "post": {
-        "description": "Store a user's own theory diagram and read it (increment 5, C8).\n\nThe file is checked and stored first; the slow vision call runs outside any\ntransaction. Before the draft, the transcription is stored for the Task\nAgent's next plan. Once the theory is drafted, what the diagram adds waits\nas a suggestion, and the chat gets the message and its reply here.",
+        "description": "Store a user's own theory diagram and read it (increment 5, C8).\n\nThe file is checked and stored first; then the route answers 202 with the\nread's job id and the upload's id, and the slow vision call runs after the\nanswer, outside any transaction. Before the draft, the transcription is\nstored for the Task Agent's next plan. Once the theory is drafted, what the\ndiagram adds waits as a suggestion, and the chat gets the message and its\nreply. The stream then carries ``toc.upload_read`` (with ``answered`` and\nthe counts) or ``toc.upload_failed``.",
         "operationId": "upload_toc_theory_api_v1_tasks__task_id__toc_uploads_post",
         "parameters": [
           {
@@ -22423,11 +22573,11 @@
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TocUploadOut"
+                  "$ref": "#/components/schemas/TocUploadAcceptedOut"
                 }
               }
             },
