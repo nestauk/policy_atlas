@@ -11,6 +11,8 @@ from urllib.parse import unquote
 
 import structlog
 
+from policy_atlas.core import otel
+
 UNSUBSCRIBE_PATH = "/api/v1/unsubscribe"
 RESUBSCRIBE_PATH = "/api/v1/resubscribe"
 _TOKEN_ENDINGS = ("/unsubscribe", "/resubscribe")
@@ -27,6 +29,7 @@ def configure_logging() -> None:
     processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
         _process_fields(),
+        otel.add_trace_id,
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso"),
     ]

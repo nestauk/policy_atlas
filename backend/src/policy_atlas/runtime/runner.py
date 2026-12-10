@@ -25,7 +25,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
-from policy_atlas.core import events, metrics, tracing
+from policy_atlas.core import events, metrics, otel, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.inference import StubEchoProvider
 from policy_atlas.core.liveness import tick_hub
@@ -6527,7 +6527,10 @@ def _run_step_attempt(
         capability_run_id: The walk the step belongs to.
         **kwargs: The rest of :func:`_step_attempt`'s arguments.
     """
-    with structlog.contextvars.bound_contextvars(step=step.component):
+    with (
+        structlog.contextvars.bound_contextvars(step=step.component),
+        otel.step_span(step=step.component, walk_id=capability_run_id),
+    ):
         return _step_attempt(engine, step=step, capability_run_id=capability_run_id, **kwargs)
 
 

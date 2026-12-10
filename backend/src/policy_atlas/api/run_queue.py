@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
-from policy_atlas.core import events, metrics, token_day, tracing
+from policy_atlas.core import events, metrics, otel, token_day, tracing
 from policy_atlas.core.schema import capability_run, event_log, task, task_plan
 from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime.continuation_state import ContinuationState
@@ -455,6 +455,12 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
     with (
         structlog.contextvars.bound_contextvars(
             capability_run_id=str(claim.capability_run_id), task_id=str(claim.task_id)
+        ),
+        otel.run_span(
+            capability_run_id=claim.capability_run_id,
+            task_id=claim.task_id,
+            capability=claim.capability,
+            start_surface=claim.start_surface,
         ),
         on_walk_end(functools.partial(_after_walk, claim=claim)),
         metrics.first_event_clock(claim.queue_wait_s),

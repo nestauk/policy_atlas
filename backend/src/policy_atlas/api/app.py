@@ -40,7 +40,7 @@ from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
 from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import Settings, load_settings
 from policy_atlas.api.streams import StreamLimit, StreamRegistry, chain_stop_signal, listen
-from policy_atlas.core import db, tracing
+from policy_atlas.core import db, otel, tracing
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
 from policy_atlas.core.posthog_logs import (
@@ -443,6 +443,9 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         dependencies=[Depends(bind_route_template)],
     )
     app.state.settings = app_settings
+    # Traces (staging): added first, so it sits innermost and sees the route.
+    if otel.configure():
+        app.add_middleware(otel.RequestSpans)
     # Added first, so it runs inside every middleware added after it (Starlette puts
     # a later middleware outside an earlier one): its 413 then carries the CORS and
     # security headers, and a browser can read it. Both service roles get it.

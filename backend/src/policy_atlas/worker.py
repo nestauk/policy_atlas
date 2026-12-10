@@ -23,6 +23,7 @@ import structlog
 from sqlalchemy import create_engine, text
 
 from policy_atlas.api.settings import load_worker_settings
+from policy_atlas.core import otel
 from policy_atlas.core.logging import configure_logging
 
 log = structlog.get_logger()
@@ -82,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.healthy:
         return healthy()
     configure_logging()
+    otel.configure()
     # Imported here: the health check needs none of the walk machinery.
     from policy_atlas.runtime.process import build_runtime, build_worker
 
