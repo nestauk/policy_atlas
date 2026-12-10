@@ -15,14 +15,14 @@ A fresh conversation can go on from this table. One row for each phase of plan �
 | Added by the owner, 9 December: model call sites use the Responses vocabulary | Done; merged into the task branch | 44bebf65, merge a2bd9adc | With Phase 1's gate (one conflict, in a test) | Owner item 11 |
 | 1 foundations | Done | 889b0d3e, 5331d1da, 3279130a | Full `make verify` on the merge commit a2bd9adc: 5,684 passed, 1 failed (the timing test `test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time`, which passes alone and also fails under load on the commit before this task); the steps after the tests run by hand, all pass | Owner item 12 |
 | 2 the migration | Done. Revision `216c9b734c10`, marked not compatible with the release before | 046f3769 (schema, run models, the 16 status places, the migration lock), 7c1f9566 (generated files, one frontend line) | Full `make verify` on 7c1f9566: 5,690 passed, 1 failed (the same timing test, passes alone); the remaining steps by hand, all pass | P14 on a restored copy of staging is still owed (a local stand-in ran) |
-| 3 queue, lease, fencing | Not started | | | |
+| 3 queue, lease, fencing | Done, in one commit (the removal of the in-memory fence and reservations left no green state between the planned checkpoints) | 0444f93b | Full `make verify`: exit 0, 5,731 backend tests passed, frontend checks pass | Owner item 15; one timing test widened (see the handoff) |
 | 4 follow-ons, stop flag, cancel | Not started | | | |
 | 5a common step frame | Not started | | | |
 | 5b three lanes | Not started | | | |
 | 6 stored state, resume | Not started | | | |
 | 7 limiter, pacers, caps | Not started | | | |
 | 8 notices, ticks, streams, jobs | Not started | | | |
-| 9 the browser | Not started | | | |
+| 9 the browser | Part one built on `task/074-frontend` (not yet merged into the task branch): the mock frames, the stream client, the read policy, refetching by stage, the 22 timers, the hidden-tab close, the section-text rule, the agent pane's error code, unknown status and the reload on a newer release, loading. Part two (the visible states of the design annex, the J1 routes on the client) waits for the owner's view of the annex | 2c90ad6d to 6852d129 (10 commits) | `make frontend-verify` on 6852d129: typecheck, lint, 2,307 tests in 167 files, build. Under machine load some gate runs lost one to three tests of the ops app to a 5 s timeout; they pass alone | Annex questions 1 to 3 |
 | 10 infrastructure and deploy | Infra side built on two branches, not yet merged into the task branch: group 1 on `task/074-config` (off `dev`, for its own pull request); group 2 on `task/074-infra` (on top of group 1). The app side (worker entry point, drain, protection calls, the scheduled handler, the three one-off commands, tracing set-up) belongs to the backend phases | Group 1: 7b2737b1 to 4227574f (6). Group 2: 183e78f1 to 7f1d04c0 (13) | On 7f1d04c0: `make -C infra test` 229 passed; deploy shell tests, `audit-paths`, `rules-check` pass. Staging `cdk diff` saved for each group in `research/proofs/` | Owner items 7 to 10, 13, 14 |
 | 11 metrics, logs, tracing, runbooks | Runbooks written (21 alarms and a README in `docs/runbooks/`, on `task/074-infra`); metrics, log lines and tracing not started | 82cfd527 | infra tests 229 passed; `audit-paths`, `rules-check` clean | The lead's read of the runbooks is owed |
 | 12 load-test tooling | Not started | | | |
@@ -81,7 +81,20 @@ unless the row says it is inside the contract.
 | 12 | The rubric's E1 says a model call that times out is requested "at most 3 times in total across all layers". The contract's E1 stops the runner's second try of a step only for a throttle. As built: the call layer sends at most 3 requests, and a step that fails on a timeout is still run once more by the runner, so up to 6 requests | Phase 1 | Keep as built: the second try of a step is what saves a run from one bad minute at a provider, and it is the contract's text. Reword the rubric row to "across the call layers" |
 | 13 | Every deploy rolls every service, workers included, because each image carries its release number. The plan's Decision 10 said a deploy that changes only the API drains no worker; that cannot hold. Effect: on each deploy, workers that hold runs drain (up to 30 minutes in production, 5 on staging) and a run still going then stops at its step end and resumes | Phase 10 | Accept. It is OD2 and OD16 as ruled, applied to every deploy |
 | 14 | Alarm thresholds, all provisional until the load test (21 alarms; the table is in `infra/DEPLOYMENT.md`). Examples: API errors over 5% for 15 minutes; failed or interrupted runs over 20% in an hour; queue wait at the 95th percentile over 600 s; database free memory under 512 MiB; the day's tokens over 85% of the cap | Phase 10 | Keep as provisional; the owner sets the numbers after H3 (contract G2, G9) |
+| 15 | Contract § S6 says nothing updates a run's row between its claim and its end. The plan's Decision 1 stores a Theory of change check that waits behind a run in that run's `queue_payload`, which is such an update (a rare user action, under the task-row-then-run-row lock order). The fence and the lease do not depend on it | Phase 3 | Accept, and reword § S6 to "no worker updates a run's row between its claim and its end; a waiting check may be added to its payload" |
 | 5 | Fonts: a person converts the five Averta files to `woff2` and uploads them to each environment's fonts bucket; the licence's terms on conversion need the owner's confirmation | P18 | Owner confirms the licence; then yes |
+
+## What the browser now needs from the server (Phase 8 builds it)
+
+1. The SSE comment `: replay.done` once after each connection's backlog (without it the client waits 2 s).
+2. `GET /me/events` with `run.status` frames (`task_id`, `capability_run_id`, `capability`, `status`); 429 with `Retry-After` over the stream cap.
+3. 503 `busy` and the firewall's 429, each with `Retry-After`, and the cross-origin headers that expose `Retry-After`.
+4. A response header `X-Release` on every API answer, exposed to the browser; the deploy sets `VITE_RELEASE` when it builds the frontend.
+5. The frames of plan § 2 with exactly those names and fields, each stored frame with its `id:` line. Until `toc.review_changed` exists, the end of a Theory of change review shows only at the next stage frame.
+6. `artefact.section_delta` with `attempt` and `start` together (owner item 1).
+7. The `woff2` Averta files in each environment's fonts bucket; until then the `.otf` second source serves.
+
+Build chunks after L10 (laptop build): the Theory of change result 286 kB and its editor 773 kB, image export 12 kB, and the four information pages 4.5 to 25 kB each, all loaded when opened; the main chunk is 565 kB (183 kB compressed).
 
 ## Alarms that can mislead, as built
 
@@ -164,6 +177,9 @@ staging).
   - Phase 1 (50 files): `deep-reasoner`. It also edited `api/app.py` (the lifespan uses `build_runtime`; a middleware marks a request as "a person is waiting"), which the plan gives to the lead for wiring; the lead read and accepted it.
   - Phase 10 group 2, both halves (`infra/`, `scripts/deploy.sh`, the deploy workflows, `backend/Dockerfile`): `deep-reasoner`.
   - Phase 2 (the migration, run models, `make openapi-sync` and one frontend line, delegated by the lead for this phase): `deep-reasoner`.
+  - Phase 9 part one (`frontend/`, on `task/074-frontend`): `frontend-designer`. It could not load the skill `review-animations` (that skill refuses agent calls); no motion was touched.
+  - Phase 3 (queue, lease, fencing, worker loop, every start surface): `deep-reasoner`, with one Opus helper agent that moved 14 test files to the new helpers.
+  - **For the review to rule on:** in Phase 3 the timings of `test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time` were widened (sleep 4 to 8 s, limit 8 to 18 s), because each option walk took about 8.5 s on the loaded laptop. It checks the same behaviour. It is the timing test that failed under load in every earlier gate.
 - **Actions by hand that the build needs** (each a named exception of the contract unless marked):
   - Store the alarm address in Parameter Store (`/policy_atlas_v3/alerts/email`) in each account before the config deploy; without it the network stack's deploy fails. Then confirm the subscription email and send a test alarm.
   - Make one Bedrock key for each staging identity (`create-service-specific-credential`, 90 days).
@@ -193,6 +209,10 @@ staging).
   - Access triggers: on `task` for `owner_user_id`, `org_id`, `visibility`, `is_public` and `status`; on `app_user` for `org_id`, `is_admin` and `deactivated_at`. No other table decides who may read a task. No access check reads `deactivated_at` today.
   - Until Phase 3 lands, a start that races another start answers 500, not 409: the database now refuses the second run and the start route does not catch it yet.
   - Until the browser states are built, a `queued` run shows the word "Not started" (the status word falls through).
+  - Phase 9: a public task view has no stream, and data under a task is now fresh until the stream marks it stale, so a public view no longer refreshes on focus. The reload for a newer release is blocked by any editable field that holds text, a filled search box included (it leans safe).
+  - Phase 3: the settings are `WORKER_MODE` (`in_process`), `RUN_RESUME` (0), `LEASE_SECONDS` (60), `HEARTBEAT_SECONDS` (10), `CLAIM_SCAN_SECONDS` (15), `CLAIM_STREAK_SECONDS` (90), `RUN_EXECUTOR_MAX` (2; now the cap for one worker), `RUN_CEILING` (the worker cap by default), `STEP_END_WRITE_WAIT_SECONDS` (900), `RELEASE` (0), `DRAIN_SECONDS` (300).
+  - Phase 3: a lost fence raises `FenceLost`, a `BaseException`, so a walk's own `except Exception` cannot swallow it.
+  - Phase 3, open until later phases: follow-ons are queued after the walk before ends, not yet in the same transaction (Phase 4); a step's own transaction still wraps its slow work, so during an outage the step fails and only its end writes wait (Phase 5); the chat verb *add* now runs through the general walk body; a lost run's `queued` or `paused` children are not ended by the interrupt helper (Phase 4 and 5a).
   - Faults in today's resume path that Phase 6 must fix, found by P1: a resumed walk always gets the watch agent, even when it started without one; resume never sets `scope_context` (a resumed Theory of change walk would raise at `runner.py:1072`); a child's parent id is not rebuilt, so a resumed option walk would skip its cut-off check; `follow_on` is dropped on resume.
 - **Knowledge candidates:**
   - A notice sent as its own statement costs about 40% of a small transaction; inside the insert statement about 5%. Postgres takes one database-wide lock for notices at commit.
