@@ -16,13 +16,13 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import parse_qsl, quote, urlparse
 
 import httpx
 import structlog
 
-from policy_atlas.core import tracing
+from policy_atlas.core import limits, tracing
 from policy_atlas.evidence_search.sourcing.acquire import BackendCaps
 
 log = structlog.get_logger()
@@ -193,8 +193,11 @@ class _TransportMixin:
     # override it; 0.0 means no pacing.
     _min_interval_s: float = 0.0
 
-    def _init_transport(self, fetch: _Fetch | None) -> None:
+    def _init_transport(self, fetch: _Fetch | None, pacer: "_SharedPacer | None" = None) -> None:
         self.http_calls = 0
+        # The process's pacer for this provider, when the backend shares one
+        # (``live_search_backends``); otherwise the backend paces itself.
+        self._pacer = pacer
         self._last_request_at: float | None = None
         # Paced admission: one thread at a time sleeps
         # and stamps the last request time, so concurrent callers never send
@@ -284,8 +287,11 @@ class _TransportMixin:
             paced_at = time.perf_counter()
             if shared_pacer is not None:
                 shared_pacer.wait()
+            if self._pacer is not None:
+                self._pacer.wait()
             with self._pace_lock:
-                self._wait_rate_limit()
+                if self._pacer is None:
+                    self._wait_rate_limit()
                 self.http_calls += 1
             sent_at = time.perf_counter()
             try:
@@ -320,7 +326,7 @@ class _TransportMixin:
                     attempt=attempts + 1,
                 )
                 if redacted.status_code == 429:
-                    self._pause_admission(RATE_LIMIT_PAUSE_S)
+                    (self._pacer or self)._pause_admission(RATE_LIMIT_PAUSE_S)
                 _sleep(wait_s)
                 if overton_retry_wait and redacted.status_code == 429:
                     _sleep(OVERTON_MIN_INTERVAL_S)
@@ -346,12 +352,21 @@ def _log_request(host: str, sent_at: float, status_code: int | None, pacing_wait
 
 
 class _SharedPacer(_TransportMixin):
-    """The pacing of ``_TransportMixin`` alone, kept once for the whole process."""
+    """The pacing of ``_TransportMixin`` alone, kept once for the whole process.
+
+    The provider's rate is for the whole deployment, so each live process
+    takes its share: the gap between two requests is the provider's gap
+    times the live processes (``limits.live_workers``).
+    """
 
     def __init__(self, min_interval_s: float) -> None:
-        self._min_interval_s = min_interval_s
+        self._base_interval_s = min_interval_s
         self._last_request_at = None
         self._pace_lock = threading.Lock()
+
+    @property
+    def _min_interval_s(self) -> float:  # type: ignore[override]
+        return self._base_interval_s * limits.live_workers()
 
     def wait(self) -> None:
         """Sleep until the interval has passed since the last request of any caller."""
@@ -362,6 +377,22 @@ class _SharedPacer(_TransportMixin):
 # OpenAlex limits semantic search per key, not per backend object: every backend
 # bundle in the process waits on this one pacer.
 _OPENALEX_SEMANTIC_PACER = _SharedPacer(OPENALEX_SEMANTIC_MIN_INTERVAL_S)
+# The same for every other OpenAlex request and for Overton: one pacer for
+# each provider in the process, shared by every bundle the process builds.
+_OPENALEX_PACER = _SharedPacer(OPENALEX_MIN_INTERVAL_S)
+_OVERTON_PACER = _SharedPacer(OVERTON_MIN_INTERVAL_S)
+
+
+def shared_pacer(provider: Literal["openalex", "overton"]) -> _SharedPacer:
+    """Return the process's pacer of one search provider.
+
+    Args:
+        provider: ``openalex`` or ``overton``.
+
+    Returns:
+        The pacer every live backend of that provider in this process waits on.
+    """
+    return _OPENALEX_PACER if provider == "openalex" else _OVERTON_PACER
 
 
 class OpenAlexLiveBackend(_TransportMixin):
@@ -371,6 +402,8 @@ class OpenAlexLiveBackend(_TransportMixin):
         api_key: OpenAlex API key carried as a query parameter.
         email: Optional polite-pool email carried as ``mailto``.
         fetch: Optional injectable JSON fetcher for tests.
+        pacer: The process's shared pacer for OpenAlex (:func:`shared_pacer`),
+            or ``None`` for a backend that paces only itself.
     """
 
     name = "openalex"
@@ -386,10 +419,17 @@ class OpenAlexLiveBackend(_TransportMixin):
     )
     _min_interval_s = OPENALEX_MIN_INTERVAL_S
 
-    def __init__(self, api_key: str, *, email: str | None = None, fetch: _Fetch | None = None):
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        email: str | None = None,
+        fetch: _Fetch | None = None,
+        pacer: _SharedPacer | None = None,
+    ):
         self._api_key = api_key
         self._email = email
-        self._init_transport(fetch)
+        self._init_transport(fetch, pacer)
 
     def search(
         self,
@@ -649,6 +689,8 @@ class OvertonLiveBackend(_TransportMixin):
     Args:
         api_key: Overton API key carried as a query parameter.
         fetch: Optional injectable JSON fetcher for tests.
+        pacer: The process's shared pacer for Overton (:func:`shared_pacer`),
+            or ``None`` for a backend that paces only itself.
     """
 
     name = "overton"
@@ -657,12 +699,14 @@ class OvertonLiveBackend(_TransportMixin):
     caps = BackendCaps(has_snowball=False, has_title_lookup=False, has_fetch_by_id=True)
     _min_interval_s = OVERTON_MIN_INTERVAL_S
 
-    def __init__(self, api_key: str, *, fetch: _Fetch | None = None):
+    def __init__(
+        self, api_key: str, *, fetch: _Fetch | None = None, pacer: _SharedPacer | None = None
+    ):
         self._api_key = api_key
         # Per thread: the search loop sends several searches at once and reads
         # each search's counts in the thread that ran it.
         self._last = threading.local()
-        self._init_transport(fetch)
+        self._init_transport(fetch, pacer)
 
     @property
     def last_pages(self) -> int | None:
@@ -911,8 +955,10 @@ def live_search_backends(
         raise RuntimeError("OVERTON_API_KEY is required for live search")
     email = os.environ.get("OPENALEX_EMAIL")
     return [
-        OpenAlexLiveBackend(openalex_key, email=email, fetch=openalex_fetch),
-        OvertonLiveBackend(overton_key, fetch=overton_fetch),
+        OpenAlexLiveBackend(
+            openalex_key, email=email, fetch=openalex_fetch, pacer=shared_pacer("openalex")
+        ),
+        OvertonLiveBackend(overton_key, fetch=overton_fetch, pacer=shared_pacer("overton")),
     ]
 
 
