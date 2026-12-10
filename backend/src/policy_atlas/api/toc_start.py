@@ -561,13 +561,37 @@ def write_waiting_checks(conn: Connection, *, task_id: uuid.UUID, ended_run_id: 
     Returns:
         Whether a check walk was queued.
     """
-    from policy_atlas.core import events
-
     task_lock(conn, task_id)
     pending = _pending(conn, ended_run_id)
     if not pending:
         return False
     _set_pending(conn, ended_run_id, [])
+    return queue_waiting_checks(conn, task_id=task_id, entries=pending)
+
+
+def queue_waiting_checks(
+    conn: Connection, *, task_id: uuid.UUID, entries: list[dict[str, Any]]
+) -> bool:
+    """Queue checks that wait: one check walk for the oldest mode, or behind the active walk.
+
+    The oldest entry's mode takes every entry of that mode (their links and
+    studies merged, the first entry's user); entries of another mode wait on
+    the new walk. While another walk is active the entries wait behind it, in
+    its ``queue_payload``. Call with the task row locked.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        task_id: The task.
+        entries: The checks, oldest first (``links``, ``mode``, ``studies``, ``by``).
+
+    Returns:
+        Whether a check walk was queued.
+    """
+    from policy_atlas.core import events
+
+    pending = entries
+    if not pending:
+        return False
     active = active_parentless_walk(conn, task_id)
     if active is not None:
         moved = _pending(conn, active["capability_run_id"])
