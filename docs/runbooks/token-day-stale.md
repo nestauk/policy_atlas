@@ -2,8 +2,9 @@
 
 ## What this alarm means
 
-The day's token figure is more than 1,200 seconds (20 minutes) old. The scheduled
-function `policy-atlas-v3-scheduled` should refresh it every 5 minutes. The figure is
+The day's token figure is more than 1,200 seconds (20 minutes) old, or no figure has
+arrived for 5 minutes (the alarm counts no data as stale). The scheduled function
+`policy-atlas-v3-scheduled` should refresh it every 5 minutes. The figure is
 `TokenDayAgeSeconds`. While the figure is old, the token guard opens: it lets every new
 run through, even near the daily token cap. Users feel nothing now; if the day then
 reaches the cap, runs in progress fail half-way.

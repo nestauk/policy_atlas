@@ -68,14 +68,16 @@ def test_staging_alarms_do_not_email_and_production_alarms_do():
 def test_app_metric_alarms_wait_quietly_for_data_and_times_read_the_95th_percentile():
     alarms = _alarms(APP)
     for slug in ("runs-waiting", "queue-wait-p95", "first-event-p95", "token-day-share", "token-day-stale"):
-        assert alarms[slug]["TreatMissingData"] == "notBreaching", slug
+        assert alarms[slug]["TreatMissingData"] == (
+            "breaching" if slug == "token-day-stale" else "notBreaching"), slug
         assert alarms[slug]["Namespace"] == "PolicyAtlas", slug
         assert alarms[slug]["Dimensions"] == [{"Name": "Environment", "Value": "staging"}], slug
     assert alarms["queue-wait-p95"]["ExtendedStatistic"] == "p95"
     assert alarms["first-event-p95"]["ExtendedStatistic"] == "p95"
     assert alarms["queue-wait-p95"]["MetricName"] == "QueueWaitSeconds"
     assert alarms["first-event-p95"]["MetricName"] == "TimeToFirstEventSeconds"
-    # No task at all reports no samples, so there missing data is the alarm.
+    # No task at all reports no samples, and a scheduled function that stopped
+    # publishes no token figure: there missing data is the alarm.
     assert alarms["api-no-tasks"]["TreatMissingData"] == "breaching"
 
 

@@ -987,7 +987,8 @@ load test** measures real values. Each alarm's description names its runbook:
 The application's own figures are published by the app as Embedded Metric
 Format (EMF: a JSON log line that CloudWatch turns into a metric) in namespace
 `PolicyAtlas`, dimension `Environment` (`staging`, `prod`). Until the app
-publishes a figure, its alarm sees no data and stays quiet.
+publishes a figure, its alarm sees no data and stays quiet, except
+`token-day-stale`: no token figure at all means it is stale, so that alarm fires.
 
 | Alarm (`policy-atlas-v3-…`) | Kind | Watches | Fires when (provisional) | Runbook |
 |---|---|---|---|---|
@@ -1011,7 +1012,7 @@ publishes a figure, its alarm sees no data and stays quiet.
 | `scheduled-function-errors` | act this week | scheduled function `Errors` | 3 or more in 15 min (every token read failed) | `docs/runbooks/scheduled-function-errors.md` |
 | `nat-network-out` | act this week | NAT instances' network out (exists, network stack) | over 1 GB per 5 min for 15 min | `docs/runbooks/nat-network-out.md` |
 | `token-day-share` | act this week | app `WeightedTokensDay` | over 85% of the daily cap (production 310 million, staging 600 million); new runs wait | `docs/runbooks/token-day-share.md` |
-| `token-day-stale` | act this week | app `TokenDayAgeSeconds` | over 1,200 s (the guard then lets runs through) | `docs/runbooks/token-day-stale.md` |
+| `token-day-stale` | act this week | app `TokenDayAgeSeconds` | over 1,200 s, or no figure at all for 5 min (the guard then lets runs through) | `docs/runbooks/token-day-stale.md` |
 
 The failed-deploy rules publish to the topic through EventBridge, so the topic
 admits `events.amazonaws.com` as well as CloudWatch, Budgets and cost alerts.
@@ -1196,8 +1197,8 @@ web server.
 
 **Which environments use it.** `backend.ingest_mode` in `pa_config.json`, per
 environment: `queued` sends documents to the function, `in_process` reads them
-inside the API task as before. Today staging is `queued` and production is
-`in_process`. The queue and function exist in both; in `in_process` mode nothing
+inside the API task as before. Today both staging and production are `queued`.
+The queue and function exist in both; in `in_process` mode nothing
 is sent to them. Changing the value is a config edit plus a deploy.
 
 **Alarms.** Three CloudWatch alarms watch this work. They email through the

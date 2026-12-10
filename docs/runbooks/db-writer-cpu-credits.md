@@ -4,9 +4,10 @@
 
 The database writer `policy-atlas-v3-db-writer` has fewer than 50 CPU (Central Processing
 Unit, processor) credits left. The writer is a burstable size: it earns credits while
-quiet and spends them to run above its base speed. At zero it can no longer burst, so
-queries slow down, or AWS (Amazon Web Services) charges for the extra processor time,
-depending on how the instance is set. Users do not feel it yet.
+quiet and spends them to run above its base speed. At zero the writer has used its
+processor credits. What follows (slower queries, or a charge from AWS, Amazon Web
+Services, for the extra processor time) depends on the instance's credit mode, which this
+runbook does not state. Users do not feel it yet.
 
 ## Which on-call question it answers
 

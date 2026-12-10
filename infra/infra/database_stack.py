@@ -162,7 +162,8 @@ class DatabaseStack(Stack):
             alarm_name=prefixed(name_prefix, "policy-atlas-v3-db-writer-cpu-credits"),
             alarm_description=(
                 "Act this week: the Aurora writer's CPU credit balance fell below 50; at "
-                "zero it is throttled. Runbook: docs/runbooks/db-writer-cpu-credits.md"
+                "zero the writer has used its processor credits. "
+                "Runbook: docs/runbooks/db-writer-cpu-credits.md"
             ),
             metric=cloudwatch.Metric(
                 namespace="AWS/RDS",

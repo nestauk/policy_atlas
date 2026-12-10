@@ -279,7 +279,9 @@ class Monitoring(Construct):
         self._add("token-day-stale", ACT_THIS_WEEK,
             "The day's token figure is more than 20 minutes old, so the guard lets runs through.",
             app_metric("TokenDayAgeSeconds", "Maximum", five),
-            threshold=1200, periods=1)
+            threshold=1200, periods=1,
+            # A function that stops altogether publishes nothing: that is stale too.
+            missing=cloudwatch.TreatMissingData.BREACHING)
 
         self._dashboard(watched, app_metric, alb, writer, token_day_config, name_prefix)
 
