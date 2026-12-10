@@ -32,6 +32,11 @@ const reads = vi.hoisted(() => {
   };
 });
 
+/** The runs this tab asked to stop, with the status the cancel answered. */
+const stopsAsked = vi.hoisted(() => new Map<string, string>());
+
+vi.mock("../api/mutations", () => ({ useStopsAsked: () => stopsAsked }));
+
 vi.mock("../api/queries", () => ({
   useTask: () => ({ data: { task_id: "t1", latest_run: null } }),
   useConversations: () => ({ isSuccess: true, data: { data: [{ id: "ta-1", kind: "task_agent", title: "Task Agent", closed_at: null }] } }),

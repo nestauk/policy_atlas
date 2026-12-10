@@ -1018,12 +1018,19 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       return json({ detail: "resource not found" }, 404);
     }
     // A repeated cancel, or one of an ended run, answers with the run as it is.
-    if (["queued", "running", "paused"].includes(currentRun.status)) {
+    const stopNow = () => {
       finishRun("aborted");
       mockRunCancelled = true;
-      const runId = currentRun.capability_run_id;
+      const runId = currentRun?.capability_run_id ?? MOCK_RUN_ID;
       broadcastTask((nextSequence) => runStatus("aborted", nextSequence(), runId));
+    };
+    if (mockState === "stopping" && currentRun.status === "running") {
+      // A running run finishes its step first: the answer still says running.
+      const answer = json(currentRun, 202);
+      void pace(8000).then(stopNow);
+      return answer;
     }
+    if (["queued", "running", "paused"].includes(currentRun.status)) stopNow();
     return json(currentRun, 202);
   }
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/runs`)) {

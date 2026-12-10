@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
+import { useStopsAsked } from "../api/mutations";
 import { useConversations, useTask } from "../api/queries";
 import { Figures } from "../lib/figures";
 import { useNow } from "../lib/freshness";
@@ -36,6 +37,9 @@ const NO_STREAM = createInitialRunStreamState();
 /** The separator between items. A no-break space binds each "·" to the word
  *  before it, so a separator never starts a line. */
 const SEP = " · ";
+
+/** The line while a running run finishes its step after a stop was asked. */
+export const STOPPING_LINE = "Stopping after this step.";
 
 /** The sidebar shows from `md` up (`ChatSidePanel` is `max-md:hidden`);
  *  below it the Agent tab is the way to the agent. */
@@ -220,20 +224,24 @@ export function RunStatusBar() {
 
   const shownRun = task.data?.active_run?.capability_run_id === run?.id ? task.data?.active_run : latestRun;
   const waitWords = waiting ? waitingLine(shownRun?.capability_run_id === run?.id ? shownRun?.waiting_reason : null) : null;
-  const barWords = waitWords ?? words;
-  const [head = "", ...restParts] = waitWords !== null ? waitWords.split(/(?<=\.) /) : words.split(" · ");
+  // A stop asked of a running run: it finishes its step first.
+  const stopsAsked = useStopsAsked(taskId);
+  const stopping = run?.status === "running" && stopsAsked.get(run.id) === "running";
+  const lineWords = waitWords ?? (stopping ? STOPPING_LINE : null);
+  const barWords = lineWords ?? words;
+  const [head = "", ...restParts] = lineWords !== null ? lineWords.split(/(?<=\.) /) : words.split(" · ");
   const now: Shown | null =
     open && run !== null
       ? {
           head,
-          rest: restParts.join(waitWords !== null ? " " : " · "),
-          sep: waitWords !== null ? " " : SEP,
+          rest: restParts.join(lineWords !== null ? " " : " · "),
+          sep: lineWords !== null ? " " : SEP,
           still: waiting,
           words: barWords,
           paused,
           elapsed: waiting ? "" : formatElapsed(elapsedSeconds(chainStart ?? run.startedAt, run.pausedAt, nowMs, run.pausedMs)),
-          key: waiting ? `waiting-${barWords}` : paused ? "paused" : (row?.key ?? "start"),
-          link: waiting ? null : link,
+          key: lineWords !== null ? lineWords : paused ? "paused" : (row?.key ?? "start"),
+          link: lineWords !== null ? null : link,
         }
       : null;
   // Kept as the status bar closes, so it folds away with its last words.

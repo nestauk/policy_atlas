@@ -2,7 +2,7 @@ import { PaperclipIcon } from "../../ui/brand/icons";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { UPLOAD_MESSAGE, uploadMessage, useTocUpload, useTocUploading } from "../../api/mutations";
+import { UPLOAD_MESSAGE, uploadMessage, useCancelRun, useStopsAsked, useTocUpload, useTocUploading } from "../../api/mutations";
 import { useCheckIns, useDecisions, useFunnel, usePlan, useRuns, useTask, useToc, useTocUploadFile, useTocUploads } from "../../api/queries";
 import { useComposerSeed } from "../../lib/composerSeed";
 import { scrub } from "../../lib/scrub";
@@ -29,7 +29,7 @@ import type {
 } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
-import { conflictSentences, errorCode, isConflictCode } from "../../lib/errors";
+import { actionFailedNotice, conflictSentences, errorCode, isConflictCode } from "../../lib/errors";
 import { ReauthRedirect, ReconnectingBanner } from "../../ui/feedback";
 import { Arrival, ArrivalProvider, useFirstPaintDone } from "../../ui/motion/arrivals";
 import { prefersReducedMotion } from "../../ui/motion/motion";
@@ -1033,6 +1033,20 @@ export function TaskAgentPane({
     isToc &&
     waitsForCheck(stream.run, stream.stages, liveRead?.toc_walk, liveRunId !== undefined && tocChain.joined.has(liveRunId), nowMs);
 
+  // Stop, for the owner, until a stop is asked: a running run then finishes
+  // its step, and the run status bar says so.
+  const cancel = useCancelRun(taskId);
+  const stopsAsked = useStopsAsked(taskId);
+  const stopAsked = liveRunId !== undefined && stopsAsked.has(liveRunId);
+  const stop =
+    isOwner && liveRunId !== undefined && runInProgress(stream.run?.status) && !stopAsked
+      ? {
+          onStop: () => cancel.mutate(liveRunId),
+          busy: cancel.isPending,
+          notice: cancel.isError ? actionFailedNotice(cancel.error, "The run could not be stopped. Try again.") : null,
+        }
+      : undefined;
+
   // The run trace: the one place the live run
   // shows, in the Agent tab and the sidebar alike.
   const liveTrace =
@@ -1057,6 +1071,8 @@ export function TaskAgentPane({
         onSeePlan={onReviewPlan}
         streamOpen={stream.connectionStatus === "connected"}
         awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
+        stop={stop}
+        stoppedByYou={stopAsked}
       />
     );
   // The thread's block the live card stands in: its own walk's, or, for a

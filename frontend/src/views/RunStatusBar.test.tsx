@@ -17,6 +17,11 @@ const taskRead = vi.hoisted(() => ({
   latestRun: null as { capability_run_id: string; status: string; waiting_reason?: string | null } | null,
 }));
 
+/** The runs this tab asked to stop, with the status the cancel answered. */
+const stopsAsked = vi.hoisted(() => new Map<string, string>());
+
+vi.mock("../api/mutations", () => ({ useStopsAsked: () => stopsAsked }));
+
 vi.mock("../api/queries", () => ({
   useTask: () => ({
     data: taskRead.loaded ? { task_id: "t1", latest_run: taskRead.latestRun } : undefined,
@@ -479,5 +484,27 @@ describe("RunStatusBar while a run waits to start", () => {
     live("sources", stream("queued", { run: { id: "r1", status: "queued", startedAt: ago(600), queuedAt: ago(1) }, stages: [] }));
     renderStrip();
     expect(statusBar()).toHaveAttribute("data-open", "false");
+  });
+});
+
+describe("RunStatusBar after a stop was asked", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    vi.mocked(taskLive.useMountedTraces).mockReturnValue(0);
+    taskRead.loaded = true;
+    taskRead.latestRun = null;
+    stubWide(false);
+  });
+  afterEach(() => {
+    stopsAsked.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("says the run stops after this step while it finishes the step", () => {
+    stopsAsked.set("r1", "running");
+    live("sources", stream("running"));
+    renderStrip();
+    expect(flat(within(statusBar()).getByRole("button").children[1]?.textContent)).toBe("Stopping after this step.");
   });
 });

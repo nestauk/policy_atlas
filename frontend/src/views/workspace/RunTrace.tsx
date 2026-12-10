@@ -1,10 +1,11 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Figures } from "../../lib/figures";
 import { STALL_AFTER_MS, useFreshness, useNow } from "../../lib/freshness";
 import { scrub } from "../../lib/scrub";
 import type { PlanDraft, RunStatus, StageEntry, StageLiveness, TaskAgentThreadRun } from "../../store";
+import { Button } from "../../ui/brand/Button";
 import { Card, LiveMark, StatusMark, type StatusTone } from "../../ui/brand/Card";
 import { cn } from "../../ui/brand/cn";
 import { Collapse } from "../../ui/motion/Collapse";
@@ -278,6 +279,64 @@ function SpineRow({
   );
 }
 
+/** The trace's last row once the reader stopped the run. */
+export const STOPPED_BY_YOU_LINE = "You stopped this run.";
+
+/**
+ * Stop for the run, in the trace header's quiet slot (where "Show steps"
+ * sits once a run ends): one quiet text button, and on a press a confirm in
+ * place, the archive confirm's form (the sentence, an outline "Stop run"
+ * and a ghost "Keep running"). The confirm takes the focus on its safe
+ * answer; "Keep running" gives it back to Stop.
+ */
+function StopControl({ onStop, busy, notice }: { onStop: () => void; busy: boolean; notice: string | null }) {
+  const [asked, setAsked] = useState(false);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const stopRef = useRef<HTMLButtonElement>(null);
+  const [returnFocus, setReturnFocus] = useState(false);
+  useEffect(() => {
+    if (asked) keepRef.current?.focus();
+    else if (returnFocus) stopRef.current?.focus();
+  }, [asked, returnFocus]);
+  return (
+    <>
+      {asked ? (
+        <span role="group" aria-label="Stop the run" className={cn("mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5", WORDS_INDENT)}>
+          <span className="mr-auto text-body text-ink">Stop this run? Work finished so far is kept.</span>
+          <Button variant="outline" size="sm" disabled={busy} onClick={onStop}>
+            Stop run
+          </Button>
+          <Button
+            ref={keepRef}
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setReturnFocus(true);
+              setAsked(false);
+            }}
+          >
+            Keep running
+          </Button>
+        </span>
+      ) : (
+        <button
+          ref={stopRef}
+          type="button"
+          onClick={() => setAsked(true)}
+          className={cn(QUIET_CONTROL_CLASS, "mt-0.5 text-meta", WORDS_INDENT)}
+        >
+          Stop
+        </button>
+      )}
+      {notice !== null && (
+        <p role="alert" className={cn("mt-1.5 text-body text-red", WORDS_INDENT)}>
+          {notice}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Whether the ended words are a status word ("Report ready", "Stopped")
  *  that takes the label style, or a sentence that keeps its case. */
 function isStateWord(words: string): boolean {
@@ -397,6 +456,12 @@ type TraceProps = {
   /** `TaskOut.awaiting_shortlist_review`: a finished longlist or shortlist
    *  walk reads as paused, with the guidance under its top line. */
   awaitingShortlistReview?: boolean;
+  /** Stop, for the task's owner while the run waits, runs or is paused and
+   *  no stop was asked yet: the press, whether it is on its way, and its
+   *  failure's notice. */
+  stop?: { onStop: () => void; busy: boolean; notice: string | null };
+  /** This tab asked to stop the run: once it has ended, the trace says so. */
+  stoppedByYou?: boolean;
 };
 
 /**
@@ -426,6 +491,8 @@ function TraceCard({
   onSeePlan,
   streamOpen = true,
   awaitingShortlistReview = false,
+  stop,
+  stoppedByYou = false,
   past = false,
 }: TraceProps & { past?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -550,6 +617,10 @@ function TraceCard({
         {ended?.guidance !== undefined && (
           <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{ended.guidance}</p>
         )}
+        {ended !== null && status === "aborted" && stoppedByYou && (
+          <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{STOPPED_BY_YOU_LINE}</p>
+        )}
+        {ended === null && stop !== undefined && <StopControl {...stop} />}
         {/* Ended, the steps fold behind one quiet control under the words.
             It stays where it is when the rows open below
             it, so the pointer that opened them can close them. */}

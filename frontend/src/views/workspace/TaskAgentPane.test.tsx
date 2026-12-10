@@ -50,6 +50,8 @@ vi.mock("../../api/mutations", async (importOriginal) => {
     useStartRun: vi.fn(),
     usePatchPlan: vi.fn(),
     useAnswerCheckIn: vi.fn(),
+    useCancelRun: vi.fn(() => ({ mutate: vi.fn(), isPending: false, isError: false, error: null })),
+    useStopsAsked: vi.fn(() => new Map()),
   };
 });
 
@@ -1181,6 +1183,51 @@ describe("TaskAgentPane — the run trace", () => {
     expect(screen.queryByRole("button", { name: "Minimise" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Show the analysis run" })).toBeNull();
     expect(screen.queryByText("RUNNING")).toBeNull();
+  });
+
+  it("offers the owner Stop with a confirm in the pane, and stops the run on Stop run", async () => {
+    const mutate = vi.fn();
+    vi.mocked(mutations.useCancelRun).mockReturnValue({ mutate, isPending: false, isError: false, error: null } as unknown as ReturnType<typeof mutations.useCancelRun>);
+    renderPane();
+    const trace = screen.getByRole("region", { name: "Analysis run" });
+    await userEvent.click(within(trace).getByRole("button", { name: "Stop" }));
+    const confirm = within(trace).getByRole("group", { name: "Stop the run" });
+    expect(confirm).toHaveTextContent("Stop this run? Work finished so far is kept.");
+    expect(within(confirm).getByRole("button", { name: "Keep running" })).toHaveFocus();
+    await userEvent.click(within(confirm).getByRole("button", { name: "Stop run" }));
+    expect(mutate).toHaveBeenCalledWith(LIVE);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("puts the confirm away on Keep running, with Stop back", async () => {
+    renderPane();
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await userEvent.click(screen.getByRole("button", { name: "Keep running" }));
+    expect(screen.queryByRole("group", { name: "Stop the run" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toHaveFocus();
+  });
+
+  it("offers Stop for a waiting or paused run, and none to a reader who is not the owner", () => {
+    const view = renderPane({ runStatus: "queued", stream: liveStream({ run: { id: LIVE, status: "queued", startedAt: "2026-11-05T09:30:00Z" }, stages: [] }) });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    view.unmount();
+    const paused = renderPane({ runStatus: "paused", stream: liveStream({ run: { id: LIVE, status: "paused", startedAt: "2026-11-05T09:30:00Z" } }) });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    paused.unmount();
+    renderPane({ isOwner: false });
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("takes Stop away once a stop was asked, and says the reader stopped the run when it ends", () => {
+    vi.mocked(mutations.useStopsAsked).mockReturnValue(new Map([[LIVE, "running"]]));
+    const view = renderPane();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    view.unmount();
+    renderPane({ runStatus: "aborted", stream: liveStream({ run: { id: LIVE, status: "aborted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } }) });
+    const trace = screen.getByRole("region", { name: "Analysis run" });
+    expect(trace).toHaveTextContent("Stopped");
+    expect(trace).toHaveTextContent("You stopped this run.");
+    vi.mocked(mutations.useStopsAsked).mockReturnValue(new Map());
   });
 
   it("folds a past run to its status word, wall time and Read it", () => {
