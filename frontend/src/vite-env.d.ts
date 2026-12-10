@@ -22,6 +22,15 @@ interface ImportMetaEnv {
    */
   readonly VITE_DEV_TOKEN?: string;
   /**
+   * The in-app feedback elements that are on: a comma-separated list such as
+   * `"citation_flag,problem_report"` (see `src/lib/feedback.ts`). Unset or
+   * empty means that every element is off. The API reads the same list from
+   * `POLICY_ATLAS_FEEDBACK`.
+   */
+  readonly VITE_FEEDBACK?: string;
+  /** The git tag or commit of this build. Shown in "Report a problem". */
+  readonly VITE_PA_VERSION?: string;
+  /**
    * The firewall's CAPTCHA for the waitlist form: the application integration URL
    * (the form loads `<url>/jsapi.js`) and the API key. `scripts/deploy.sh` reads both
    * from the AWS account, only when the firewall's CAPTCHA is on. Both are public by

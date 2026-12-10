@@ -122,6 +122,10 @@ class TocLinkOut(BaseModel):
     evidence_sentence: str | None
     #: The documents (task source snapshot ids) the evidence sentence cites.
     evidence_cites: list[uuid.UUID]
+    #: The version of the evidence that a rating of this link is about; null
+    #: until a check has written the evidence sentence. It changes when a check
+    #: writes a new sentence or counts another set of judgements.
+    evidence_version: str | None = None
     #: Who last edited it (a display name) and when; null when nobody has.
     edited_by: str | None = None
     edited_at: datetime | None = None

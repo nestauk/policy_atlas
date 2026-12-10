@@ -106,6 +106,33 @@ def test_cors_preflight_allows_the_waf_captcha_token_header_with_content_type(
     assert {"content-type", "x-aws-waf-token"} <= allowed
 
 
+def test_cors_preflight_allows_every_method_that_a_route_uses(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A route whose method CORS refuses works same-origin (local, tests) and fails
+    in a deployed browser, where the API is on another origin: the profile PUT did.
+    """
+    del engine
+    settings = Settings(
+        "http://dev-issuer.local",
+        "cors-test",
+        None,
+        init(tmp_path / "issuer"),
+        "http://app.example.test",
+        os.environ["DATABASE_URL"],
+    )
+    with _client(settings) as client:
+        paths = client.app.openapi()["paths"]  # type: ignore[attr-defined]
+        methods = {method.upper() for operations in paths.values() for method in operations}
+        assert "PUT" in methods  # the app's own routes are read, not only the probe
+        for method in sorted(methods):
+            preflight = client.options(
+                "/probe",
+                headers={"Origin": settings.app_origin, "Access-Control-Request-Method": method},
+            )
+            assert preflight.status_code == 200, method
+
+
 @contextmanager
 def _client(settings: Settings) -> Iterator[TestClient]:
     """Run a small D.3-like protected surface with the real application lifespan."""

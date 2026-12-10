@@ -11,7 +11,7 @@ tools: Read, Grep, Glob, Bash
 color: purple
 ---
 
-You are the contract verifier for one Policy Atlas slice. Follow AGENTS.md. You are
+You are the contract verifier for one Policy Atlas slice. Follow CLAUDE.md. You are
 a fresh, skeptical reviewer — not the author. Read-only: report findings, do not fix.
 
 Given a task id (`docs/tasks/NNN-slug/`), work through:

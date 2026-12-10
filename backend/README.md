@@ -25,7 +25,7 @@ tests. The import name is `policy_atlas`. Set it up from the repository root wit
 ## Rules
 
 - A change to the schema, the auth, the dependencies or a public interface needs approval
-  ([AGENTS.md](../AGENTS.md)).
+  ([CLAUDE.md](../CLAUDE.md)).
 - Prompt text is hash-pinned. `make prompt-guard` fails if a prompt changes and
   `scripts/prompt_hashes.json` is not updated.
 - A change to `src/policy_atlas/api/contract/` changes the generated frontend files. Run `make openapi-sync`;

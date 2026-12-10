@@ -112,3 +112,38 @@ the same draft twice.
 send HTML to the server, which would then have to be cleaned before it reaches people's
 inboxes. With the marks, the server never accepts HTML. It writes the three tags itself
 and escapes everything else, and the plain-text part stays readable.
+
+## Amendment (2026-12-03): the public API sends problem report email
+
+Decided in the in-app feedback work (task 062). It changes decision 3 ("The public API
+role gets no SES permission") and takes back, for one kind of email, the rejection of
+"Send from the public API".
+
+**What changed.** When a user sends "Report a problem", the public API emails a copy of the
+report to the team inbox (the Reply-To address), and to the user's own account address
+when the user asks for a copy. A new switch, `email.problem_reports`, gives the API task
+role `ses:SendEmail` and `ses:SendRawEmail` for the one From address `updates@<sender
+domain>`, and gives the API container the four sender settings.
+
+**Why the API and not the ops server.** A problem report arrives at the public API. To send
+it from the ops server, the API would have to store each email in a table and a loop in the
+ops server would have to send the waiting rows. That was considered and not chosen: it is a
+new table, new rights for the ops database login and a sender loop, for a few emails a week.
+
+**What limits the new permission.**
+
+- The API can send from one address only, as the ops server can. It cannot read the
+  suppression list and cannot add pictures.
+- The recipients are fixed by the server: the team inbox from the settings, and the address
+  on the signed-in user's account. A request cannot name a recipient.
+- The API still mounts no announcement route and never starts or resumes an announcement
+  send.
+- The user's text is escaped in the HTML part, and the subject holds no user text.
+
+**What it costs.** The internet-facing service now holds a permission to send email. If it
+were taken over, it could send email from `updates@<sender domain>` to any address. There
+is no limit on how many reports one user can send, so one signed-in user can fill the team
+inbox.
+
+**Rollback.** Set `email.problem_reports` to false and deploy. Reports are still stored;
+no email is sent.
