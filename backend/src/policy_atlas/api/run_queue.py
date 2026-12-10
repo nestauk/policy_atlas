@@ -8,18 +8,21 @@ worker (:mod:`policy_atlas.runtime.worker`) claims the row and runs it with
 
 from __future__ import annotations
 
+import functools
 import uuid
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.contract.runs import WaitingReason
+from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events, tracing
 from policy_atlas.core.schema import capability_run, task, task_plan
-from policy_atlas.runtime import fencing
+from policy_atlas.runtime import fencing, stops
+from policy_atlas.runtime.runner import WalkEnd
 from policy_atlas.runtime.worker import (
     QUEUE_PAYLOAD_VERSION,
     Claim,
@@ -237,16 +240,144 @@ def waiting_reason(
     return None
 
 
+# --- cancelling a run ----------------------------------------------------------
+
+
+def cancel_run(
+    engine: Engine, conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID, actor: str
+) -> str | None:
+    """Cancel one run, in the caller's transaction.
+
+    Takes the task row, then the run's row (``FOR NO KEY UPDATE``). Sets the
+    stop flag (``cancel``) on the run and every walk under it that has not
+    ended. A ``queued`` run ends ``aborted`` at once; a ``paused`` one as a
+    check-in's abort answer ends it. A ``running`` run ends ``aborted`` at its
+    next step end, or at once from a join, on the worker that holds it. A
+    cancelled run starts nothing after it; the Theory of change checks that
+    waited behind it are still queued, unless the run is itself a check (its
+    Stop drops them, as Stop always has). A run that has ended is left as it is.
+
+    Args:
+        engine: Database engine (a paused run's state is read through it).
+        conn: A connection inside the caller's transaction.
+        task_id: The task.
+        run_id: The run (a parentless walk).
+        actor: Who cancelled it, for the log.
+
+    Returns:
+        The run's status before the cancel, or ``None`` when ``run_id`` is not
+        a parentless walk of the task.
+    """
+    from policy_atlas.api import continuation
+    from policy_atlas.api.toc_start import clear_queue, walk_kind
+    from policy_atlas.runtime.toc_plan import TOC_WALK_CHECK
+
+    task_lock(conn, task_id)
+    row = conn.execute(
+        select(capability_run.c.status, capability_run.c.parent_capability_run_id)
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == run_id)
+        .with_for_update(key_share=True)
+    ).one_or_none()
+    if row is None or row.parent_capability_run_id is not None:
+        return None
+    if row.status not in ("queued", "running", "paused"):
+        return str(row.status)
+    if walk_kind(conn, task_id=task_id, capability_run_id=run_id) == TOC_WALK_CHECK:
+        clear_queue(conn, task_id)
+    stops.cancel_tree(conn, root_id=run_id)
+    if row.status == "paused" and continuation.abort_paused(
+        engine, conn, task_id=task_id, capability_run_id=run_id, actor=actor
+    ):
+        continuation.end_walk_tree(conn, task_id=task_id, root_id=run_id, status="aborted")
+        _write_waiting_checks(conn, task_id=task_id, ended_run_id=run_id)
+    elif row.status != "running":
+        end_cancelled(conn, task_id=task_id, run_id=run_id)
+    log.info(
+        "run.cancelled",
+        task_id=str(task_id),
+        capability_run_id=str(run_id),
+        status=row.status,
+        actor=actor,
+    )
+    return str(row.status)
+
+
+def end_cancelled(conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID) -> None:
+    """End a cancelled run and every walk under it ``aborted``, in the caller's transaction.
+
+    Its plan goes to the state a check-in's abort gives it; the Theory of
+    change checks that waited behind it are queued.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        task_id: The task.
+        run_id: The run.
+    """
+    from policy_atlas.api import continuation
+
+    task_lock(conn, task_id)
+    _abandon_plan_of_cancelled(conn, task_id=task_id, run_id=run_id)
+    continuation.end_walk_tree(conn, task_id=task_id, root_id=run_id, status="aborted")
+    _write_waiting_checks(conn, task_id=task_id, ended_run_id=run_id)
+
+
+def _abandon_plan_of_cancelled(conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID) -> None:
+    """Flip a cancelled run's plan to ``abandoned``, as a check-in's abort answer does.
+
+    Only for a walk that could meet a check-in: one run unattended (a
+    longlist, shortlist or assessment walk, any walk of an unattended plan, a
+    Theory of change walk) never pauses, so a check-in's abort never reaches
+    it, and its plan stays as it is. The plan is the run's own version, and a
+    version a check-in amended it to.
+    """
+    run = conn.execute(
+        select(
+            capability_run.c.plan_version,
+            capability_run.c.queue_payload,
+            task_plan.c.payload,
+        )
+        .select_from(
+            capability_run.join(task_plan, task_plan.c.plan_id == capability_run.c.plan_id)
+        )
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == run_id)
+    ).one_or_none()
+    if (
+        run is None
+        or (run.queue_payload or {}).get("unattended")
+        or (run.payload or {}).get("steering_mode") == "unattended"
+    ):
+        return
+    conn.execute(
+        update(task_plan)
+        .where(task_plan.c.task_id == task_id)
+        .where(task_plan.c.status == "approved")
+        .where(task_plan.c.version >= run.plan_version)
+        .values(status="abandoned")
+    )
+
+
+def _write_waiting_checks(conn: Connection, *, task_id: uuid.UUID, ended_run_id: uuid.UUID) -> None:
+    from policy_atlas.api.toc_start import write_waiting_checks
+
+    write_waiting_checks(conn, task_id=task_id, ended_run_id=ended_run_id)
+
+
 # --- the worker's side -------------------------------------------------------
 
 
 def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bool) -> None:
     """Run one claimed run to its end on this worker thread.
 
-    A run whose worker's lease ran out is marked ``interrupted`` (resume off),
-    or, with resume on, continued through :func:`resume_lost_run`. A run that
-    continues after a check-in is continued from its pause. Any other run is
-    walked from its start, then the runs that follow it are queued.
+    The stop flag is read first: a run cancelled while its worker was gone
+    ends ``aborted`` and is not run again. A run whose worker's lease ran out
+    is marked ``interrupted`` (resume off), or, with resume on, continued
+    through :func:`resume_lost_run`. A run that continues after a check-in is
+    continued from its pause. Any other run is walked from its start. The runs
+    that follow a walk are stored in the transaction that ends it
+    (:func:`_after_walk`). A run a deploy stops at a step end goes to
+    :func:`release_for_deploy`.
 
     Args:
         worker: The worker that holds the run.
@@ -254,60 +385,125 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
         backends: The process's runner backends.
         run_resume: The ``RUN_RESUME`` setting.
     """
+    from policy_atlas.runtime.runner import on_walk_end
+
     engine = worker.engine
-    if claim.lease_ran_out:
-        if run_resume and resume_lost_run(engine, claim, backends=backends):
+    with on_walk_end(functools.partial(_after_walk, claim=claim)):
+        try:
+            if claim.stop_reason == stops.CANCEL:
+                fencing.fenced_write(
+                    engine,
+                    lambda conn: end_cancelled(
+                        conn, task_id=claim.task_id, run_id=claim.capability_run_id
+                    ),
+                    name="run.cancelled",
+                )
+            elif claim.lease_ran_out or claim.queue_payload.get(RESUME_KEY):
+                if not (run_resume and resume_lost_run(engine, claim, backends=backends)):
+                    _interrupt_tree(engine, claim)
+            elif "continuation" in claim.queue_payload:
+                _continue_paused(engine, claim, backends=backends)
+            else:
+                _walk(engine, claim, backends=backends)
+        except stops.WalkStopped:
+            # Only a deploy stop leaves a parentless walk this way.
+            release_for_deploy(engine, claim, run_resume=run_resume)
+        except Exception:
+            log.exception(
+                "run.dispatch_failed",
+                task_id=str(claim.task_id),
+                capability_run_id=str(claim.capability_run_id),
+            )
+            # The runner already stopped the children its fan-outs started.
+            _interrupt_tree(engine, claim, children=False)
+    # A run this one queued (a follow-on, a check that waited) is taken now.
+    wake()
+
+
+#: ``queue_payload`` key: the run was handed back by a deploy and carries on
+#: from its pause snapshot when it is claimed again.
+RESUME_KEY = "resume"
+
+
+def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> None:
+    """Hand back a run a deploy stopped at a step end; the one place that decides its fate.
+
+    Until a walk's state is stored at each step end, only a run that can carry
+    on from a pause snapshot goes back to ``queued`` (with resume on), to be
+    continued from that pause when it is claimed again. Any other run ends
+    ``interrupted`` with every walk under it, as a lost run does with resume
+    off.
+
+    Args:
+        engine: Database engine.
+        claim: The claim of the stopped run.
+        run_resume: The ``RUN_RESUME`` setting.
+    """
+    from policy_atlas.api import continuation
+
+    if run_resume:
+        with engine.connect() as conn:
+            parked = continuation.has_pause_snapshot(
+                conn, task_id=claim.task_id, capability_run_id=claim.capability_run_id
+            )
+        if parked:
+
+            def requeue(conn: Connection) -> None:
+                task_lock(conn, claim.task_id)
+                conn.execute(
+                    update(capability_run)
+                    .where(capability_run.c.capability_run_id == claim.capability_run_id)
+                    .where(capability_run.c.status == "running")
+                    .values(
+                        status="queued",
+                        queue_payload={**claim.queue_payload, RESUME_KEY: True},
+                    )
+                )
+                events.append(
+                    conn,
+                    task_id=claim.task_id,
+                    run_id=None,
+                    event_type="run.queued",
+                    payload={"capability_run_id": str(claim.capability_run_id), "status": "queued"},
+                )
+
+            fencing.fenced_write(engine, requeue, name="run.requeued")
+            log.info("run.released_for_deploy", capability_run_id=str(claim.capability_run_id))
             return
-        _interrupt_tree(engine, claim)
-        return
+    _interrupt_tree(engine, claim)
+
+
+def _interrupt_tree(engine: Engine, claim: Claim, *, children: bool = True) -> None:
+    """End a run and every walk under it that has not ended, ``interrupted``, in one transaction.
+
+    With ``children`` false the run alone ends (a walk that raised: the runner
+    has already stopped the children its fan-outs started). The Theory of
+    change checks that waited behind it are queued in the same transaction.
+    Best effort: a failure is logged, and the run is taken again once this
+    worker's lease runs out. The write is fenced: a worker that no
+    longer holds the run writes nothing.
+    """
+    from policy_atlas.api import continuation
+
+    def end(conn: Connection) -> None:
+        task_lock(conn, claim.task_id)
+        continuation.end_walk_tree(
+            conn,
+            task_id=claim.task_id,
+            root_id=claim.capability_run_id,
+            status="interrupted",
+            children=children,
+        )
+        _write_waiting_checks(conn, task_id=claim.task_id, ended_run_id=claim.capability_run_id)
+
     try:
-        if "continuation" in claim.queue_payload:
-            _continue_paused(engine, claim, backends=backends)
-        else:
-            _walk(engine, claim, backends=backends)
+        fencing.fenced_write(engine, end, name="run.interrupted")
     except Exception:
         log.exception(
-            "run.dispatch_failed",
+            "run.interrupt_failed",
             task_id=str(claim.task_id),
             capability_run_id=str(claim.capability_run_id),
         )
-        _interrupt(engine, claim)
-
-
-def _interrupt(engine: Engine, claim: Claim) -> None:
-    from policy_atlas.api import continuation
-
-    continuation.mark_interrupted_best_effort(
-        engine, task_id=claim.task_id, capability_run_id=claim.capability_run_id
-    )
-
-
-def _interrupt_tree(engine: Engine, claim: Claim) -> None:
-    """End a lost run and every child walk it left on its way, ``interrupted``."""
-    from policy_atlas.api import continuation
-
-    with engine.connect() as conn:
-        children = conn.execute(
-            text(
-                """
-                WITH RECURSIVE tree AS (
-                    SELECT capability_run_id FROM capability_run
-                    WHERE parent_capability_run_id = :root
-                    UNION ALL
-                    SELECT c.capability_run_id FROM capability_run c
-                    JOIN tree ON c.parent_capability_run_id = tree.capability_run_id
-                )
-                SELECT r.capability_run_id FROM capability_run r JOIN tree USING (capability_run_id)
-                WHERE r.status IN ('queued', 'running', 'paused')
-                """
-            ),
-            {"root": claim.capability_run_id},
-        ).scalars().all()
-    for child in children:
-        continuation.mark_interrupted_best_effort(
-            engine, task_id=claim.task_id, capability_run_id=child
-        )
-    _interrupt(engine, claim)
 
 
 def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
@@ -335,9 +531,11 @@ def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
         return False
     try:
         _execute_continuation(engine, claim, backends=backends)
+    except stops.WalkStopped:
+        raise
     except Exception:
         log.exception("run.resume_failed", capability_run_id=str(claim.capability_run_id))
-        _interrupt(engine, claim)
+        _interrupt_tree(engine, claim)
     return True
 
 
@@ -379,9 +577,9 @@ def _execute_continuation(engine: Engine, claim: Claim, *, backends: Any) -> Non
 
 
 def _walk(engine: Engine, claim: Claim, *, backends: Any) -> None:
-    """Walk a new run from its own plan version, then queue what follows it."""
+    """Walk a new run from its own plan version, then post a Theory of change walk's chat line."""
     from policy_atlas.api.run_io import ParkIO
-    from policy_atlas.runtime.capability_registry import validate_plan
+    from policy_atlas.runtime.capability_registry import THEORY_OF_CHANGE, validate_plan
     from policy_atlas.runtime.option_search import unattended_plan
     from policy_atlas.runtime.runner import run_plan
 
@@ -393,80 +591,78 @@ def _walk(engine: Engine, claim: Claim, *, backends: Any) -> None:
             )
             .where(capability_run.c.capability_run_id == claim.capability_run_id)
         ).mappings().one()
-    try:
-        with tracing.trace_scope(session_id=claim.task_id, user_id=claim.started_by):
-            outcome = run_plan(
-                engine,
-                task_id=claim.task_id,
-                evidence_scope_id=row["evidence_scope_id"],
-                plan=(
-                    unattended_plan(row["payload"])
-                    if claim.queue_payload.get("unattended")
-                    else validate_plan(claim.capability, row["payload"])
-                ),
-                plan_id=row["plan_id"],
-                plan_version=row["version"],
-                plan_row_id=row["plan_id"],
-                backends=backends,
-                io=ParkIO(),
-                session_id=claim.task_id,
-                capability_run_id=claim.capability_run_id,
-            )
-    except Exception:
-        log.exception(
-            "run.dispatch_failed",
-            task_id=str(claim.task_id),
-            capability_run_id=str(claim.capability_run_id),
+    with tracing.trace_scope(session_id=claim.task_id, user_id=claim.started_by):
+        outcome = run_plan(
+            engine,
+            task_id=claim.task_id,
+            evidence_scope_id=row["evidence_scope_id"],
+            plan=(
+                unattended_plan(row["payload"])
+                if claim.queue_payload.get("unattended")
+                else validate_plan(claim.capability, row["payload"])
+            ),
+            plan_id=row["plan_id"],
+            plan_version=row["version"],
+            plan_row_id=row["plan_id"],
+            backends=backends,
+            io=ParkIO(),
+            session_id=claim.task_id,
+            capability_run_id=claim.capability_run_id,
         )
-        _interrupt(engine, claim)
-        # A check that waited behind this walk still gets its turn.
-        _queue_follow_ons(engine, claim, None)
-        return
-    _queue_follow_ons(engine, claim, outcome)
+    if claim.capability == THEORY_OF_CHANGE:
+        from policy_atlas.api.toc_start import post_walk_message
+
+        try:
+            post_walk_message(engine, task_id=claim.task_id, ended=outcome)
+        except Exception:
+            log.exception("toc.walk_message_failed", task_id=str(claim.task_id))
 
 
-def _queue_follow_ons(engine: Engine, claim: Claim, outcome: Any) -> None:
-    """Queue the runs that follow a walk that ended: each one a ``queued`` row.
+def _after_walk(conn: Connection, end: WalkEnd, *, claim: Claim) -> None:
+    """Store what follows a walk, inside the transaction that ends it.
 
-    The unattended longlist after a baseline, the Theory of change check
-    after its draft (and the messages a check posts), a check that waited
-    behind this walk, and the unattended assessment after a longlist or
-    shortlist. A failure here is logged; the walk that ended stays ended.
+    Each a ``queued`` row: the unattended longlist after a baseline, the
+    Theory of change check after its draft, the unattended assessment after a
+    longlist or shortlist, and the Theory of change checks that waited behind
+    the walk. A refusal of one follow-on (a rule of its start) is logged and
+    stores nothing; any other error rolls back the walk's end with it. A
+    cancelled run starts no follow-on (the checks that waited behind it are
+    still queued) and its plan goes to the state a check-in's abort gives it.
     """
+    from policy_atlas.api.assessment_start import queue_follow_on_assessment
+    from policy_atlas.api.longlist_start import LonglistRefused, admit_and_mint_in
+    from policy_atlas.api.toc_start import follow_draft
     from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, THEORY_OF_CHANGE
     from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE
 
-    queued = False
-    try:
-        if outcome is not None and outcome.follow_on == LONGLIST_PURPOSE:
-            from policy_atlas.api.longlist_start import LonglistRefused, admit_and_mint
-
+    stop = conn.execute(
+        select(capability_run.c.stop_reason).where(
+            capability_run.c.capability_run_id == end.capability_run_id
+        )
+    ).scalar_one()
+    if stop == stops.CANCEL:
+        if end.status == "aborted":
+            _abandon_plan_of_cancelled(conn, task_id=end.task_id, run_id=end.capability_run_id)
+    else:
+        if end.follow_on == LONGLIST_PURPOSE:
+            savepoint = conn.begin_nested()
             try:
-                admit_and_mint(
-                    engine, task_id=claim.task_id, follow_on=True, started_by=claim.started_by
+                admit_and_mint_in(
+                    conn, task_id=end.task_id, follow_on=True, started_by=claim.started_by
                 )
-                queued = True
             except LonglistRefused as exc:
+                savepoint.rollback()
                 log.warning(
-                    "api.follow_on_longlist_refused", task_id=str(claim.task_id), reason=exc.reason
+                    "api.follow_on_longlist_refused", task_id=str(end.task_id), reason=exc.reason
                 )
+            else:
+                savepoint.commit()
         if claim.capability == THEORY_OF_CHANGE:
-            from policy_atlas.api.toc_start import run_toc_sequence, take_queued_check
-
-            if outcome is not None and run_toc_sequence(
-                engine, task_id=claim.task_id, first_outcome=outcome
-            ):
-                queued = True
-            if take_queued_check(
-                engine, task_id=claim.task_id, ended_run_id=claim.capability_run_id
-            ):
-                queued = True
-        if outcome is not None and claim.capability == OPTIONS_SCOPING:
-            from policy_atlas.api.assessment_start import follow_on_assessment
-
-            if follow_on_assessment(engine, task_id=claim.task_id, ended=outcome) is not None:
-                queued = True
-    except Exception:
-        log.exception("api.follow_on_failed", task_id=str(claim.task_id))
-    if queued:
-        wake()
+            follow_draft(
+                conn, task_id=end.task_id, walk_id=end.capability_run_id, status=end.status
+            )
+        if claim.capability == OPTIONS_SCOPING:
+            queue_follow_on_assessment(
+                conn, task_id=end.task_id, walk_id=end.capability_run_id, status=end.status
+            )
+    _write_waiting_checks(conn, task_id=end.task_id, ended_run_id=end.capability_run_id)

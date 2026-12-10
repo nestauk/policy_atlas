@@ -147,127 +147,152 @@ def _admit(
     start_surface: str,
 ) -> OpenedAssessment:
     """Take the admission and write the rows, the intent record and the ``queued`` run."""
-    now = datetime.now(UTC)
     with engine.begin() as conn:
-        task_row = task_lock(conn, task_id)
-        if task_row["capability"] != OPTIONS_SCOPING:
-            raise AssessmentRefused("not_scoping", "only an options-scoping task assesses options")
-        if active_parentless_walk(conn, task_id) is not None or _assessment_walk_active(
-            conn, task_id
-        ):
-            raise AssessmentRefused("run_active", "the task already has an active run")
-        if not follow_on:
-            try:
-                check_user_capacity(conn, owner_user_id=task_row["owner_user_id"], cap=user_cap)
-            except RunRefused as exc:
-                raise AssessmentRefused(exc.reason, exc.message) from None
-        plan_row = latest_approved_plan_row(conn, task_id)
-        if plan_row is None:
-            raise AssessmentRefused("no_plan", "the task has no approved plan")
-        expect_scoping_plan(validate_plan(OPTIONS_SCOPING, plan_row["payload"]))
-        places = shortlisted_options(conn, task_id)
-        if first_only:
-            places = places[:ASSESS_LIMIT]
-        elif len(places) > ASSESS_LIMIT:
-            raise AssessmentRefused(
-                "too_many_options",
-                f"at most {ASSESS_LIMIT} options can be assessed at once — take "
-                f"{len(places) - ASSESS_LIMIT} off the shortlist first",
-            )
-        assessed = set(
-            conn.execute(
-                select(option_assessment.c.option_id, option_assessment.c.design_version)
-                .where(option_assessment.c.task_id == task_id)
-                .where(option_assessment.c.state == "assessed")
-            ).tuples()
-        )
-        to_assess = [row for row in places if (row.option_id, row.design_version) not in assessed]
-        if report_only:
-            if len(places) < REPORT_MINIMUM:
-                raise AssessmentRefused(
-                    "nothing_to_rewrite", "a report needs two shortlisted options"
-                )
-            if to_assess:
-                raise AssessmentRefused(
-                    "options_not_assessed",
-                    f"{len(to_assess)} shortlisted option(s) need assessing first",
-                )
-        elif not to_assess:
-            raise AssessmentRefused(
-                "nothing_to_assess",
-                "every shortlisted option is already assessed at its current design",
-            )
-        # No assessment walk is active or on its way (the fence above), so a
-        # row still on its way belongs to a run that stopped without ending it.
-        fail_unfinished(
+        opened = _admit_in(
             conn,
             task_id=task_id,
-            ids=None,
-            reason=STOPPED_RUN_REASON,
+            first_only=first_only,
+            user_cap=user_cap,
+            report_only=report_only,
+            follow_on=follow_on,
+            started_by=started_by,
+            start_surface=start_surface,
         )
-        generations = {
-            (option_id, design_version): generation
-            for option_id, design_version, generation in conn.execute(
-                select(
-                    option_assessment.c.option_id,
-                    option_assessment.c.design_version,
-                    func.max(option_assessment.c.generation),
-                )
-                .where(option_assessment.c.task_id == task_id)
-                .where(option_assessment.c.option_id.in_([row.option_id for row in to_assess]))
-                .group_by(option_assessment.c.option_id, option_assessment.c.design_version)
-            ).tuples()
-        }
-        ids: list[uuid.UUID] = []
-        for row in to_assess:
-            assessment_id = uuid.uuid4()
-            ids.append(assessment_id)
-            conn.execute(
-                option_assessment.insert().values(
-                    option_assessment_id=assessment_id,
-                    task_id=task_id,
-                    option_id=row.option_id,
-                    design_version=row.design_version,
-                    generation=int(generations.get((row.option_id, row.design_version)) or 0)
-                    + 1,
-                    state="queued",
-                    plan_version=int(plan_row["version"]),
-                    created_at=now,
-                    updated_at=now,
-                )
-            )
-        scope_id = uuid.uuid4()
-        conn.execute(
-            evidence_scope.insert().values(
-                evidence_scope_id=scope_id,
-                task_id=task_id,
-                intent="assessment",
-                context=scoping_scope_context(
-                    {
-                        "capability": OPTIONS_SCOPING,
-                        OPTION_ASSESSMENT_IDS_KEY: [str(value) for value in ids],
-                        **({REPORT_ONLY_KEY: True} if report_only else {}),
-                    }
-                ),
-                created_at=now,
-                purpose=ASSESSMENT_PURPOSE,
-                plan_id=plan_row["plan_id"],
-            )
-        )
+    wake()
+    return opened
+
+
+def _admit_in(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    first_only: bool,
+    user_cap: int | None,
+    report_only: bool,
+    follow_on: bool,
+    started_by: str | None,
+    start_surface: str,
+) -> OpenedAssessment:
+    """:func:`_admit` inside the caller's transaction (call :func:`wake` after it commits)."""
+    now = datetime.now(UTC)
+    task_row = task_lock(conn, task_id)
+    if task_row["capability"] != OPTIONS_SCOPING:
+        raise AssessmentRefused("not_scoping", "only an options-scoping task assesses options")
+    if active_parentless_walk(conn, task_id) is not None or _assessment_walk_active(
+        conn, task_id
+    ):
+        raise AssessmentRefused("run_active", "the task already has an active run")
+    if not follow_on:
         try:
-            walk_id = queue_run(
-                conn,
-                task_id=task_id,
-                evidence_scope_id=scope_id,
-                plan_row=plan_row,
-                started_by=started_by,
-                start_surface="follow_on" if follow_on else start_surface,
-                # An assessment walk does not pause.
-                unattended=True,
-            )
+            check_user_capacity(conn, owner_user_id=task_row["owner_user_id"], cap=user_cap)
         except RunRefused as exc:
             raise AssessmentRefused(exc.reason, exc.message) from None
-    wake()
+    plan_row = latest_approved_plan_row(conn, task_id)
+    if plan_row is None:
+        raise AssessmentRefused("no_plan", "the task has no approved plan")
+    expect_scoping_plan(validate_plan(OPTIONS_SCOPING, plan_row["payload"]))
+    places = shortlisted_options(conn, task_id)
+    if first_only:
+        places = places[:ASSESS_LIMIT]
+    elif len(places) > ASSESS_LIMIT:
+        raise AssessmentRefused(
+            "too_many_options",
+            f"at most {ASSESS_LIMIT} options can be assessed at once — take "
+            f"{len(places) - ASSESS_LIMIT} off the shortlist first",
+        )
+    assessed = set(
+        conn.execute(
+            select(option_assessment.c.option_id, option_assessment.c.design_version)
+            .where(option_assessment.c.task_id == task_id)
+            .where(option_assessment.c.state == "assessed")
+        ).tuples()
+    )
+    to_assess = [row for row in places if (row.option_id, row.design_version) not in assessed]
+    if report_only:
+        if len(places) < REPORT_MINIMUM:
+            raise AssessmentRefused(
+                "nothing_to_rewrite", "a report needs two shortlisted options"
+            )
+        if to_assess:
+            raise AssessmentRefused(
+                "options_not_assessed",
+                f"{len(to_assess)} shortlisted option(s) need assessing first",
+            )
+    elif not to_assess:
+        raise AssessmentRefused(
+            "nothing_to_assess",
+            "every shortlisted option is already assessed at its current design",
+        )
+    # No assessment walk is active or on its way (the fence above), so a
+    # row still on its way belongs to a run that stopped without ending it.
+    fail_unfinished(
+        conn,
+        task_id=task_id,
+        ids=None,
+        reason=STOPPED_RUN_REASON,
+    )
+    generations = {
+        (option_id, design_version): generation
+        for option_id, design_version, generation in conn.execute(
+            select(
+                option_assessment.c.option_id,
+                option_assessment.c.design_version,
+                func.max(option_assessment.c.generation),
+            )
+            .where(option_assessment.c.task_id == task_id)
+            .where(option_assessment.c.option_id.in_([row.option_id for row in to_assess]))
+            .group_by(option_assessment.c.option_id, option_assessment.c.design_version)
+        ).tuples()
+    }
+    ids: list[uuid.UUID] = []
+    for row in to_assess:
+        assessment_id = uuid.uuid4()
+        ids.append(assessment_id)
+        conn.execute(
+            option_assessment.insert().values(
+                option_assessment_id=assessment_id,
+                task_id=task_id,
+                option_id=row.option_id,
+                design_version=row.design_version,
+                generation=int(generations.get((row.option_id, row.design_version)) or 0)
+                + 1,
+                state="queued",
+                plan_version=int(plan_row["version"]),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    scope_id = uuid.uuid4()
+    conn.execute(
+        evidence_scope.insert().values(
+            evidence_scope_id=scope_id,
+            task_id=task_id,
+            intent="assessment",
+            context=scoping_scope_context(
+                {
+                    "capability": OPTIONS_SCOPING,
+                    OPTION_ASSESSMENT_IDS_KEY: [str(value) for value in ids],
+                    **({REPORT_ONLY_KEY: True} if report_only else {}),
+                }
+            ),
+            created_at=now,
+            purpose=ASSESSMENT_PURPOSE,
+            plan_id=plan_row["plan_id"],
+        )
+    )
+    try:
+        walk_id = queue_run(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            plan_row=plan_row,
+            started_by=started_by,
+            start_surface="follow_on" if follow_on else start_surface,
+            # An assessment walk does not pause.
+            unattended=True,
+        )
+    except RunRefused as exc:
+        raise AssessmentRefused(exc.reason, exc.message) from None
     return OpenedAssessment(
         capability_run_id=walk_id, evidence_scope_id=scope_id, option_assessment_ids=ids
     )
@@ -342,14 +367,7 @@ def follow_on_assessment(
     task_id: uuid.UUID,
     ended: RunPlanOutcome,
 ) -> OpenedAssessment | None:
-    """After an unattended task's longlist or shortlist walk, open the assessment run.
-
-    The standing default of unattended mode stands in for "Assess these N":
-    the first ``ASSESS_LIMIT`` options of the proposed shortlist, in its order,
-    as a new ``queued`` run, which the limit for each person never refuses. A
-    ``steering.decision`` with ``decided_by: standing_default``
-    records it on the walk that ended. Does nothing for an attended task, for
-    any other walk, or for a walk that failed; a refusal is logged.
+    """:func:`queue_follow_on_assessment` in a transaction of its own.
 
     Args:
         engine: Database engine.
@@ -359,51 +377,94 @@ def follow_on_assessment(
     Returns:
         The opened run, or ``None``.
     """
-    if ended.status not in ("succeeded", "degraded") or ended.capability_run_id is None:
+    if ended.capability_run_id is None:
         return None
-    walk_id = ended.capability_run_id
-    with engine.connect() as conn:
-        walk = conn.execute(
-            select(
-                evidence_scope.c.purpose,
-                capability_run.c.plan_id,
-                capability_run.c.plan_version,
-                capability_run.c.started_by,
+    with engine.begin() as conn:
+        opened = queue_follow_on_assessment(
+            conn, task_id=task_id, walk_id=ended.capability_run_id, status=ended.status
+        )
+    if opened is not None:
+        wake()
+    return opened
+
+
+def queue_follow_on_assessment(
+    conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.UUID, status: str
+) -> OpenedAssessment | None:
+    """After an unattended task's longlist or shortlist walk, store the assessment run.
+
+    The standing default of unattended mode stands in for "Assess these N":
+    the first ``ASSESS_LIMIT`` options of the proposed shortlist, in its order,
+    as a new ``queued`` run, which the limit for each person never refuses. A
+    ``steering.decision`` with ``decided_by: standing_default``
+    records it on the walk that ended. Does nothing for an attended task, for
+    any other walk, or for a walk that failed; a refusal is logged and
+    stores nothing. A worker calls this inside the transaction that ends the
+    walk; call :func:`wake` after the commit.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        task_id: The task.
+        walk_id: The walk that ended.
+        status: How it ended.
+
+    Returns:
+        The opened run, or ``None``.
+    """
+    if status not in ("succeeded", "degraded"):
+        return None
+    walk = conn.execute(
+        select(
+            evidence_scope.c.purpose,
+            capability_run.c.plan_id,
+            capability_run.c.plan_version,
+            capability_run.c.started_by,
+        )
+        .select_from(
+            capability_run.join(
+                evidence_scope,
+                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                & (evidence_scope.c.task_id == capability_run.c.task_id),
             )
-            .select_from(
-                capability_run.join(
-                    evidence_scope,
-                    (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
-                    & (evidence_scope.c.task_id == capability_run.c.task_id),
-                )
-            )
-            .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.capability_run_id == walk_id)
-        ).one_or_none()
-        plan_row = latest_approved_plan_row(conn, task_id)
-        last_run = conn.execute(
-            select(runs.c.run_id)
-            .where(runs.c.task_id == task_id)
-            .where(runs.c.capability_run_id == walk_id)
-            .order_by(runs.c.started_at.desc())
-            .limit(1)
-        ).scalar_one_or_none()
+        )
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == walk_id)
+    ).one_or_none()
     if walk is None or walk.purpose not in (LONGLIST_PURPOSE, SHORTLIST_PURPOSE):
         return None
+    plan_row = latest_approved_plan_row(conn, task_id)
     if plan_row is None or plan_row["payload"].get("steering_mode") != "unattended":
         return None
+    last_run = conn.execute(
+        select(runs.c.run_id)
+        .where(runs.c.task_id == task_id)
+        .where(runs.c.capability_run_id == walk_id)
+        .order_by(runs.c.started_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    savepoint = conn.begin_nested()
     try:
-        opened = open_assessment_walk(
-            engine,
+        opened = _admit_in(
+            conn,
             task_id=task_id,
-            user_id=walk.started_by,
-            user_cap=None,
             first_only=True,
+            user_cap=None,
+            report_only=False,
             follow_on=True,
+            started_by=walk.started_by,
+            start_surface="assess",
         )
     except AssessmentRefused as exc:
+        savepoint.rollback()
         log.warning("assessment.follow_on_refused", task_id=str(task_id), reason=exc.reason)
         return None
+    savepoint.commit()
+    log.info(
+        "assessment.opened",
+        task_id=str(task_id),
+        capability_run_id=str(opened.capability_run_id),
+        options=len(opened.option_assessment_ids),
+    )
     payload = steering_events.decision_payload(
         steering_events.base_payload(
             capability_run_id=walk_id,
@@ -422,8 +483,8 @@ def follow_on_assessment(
         confirmed=True,
     )
     if last_run is not None:
-        steering_events.emit_standalone(
-            engine,
+        steering_events.emit(
+            conn,
             task_id=task_id,
             run_id=last_run,
             event_type=steering_events.STEERING_DECISION,

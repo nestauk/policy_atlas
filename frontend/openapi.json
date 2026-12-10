@@ -19798,6 +19798,65 @@
         ]
       }
     },
+    "/api/v1/tasks/{task_id}/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a run (the task owner only) and return it as it is now.\n\nA waiting or paused run ends ``aborted`` at once. A running run ends\n``aborted`` at its next step end (a wait for its child walks ends at\nonce), so the answer may still say ``running``. The cancel reaches the\nrun's child walks, and the run starts nothing after it. A run that has\nalready ended, or a second cancel, answers with the run as it is. The id\nof a child walk is not a run: it answers 404.",
+        "operationId": "cancel_task_run_api_v1_tasks__task_id__runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Task Run",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/api/v1/tasks/{task_id}/shortlist/note": {
       "post": {
         "description": "Rewrite the shortlist's not-covered note for the places as they stand (round 14).\n\nOwner only. Only when the note is stale (written against other places,\nor missing beside a proposal); otherwise the shortlist comes back as it\nis. The note's one writer (:func:`write_shortlist_note`) runs with no\nchanges: it reads the plan's outcomes, the option list and the places,\nnever a document line. History says \"Policy Atlas updated the shortlist\nnote\".\n\nRaises:\n    HTTPException: 404 with no longlist, 409 while a walk runs, 503 when\n        the call fails (nothing is written).",
@@ -20575,7 +20634,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/check/stop": {
       "post": {
-        "description": "Stop the running check before its next step; what it finished stays (C48).",
+        "description": "Stop the running check before its next step; what it finished stays (C48).\n\nThe check's run is cancelled: the checks that waited behind it are dropped,\nand it ends ``aborted`` at its next step end, or at once from a join.",
         "operationId": "stop_toc_check_api_v1_tasks__task_id__toc_check_stop_post",
         "parameters": [
           {

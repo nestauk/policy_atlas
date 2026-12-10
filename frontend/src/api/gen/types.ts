@@ -1332,6 +1332,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Task Run
+         * @description Cancel a run (the task owner only) and return it as it is now.
+         *
+         *     A waiting or paused run ends ``aborted`` at once. A running run ends
+         *     ``aborted`` at its next step end (a wait for its child walks ends at
+         *     once), so the answer may still say ``running``. The cancel reaches the
+         *     run's child walks, and the run starts nothing after it. A run that has
+         *     already ended, or a second cancel, answers with the run as it is. The id
+         *     of a child walk is not a run: it answers 404.
+         */
+        post: operations["cancel_task_run_api_v1_tasks__task_id__runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/shortlist/note": {
         parameters: {
             query?: never;
@@ -1626,6 +1653,9 @@ export interface paths {
         /**
          * Stop Toc Check
          * @description Stop the running check before its next step; what it finished stays (C48).
+         *
+         *     The check's run is cancelled: the checks that waited behind it are dropped,
+         *     and it ends ``aborted`` at its next step end, or at once from a join.
          */
         post: operations["stop_toc_check_api_v1_tasks__task_id__toc_check_stop_post"];
         delete?: never;
@@ -11717,6 +11747,38 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_task_run_api_v1_tasks__task_id__runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

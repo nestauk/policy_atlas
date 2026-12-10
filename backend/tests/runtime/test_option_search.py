@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers import sse
@@ -608,9 +608,28 @@ def test_a_resume_past_the_join_publishes_no_count(
 # --- failure, the timeout and the conversation ------------------------------
 
 
-def _open_row(engine: Engine, kwargs: dict[str, Any]) -> None:
-    """Open a child walk's row as the runner would, from ``run_plan``'s kwargs."""
+def _open_row(engine: Engine, kwargs: dict[str, Any]) -> bool:
+    """Open a child walk's row as the runner would, from ``run_plan``'s kwargs.
+
+    A child of a walk waits ``queued`` from the fan-out and moves to
+    ``running``, unless its parent stopped it first; any other walk's row is
+    written here. Returns whether the walk opened.
+    """
     with engine.begin() as conn:
+        exists = conn.execute(
+            select(capability_run.c.status, capability_run.c.stop_reason).where(
+                capability_run.c.capability_run_id == kwargs["capability_run_id"]
+            )
+        ).one_or_none()
+        if exists is not None:
+            if exists.status != "queued" or exists.stop_reason is not None:
+                return False
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == kwargs["capability_run_id"])
+                .values(status="running", started_at=now())
+            )
+            return True
         seed_walk(
             conn,
             kwargs["task_id"],
@@ -621,6 +640,7 @@ def _open_row(engine: Engine, kwargs: dict[str, Any]) -> None:
             status="running",
             parent=kwargs["parent_capability_run_id"],
         )
+    return True
 
 
 def test_a_failing_child_degrades_the_parent(
@@ -1100,20 +1120,18 @@ def _stuck_until(
 ) -> Callable[..., None]:
     """A child that opens its row as the runner does, then waits to be released.
 
-    Like the runner it ends itself at once when abandoned before its row
-    existed; released, it finishes ``succeeded`` through ``_finish_run``.
-    ``opened`` (when given) is set once the row exists, for a test that must
-    not race the pool: a child cancelled before it starts never opens a row.
+    Like the runner it runs nothing when its parent stopped it before it
+    opened; released, it finishes ``succeeded`` through ``_finish_run``.
+    ``opened`` (when given) is set once the row is ``running``, for a test
+    that must not race the pool: a child cancelled before it starts never
+    opens its row.
     """
 
     def child(*args: Any, **kwargs: Any) -> None:
-        _open_row(engine, kwargs)
+        if not _open_row(engine, kwargs):
+            return
         if opened is not None:
             opened.set()
-        if option_search.end_if_abandoned(
-            engine, task_id=kwargs["task_id"], child_id=kwargs["capability_run_id"]
-        ):
-            return
         release.wait(timeout=30)
         runner_module._finish_run(
             engine,
@@ -1306,9 +1324,9 @@ def test_interrupting_a_still_queued_child_does_not_deadlock(engine: Engine) -> 
     assert child not in option_search._futures
 
 
-def test_a_child_abandoned_before_its_row_ends_interrupted_on_opening(engine: Engine) -> None:
-    """A11: the join abandoned the child before its row existed; the child
-    ends ``interrupted`` as soon as it opens the row and runs no step."""
+def test_a_child_stopped_before_it_opened_runs_no_step(engine: Engine) -> None:
+    """A11: the parent stopped the child while it waited for its pool (the flag
+    on the child's own row); the child stays ``interrupted`` and runs no step."""
     task_id: uuid.UUID | None = None
     child = uuid.uuid4()
     try:
@@ -1329,8 +1347,18 @@ def test_a_child_abandoned_before_its_row_ends_interrupted_on_opening(engine: En
                     plan_id=plan_id,
                 )
             )
-        with option_search._handles_lock:
-            option_search._abandoned.add(child)
+        with engine.begin() as conn:
+            # The fan-out writes the child's row ``queued`` before it is submitted.
+            seed_walk(
+                conn,
+                task_id,
+                walk_id=child,
+                scope_id=targeted,
+                plan_id=plan_id,
+                status="queued",
+                parent=parent,
+            )
+        option_search._interrupt_children(engine, task_id=task_id, child_ids=[child])
         outcome = run_plan(
             engine,
             task_id=task_id,
@@ -1351,9 +1379,13 @@ def test_a_child_abandoned_before_its_row_ends_interrupted_on_opening(engine: En
                 child: "interrupted"
             }
         assert _terminal_events(engine, task_id, child) == ["run.interrupted"]
+        with engine.connect() as conn:
+            assert conn.execute(
+                select(capability_run.c.stop_reason).where(
+                    capability_run.c.capability_run_id == child
+                )
+            ).scalar_one() == "cancel"
     finally:
-        with option_search._handles_lock:
-            option_search._abandoned.discard(child)
         _cleanup(engine, task_id)
 
 

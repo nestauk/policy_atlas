@@ -8,9 +8,11 @@ the existing harness.
 
 from __future__ import annotations
 
+import contextvars
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, runtime_checkable
@@ -75,7 +77,7 @@ from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
-from policy_atlas.runtime import assessment, fencing, option_search, steering_events
+from policy_atlas.runtime import assessment, fencing, option_search, steering_events, stops
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
     build_watch_discretion_hook,
@@ -182,7 +184,6 @@ from policy_atlas.runtime.toc_plan import (
     TOC_WALK_CHECK,
     TOC_WALK_KEY,
     link_scale_for,
-    toc_stop_requested,
 )
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.cost import walk_cost
@@ -535,8 +536,46 @@ class RunPlanOutcome:
     follow_on: str | None = None
 
 
-class _WalkCutOff(Exception):
-    """A child walk's parent cut it off while a step ran; the step rolls back."""
+@dataclass(frozen=True)
+class WalkEnd:
+    """A parentless walk that is ending, as the transaction that ends it sees it.
+
+    Attributes:
+        task_id: The task.
+        capability_run_id: The walk.
+        status: The status it ends with.
+        follow_on: The walk to open after it (``"longlist"``), or ``None``.
+    """
+
+    task_id: uuid.UUID
+    capability_run_id: uuid.UUID
+    status: str
+    follow_on: str | None
+
+
+#: What runs inside the transaction that ends a parentless walk, after the
+#: walk's end is written: set by the worker that runs the walk.
+_walk_end_hook: contextvars.ContextVar[Callable[[Connection, WalkEnd], None] | None] = (
+    contextvars.ContextVar("policy_atlas_walk_end_hook", default=None)
+)
+
+
+@contextmanager
+def on_walk_end(hook: Callable[[Connection, WalkEnd], None]) -> Iterator[None]:
+    """Run ``hook`` inside the transaction that ends each parentless walk this thread runs.
+
+    The worker stores what follows a walk with it, so the walk's end and the
+    rows that follow it commit together or not at all. An error in the hook
+    rolls the walk's end back.
+
+    Args:
+        hook: Called with the connection and the ending walk.
+    """
+    token = _walk_end_hook.set(hook)
+    try:
+        yield
+    finally:
+        _walk_end_hook.reset(token)
 
 
 @dataclass
@@ -980,7 +1019,7 @@ def _run_plan_impl(
     if resume_from is None:
         if capability_run_id is None:
             capability_run_id = uuid.uuid4()
-        capability, purpose, scope_context = _open_capability_run(
+        capability, purpose, scope_context, opened = _open_capability_run(
             engine,
             capability_run_id=capability_run_id,
             task_id=task_id,
@@ -990,12 +1029,10 @@ def _run_plan_impl(
             session_id=session_id,
             parent_capability_run_id=parent_capability_run_id,
         )
-        # An option search its parent abandoned before this row existed ends
-        # here, ``interrupted``, instead of running a walk nobody reads.
-        # The outcome is for the pool worker, which discards it.
-        if parent_capability_run_id is not None and option_search.end_if_abandoned(
-            engine, task_id=task_id, child_id=capability_run_id
-        ):
+        # A child walk its parent stopped before it opened ends here (its
+        # parent already ended its row), instead of running a walk nobody
+        # reads. The outcome is for the pool worker, which discards it.
+        if not opened:
             return RunPlanOutcome(
                 status="aborted",
                 steps=[],
@@ -1225,28 +1262,22 @@ def _run_plan_impl(
 
     while remaining_steps:
         step = remaining_steps.pop(0)
-        # An assessment's option walk its parent cut off (its time ran out,
-        # or the parent ended) stops here: its thread runs on after the cut,
-        # and must not make more calls or write more.
-        if (
-            purpose == ASSESSMENT_PURPOSE
-            and parent_capability_run_id is not None
-        ) and option_search.walk_cut_off(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        ):
-            return _finish_run(
-                engine,
-                step_outcomes,
-                flagged_events,
-                status="aborted",
-                capability_run_id=capability_run_id,
-                task_id=task_id,
+        # The stop flag, read before each step. A child walk its parent cut
+        # off (its time ran out, or the parent ended or was cancelled) stops
+        # here: its thread runs on after the cut, and must not make more calls
+        # or write more. A cancelled run ends ``aborted``; what finished stays.
+        # A run a deploy stops leaves the runner without an end of its own:
+        # the worker that holds it decides what becomes of it.
+        if parent_capability_run_id is not None:
+            stopped = option_search.walk_cut_off(
+                engine, task_id=task_id, capability_run_id=capability_run_id
             )
-        # The user stopped a theory-of-change walk: end it before the
-        # next step; what finished stays.
-        if purpose == TOC_PURPOSE and toc_stop_requested(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        ):
+        else:
+            stop = stops.reason(engine, capability_run_id=capability_run_id)
+            if stop == stops.DEPLOY:
+                raise stops.WalkStopped(stop)
+            stopped = stop is not None
+        if stopped:
             return _finish_run(
                 engine,
                 step_outcomes,
@@ -1964,8 +1995,13 @@ def run_plan(
             flagged_events=flagged_events,
             capability_run_id=capability_run_id,
         )
-    except _WalkCutOff:
-        # Ends as the before-step check does.
+    except stops.WalkStopped as stopped:
+        if stopped.reason == stops.DEPLOY and parent_capability_run_id is None:
+            # A deploy stop leaves the walk's end to the worker that holds it.
+            _leave_walk(engine, task_id=task_id, walk_id=park_context.get("capability_run_id"))
+            raise
+        # A cancel (a join that saw the flag, or a step whose walk was cut
+        # off) ends as the before-step check does.
         return _finish_run(
             engine,
             park_context["step_outcomes"],
@@ -1977,16 +2013,21 @@ def run_plan(
     except Exception:
         # A longlist walk that raised after its fan-out leaves no child
         # running behind it; the raise itself is unchanged.
-        walk_id = park_context.get("capability_run_id")
-        if walk_id is not None:
-            try:
-                option_search.abandon_children(engine, task_id=task_id, parent_id=walk_id)
-            except Exception:
-                log.exception("runner.abandon_children_failed", capability_run_id=str(walk_id))
-            # The raise skips ``_finish_run``: the live memory goes here instead
-            # (a no-op for a child walk or one already finished).
-            tick_hub.end_run(task_id, walk_id)
+        _leave_walk(engine, task_id=task_id, walk_id=park_context.get("capability_run_id"))
         raise
+
+
+def _leave_walk(engine: Engine, *, task_id: uuid.UUID, walk_id: uuid.UUID | None) -> None:
+    """Stop a walk's children and drop its live memory when it leaves without an end."""
+    if walk_id is None:
+        return
+    try:
+        option_search.abandon_children(engine, task_id=task_id, parent_id=walk_id)
+    except Exception:
+        log.exception("runner.abandon_children_failed", capability_run_id=str(walk_id))
+    # The raise skips ``_finish_run``: the live memory goes here instead
+    # (a no-op for a child walk or one already finished).
+    tick_hub.end_run(task_id, walk_id)
 
 
 def _park_capability_run(
@@ -5804,7 +5845,7 @@ def _open_capability_run(
     plan_version: int,
     session_id: uuid.UUID | None,
     parent_capability_run_id: uuid.UUID | None = None,
-) -> tuple[str, str | None, dict[str, Any]]:
+) -> tuple[str, str | None, dict[str, Any], bool]:
     """Open the walk-identity row before the step loop.
 
     ``parent_capability_run_id`` is written on the row: a longlist
@@ -5817,7 +5858,8 @@ def _open_capability_run(
         anyway to compose the chain. Beside it, the purpose of the intent
         record the walk runs under, read in the same
         transaction because it too selects the chain, and that record's
-        context (it marks an acquire-only option search).
+        context (it marks an acquire-only option search). Last, whether the
+        walk opened: ``False`` for a child walk its parent stopped first.
     """
     with fencing.fenced_begin(engine) as conn:
         # A run's start is work on the task; first in the
@@ -5832,9 +5874,11 @@ def _open_capability_run(
             conn, task_id=task_id, evidence_scope_id=evidence_scope_id
         )
         # A run a worker claimed from the queue already has its row (status
-        # ``running``, its start time the time the start was accepted); any
-        # other walk writes it here.
-        conn.execute(
+        # ``running``, its start time the time the start was accepted). A child
+        # walk's row waits ``queued`` from its parent's fan-out and moves to
+        # ``running`` here, its time starting now, unless its parent stopped
+        # it first. Any other walk writes its row here.
+        opened = conn.execute(
             pg_insert(capability_run)
             .values(
                 capability_run_id=capability_run_id,
@@ -5848,8 +5892,17 @@ def _open_capability_run(
                 started_at=datetime.now(UTC),
                 parent_capability_run_id=parent_capability_run_id,
             )
-            .on_conflict_do_nothing(index_elements=["capability_run_id"])
-        )
+            .on_conflict_do_update(
+                index_elements=["capability_run_id"],
+                set_={"status": "running", "started_at": datetime.now(UTC)},
+                where=(capability_run.c.status == "queued")
+                & capability_run.c.stop_reason.is_(None),
+            )
+        ).rowcount
+        if parent_capability_run_id is not None and not opened:
+            # Its parent stopped it before it opened: it runs no step.
+            log.info("runner.child_stopped_before_open", capability_run_id=str(capability_run_id))
+            return capability, purpose, scope_context, False
         if purpose == ASSESSMENT_PURPOSE:
             # An option's walk is recorded on its assessment row as it opens.
             assessment.attach_walk(
@@ -5875,7 +5928,7 @@ def _open_capability_run(
         capability_run_id,
         parent_run_id=parent_capability_run_id,
     )
-    return capability, purpose, scope_context
+    return capability, purpose, scope_context, True
 
 
 def _finish_run(
@@ -6014,6 +6067,18 @@ def _finish_run(
                 and purpose != TOC_PURPOSE
             ):
                 close_task_agent_conversation(conn, task_id=task_id, closed_at=ended_at)
+            hook = _walk_end_hook.get()
+            if hook is not None and walk is not None and not is_child and not cut_off:
+                # What follows the walk commits with its end, or neither does.
+                hook(
+                    conn,
+                    WalkEnd(
+                        task_id=task_id,
+                        capability_run_id=capability_run_id,
+                        status=status,
+                        follow_on=follow_on,
+                    ),
+                )
 
     # The run's end must not be lost to a passing database error: the walk
     # would stay ``running`` with nothing left to finish it.
@@ -6340,7 +6405,7 @@ def _run_step_attempt(
                 if option_search.child_walk_cut_off_before_commit(
                     conn, task_id=task_id, capability_run_id=capability_run_id
                 ):
-                    raise _WalkCutOff
+                    raise stops.WalkStopped(stops.CANCEL)
         if component_summary is not None:
             log.info(
                 "component.completed",
@@ -6349,7 +6414,7 @@ def _run_step_attempt(
                 run_id=str(run_id),
                 **component_summary,
             )
-    except _WalkCutOff:
+    except stops.WalkStopped:
         # The step's run closes failed (never completed); the walk ends at
         # ``run_plan``'s boundary, with no retry.
         _record_failure_backstop(

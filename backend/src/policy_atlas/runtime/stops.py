@@ -1,0 +1,112 @@
+"""The stop flag: ``capability_run.stop_reason`` tells a walk to stop.
+
+There is one flag, with a reason. ``cancel`` means a person cancelled the run
+(or stopped a Theory of change check), or a parent walk stopped its child.
+``deploy`` means a deploy is stopping the processes. A cancel wins: it is
+written over a deploy stop, never the other way round.
+
+A walk reads the flag before each step and at each look of a join (a join
+ends at once). A worker reads it when it claims a run.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import select, text
+from sqlalchemy.engine import Connection, Engine
+
+from policy_atlas.core.schema import capability_run
+
+#: A person cancelled the run, or a parent stopped its child walk.
+CANCEL = "cancel"
+#: A deploy is stopping the processes.
+DEPLOY = "deploy"
+
+
+class WalkStopped(Exception):  # noqa: N818 - named for what happened
+    """A walk saw its stop flag; it ends here.
+
+    Args:
+        reason: ``cancel`` or ``deploy``.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def reason(engine: Engine, *, capability_run_id: uuid.UUID) -> str | None:
+    """Read a walk's stop flag now.
+
+    Args:
+        engine: Database engine.
+        capability_run_id: The walk.
+
+    Returns:
+        ``cancel``, ``deploy`` or ``None``.
+    """
+    with engine.connect() as conn:
+        return conn.execute(
+            select(capability_run.c.stop_reason).where(
+                capability_run.c.capability_run_id == capability_run_id
+            )
+        ).scalar_one_or_none()
+
+
+#: A run and every walk under it, at any depth.
+_TREE = """
+    WITH RECURSIVE tree AS (
+        SELECT capability_run_id FROM capability_run WHERE capability_run_id = :root
+        UNION ALL
+        SELECT c.capability_run_id FROM capability_run c
+        JOIN tree ON c.parent_capability_run_id = tree.capability_run_id
+    )
+"""
+
+
+def cancel_tree(conn: Connection, *, root_id: uuid.UUID) -> None:
+    """Set ``cancel`` on a run and on every walk under it that has not ended.
+
+    Call with the task row locked; the update locks each run row it changes.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        root_id: The run (or a walk whose children are stopped with it).
+    """
+    conn.execute(
+        text(
+            _TREE
+            + """
+            UPDATE capability_run r SET stop_reason = 'cancel'
+            FROM tree WHERE r.capability_run_id = tree.capability_run_id
+              AND r.status IN ('queued', 'running', 'paused')
+            """
+        ),
+        {"root": root_id},
+    )
+
+
+def active_descendants(conn: Connection, *, root_id: uuid.UUID) -> list[uuid.UUID]:
+    """The walks under a run, at any depth, that have not ended.
+
+    Args:
+        conn: Open database connection.
+        root_id: The run.
+
+    Returns:
+        Their ids.
+    """
+    return list(
+        conn.execute(
+            text(
+                _TREE
+                + """
+                SELECT r.capability_run_id FROM capability_run r JOIN tree USING (capability_run_id)
+                WHERE r.capability_run_id <> :root
+                  AND r.status IN ('queued', 'running', 'paused')
+                """
+            ),
+            {"root": root_id},
+        ).scalars()
+    )

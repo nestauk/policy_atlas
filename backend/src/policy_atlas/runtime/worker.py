@@ -81,7 +81,7 @@ _CLAIM = text(
     FROM picked
     WHERE c.capability_run_id = picked.capability_run_id
     RETURNING c.capability_run_id, c.task_id, c.capability, c.fence, picked.was,
-              c.queue_payload, c.started_by, c.start_surface
+              c.queue_payload, c.started_by, c.start_surface, c.stop_reason
     """
 )
 
@@ -114,6 +114,9 @@ class Claim:
         started_by: Who started it.
         start_surface: Where it was started.
         worker_id: The worker that took it.
+        stop_reason: The run's stop flag as the claim left it: ``cancel``
+            (the run was cancelled while its worker was gone) or ``None`` (a
+            deploy stop is cleared by the claim).
     """
 
     capability_run_id: uuid.UUID
@@ -125,6 +128,7 @@ class Claim:
     started_by: str | None
     start_surface: str | None
     worker_id: uuid.UUID
+    stop_reason: str | None = None
 
     @property
     def held(self) -> fencing.Fence:
@@ -428,6 +432,7 @@ class Worker:
             started_by=row["started_by"],
             start_surface=row["start_surface"],
             worker_id=self.worker_id,
+            stop_reason=row["stop_reason"],
         )
         log.info(
             "run.claimed",

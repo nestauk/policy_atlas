@@ -37,7 +37,7 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/runner.py", "_run_plan_impl"): (
         1, "done 1.4: toc item searches dispatch and join in their own branch beside it"
     ),
-    ("api/run_queue.py", "_queue_follow_ons"): (
+    ("api/run_queue.py", "_after_walk"): (
         2,
         "done 1.3: the draft → check follow-on (S4); the longlist and assessment "
         "follow-ons stay OS-only",
@@ -65,10 +65,10 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     # Right for a theory of change as they stand.
     ("api/routers/common.py", "task_out"): (1, "OS-only: has_longlist"),
     ("api/longlist_actions.py", "admit_longlist_action"): (1, "OS-only route: ToC refused"),
-    ("api/longlist_start.py", "admit_and_mint"): (1, "OS-only route: ToC refused"),
+    ("api/longlist_start.py", "admit_and_mint_in"): (1, "OS-only route: ToC refused"),
     ("api/longlist_start.py", "longlist_walk_exists"): (1, "OS-only: longlist walks"),
-    ("api/assessment_start.py", "_admit"): (1, "OS-only: ToC refused (not_scoping)"),
-    ("api/assessment_start.py", "follow_on_assessment"): (
+    ("api/assessment_start.py", "_admit_in"): (1, "OS-only: ToC refused (not_scoping)"),
+    ("api/assessment_start.py", "queue_follow_on_assessment"): (
         1, "OS-only: only a longlist or shortlist walk is followed by an assessment"
     ),
     ("api/longlist_turns.py", "read_longlist_surface"): (1, "OS-only: ToC has no longlist"),

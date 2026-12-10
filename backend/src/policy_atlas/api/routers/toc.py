@@ -90,8 +90,9 @@ from policy_atlas.api.read_models.repository import (
 )
 from policy_atlas.api.routers.access import accessible_task, readable_or_public_task
 from policy_atlas.api.routers.runs import start_toc_check
+from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.api.settings import Settings
-from policy_atlas.api.toc_start import clear_queue, post_agent_message, queued_link_ids
+from policy_atlas.api.toc_start import post_agent_message, queued_link_ids
 from policy_atlas.core import events, tracing, uploads
 from policy_atlas.core.schema import (
     capability_run,
@@ -117,7 +118,6 @@ from policy_atlas.runtime.toc_plan import (
     TOC_LINKS_KEY,
     TOC_PURPOSE,
     TOC_REVIEW_FIRST_KEY,
-    TOC_STOP_EVENT,
     TOC_WALK_CHECK,
     TOC_WALK_KEY,
 )
@@ -1264,8 +1264,13 @@ def stop_toc_check(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
+    engine: Annotated[Engine, Depends(get_engine)],
 ) -> dict[str, str]:
-    """Stop the running check before its next step; what it finished stays (C48)."""
+    """Stop the running check before its next step; what it finished stays (C48).
+
+    The check's run is cancelled: the checks that waited behind it are dropped,
+    and it ends ``aborted`` at its next step end, or at once from a join.
+    """
     _editable_toc(conn, task_id, user)
     walk = _latest_walk(conn, task_id)
     if (
@@ -1274,13 +1279,8 @@ def stop_toc_check(
         or (walk.context or {}).get(TOC_WALK_KEY) != TOC_WALK_CHECK
     ):
         raise ApiConflict("toc_not_running", "no check is running")
-    clear_queue(conn, task_id)
-    events.append(
-        conn,
-        task_id=task_id,
-        run_id=None,
-        event_type=TOC_STOP_EVENT,
-        payload={"capability_run_id": str(walk.capability_run_id), "by": user.user_id},
+    cancel_run(
+        engine, conn, task_id=task_id, run_id=walk.capability_run_id, actor=user.user_id
     )
     return {"status": "stopping"}
 

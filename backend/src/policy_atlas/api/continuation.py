@@ -68,6 +68,7 @@ from policy_atlas.runtime.steering import (
     render_fanout_confirmation,
     validate_steering_delta,
 )
+from policy_atlas.runtime.stops import active_descendants
 from policy_atlas.runtime.task_plan import canonical_steer_point
 from policy_atlas.runtime.worker import QUEUE_PAYLOAD_VERSION
 
@@ -580,6 +581,92 @@ def mark_interrupted_best_effort(
             task_id=str(task_id),
             capability_run_id=str(capability_run_id),
         )
+
+
+def end_walk_tree(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    root_id: uuid.UUID,
+    status: str,
+    children: bool = True,
+) -> list[uuid.UUID]:
+    """End a run and every walk under it that has not ended, in the caller's transaction.
+
+    Each walk gets today's terminal event: ``run.interrupted`` for
+    ``interrupted``, ``run.finished`` with the status for ``aborted``. The
+    assessments a walk owns that are still on their way end ``failed``. Call
+    with the task row locked.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        task_id: The task.
+        root_id: The run.
+        status: ``interrupted`` or ``aborted``.
+        children: End the walks under the run too; ``False`` ends the run alone.
+
+    Returns:
+        The walks this call ended.
+    """
+    ended: list[uuid.UUID] = []
+    under = active_descendants(conn, root_id=root_id) if children else []
+    for walk_id in [*under, root_id]:
+        changed = conn.execute(
+            update(capability_run)
+            .where(capability_run.c.task_id == task_id)
+            .where(capability_run.c.capability_run_id == walk_id)
+            .where(capability_run.c.status.in_(("queued", "running", "paused")))
+            .values(status=status, ended_at=datetime.now(UTC))
+        ).rowcount
+        if not changed:
+            continue
+        ended.append(walk_id)
+        payload: dict[str, Any] = {"capability_run_id": str(walk_id)}
+        if status != "interrupted":
+            payload["status"] = status
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=_latest_attachment(conn, task_id=task_id, capability_run_id=walk_id),
+            event_type="run.interrupted" if status == "interrupted" else "run.finished",
+            payload=payload,
+        )
+        _fail_assessment_rows(conn, task_id=task_id, capability_run_id=walk_id)
+    return ended
+
+
+def abort_paused(
+    engine: Engine,
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    actor: str,
+) -> bool:
+    """End a paused run as a check-in's abort answer does, in the caller's transaction.
+
+    The abort decision, the plan's state and the ``run.finished`` event are
+    those of :func:`answer_check_in` with ``abort``. Call with the task row
+    locked.
+
+    Args:
+        engine: Database engine (the pause's state is read through it).
+        conn: A connection inside the caller's transaction.
+        task_id: The task.
+        capability_run_id: The paused run.
+        actor: Who asked, for the log.
+
+    Returns:
+        Whether the run had an open check-in to abort; ``False`` leaves the
+        run to the caller.
+    """
+    found = pending_pause_for_walk(conn, task_id=task_id, capability_run_id=capability_run_id)
+    if found is None:
+        return False
+    pause = _pending_pause(conn, task_id=task_id, check_in_id=found[0])
+    state = build(engine, task_id=task_id, capability_run_id=capability_run_id)
+    _persist_abort(conn, task_id=task_id, pause=pause, state=state, actor=actor)
+    return True
 
 
 def _pending_pause(
@@ -1411,7 +1498,8 @@ def _request_continuation(
         .values(
             status="queued",
             queue_payload={
-                **(queue_payload or {}),
+                # A deploy's hand-back mark belongs to the run's last claim.
+                **{k: v for k, v in (queue_payload or {}).items() if k != "resume"},
                 "v": QUEUE_PAYLOAD_VERSION,
                 "agent": True,
                 "continuation": {

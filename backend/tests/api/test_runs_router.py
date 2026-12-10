@@ -443,21 +443,21 @@ def test_a_check_behind_a_walk_waits_and_is_queued_when_that_walk_ends(
         task_id = make_task(conn, owner_user_id=owner, capability="theory_of_change")
     walked: list[uuid.UUID] = []
 
-    def walk(engine_: Engine, **kwargs: Any) -> SimpleNamespace:
+    def walk(engine_: Engine, **kwargs: Any) -> Any:
         walked.append(kwargs["capability_run_id"])
-        with engine_.begin() as conn:
-            conn.execute(
-                update(capability_run)
-                .where(capability_run.c.capability_run_id == kwargs["capability_run_id"])
-                .values(status="succeeded", ended_at=now())
-            )
-        return SimpleNamespace(
-            follow_on=None, status="succeeded", capability_run_id=kwargs["capability_run_id"]
+        # The walk ends as the runner ends one: what waited behind it is
+        # queued in the same transaction.
+        return runner._finish_run(
+            engine_,
+            [],
+            [],
+            status="succeeded",
+            capability_run_id=kwargs["capability_run_id"],
+            task_id=kwargs["task_id"],
         )
 
     monkeypatch.setattr(capability_registry, "validate_plan", lambda *_a: None)
     monkeypatch.setattr(runner, "run_plan", walk)
-    monkeypatch.setattr(toc_start, "run_toc_sequence", lambda *_a, **_k: False)
     monkeypatch.setattr(
         toc_start, "mint_scope", lambda conn, *, task_id, **_k: seed_scope(conn, task_id)
     )

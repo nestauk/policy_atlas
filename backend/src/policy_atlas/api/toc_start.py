@@ -161,15 +161,15 @@ def mint_scope(
 
 
 def queue_check_after_draft(
-    engine: Engine, *, task_id: uuid.UUID, draft_run_id: uuid.UUID, started_by: str | None
+    conn: Connection, *, task_id: uuid.UUID, draft_run_id: uuid.UUID, started_by: str | None
 ) -> uuid.UUID:
-    """Store the check that follows a finished draft as a ``queued`` run.
+    """Store the check that follows a finished draft as a ``queued`` run (caller's transaction).
 
     It follows the walk before, so the limit for each person does not refuse it;
     a walk another surface started in the gap wins.
 
     Args:
-        engine: Database engine.
+        conn: A connection inside the transaction that ends the draft.
         task_id: The theory-of-change task.
         draft_run_id: The draft walk the check follows.
         started_by: Who started the draft.
@@ -180,32 +180,30 @@ def queue_check_after_draft(
     Raises:
         TocRefused: If the task has an active walk or no approved plan.
     """
-    with engine.begin() as conn:
-        task_lock(conn, task_id)
-        if active_parentless_walk(conn, task_id) is not None:
-            raise TocRefused("run_active", "the task already has an active run")
-        plan_row = latest_approved_plan_row(conn, task_id)
-        if plan_row is None:
-            raise TocRefused("no_plan", "the task has no approved plan")
-        scope_id = mint_scope(
+    task_lock(conn, task_id)
+    if active_parentless_walk(conn, task_id) is not None:
+        raise TocRefused("run_active", "the task already has an active run")
+    plan_row = latest_approved_plan_row(conn, task_id)
+    if plan_row is None:
+        raise TocRefused("no_plan", "the task has no approved plan")
+    scope_id = mint_scope(
+        conn,
+        task_id=task_id,
+        plan_row=plan_row,
+        toc_walk=TOC_WALK_CHECK,
+        draft_run_id=draft_run_id,
+    )
+    try:
+        return queue_run(
             conn,
             task_id=task_id,
+            evidence_scope_id=scope_id,
             plan_row=plan_row,
-            toc_walk=TOC_WALK_CHECK,
-            draft_run_id=draft_run_id,
+            started_by=started_by,
+            start_surface="follow_on",
         )
-        try:
-            walk_id = queue_run(
-                conn,
-                task_id=task_id,
-                evidence_scope_id=scope_id,
-                plan_row=plan_row,
-                started_by=started_by,
-                start_surface="follow_on",
-            )
-        except RunRefused as exc:
-            raise TocRefused(exc.reason, exc.message) from None
-    return walk_id
+    except RunRefused as exc:
+        raise TocRefused(exc.reason, exc.message) from None
 
 
 def start_scope(conn: Connection, *, task_id: uuid.UUID, plan_row: Any) -> uuid.UUID:
@@ -272,10 +270,10 @@ def run_toc_sequence(
 ) -> bool:
     """Follow a finished theory-of-change walk: draft → check, one hop.
 
-    After a successful draft walk: store the check walk as a ``queued`` run
-    (unless one already follows this draft), with no line of its own between
-    the two (decision 13). After a check walk (one that followed a draft, or
-    a Start that restarted one): post the change list.
+    Posts the walk's chat line (:func:`post_walk_message`), then stores the
+    check that follows a successful draft (:func:`follow_draft`) in a
+    transaction of its own. A worker does the second inside the transaction
+    that ends the draft instead.
 
     Args:
         engine: Database engine.
@@ -285,52 +283,92 @@ def run_toc_sequence(
     Returns:
         Whether a check walk was queued.
     """
+    post_walk_message(engine, task_id=task_id, ended=first_outcome)
     walk_id = first_outcome.capability_run_id
-    if walk_id is not None and first_outcome.status == "aborted":
+    if walk_id is None:
+        return False
+    with engine.begin() as conn:
+        return follow_draft(conn, task_id=task_id, walk_id=walk_id, status=first_outcome.status)
+
+
+def post_walk_message(engine: Engine, *, task_id: uuid.UUID, ended: RunPlanOutcome) -> None:
+    """Post the Task Agent's line for a theory-of-change walk that ended.
+
+    A stopped walk says what stays and how to go on; a failed one why; a
+    check its result; an uploaded theory's draft asks for its review. A draft
+    that a check follows by itself posts nothing (the two walks read as one
+    run, decision 13).
+
+    Args:
+        engine: Database engine.
+        task_id: The task.
+        ended: The walk that just ended.
+    """
+    walk_id = ended.capability_run_id
+    if walk_id is None:
+        return
+    if ended.status == "aborted":
         # The user's Stop: say what stays and how to go on.
         post_agent_message(engine, task_id=task_id, text=STOPPED_MESSAGE)
-        return False
-    if walk_id is not None and first_outcome.status in _ENDED_BADLY:
+        return
+    if ended.status in _ENDED_BADLY:
         post_failure_message(engine, task_id=task_id, walk_id=walk_id)
-        return False
-    if walk_id is None or first_outcome.status not in _ENDED_WELL:
-        return False
+        return
+    if ended.status not in _ENDED_WELL:
+        return
     with engine.connect() as conn:
         context = walk_context(conn, task_id=task_id, capability_run_id=walk_id) or {}
     kind = context.get(TOC_WALK_KEY)
     if kind == TOC_WALK_CHECK:
         post_check_message(engine, task_id=task_id, walk_id=walk_id)
-        return False
-    if kind != TOC_WALK_DRAFT:
-        return False
-    if context.get(TOC_REVIEW_FIRST_KEY):
+    elif kind == TOC_WALK_DRAFT and context.get(TOC_REVIEW_FIRST_KEY):
         # An uploaded theory: the user checks the reading first.
         post_agent_message(engine, task_id=task_id, text=_review_text(engine, task_id))
+
+
+def follow_draft(conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.UUID, status: str) -> bool:
+    """Store the check walk that follows a draft walk that landed, as a ``queued`` run.
+
+    Nothing for any other walk, for a draft that did not land, for an
+    uploaded theory's draft (the user reviews it first), or when a check
+    already follows this draft. A refusal is logged and stores nothing.
+
+    Args:
+        conn: A connection inside the caller's transaction (a worker's: the
+            one that ends the draft).
+        task_id: The task.
+        walk_id: The walk that ended.
+        status: How it ended.
+
+    Returns:
+        Whether a check walk was queued.
+    """
+    if status not in _ENDED_WELL:
         return False
-    with engine.connect() as conn:
-        if _check_follows(conn, task_id=task_id, draft_run_id=walk_id):
-            log.info("toc.check_already_follows", task_id=str(task_id))
-            return False
+    context = walk_context(conn, task_id=task_id, capability_run_id=walk_id) or {}
+    if context.get(TOC_WALK_KEY) != TOC_WALK_DRAFT or context.get(TOC_REVIEW_FIRST_KEY):
+        return False
+    if _check_follows(conn, task_id=task_id, draft_run_id=walk_id):
+        log.info("toc.check_already_follows", task_id=str(task_id))
+        return False
+    savepoint = conn.begin_nested()
     try:
         queue_check_after_draft(
-            engine,
+            conn,
             task_id=task_id,
             draft_run_id=walk_id,
-            started_by=_started_by(engine, task_id=task_id, walk_id=walk_id),
+            started_by=conn.execute(
+                select(capability_run.c.started_by)
+                .where(capability_run.c.task_id == task_id)
+                .where(capability_run.c.capability_run_id == walk_id)
+            ).scalar_one_or_none(),
         )
     except TocRefused as exc:
+        savepoint.rollback()
         log.warning("toc.check_refused", task_id=str(task_id), reason=exc.reason)
         return False
+    savepoint.commit()
     return True
-
-
-def _started_by(engine: Engine, *, task_id: uuid.UUID, walk_id: uuid.UUID) -> str | None:
-    with engine.connect() as conn:
-        return conn.execute(
-            select(capability_run.c.started_by)
-            .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.capability_run_id == walk_id)
-        ).scalar_one_or_none()
 
 
 def _review_text(engine: Engine, task_id: uuid.UUID) -> str:
@@ -490,11 +528,9 @@ def clear_queue(conn: Connection, task_id: uuid.UUID) -> None:
 
 
 def take_queued_check(engine: Engine, *, task_id: uuid.UUID, ended_run_id: uuid.UUID) -> bool:
-    """Queue one check walk for the oldest check that waited behind a walk that ended.
+    """Queue one check walk for the checks that waited behind a walk that ended.
 
-    The oldest entry's mode takes every entry of that mode (their links and
-    studies merged); entries of another mode keep waiting on the new walk.
-    When another walk started in the gap, the entries move to wait behind it.
+    :func:`write_waiting_checks` in a transaction of its own.
 
     Args:
         engine: Database engine.
@@ -504,59 +540,79 @@ def take_queued_check(engine: Engine, *, task_id: uuid.UUID, ended_run_id: uuid.
     Returns:
         Whether a check walk was queued.
     """
+    with engine.begin() as conn:
+        return write_waiting_checks(conn, task_id=task_id, ended_run_id=ended_run_id)
+
+
+def write_waiting_checks(conn: Connection, *, task_id: uuid.UUID, ended_run_id: uuid.UUID) -> bool:
+    """Queue one check walk for the oldest check that waited behind a walk that ended.
+
+    Call in the transaction that ends the walk, after its end is written. The
+    oldest entry's mode takes every entry of that mode (their links and
+    studies merged); entries of another mode keep waiting on the new walk.
+    When another walk is active (one that follows the walk that ended, or
+    one another surface started), the entries move to wait behind it.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        task_id: The task.
+        ended_run_id: The walk that ended, whose ``queue_payload`` holds the checks.
+
+    Returns:
+        Whether a check walk was queued.
+    """
     from policy_atlas.core import events
 
-    with engine.begin() as conn:
-        task_lock(conn, task_id)
-        pending = _pending(conn, ended_run_id)
-        if not pending:
-            return False
-        _set_pending(conn, ended_run_id, [])
-        active = active_parentless_walk(conn, task_id)
-        if active is not None:
-            moved = _pending(conn, active["capability_run_id"])
-            _set_pending(conn, active["capability_run_id"], [*pending, *moved])
-            return False
-        plan_row = latest_approved_plan_row(conn, task_id)
-        if plan_row is None:
-            return False
-        mode = pending[0]["mode"]
-        batch = [entry for entry in pending if entry["mode"] == mode]
-        rest = [entry for entry in pending if entry["mode"] != mode]
-        links: list[str] = []
-        studies: dict[str, list[str]] = {}
-        for entry in batch:
-            links += [key for key in entry.get("links", []) if key not in links]
-            for key, dois in (entry.get("studies") or {}).items():
-                kept = studies.setdefault(key, [])
-                kept += [doi for doi in dois if doi not in kept]
-        user_id = str(batch[0].get("by") or "")
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=None,
-            event_type=TOC_CHECK_DEQUEUED_EVENT,
-            payload={"taken": len(batch)},
-        )
-        scope_id = mint_scope(
-            conn,
-            task_id=task_id,
-            plan_row=plan_row,
-            toc_walk=TOC_WALK_CHECK,
-            links=links,
-            mode=mode,
-            started_by=user_id,
-            studies=studies,
-        )
-        walk_id = queue_run(
-            conn,
-            task_id=task_id,
-            evidence_scope_id=scope_id,
-            plan_row=plan_row,
-            started_by=user_id or None,
-            start_surface="follow_on",
-            payload={PENDING_CHECKS_KEY: rest} if rest else None,
-        )
+    task_lock(conn, task_id)
+    pending = _pending(conn, ended_run_id)
+    if not pending:
+        return False
+    _set_pending(conn, ended_run_id, [])
+    active = active_parentless_walk(conn, task_id)
+    if active is not None:
+        moved = _pending(conn, active["capability_run_id"])
+        _set_pending(conn, active["capability_run_id"], [*pending, *moved])
+        return False
+    plan_row = latest_approved_plan_row(conn, task_id)
+    if plan_row is None:
+        return False
+    mode = pending[0]["mode"]
+    batch = [entry for entry in pending if entry["mode"] == mode]
+    rest = [entry for entry in pending if entry["mode"] != mode]
+    links: list[str] = []
+    studies: dict[str, list[str]] = {}
+    for entry in batch:
+        links += [key for key in entry.get("links", []) if key not in links]
+        for key, dois in (entry.get("studies") or {}).items():
+            kept = studies.setdefault(key, [])
+            kept += [doi for doi in dois if doi not in kept]
+    user_id = str(batch[0].get("by") or "")
+    events.append(
+        conn,
+        task_id=task_id,
+        run_id=None,
+        event_type=TOC_CHECK_DEQUEUED_EVENT,
+        payload={"taken": len(batch)},
+    )
+    scope_id = mint_scope(
+        conn,
+        task_id=task_id,
+        plan_row=plan_row,
+        toc_walk=TOC_WALK_CHECK,
+        links=links,
+        mode=mode,
+        started_by=user_id,
+        studies=studies,
+    )
+    walk_id = queue_run(
+        conn,
+        task_id=task_id,
+        evidence_scope_id=scope_id,
+        plan_row=plan_row,
+        started_by=user_id or None,
+        start_surface="follow_on",
+        payload={PENDING_CHECKS_KEY: rest} if rest else None,
+    )
     log.info("toc.queued_check_taken", task_id=str(task_id), capability_run_id=str(walk_id))
     return True
 

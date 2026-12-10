@@ -61,8 +61,9 @@ from sqlalchemy.exc import OperationalError
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import events, limits, tracing
 from policy_atlas.core.liveness import tick_hub
-from policy_atlas.core.schema import capability_run, event_log, evidence_scope, option, runs
+from policy_atlas.core.schema import capability_run, event_log, evidence_scope, option, runs, task
 from policy_atlas.options_scoping.design import OptionDesign
+from policy_atlas.runtime import stops
 from policy_atlas.runtime.capability_registry import (
     OPTIONS_SCOPING,
     THEORY_OF_CHANGE,
@@ -115,10 +116,10 @@ _TERMINAL = frozenset({"succeeded", "degraded", "failed", "aborted", "interrupte
 _FINISHED = frozenset({"succeeded", "degraded"})
 
 # The in-process handles on submitted children: a join that times out
-# cancels a child still queued behind the pool's width, and a child the
-# join abandoned before it opened its row never starts.
+# cancels a child still queued behind the pool's width, so it never takes a
+# place in the pool. A child that already started is stopped by the flag on
+# its own row (:mod:`policy_atlas.runtime.stops`).
 _futures: dict[uuid.UUID, Future[None]] = {}
-_abandoned: set[uuid.UUID] = set()
 # The fan-out's progress polls, one per longlist walk:
 # the thread and the event that stops it.
 _progress_polls: dict[uuid.UUID, tuple[threading.Thread, threading.Event]] = {}
@@ -248,8 +249,9 @@ def run_child_search(
 ) -> uuid.UUID:
     """Start one capability-neutral child search and return its walk id at once.
 
-    Inserts the ``targeted`` intent record and mints the child's id in one
-    transaction, then submits the walk to the request's pool.
+    Inserts the ``targeted`` intent record and, for a child of a walk, the
+    child's own row as ``queued`` (so its parent can stop it from the start),
+    in one transaction; then submits the walk to the request's pool.
 
     Args:
         engine: Database engine.
@@ -277,6 +279,23 @@ def run_child_search(
                 plan_id=request.plan_id,
             )
         )
+        if parent_capability_run_id is not None:
+            conn.execute(
+                capability_run.insert().values(
+                    capability_run_id=child_id,
+                    task_id=task_id,
+                    evidence_scope_id=scope_id,
+                    capability=select(task.c.capability)
+                    .where(task.c.task_id == task_id)
+                    .scalar_subquery(),
+                    plan_id=request.plan_id,
+                    plan_version=int(plan_row["version"]),
+                    status="queued",
+                    session_id=task_id,
+                    started_at=datetime.now(UTC),
+                    parent_capability_run_id=parent_capability_run_id,
+                )
+            )
     pool = (request.pool or option_search_pool)()
     with _handles_lock:
         future = tracing.submit_with_context(
@@ -332,7 +351,6 @@ def unattended_plan(payload: Mapping[str, Any]) -> ScopingPlan:
 def _forget(child_id: uuid.UUID) -> None:
     with _handles_lock:
         _futures.pop(child_id, None)
-        _abandoned.discard(child_id)
 
 
 def _run_child(
@@ -349,13 +367,6 @@ def _run_child(
     user_id: str | None,
 ) -> None:
     """Run one child walk on an option-search pool worker."""
-    with _handles_lock:
-        if capability_run_id in _abandoned:
-            log.info(
-                "option_search.abandoned_before_start",
-                capability_run_id=str(capability_run_id),
-            )
-            return
     # Imported here: the runner imports this module, and ``api.run_io``
     # imports the runner.
     from policy_atlas.api.run_io import ParkIO
@@ -389,9 +400,17 @@ def _run_child(
 
 
 def _end_child(
-    engine: Engine, *, task_id: uuid.UUID, child_id: uuid.UUID, status: str
+    engine: Engine, *, task_id: uuid.UUID, child_id: uuid.UUID, status: str, stop: bool = False
 ) -> bool:
     """Mark one still-active child walk terminal, with its lifecycle event.
+
+    Args:
+        engine: Database engine.
+        task_id: The task.
+        child_id: The child walk.
+        status: Its terminal status.
+        stop: Also set its stop flag, so a child still on its way stops at its
+            next check (the parent stopped it).
 
     Returns:
         Whether a row changed (``False`` when the child has no row yet or has
@@ -403,7 +422,11 @@ def _end_child(
             .where(capability_run.c.task_id == task_id)
             .where(capability_run.c.capability_run_id == child_id)
             .where(capability_run.c.status.in_(("queued", "running", "paused")))
-            .values(status=status, ended_at=datetime.now(UTC))
+            .values(
+                status=status,
+                ended_at=datetime.now(UTC),
+                **({"stop_reason": stops.CANCEL} if stop else {}),
+            )
         ).rowcount
         if changed:
             event_type = "run.interrupted" if status == "interrupted" else "run.finished"
@@ -899,11 +922,12 @@ def join_option_searches(
     until every child is terminal or the timeout passes. A child with no row
     counts as ended when its pool job is no longer pending (it raised before
     opening, or the process that submitted it is gone). At the timeout, a
-    straggler with a row is marked ``interrupted``; one still queued is
-    cancelled or abandoned so it never starts. With ``walk_timeout``, a child
-    is also cut off on its own once it has run that long since its row opened
-    (a child still queued for its pool is not timed). Emits the stage's
-    completion.
+    straggler is marked ``interrupted`` and its stop flag is set; one still
+    waiting for its pool is cancelled so it never starts. With
+    ``walk_timeout``, a child is also cut off on its own once it has run that
+    long since its row opened (a child still waiting for its pool is not
+    timed). Each look also reads the parent's stop flag: a stopped parent ends
+    the join at once. Emits the stage's completion.
 
     Args:
         engine: Database engine.
@@ -920,6 +944,9 @@ def join_option_searches(
 
     Returns:
         The counts.
+
+    Raises:
+        WalkStopped: The parent's stop flag is set.
     """
     wait_s = limits.current().option_search_join_timeout_s if timeout is None else timeout
     deadline = time.monotonic() + wait_s
@@ -931,6 +958,15 @@ def join_option_searches(
     # loop publishes the same line.
     _stop_progress_poll(parent_id)
     while True:
+        stop = stops.reason(engine, capability_run_id=parent_id)
+        if stop is not None:
+            log.info(
+                "option_search.join_stopped",
+                task_id=str(task_id),
+                capability_run_id=str(parent_id),
+                reason=stop,
+            )
+            raise stops.WalkStopped(stop)
         statuses, sources = _publish_progress(
             engine, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
         )
@@ -1132,14 +1168,17 @@ def _stop_progress_poll(parent_id: uuid.UUID) -> None:
 def _running_since_before(
     engine: Engine, *, task_id: uuid.UUID, child_ids: list[uuid.UUID], cutoff: datetime
 ) -> list[uuid.UUID]:
-    """The active children whose row opened before ``cutoff``."""
+    """The children that opened their row before ``cutoff`` and still run.
+
+    A child still ``queued`` waits for its pool; its time has not started.
+    """
     with engine.connect() as conn:
         return list(
             conn.execute(
                 select(capability_run.c.capability_run_id)
                 .where(capability_run.c.task_id == task_id)
                 .where(capability_run.c.capability_run_id.in_(child_ids))
-                .where(capability_run.c.status.in_(("queued", "running", "paused")))
+                .where(capability_run.c.status.in_(("running", "paused")))
                 .where(capability_run.c.started_at < cutoff)
             ).scalars()
         )
@@ -1148,9 +1187,9 @@ def _running_since_before(
 def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UUID) -> bool:
     """Whether a child walk was cut off by its parent while it ran.
 
-    A child the join or its parent's end marked ``interrupted`` (or abandoned)
-    keeps running on its worker until it checks: the runner asks before each
-    step and stops without writing more.
+    A child the join or its parent's end stopped keeps running on its worker
+    until it checks: the runner asks before each step and stops without
+    writing more.
 
     Args:
         engine: Database engine.
@@ -1158,18 +1197,17 @@ def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.
         capability_run_id: The child walk.
 
     Returns:
-        Whether the walk is abandoned or its row no longer active.
+        Whether the walk's stop flag is set or its row is no longer active.
     """
-    with _handles_lock:
-        if capability_run_id in _abandoned:
-            return True
     with engine.connect() as conn:
-        status = conn.execute(
-            select(capability_run.c.status)
+        walk = conn.execute(
+            select(capability_run.c.status, capability_run.c.stop_reason)
             .where(capability_run.c.task_id == task_id)
             .where(capability_run.c.capability_run_id == capability_run_id)
-        ).scalar_one_or_none()
-    return status is not None and status not in ("queued", "running", "paused")
+        ).one_or_none()
+    return walk is not None and (
+        walk.stop_reason is not None or walk.status not in ("queued", "running", "paused")
+    )
 
 
 def child_walk_cut_off_before_commit(
@@ -1206,25 +1244,22 @@ def child_walk_cut_off_before_commit(
     ).one_or_none()
     if walk is None or walk.parent_capability_run_id is None or walk.purpose != ASSESSMENT_PURPOSE:
         return False
-    with _handles_lock:
-        if capability_run_id in _abandoned:
-            return True
     try:
-        # NOWAIT: only a writer ending the walk ever holds a child's row, and
-        # waiting on it could deadlock (that writer next appends an event,
-        # whose sequence this transaction may already hold).
+        # NOWAIT: only a writer ending or stopping the walk ever holds a
+        # child's row, and waiting on it could deadlock (that writer next
+        # appends an event, whose sequence this transaction may already hold).
         with conn.begin_nested():
-            status = conn.execute(
-                select(capability_run.c.status)
+            locked = conn.execute(
+                select(capability_run.c.status, capability_run.c.stop_reason)
                 .where(capability_run.c.task_id == task_id)
                 .where(capability_run.c.capability_run_id == capability_run_id)
                 .with_for_update(nowait=True)
-            ).scalar_one()
+            ).one()
     except OperationalError as exc:
         if isinstance(exc.orig, LockNotAvailable):
             return True
         raise
-    return status not in ("queued", "running", "paused")
+    return locked.stop_reason is not None or locked.status not in ("queued", "running", "paused")
 
 
 def _ended(child: uuid.UUID, status: str | None) -> bool:
@@ -1238,12 +1273,11 @@ def _ended(child: uuid.UUID, status: str | None) -> bool:
 def _interrupt_children(
     engine: Engine, *, task_id: uuid.UUID, child_ids: list[uuid.UUID]
 ) -> list[uuid.UUID]:
-    """Cancel or abandon each child and mark the ones with a row ``interrupted``.
+    """Stop each child: set its stop flag and mark its row ``interrupted``.
 
-    A child still queued behind the pool's width is cancelled and never
-    starts; one already started is abandoned (it finishes ``interrupted`` as
-    soon as it opens its row, :func:`end_if_abandoned`); one with an active
-    row is ended now.
+    A child still waiting behind the pool's width is also cancelled and never
+    starts. One already started sees its flag at its next check (as it opens
+    its row, and before each step) and stops without writing more.
 
     Returns:
         The children whose row this call ended.
@@ -1254,12 +1288,10 @@ def _interrupt_children(
             future = _futures.get(child)
         # Cancel outside the lock: a successful cancel runs the done callback
         # (``_forget``, which takes the lock) in this thread, and the lock is
-        # not re-entrant. Adding to ``_abandoned`` before ``_end_child`` keeps
-        # the child's own check (``end_if_abandoned``) correct.
-        if future is not None and not future.cancel():
-            with _handles_lock:
-                _abandoned.add(child)
-        if _end_child(engine, task_id=task_id, child_id=child, status="interrupted"):
+        # not re-entrant.
+        if future is not None:
+            future.cancel()
+        if _end_child(engine, task_id=task_id, child_id=child, status="interrupted", stop=True):
             interrupted.append(child)
     return interrupted
 
@@ -1314,22 +1346,3 @@ def abandon_children(
         interrupted=len(interrupted),
     )
     return interrupted
-
-
-def end_if_abandoned(engine: Engine, *, task_id: uuid.UUID, child_id: uuid.UUID) -> bool:
-    """End a just-opened child walk ``interrupted`` when its parent abandoned it.
-
-    The runner calls this right after the child's row commits: a parent that
-    abandoned the child before the row existed found nothing to end, so the
-    child ends itself here instead of running a whole walk nobody reads. (A
-    parent that abandons it after this check finds the row and ends it.)
-
-    Returns:
-        Whether the child was abandoned (and is now ``interrupted``).
-    """
-    with _handles_lock:
-        abandoned = child_id in _abandoned
-    if abandoned:
-        _end_child(engine, task_id=task_id, child_id=child_id, status="interrupted")
-        log.info("option_search.abandoned_after_open", capability_run_id=str(child_id))
-    return abandoned

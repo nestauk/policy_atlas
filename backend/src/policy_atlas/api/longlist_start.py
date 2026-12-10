@@ -167,72 +167,117 @@ def admit_and_mint(
         LonglistRefused: If the admission or the plan refuses.
     """
     with engine.begin() as conn:
-        task_row = task_lock(conn, task_id)
-        if task_row["capability"] != OPTIONS_SCOPING:
-            raise LonglistRefused(
-                "not_scoping", "a longlist is built for options-scoping tasks only"
-            )
-        if active_parentless_walk(conn, task_id) is not None:
-            raise LonglistRefused("run_active", "the task already has an active run")
-        if not follow_on:
-            try:
-                check_user_capacity(conn, owner_user_id=task_row["owner_user_id"], cap=user_cap)
-            except RunRefused as exc:
-                raise LonglistRefused(exc.reason, exc.message) from None
-        current = latest_approved_plan_row(conn, task_id)
-        if current is None:
-            raise LonglistRefused("no_plan", "the task has no approved plan")
-        if plan_row is not None and current["plan_id"] != plan_row["plan_id"]:
-            raise LonglistRefused(
-                "plan_stale",
-                "the plan moved on since it was confirmed — review it, then confirm",
-            )
-        plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, current["payload"]))
-        if shortlist_suggest is None:
-            try:
-                compose_longlist_screen_intent(plan)
-            except ValueError as exc:
-                raise LonglistRefused(
-                    "plan_too_long",
-                    "the plan's outcomes and requirements are too long to screen a "
-                    f"longlist against — shorten them, then confirm ({exc})",
-                ) from exc
-            purpose, intent = LONGLIST_PURPOSE, compile_longlist_intent(plan)
-            context: dict[str, Any] = {"capability": OPTIONS_SCOPING}
-        else:
-            keep_places = _refuse_shortlist(
-                conn, task_id=task_id, plan=plan, suggest=shortlist_suggest
-            )
-            purpose, intent = SHORTLIST_PURPOSE, "shortlist"
-            context = {"capability": OPTIONS_SCOPING}
-            if keep_places:
-                context["suggest"] = True
-        scope_id = uuid.uuid4()
-        conn.execute(
-            evidence_scope.insert().values(
-                evidence_scope_id=scope_id,
-                task_id=task_id,
-                intent=intent,
-                context=scoping_scope_context(context),
-                created_at=datetime.now(UTC),
-                purpose=purpose,
-                plan_id=current["plan_id"],
-            )
+        admitted = admit_and_mint_in(
+            conn,
+            task_id=task_id,
+            plan_row=plan_row,
+            follow_on=follow_on,
+            user_cap=user_cap,
+            started_by=started_by,
+            start_surface=start_surface,
+            shortlist_suggest=shortlist_suggest,
         )
+    wake()
+    return admitted
+
+
+def admit_and_mint_in(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    plan_row: dict[str, Any] | None = None,
+    follow_on: bool = False,
+    user_cap: int | None = None,
+    started_by: str | None = None,
+    start_surface: str = "confirm_baseline",
+    shortlist_suggest: bool | None = None,
+) -> AdmittedLonglist:
+    """:func:`admit_and_mint` inside the caller's transaction (call :func:`wake` after it commits).
+
+    A worker opens the unattended longlist that follows a baseline this way,
+    inside the transaction that ends the baseline.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        task_id: The options-scoping task.
+        plan_row: As for :func:`admit_and_mint`.
+        follow_on: As for :func:`admit_and_mint`.
+        user_cap: As for :func:`admit_and_mint`.
+        started_by: As for :func:`admit_and_mint`.
+        start_surface: As for :func:`admit_and_mint`.
+        shortlist_suggest: As for :func:`admit_and_mint`.
+
+    Returns:
+        The admitted walk.
+
+    Raises:
+        LonglistRefused: If the admission or the plan refuses.
+    """
+    task_row = task_lock(conn, task_id)
+    if task_row["capability"] != OPTIONS_SCOPING:
+        raise LonglistRefused(
+            "not_scoping", "a longlist is built for options-scoping tasks only"
+        )
+    if active_parentless_walk(conn, task_id) is not None:
+        raise LonglistRefused("run_active", "the task already has an active run")
+    if not follow_on:
         try:
-            walk_id = queue_run(
-                conn,
-                task_id=task_id,
-                evidence_scope_id=scope_id,
-                plan_row=current,
-                started_by=started_by,
-                start_surface="follow_on" if follow_on else start_surface,
-                # The longlist and shortlist walks do not pause.
-                unattended=True,
-            )
+            check_user_capacity(conn, owner_user_id=task_row["owner_user_id"], cap=user_cap)
         except RunRefused as exc:
             raise LonglistRefused(exc.reason, exc.message) from None
-    wake()
+    current = latest_approved_plan_row(conn, task_id)
+    if current is None:
+        raise LonglistRefused("no_plan", "the task has no approved plan")
+    if plan_row is not None and current["plan_id"] != plan_row["plan_id"]:
+        raise LonglistRefused(
+            "plan_stale",
+            "the plan moved on since it was confirmed — review it, then confirm",
+        )
+    plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, current["payload"]))
+    if shortlist_suggest is None:
+        try:
+            compose_longlist_screen_intent(plan)
+        except ValueError as exc:
+            raise LonglistRefused(
+                "plan_too_long",
+                "the plan's outcomes and requirements are too long to screen a "
+                f"longlist against — shorten them, then confirm ({exc})",
+            ) from exc
+        purpose, intent = LONGLIST_PURPOSE, compile_longlist_intent(plan)
+        context: dict[str, Any] = {"capability": OPTIONS_SCOPING}
+    else:
+        keep_places = _refuse_shortlist(
+            conn, task_id=task_id, plan=plan, suggest=shortlist_suggest
+        )
+        purpose, intent = SHORTLIST_PURPOSE, "shortlist"
+        context = {"capability": OPTIONS_SCOPING}
+        if keep_places:
+            context["suggest"] = True
+    scope_id = uuid.uuid4()
+    conn.execute(
+        evidence_scope.insert().values(
+            evidence_scope_id=scope_id,
+            task_id=task_id,
+            intent=intent,
+            context=scoping_scope_context(context),
+            created_at=datetime.now(UTC),
+            purpose=purpose,
+            plan_id=current["plan_id"],
+        )
+    )
+    try:
+        walk_id = queue_run(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            plan_row=current,
+            started_by=started_by,
+            start_surface="follow_on" if follow_on else start_surface,
+            # The longlist and shortlist walks do not pause.
+            unattended=True,
+        )
+    except RunRefused as exc:
+        raise LonglistRefused(exc.reason, exc.message) from None
     admitted = AdmittedLonglist(
         capability_run_id=walk_id, evidence_scope_id=scope_id, plan_row=dict(current)
     )

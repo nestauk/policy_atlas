@@ -36,6 +36,7 @@ from policy_atlas.api.routers.common import (
 )
 from policy_atlas.api.run_queue import (
     RunRefused,
+    cancel_run,
     check_user_capacity,
     queue_run,
     waiting_reason,
@@ -255,6 +256,36 @@ def get_run(
             "waiting_reason": waiting,
         }
     )
+
+
+@router.post(
+    "/{task_id}/runs/{run_id}/cancel",
+    response_model=RunOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def cancel_task_run(
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> RunOut:
+    """Cancel a run (the task owner only) and return it as it is now.
+
+    A waiting or paused run ends ``aborted`` at once. A running run ends
+    ``aborted`` at its next step end (a wait for its child walks ends at
+    once), so the answer may still say ``running``. The cancel reaches the
+    run's child walks, and the run starts nothing after it. A run that has
+    already ended, or a second cancel, answers with the run as it is. The id
+    of a child walk is not a run: it answers 404.
+    """
+    with engine.begin() as conn:
+        accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True, for_update=True)
+        if cancel_run(engine, conn, task_id=task_id, run_id=run_id, actor=user.user_id) is None:
+            raise HTTPException(status_code=404, detail="resource not found")
+        out = queued_run_out(conn, task_id=task_id, capability_run_id=run_id)
+    # The checks that waited behind the run may be queued now.
+    wake()
+    return out
 
 
 def _walk_stages(

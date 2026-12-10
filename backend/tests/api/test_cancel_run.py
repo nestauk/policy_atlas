@@ -1,0 +1,398 @@
+"""Cancelling a run, and the one stop flag every stop is built on."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import select, text, update
+from sqlalchemy.engine import Engine
+
+from policy_atlas.api.run_queue import cancel_run, execute_claim, queue_run
+from policy_atlas.core.schema import (
+    capability_run,
+    deploy_state,
+    event_log,
+    runs,
+    task_plan,
+    worker,
+)
+from policy_atlas.runtime import option_search, runner, stops
+from policy_atlas.runtime.worker import Worker, WorkerConfig
+from tests.api.org_support import make_task, seeded, tenancy_client
+from tests.helpers import delete_task_data, now, run_queued, seed_scope, seed_walk
+
+
+@pytest.fixture(autouse=True)
+def _quiet_queue(engine: Engine) -> Iterator[None]:
+    """Other tests' waiting runs and worker rows set aside; claims open."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.status.in_(("queued", "running")))
+            .values(status="interrupted", ended_at=now())
+        )
+        conn.execute(worker.delete())
+        conn.execute(deploy_state.delete())
+    yield
+
+
+def _row(engine: Engine, walk_id: uuid.UUID) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(capability_run).where(capability_run.c.capability_run_id == walk_id)
+        ).mappings().one()
+
+
+def _plan_status(engine: Engine, task_id: uuid.UUID) -> list[str]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(select(task_plan.c.status).where(task_plan.c.task_id == task_id)).scalars()
+        )
+
+
+def _finished(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID) -> list[Any]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(event_log.c.payload)
+                .where(event_log.c.task_id == task_id)
+                .where(event_log.c.event_type == "run.finished")
+                .where(event_log.c.payload["capability_run_id"].astext == str(walk_id))
+            ).scalars()
+        )
+
+
+def _owned_task_with_queued_run(engine: Engine, owner: str) -> tuple[uuid.UUID, uuid.UUID]:
+    with seeded(engine) as conn:
+        task_id = make_task(conn, owner_user_id=owner)
+        scope_id = seed_scope(conn, task_id)
+        plan_id = uuid.uuid4()
+        conn.execute(
+            task_plan.insert().values(
+                plan_id=plan_id, task_id=task_id, evidence_scope_id=scope_id, version=1,
+                status="approved", payload={}, created_at=now(), created_by="user",
+                approved_at=now(),
+            )
+        )
+        walk_id = queue_run(
+            conn, task_id=task_id, evidence_scope_id=scope_id,
+            plan_row={"plan_id": plan_id, "version": 1}, started_by=owner, start_surface="start",
+        )
+    return task_id, walk_id
+
+
+# --- the route -------------------------------------------------------------------
+
+
+def test_a_queued_run_is_cancelled_at_once_and_a_second_cancel_answers_the_same(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with tenancy_client(tmp_path, count=1) as (client, (a,)):
+        task_id, walk_id = _owned_task_with_queued_run(engine, a.user_id)
+        try:
+            url = f"/api/v1/tasks/{task_id}/runs/{walk_id}/cancel"
+            first = client.post(url, headers=a.headers)
+            assert first.status_code == 202, first.text
+            assert first.json()["status"] == "aborted" == _row(engine, walk_id)["status"]
+            assert _finished(engine, task_id, walk_id) == [
+                {"capability_run_id": str(walk_id), "status": "aborted"}
+            ]
+            # The plan goes where a check-in's abort puts it.
+            assert _plan_status(engine, task_id) == ["abandoned"]
+            again = client.post(url, headers=a.headers)
+            assert again.status_code == 202 and again.json()["status"] == "aborted"
+            assert len(_finished(engine, task_id, walk_id)) == 1
+        finally:
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
+
+
+def test_a_child_walks_id_is_not_a_run(engine: Engine, tmp_path: Path) -> None:
+    with tenancy_client(tmp_path, count=1) as (client, (a,)):
+        task_id, walk_id = _owned_task_with_queued_run(engine, a.user_id)
+        try:
+            with engine.begin() as conn:
+                child = seed_walk(conn, task_id, status="running", parent=walk_id).walk_id
+            answer = client.post(
+                f"/api/v1/tasks/{task_id}/runs/{child}/cancel", headers=a.headers
+            )
+            assert answer.status_code == 404
+            assert _row(engine, child)["stop_reason"] is None
+        finally:
+            with engine.begin() as conn:
+                conn.execute(
+                    update(capability_run)
+                    .where(capability_run.c.task_id == task_id)
+                    .values(status="interrupted", ended_at=now())
+                )
+                delete_task_data(conn, task_id)
+
+
+def test_a_paused_run_is_cancelled_at_once_as_a_check_in_abort_ends_it(engine: Engine) -> None:
+    from tests.api.test_continuation_protocol import _park_walk
+    from tests.runtime.test_runner import _cleanup
+
+    task_id, _scope, walk_id, _check_in = _park_walk(engine)
+    try:
+        with engine.begin() as conn:
+            assert cancel_run(engine, conn, task_id=task_id, run_id=walk_id, actor="u") == "paused"
+        assert _row(engine, walk_id)["status"] == "aborted"
+        assert _plan_status(engine, task_id) == ["abandoned"]
+        with engine.connect() as conn:
+            decisions = conn.execute(
+                select(event_log.c.payload["response"].astext)
+                .where(event_log.c.task_id == task_id)
+                .where(event_log.c.event_type == "steering.decision")
+            ).scalars().all()
+        assert decisions[-1] == "abort"
+    finally:
+        _cleanup(engine, task_id)
+
+
+# --- a running run: its step end, a join, its children -------------------------------
+
+
+def _running_walk(engine: Engine, monkeypatch: pytest.MonkeyPatch, after_first_step: Any) -> Any:
+    """A real stub walk, run by a worker; ``after_first_step(task_id, walk_id)`` runs once."""
+    from policy_atlas.api import run_io
+    from tests.runtime.test_runner import _base_plan, _runner_backends, _seed_task
+    from tests.runtime.test_steering import _insert_plan_row
+
+    task_id, scope_id = _seed_task(engine)
+    plan_id = _insert_plan_row(engine, task_id=task_id, scope_id=scope_id, plan=_base_plan())
+    with engine.begin() as conn:
+        walk_id = queue_run(
+            conn, task_id=task_id, evidence_scope_id=scope_id,
+            plan_row={"plan_id": plan_id, "version": 1}, started_by="u", start_surface="start",
+        )
+        child = seed_walk(conn, task_id, status="running", parent=walk_id).walk_id
+    attempt = runner._run_step_attempt
+    done: list[str] = []
+
+    def step_then_stop(engine_: Engine, **kwargs: Any) -> Any:
+        outcome = attempt(engine_, **kwargs)
+        done.append(kwargs["step"].component)
+        if len(done) == 1:
+            after_first_step(task_id, walk_id)
+        return outcome
+
+    monkeypatch.setattr(runner, "_run_step_attempt", step_then_stop)
+    monkeypatch.setattr(run_io, "ParkIO", runner.NullIO)
+    taker = Worker(
+        engine,
+        WorkerConfig(cap=1, ceiling=100),
+        execute=lambda w, c: execute_claim(w, c, backends=_runner_backends(), run_resume=False),
+        heartbeat_engine=engine,
+    )
+    taker.register()
+    try:
+        run_queued(taker, task_id)
+    finally:
+        taker.stop()
+    with engine.connect() as conn:
+        steps = conn.execute(
+            select(runs.c.run_id).where(runs.c.capability_run_id == walk_id)
+        ).scalars().all()
+    return task_id, walk_id, child, done, len(steps)
+
+
+def _cancel(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID) -> None:
+    with engine.begin() as conn:
+        cancel_run(engine, conn, task_id=task_id, run_id=walk_id, actor="u")
+
+
+def _deploy_stop(engine: Engine, walk_id: uuid.UUID) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.capability_run_id == walk_id)
+            .values(stop_reason="deploy")
+        )
+
+
+def _end_children(engine: Engine, task_id: uuid.UUID) -> None:
+    from tests.runtime.test_runner import _cleanup
+
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.task_id == task_id)
+            .where(capability_run.c.status.in_(("queued", "running", "paused")))
+            .values(status="interrupted", ended_at=now())
+        )
+    _cleanup(engine, task_id)
+
+
+def test_a_running_run_cancelled_ends_aborted_at_its_step_end_and_its_children_get_the_flag(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, walk_id, child, done, attempts = _running_walk(
+        engine, monkeypatch, lambda task_id, walk_id: _cancel(engine, task_id, walk_id)
+    )
+    try:
+        assert len(done) == 1 and attempts == 1
+        assert _row(engine, walk_id)["status"] == "aborted"
+        assert _finished(engine, task_id, walk_id) == [
+            {"capability_run_id": str(walk_id), "status": "aborted"}
+        ]
+        assert _row(engine, child)["stop_reason"] == "cancel"
+        assert _plan_status(engine, task_id) == ["abandoned"]
+    finally:
+        _end_children(engine, task_id)
+
+
+def test_with_a_deploy_stop_and_a_cancel_both_set_the_run_ends_aborted(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def both(task_id: uuid.UUID, walk_id: uuid.UUID) -> None:
+        _deploy_stop(engine, walk_id)
+        _cancel(engine, task_id, walk_id)
+
+    task_id, walk_id, _child, done, _ = _running_walk(engine, monkeypatch, both)
+    try:
+        assert len(done) == 1
+        assert _row(engine, walk_id)["status"] == "aborted"
+    finally:
+        _end_children(engine, task_id)
+
+
+def test_a_deploy_stop_ends_the_run_at_its_step_end_interrupted_with_resume_off(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, walk_id, child, done, _ = _running_walk(
+        engine, monkeypatch, lambda _task_id, walk_id: _deploy_stop(engine, walk_id)
+    )
+    try:
+        assert len(done) == 1
+        assert _row(engine, walk_id)["status"] == "interrupted"
+        assert _row(engine, child)["status"] == "interrupted"
+        # The plan stays: a deploy is no one's decision.
+        assert _plan_status(engine, task_id) == ["approved"]
+    finally:
+        _end_children(engine, task_id)
+
+
+def test_a_join_ends_at_once_when_its_run_is_cancelled(engine: Engine) -> None:
+    task_id, walk_id = _owned_task_with_queued_run(engine, f"owner-{uuid.uuid4()}")
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == walk_id)
+                .values(status="running")
+            )
+            children = [
+                seed_walk(conn, task_id, status=status, parent=walk_id).walk_id
+                for status in ("queued", "running")
+            ]
+        _cancel(engine, task_id, walk_id)
+        started = time.monotonic()
+        with pytest.raises(stops.WalkStopped) as stopped:
+            option_search.join_option_searches(
+                engine, task_id=task_id, parent_id=walk_id, child_ids=children, timeout=600
+            )
+        assert stopped.value.reason == "cancel"
+        assert time.monotonic() - started < 5
+        assert [_row(engine, child)["stop_reason"] for child in children] == ["cancel", "cancel"]
+    finally:
+        _end_children(engine, task_id)
+
+
+# --- before a claim; no follow-on --------------------------------------------------
+
+
+def test_a_cancelled_run_whose_worker_died_is_ended_at_the_next_claim_not_run(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    walked: list[uuid.UUID] = []
+    monkeypatch.setattr(runner, "run_plan", lambda _e, **kw: walked.append(kw["capability_run_id"]))
+    task_id, walk_id = _owned_task_with_queued_run(engine, f"owner-{uuid.uuid4()}")
+    dead = uuid.uuid4()
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                worker.insert().values(
+                    worker_id=dead, kind="worker", runs_walks=True, release=0,
+                    heartbeat_at=text("now() - interval '120 seconds'"),
+                )
+            )
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == walk_id)
+                .values(status="running", claimed_by=dead, fence=1, stop_reason="cancel")
+            )
+        clock = [1000.0]
+        taker = Worker(
+            engine,
+            WorkerConfig(cap=1, ceiling=100),
+            execute=lambda w, c: execute_claim(w, c, backends=None, run_resume=True),
+            clock=lambda: clock[0],
+            heartbeat_engine=engine,
+        )
+        taker.register()
+        try:
+            for _ in range(10):
+                clock[0] += 10
+                assert taker.heartbeat()
+            assert len(taker.scan()) == 1
+            taker.wait_idle()
+        finally:
+            taker.stop()
+        assert walked == []
+        assert _row(engine, walk_id)["status"] == "aborted"
+        assert _finished(engine, task_id, walk_id) == [
+            {"capability_run_id": str(walk_id), "status": "aborted"}
+        ]
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+
+def test_a_cancelled_run_starts_no_follow_on_and_an_unattended_plan_stays(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Theory of change draft cancelled while it runs: no check follows it."""
+    from tests.theory_of_change.test_walks import seed_toc
+
+    def cancelled_walk(engine_: Engine, **kwargs: Any) -> Any:
+        _cancel(engine_, kwargs["task_id"], kwargs["capability_run_id"])
+        return runner._finish_run(
+            engine_, [], [], status="aborted",
+            capability_run_id=kwargs["capability_run_id"], task_id=kwargs["task_id"],
+        )
+
+    monkeypatch.setattr(runner, "run_plan", cancelled_walk)
+    task_id, plan_row = seed_toc(engine)
+    try:
+        with engine.begin() as conn:
+            walk_id = queue_run(
+                conn, task_id=task_id, evidence_scope_id=plan_row["evidence_scope_id"],
+                plan_row=plan_row, started_by="u", start_surface="start",
+            )
+        taker = Worker(
+            engine,
+            WorkerConfig(cap=1, ceiling=100),
+            execute=lambda w, c: execute_claim(w, c, backends=None, run_resume=False),
+            heartbeat_engine=engine,
+        )
+        taker.register()
+        try:
+            run_queued(taker, task_id)
+        finally:
+            taker.stop()
+        with engine.connect() as conn:
+            rows = conn.execute(
+                select(capability_run.c.capability_run_id, capability_run.c.status).where(
+                    capability_run.c.task_id == task_id
+                )
+            ).all()
+        assert [tuple(row) for row in rows] == [(walk_id, "aborted")]
+        assert _plan_status(engine, task_id) == ["approved"]
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
