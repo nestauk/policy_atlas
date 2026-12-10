@@ -601,6 +601,18 @@ def test_worker_mode_service_shrinks_the_api_and_rolls_both_services():
     assert worker["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
 
 
+def test_an_unknown_limit_setting_is_rejected_at_synth():
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["backend"]["limits"]["read_slot"] = 3
+    with pytest.raises(ValueError, match="read_slot"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadLimit", pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
+
+
 def test_an_unknown_worker_mode_is_rejected_at_synth():
     config = json.loads(json.dumps(PA_CONFIG))
     config["policy_atlas_config"]["worker_mode"] = "threads"

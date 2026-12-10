@@ -57,6 +57,14 @@ WORKER_SERVICE_NAME = "policy-atlas-v3-worker-service"
 # The longest Fargate allows: the app's shutdown (traces flushed, runs stopped
 # at a step end) needs most of it.
 STOP_TIMEOUT = Duration.seconds(120)
+# Limits the backend reads, each with a default in code (backend.limits in
+# pa_config.json, written in lower case; only the keys present are passed).
+LIMIT_SETTINGS = {
+    "read_slots", "classify_slots", "ingest_slots", "ingest_threads",
+    "option_search_width", "toc_item_width", "assess_width",
+    "option_search_join_timeout_s", "toc_join_floor_s", "toc_join_round_s",
+    "assess_walk_limit_s", "assess_wait_ceiling_s",
+}
 # The workers scale on one metric the app publishes (as an Embedded Metric
 # Format log line): runs queued or running, divided by the live workers.
 SCALING_METRIC_NAMESPACE = "PolicyAtlas"
@@ -177,6 +185,10 @@ class PolicyAtlasStack(Stack):
         # Off only for the first deploy of the run queue, which no older image can
         # run against; a new task that fails its health check otherwise rolls back.
         auto_rollback = pa_app_config["auto_rollback"]
+        limits = be_config.get("limits", {})
+        unknown_limits = set(limits) - LIMIT_SETTINGS
+        if unknown_limits:
+            raise ValueError(f"backend.limits has unknown settings: {sorted(unknown_limits)}")
         # The value of the scaling metric's one dimension: a load-test copy in
         # the same account keeps its own.
         metrics_environment = prefixed(name_prefix, env_name)
@@ -293,6 +305,7 @@ class PolicyAtlasStack(Stack):
             # "stub" only in a load-test copy: no model or search calls.
             "PA_BACKEND_MODE": backend_mode,
             "RUN_EXECUTOR_MAX": str(be_config["run_executor_max"]),
+            **{name.upper(): str(value) for name, value in limits.items()},
             "RUNS_PER_USER": str(be_config["runs_per_user"]),
             "TASK_QUOTA_PER_YEAR": str(be_config["task_quota_per_year"]),
             "LOG_LEVEL": "INFO",

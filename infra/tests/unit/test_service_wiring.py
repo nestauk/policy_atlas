@@ -38,6 +38,19 @@ API_ENVIRONMENT_NAMES = {
     "EVENTS_NOTIFY",
     "METRICS_NAMESPACE",
     "METRICS_ENVIRONMENT",
+    # The limits block of the config: every key staging sets (not INGEST_SLOTS,
+    # which defaults by processor count).
+    "READ_SLOTS",
+    "CLASSIFY_SLOTS",
+    "INGEST_THREADS",
+    "OPTION_SEARCH_WIDTH",
+    "TOC_ITEM_WIDTH",
+    "ASSESS_WIDTH",
+    "OPTION_SEARCH_JOIN_TIMEOUT_S",
+    "TOC_JOIN_FLOOR_S",
+    "TOC_JOIN_ROUND_S",
+    "ASSESS_WALK_LIMIT_S",
+    "ASSESS_WAIT_CEILING_S",
 }
 # The worker walks runs as the API does, so it gets the API's map without the
 # names that only serve web requests.
@@ -120,6 +133,29 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["EVENTS_NOTIFY"] == "0"
     assert environment["METRICS_NAMESPACE"] == "PolicyAtlas"
     assert environment["METRICS_ENVIRONMENT"] == "staging"
+    assert environment["READ_SLOTS"] == "6"
+    assert environment["ASSESS_WAIT_CEILING_S"] == "43200"
+
+
+def test_only_the_limits_present_in_config_reach_the_containers():
+    production = _environment("policy-atlas-v3-api", PROD_APP_TEMPLATE)
+    assert (production["READ_SLOTS"], production["CLASSIFY_SLOTS"]) == ("12", "48")
+    assert "INGEST_SLOTS" not in production
+    assert "INGEST_SLOTS" not in _environment("policy-atlas-v3-worker", PROD_APP_TEMPLATE)
+
+
+def test_staging_limits_are_half_of_production_never_under_the_floor():
+    environments = json.loads((REPO_ROOT / "infra" / "pa_config.json").read_text())
+    staging, production = (
+        environments[name]["policy_atlas_config"]["backend"]["limits"] for name in ("staging", "prod")
+    )
+    assert set(staging) == set(production)
+    for name, value in production.items():
+        if name.endswith("_s"):
+            assert staging[name] == value, name
+        else:
+            floor = 1 if name == "ingest_threads" else 4
+            assert staging[name] == max(value // 2, floor), name
 
 
 def test_worker_container_walks_runs_with_the_api_settings_and_its_own_pool():
