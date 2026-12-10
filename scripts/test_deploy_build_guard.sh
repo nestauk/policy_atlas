@@ -226,7 +226,7 @@ if [[ "$1" == "ssm" && "$2" == "get-parameter" ]]; then
     */cluster_arn) printf '%s\n' 'cluster-arn' ;;
     */private_subnet_ids) printf '%s\n' 'subnet-a,subnet-b' ;;
     */migration_sg_id) printf '%s\n' 'security-group-id' ;;
-    */migration_task_def_arn) printf '%s\n' 'migration-task-definition' ;;
+    */migrate_task_def_arn) printf '%s\n' 'migration-task-definition' ;;
     */frontend_bucket_name) printf '%s\n' 'frontend-bucket' ;;
     */fonts_bucket_name) printf '%s\n' 'fonts-bucket' ;;
     */distribution_id) printf '%s\n' 'distribution-id' ;;

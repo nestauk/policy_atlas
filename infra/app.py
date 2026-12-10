@@ -11,6 +11,7 @@ from infra.database_stack import DatabaseStack
 from infra.cert_stack import PaV3CertStack
 from infra.analytics_stack import PaV3AnalyticsStack
 from infra.bedrock_identities_stack import BedrockIdentitiesStack
+from infra.migrate_stack import PaV3MigrateStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 from infra.network_stack import NetworkStack
 
@@ -83,6 +84,13 @@ if stage == "all":
         raise ValueError("Context variable 'ops_allowlist_size' is required when the ops service is deployed. scripts/deploy.sh passes it; for a manual synth use '-c ops_allowlist_size=<number of allowlisted CIDRs>'.")
     ops_allowlist_size = int(ops_allowlist_size)
 
+# The release number the image carries (RELEASE): the deploy workflow's run
+# number, which only grows. scripts/deploy.sh requires it; a synth without it
+# builds release 0.
+release = os.environ.get("RELEASE", "0")
+if not release.isdigit():
+    raise ValueError(f"Environment variable 'RELEASE' must be a whole number, got {release!r}.")
+
 # Add 'VPCManaged': true tag to all resources recursively.
 # Just in case we're looking manually and need to spot what this has built.
 cdk.Tags.of(app).add("VPCManaged", "true", apply_to_launched_instances=True)
@@ -144,7 +152,7 @@ if stage == "all":
         region=pa_config['aws_region']
     )
 
-    PolicyAtlasStack(
+    app_stack = PolicyAtlasStack(
         app,
         prefixed(name_prefix, "PaV3AppStack"),
         pa_config=pa_config,
@@ -159,8 +167,21 @@ if stage == "all":
             if deploy_analytics else None
         ),
         name_prefix=name_prefix,
+        release=release,
         cross_region_references=True,
     )
+
+    # Deployed on its own before the app stack on an update (scripts/deploy.sh),
+    # so the migration runs before the services change. On a first deploy it
+    # follows the app stack, which makes the ops login secret it reads.
+    migrate_stack = PaV3MigrateStack(
+        app,
+        prefixed(name_prefix, "PaV3MigrateStack"),
+        release=release,
+        name_prefix=name_prefix,
+        env=pa_env,
+    )
+    migrate_stack.add_dependency(app_stack)
 
     # Only where the config names the callers (staging): see the stack's docstring.
     bedrock_identities = pa_config.get("bedrock_identities")

@@ -11,6 +11,7 @@ from infra.bedrock_identities_stack import BedrockIdentitiesStack
 from infra.cert_stack import PaV3CertStack
 from infra.database_stack import DatabaseStack
 from infra.naming import check_name_prefix, prefixed
+from infra.migrate_stack import PaV3MigrateStack
 from infra.network_stack import NetworkStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 from tests.unit.test_synth import (
@@ -55,7 +56,7 @@ STAGING_FIXED_NAMES = sorted([
     "/policy_atlas_v3/deploy/fonts_bucket_name",
     "/policy_atlas_v3/deploy/frontend_bucket_name",
     "/policy_atlas_v3/deploy/migration_sg_id",
-    "/policy_atlas_v3/deploy/migration_task_def_arn",
+    "/policy_atlas_v3/deploy/migrate_task_def_arn",
     "/policy_atlas_v3/deploy/ops_db_secret_arn",
     "/policy_atlas_v3/deploy/ops_domain",
     "/policy_atlas_v3/deploy/ops_service_name",
@@ -161,6 +162,7 @@ def _prefixed_templates(name_prefix: str) -> list[dict]:
             env=ENV, env_name=ENV_NAME, ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             metabase_host="metabase.example", name_prefix=name_prefix,
         )
+        migrate = PaV3MigrateStack(app, "Migrate", env=ENV, name_prefix=name_prefix)
     analytics = PaV3AnalyticsStack(
         app, "Analytics", metabase_config=METABASE_CONFIG, env=ENV, env_name=ENV_NAME,
         allowlist_size=ANALYTICS_ALLOWLIST_SIZE, name_prefix=name_prefix,
@@ -171,7 +173,7 @@ def _prefixed_templates(name_prefix: str) -> list[dict]:
     )
     return [
         Template.from_stack(stack).to_json()
-        for stack in (network, database, application, analytics, identities)
+        for stack in (network, database, application, migrate, analytics, identities)
     ]
 
 

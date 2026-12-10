@@ -1,11 +1,13 @@
 # Application stack. Deploys the following resources:
-# * Policy Atlas backend (FastAPI) as an ECS Fargate service
+# * Policy Atlas backend (FastAPI) as an ECS Fargate service, and the worker
+#   service that walks runs, each with its autoscaling rule
 # * Route53 A record for the API (pointing to the shared ALB in NetworkStack)
 # * Security groups: backend containers
 # * DB security group ingress rule so backend can reach RDS (port 5432)
 # * Listener rule on the shared ALB for host-header routing
 # * The queued document-ingest worker: queue, dead-letter queue,
 #   Lambda function and its dead-letter alarm (components/ingest_worker.py)
+# The migration task definition is in its own stack (migrate_stack.py).
 #
 # Pre-requisites (deployed separately):
 # * NetworkStack (provides shared ALB, HTTPS listener, security group via SSM)
@@ -82,6 +84,7 @@ class PolicyAtlasStack(Stack):
                  auth_certificate: acm.ICertificate | None = None,
                  metabase_host: str | None = None,
                  name_prefix: str = "",
+                 release: str = "0",
                  **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
@@ -259,11 +262,15 @@ class PolicyAtlasStack(Stack):
             hosted_zone=hosted_zone,
             name_prefix=name_prefix,
         )
-        # One image build for three consumers: the API task, the migration
-        # task and the ingest function (which starts it with another command).
+        # One image build for every consumer: the API, the worker, the ops
+        # service, the ingest function (which starts it with another command)
+        # and the migration stack's task. RELEASE is the deploy's release
+        # number, a number that only grows; a worker sees a newer release
+        # running and drains.
         backend_image_asset = ecr_assets.DockerImageAsset(self, "BackendImageAsset",
             directory="../backend",
             platform=ecr_assets.Platform.LINUX_AMD64,
+            build_args={"RELEASE": release},
         )
         backend_image = ecs.ContainerImage.from_docker_image_asset(backend_image_asset)
 
@@ -430,33 +437,6 @@ class PolicyAtlasStack(Stack):
                 password_length=40,
             ),
         )
-
-        migration_task_def = ecs.FargateTaskDefinition(
-            self, "PolicyAtlasMigrationTaskDef",
-            cpu=512,
-            memory_limit_mib=1024,
-            family=prefixed(name_prefix, "policy-atlas-v3-migrate"),
-        )
-        migration_task_def.add_container("policy-atlas-migration-container",
-            image=backend_image,
-            # The login sync is idempotent and re-asserts the previous state on
-            # failure, so it never fails the task after a committed migration:
-            # a public outage must not follow an ops-only step.
-            # deploy.sh checks the secret before starting ops.
-            command=["sh", "-c", "alembic upgrade head && (python -m policy_atlas.ops.db_role sync || echo 'WARN: ops login sync failed; the ops service keeps its previous login')"],
-            logging=ecs.LogDrivers.aws_logs(stream_prefix="Migrate",
-                                            log_group=shared_log_group),
-            environment={"OPS_DB_SECRET_ARN": ops_db_secret.secret_arn},
-            secrets={
-                "DATABASE_URL": ecs.Secret.from_secrets_manager(
-                    db_secret, field="db_connection_string"
-                ),
-            },
-        )
-        migration_task_def.task_role.add_to_principal_policy(iam.PolicyStatement(
-            actions=["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"],
-            resources=[ops_db_secret.secret_arn],
-        ))
 
         # No desired count: the template leaves the live count alone, and
         # autoscaling sets it inside each environment's smallest and largest.
@@ -849,11 +829,6 @@ class PolicyAtlasStack(Stack):
         ssm.StringParameter(self, "ClusterArnParameter",
             parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/cluster_arn"),
             string_value=cluster.cluster_arn
-        )
-
-        ssm.StringParameter(self, "MigrationTaskDefArnParameter",
-            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/migration_task_def_arn"),
-            string_value=migration_task_def.task_definition_arn,
         )
 
         ssm.StringParameter(self, "OpsServiceNameParameter",

@@ -432,7 +432,7 @@ def test_every_configured_model_route_exists_in_the_backend_route_file():
 
 
 def test_migration_task_is_one_shot_and_has_only_the_database_secret():
-    migration = _task_definition("policy-atlas-v3-migrate")
+    migration = _task_definition("policy-atlas-v3-migrate", TEMPLATES["migrate"])
     assert migration["Cpu"] == "512"
     assert migration["Memory"] == "1024"
 
@@ -440,7 +440,13 @@ def test_migration_task_is_one_shot_and_has_only_the_database_secret():
     assert container["Command"][:2] == ["sh", "-c"]
     assert container["Command"][2].startswith("alembic upgrade head && (python -m policy_atlas.ops.db_role sync || echo")
     assert [item["Name"] for item in container["Environment"]] == ["OPS_DB_SECRET_ARN"]
-    assert "OpsDbSecret" in json.dumps(container["Environment"])
+    # Read from the app stack's Parameter Store export, not a cross-stack reference.
+    assert "policyatlasv3deployopsdbsecretarn" in json.dumps(container["Environment"])
+    assert "Fn::ImportValue" not in json.dumps(TEMPLATES["migrate"])
+    assert all(
+        resource["Properties"]["Family"] != "policy-atlas-v3-migrate"
+        for _, resource in _resources(TEMPLATES["app"], "AWS::ECS::TaskDefinition")
+    )
     secrets = _secret_map(container)
     assert set(secrets) == {"DATABASE_URL"}
     assert "db_connection_string" in json.dumps(secrets["DATABASE_URL"])
@@ -455,10 +461,11 @@ def test_migration_task_is_one_shot_and_has_only_the_database_secret():
 
 
 def test_migration_task_role_can_read_and_update_only_the_ops_database_secret():
-    migration_role = _task_definition("policy-atlas-v3-migrate")["TaskRoleArn"]["Fn::GetAtt"][0]
+    migration_role = _task_definition(
+        "policy-atlas-v3-migrate", TEMPLATES["migrate"])["TaskRoleArn"]["Fn::GetAtt"][0]
     policies = [
         policy["Properties"]["PolicyDocument"]["Statement"]
-        for _, policy in _resources(TEMPLATES["app"], "AWS::IAM::Policy")
+        for _, policy in _resources(TEMPLATES["migrate"], "AWS::IAM::Policy")
         if policy["Properties"]["Roles"] == [{"Ref": migration_role}]
     ]
     actions = {
@@ -469,7 +476,10 @@ def test_migration_task_role_can_read_and_update_only_the_ops_database_secret():
         if action.startswith("secretsmanager:")
     }
     assert actions == {"secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"}
-    assert all("OpsDbSecret" in json.dumps(statement["Resource"]) for statements in policies for statement in statements)
+    assert all(
+        "policyatlasv3deployopsdbsecretarn" in json.dumps(statement["Resource"])
+        for statements in policies for statement in statements
+    )
 
 
 def test_alb_timeout_and_migration_deploy_export_are_present():
@@ -479,6 +489,6 @@ def test_alb_timeout_and_migration_deploy_export_are_present():
 
     parameter_names = {
         resource["Properties"]["Name"]
-        for _, resource in _resources(TEMPLATES["app"], "AWS::SSM::Parameter")
+        for _, resource in _resources(TEMPLATES["migrate"], "AWS::SSM::Parameter")
     }
-    assert "/policy_atlas_v3/deploy/migration_task_def_arn" in parameter_names
+    assert parameter_names == {"/policy_atlas_v3/deploy/migrate_task_def_arn"}

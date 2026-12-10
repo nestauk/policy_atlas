@@ -29,6 +29,7 @@ from infra.cert_stack import PaV3CertStack
 import infra.cognito_auth as cognito_auth
 from infra.cognito_auth import CognitoAuth
 from infra.analytics_stack import PaV3AnalyticsStack
+from infra.migrate_stack import PaV3MigrateStack
 from infra.network_stack import NetworkStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 
@@ -194,6 +195,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         ),
         cross_region_references=True,
     )
+    MIGRATE_STACK = PaV3MigrateStack(APP, "PaV3MigrateStack", env=ENV)
     # The same app stack pinned to each model route, to show the Bedrock key is
     # wired only on a Bedrock route, whatever route the shipped
     # config has. Not part of TEMPLATES: the namespacing and rendering checks
@@ -371,6 +373,7 @@ TEMPLATES = {
     "cert": Template.from_stack(CERT_STACK).to_json(),
     "app": Template.from_stack(APP_STACK).to_json(),
     "analytics": Template.from_stack(ANALYTICS_STACK).to_json(),
+    "migrate": Template.from_stack(MIGRATE_STACK).to_json(),
 }
 BEDROCK_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["bedrock"]).to_json()
 OPENAI_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["openai-direct"]).to_json()
@@ -832,6 +835,7 @@ def test_aurora_security_group_has_only_expected_5432_ingress():
         "cert": 0,
         "app": 2,
         "analytics": 2,
+        "migrate": 0,
     }
     database_rules = rules_by_stack["database"]
     app_rules = rules_by_stack["app"]
