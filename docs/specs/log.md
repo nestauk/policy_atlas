@@ -1,5 +1,39 @@
 # Spec update log
 
+## 2026-12-10 (task 074, scaling and robustness)
+Owner-accepted spec changes SC1 to SC10 of [the contract](../tasks/074-scaling-robustness/contract.md)
+(§ Spec items), accepted on 2026-12-09, written as built ([verification](../tasks/074-scaling-robustness/verification.md);
+ADRs 0054 to 0058).
+* **Update**: [web-api § Deployment posture](system/web-api.md) — three services from one
+  image; runs are walked by workers, or inside the API where a setting keeps that shape; "one
+  API instance" is gone (SC1). The deploy rule: a migration says whether the release before
+  it can run on it; then the deploy rolls, else it is a full stop; ops starts last; the
+  continuation drainer and the startup sweep are gone (SC9).
+* **Update**: [web-api § Error envelope, § Runs, § Task Agent turns, § Check-ins, longlist
+  routes](system/web-api.md) — 409 `capacity` is removed: a start is stored `queued` and
+  waits; 503 `busy` is added; a run can be cancelled; the Task Agent turn, the free-text
+  check-in compile, adding an option, and a plan edit that needs a model call answer 202 at
+  once and send their result on the stream (SC2).
+* **Update**: [execution-orchestration § Durability](system/execution-orchestration.md) — a
+  run whose worker is lost resumes by itself from its last finished step, at most 3 times,
+  shown as `run.resumed`; resume is a setting, off until turned on; the stop flag; fencing
+  and the event-order rule replace "single active writer" (SC3).
+* **Update**: [execution-orchestration § Capacity and limits](system/execution-orchestration.md)
+  (new) — the capacity target, the worker cap, the deployment ceiling and the shared limits
+  as settings for each environment (SC4).
+* **Update**: [prompting § Provider-specific](system/prompting.md) — one retry layer; a
+  throttle waits with growing, jittered waits for at least 90 s in all (SC5).
+* **Update**: [data-flow-queued-ingest](system/data-flow-queued-ingest.md) — each message
+  carries its run's id as the group id (SC6); the S3 gateway endpoint, the opaque user id on
+  run log lines, and pruning on a daily schedule (SC10). Not written, because not built: the
+  fetch cap as a setting (it stays in the infrastructure code), a trace id in the message,
+  and a test bucket.
+* **Update**: [web-api § SSE](system/web-api.md) — `queued` and the claim time on runs;
+  `run.resumed`, `stage.restarted`, the result frames of the 202 routes and
+  `toc.review_changed` in the frame table; the user stream `/me/events` (SC7). A stream
+  checks access before every frame and again when access changes, through a notice; the slow
+  timer is the net, and with notices off a short timer reads, as before (SC8).
+
 ## 2026-12-09 (task 073, the longlist's overlapping work is not built)
 * **Update**: [OS components](capabilities/options-scoping/components.md) — spec change SC4 is put
   back. The longlist's broad search stays in the longlist walk, and the walk screens, classifies,
