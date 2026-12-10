@@ -11,11 +11,8 @@ from typing import Any
 
 import structlog
 from fastapi import Request
-from sqlalchemy import select
-from sqlalchemy.engine import Engine
 
 from policy_atlas.core.posthog_ai import configured_client
-from policy_atlas.core.schema import task
 
 log = structlog.get_logger()
 
@@ -47,31 +44,29 @@ def capture_event(
         log.warning("posthog.capture_failed", event_name=event)
 
 
-def capture_run_finished(engine: Engine, *, task_id: uuid.UUID, status: str) -> None:
+def capture_run_finished(*, owner_user_id: str | None, task_id: uuid.UUID, status: str) -> None:
     """Send ``run_completed`` or ``run_failed`` for the owner of a task. Never raises.
 
-    A run ends outside a request, so the event names the person itself.
+    Called once for each run the user started, after the transaction that ends
+    it commits (``core.events``), in whichever process ends it. A run ends
+    outside a request, so the event names the person itself.
 
     Args:
-        engine: The process engine, to read the task's owner.
+        owner_user_id: The task's owner, or ``None`` for a task the CLI made,
+            which has no person to attribute the event to (nothing is sent).
         task_id: The task whose run ended.
         status: The run's terminal status. A status with no event in
             :data:`RUN_FINISHED_EVENTS` sends nothing.
     """
     event = RUN_FINISHED_EVENTS.get(status)
-    posthog_client = configured_client()
-    if posthog_client is None or event is None:
+    if event is None or owner_user_id is None:
         return
     try:
-        with engine.connect() as conn:
-            owner = conn.execute(
-                select(task.c.owner_user_id).where(task.c.task_id == task_id)
-            ).scalar_one_or_none()
-        # A task that the CLI made has no person to attribute the event to.
-        if owner is not None:
+        posthog_client = configured_client()
+        if posthog_client is not None:
             posthog_client.capture(
                 event,
-                distinct_id=owner,
+                distinct_id=owner_user_id,
                 properties={"task_id": str(task_id), "status": status},
             )
     except Exception:  # noqa: BLE001 - analytics must not fail a run

@@ -24,7 +24,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from policy_atlas.api.analytics import capture_run_finished
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.core import events, metrics, otel, tracing
@@ -6258,14 +6257,6 @@ def _finish_run(
     # would stay ``running`` with nothing left to finish it.
     fencing.wait_while_unreachable(write_end, name="run.finished")
     tick_hub.end_run(task_id, capability_run_id)
-    # In-app feedback analytics: a run that the user started has ended. Not a
-    # child walk and not an option search, which end inside their parent's run.
-    if (
-        walk_scope is not None
-        and walk_scope.parent_capability_run_id is None
-        and purpose != TARGETED_PURPOSE
-    ):
-        capture_run_finished(engine, task_id=task_id, status=status)
     collation = render_collation(flagged_events)
     log.info("runner.collation", render=collation)
     _log_run_summary(outcomes, status=status)
