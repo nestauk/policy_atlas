@@ -871,6 +871,34 @@ the writer in a quiet hour (`aws rds reboot-db-instance --db-instance-identifier
 policy-atlas-v3-db-writer`). Staging, whose size does not change, is likely to show
 `pending-reboot` after its first deploy with the new group.
 
+### Bedrock callers in staging: one user each, keys made by hand
+
+Staging's `pa_config.json` has a `bedrock_identities` block, so the deploy adds
+`PaV3BedrockIdentitiesStack`: one IAM user (an AWS identity) for the staging
+deployment, one for each developer and one for evaluations. The names are opaque
+ids from the config (`pa-bedrock-dev-1` and so on), never a person's name; keep a
+private note of who holds which id. The deployment user may call only the models
+of the `bedrock` route in `backend/src/policy_atlas/model_routes.toml`; the
+others may call any Bedrock model and nothing else in AWS. Each user carries a
+`bedrock-caller` tag, so spend can be split by caller once that tag is turned on
+for cost reports (a billing setting made from the organisation's main account).
+
+The stack makes no key. A person makes each key by hand after the deploy, with
+an end date of 90 days, and hands it over privately:
+
+```bash
+export AWS_PROFILE=<the staging profile>
+aws iam create-service-specific-credential --user-name pa-bedrock-dev-1 \
+  --service-name bedrock.amazonaws.com --credential-age-days 90
+```
+
+The output's `ServiceCredentialSecret` is the key: it is shown once. Never put it
+in a file in the repository. The deployment's key goes into the staging app
+secret's `AWS_BEARER_TOKEN_BEDROCK` field only when staging is moved to its own
+Bedrock account (a separate, planned step: until then staging keeps its current
+key). Before that move, make one test call for each model with the deployment
+key. To stop a key early: `aws iam delete-service-specific-credential`.
+
 ### The ingest function (task 057)
 
 **What it is.** When a run needs the full text of its documents, the API can

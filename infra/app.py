@@ -9,6 +9,7 @@ from infra.cognito_auth import sign_in_block
 from infra.database_stack import DatabaseStack
 from infra.cert_stack import PaV3CertStack
 from infra.analytics_stack import PaV3AnalyticsStack
+from infra.bedrock_identities_stack import BedrockIdentitiesStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 from infra.network_stack import NetworkStack
 
@@ -152,6 +153,16 @@ if stage == "all":
         ),
         cross_region_references=True,
     )
+
+    # Only where the config names the callers (staging): see the stack's docstring.
+    bedrock_identities = pa_config.get("bedrock_identities")
+    if bedrock_identities:
+        BedrockIdentitiesStack(
+            app,
+            "PaV3BedrockIdentitiesStack",
+            identities_config=bedrock_identities,
+            env=pa_env,
+        )
 
     if deploy_analytics:
         analytics_env = Environment(
