@@ -22,6 +22,7 @@ from policy_atlas.evidence_search.sourcing.search_generation import (
 from policy_atlas.evidence_search.sourcing.search_prompts import (
     MAX_PARAPHRASES,
     N_QUERIES,
+    SEARCH_GEN_MAX_OUTPUT_TOKENS,
     SEARCH_QUERIES_MODEL,
     SEARCH_QUERIES_PROMPT_VERSION,
     SEARCH_QUERIES_V2_OPENALEX_PROMPT_VERSION,
@@ -196,7 +197,7 @@ def _expected_converse_params(payload: QueriesPayload, model: str) -> dict[str, 
         "messages": [
             {"role": "user", "content": [{"text": build_queries_messages(payload)[1]["content"]}]}
         ],
-        "inferenceConfig": {"maxTokens": 8_192},
+        "inferenceConfig": {"maxTokens": SEARCH_GEN_MAX_OUTPUT_TOKENS},
         "toolConfig": {
             "tools": [
                 {

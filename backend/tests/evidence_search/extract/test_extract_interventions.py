@@ -513,23 +513,23 @@ def test_an_es_directive_cannot_name_the_intervention_profile() -> None:
     [
         (
             "stub", False,
-            "76120948e3e55768b8080d35bab178d85352c530b5a60739d90a6296ab27be75",
-            "642900d5796898e54dc290f977b5cec0f0d9a41876bc40ae0db9bb32cc968413",
+            "8554b8581f803a468568f20c04dc6e6dbc02e761f3fa731e8f34b0f888d3774d",
+            "21a68ddc64b222f8077f0dc053b982e7a8741f4a69321ecd8399eaaf0b2affbd",
         ),
         (
             "stub", True,
-            "30c9e6eb91c3f435de10f6527ed2f5381da4f6fe6385abff256e35478908c654",
-            "eeb648d51d4937ea005f08df53fc38e30271d945c79dcf06dff982213e8c0e4c",
+            "2ec3b1bad938f2a2bd645a905fce2ff69f5131a077c8a0147ebfdb27500aec5f",
+            "f2d8c8881dba0becf11eebaade0129b4b87f8f66e34c9aeef6ad1c8addfc7d26",
         ),
         (
             "live", False,
-            "9aa6ebd93a0339bebd66965878df44c79a43dd400a822073da44ae7c3965a762",
-            "851ef70b7d150d871418365125636636dd5d5677135d5bee23a8a38ec6938f18",
+            "3c4a79fb889323c7de228f7858fb637c5411a4624f6cea094da2c43bec0dc9cf",
+            "8417f89dde28676e7e222852b3900e43eff784174c42e8c24825e8b0a0bc4f4b",
         ),
         (
             "live", True,
-            "3ce82f51170d2e3d21749cc3ada159ade4a9b68ce92b595b357482b01ebc38c4",
-            "858b242ba304a316279b4b2a5e64f6e438100c97be00c42770130b8b97af8dff",
+            "303ee9dbb13c4f4706d30721e43e08b429da1ab282ce900f85665103af8b23f1",
+            "7c27e62ea8299777b9c2826be1a0ba3371d94b838c6bf46c00f75830c82cf9c4",
         ),
     ],
 )
@@ -550,6 +550,7 @@ def test_the_iof_and_icf_fingerprints_are_pinned(
     Re-pinned on 2026-11-03 (task 057, N14) when the quote verifier moved from ``qv_v1``
     to ``qv_v2`` (markup ignored on both sides): re-digesting with ``qv_v1`` reproduces
     the earlier hashes exactly, so the verifier is the only moved component.
+    The digest also embeds each step's output cap, so a changed cap moves the key too.
     """
     assert extraction_fingerprint(mode, finding_vetter_active=vetted)[0] == iof
     assert icf_extraction_fingerprint(mode, finding_vetter_active=vetted)[0] == icf
