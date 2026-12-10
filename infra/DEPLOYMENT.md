@@ -11,7 +11,7 @@ Four core CloudFormation stacks, plus a staging-only analytics stack:
 
 | Stack | Region | Contents |
 | --- | --- | --- |
-| `PaV3NetworkStack` | `eu-west-2` | VPC, fck-nat, shared ALB + wildcard ACM cert, NAT traffic alarm |
+| `PaV3NetworkStack` | `eu-west-2` | VPC, fck-nat, S3 gateway endpoint, shared ALB + wildcard ACM cert, NAT traffic alarm, alarm email topic, monthly budget, cost anomaly detection |
 | `PaV3DatabaseStack` | `eu-west-2` | Aurora Postgres cluster, generated credentials secret, `load_secret` Lambda, SSM jumpbox, writer CPU-credit alarm |
 | `PaV3AppStack` | `eu-west-2` | ECS Fargate API service + migration task, document-ingest queue + Lambda function (§ 4, "The ingest function"), Cognito, S3 + CloudFront frontend, font bucket |
 | `PaV3CertStack` | `us-east-1` | CloudFront's ACM certificate (AWS requires this region for CloudFront certs) |
@@ -802,6 +802,45 @@ bash scripts/deploy.sh update        # migrate → scale → publish on the fres
   replacing an SSM-exported resource; `--force` is a harmless belt-and-braces
   on that path and the Aurora encryption runbook above keeps it.
 
+### Alarm email, budget and cost anomalies
+
+Each environment has one SNS topic (Simple Notification Service: AWS's way to
+send one message to many receivers), `policy-atlas-v3-alarms`, in the network
+stack. It sends email to one address. The alarms, the monthly AWS Budgets alerts
+(at 50%, 80% and 100% of `alerts.monthly_budget_usd` in `network_config.json`)
+and AWS Cost Anomaly Detection (an email when the bill grows unusually, by
+20 USD or more) all publish to it. `alerts.notify_all_alarms` in
+`network_config.json` decides which alarms email: `true` in production (every
+alarm), `false` in staging (the dead-letter alarm only).
+
+**The address is never in the repository.** A person stores it once in each
+account, in Parameter Store (AWS Systems Manager's small key-value store), and
+CloudFormation reads it at every deploy. Do this **before** the first deploy
+that contains the topic, or the deploy fails:
+
+```bash
+export AWS_PROFILE=<the environment's profile>
+aws ssm put-parameter --region eu-west-2 --type String \
+  --name /policy_atlas_v3/alerts/email --value '<the address>'
+```
+
+After that deploy, AWS sends a "Subscription Confirmation" email to the address.
+**Click its link**: until then nothing is delivered. To change the address, put
+the new value with `--overwrite` and deploy; confirm the new email again.
+
+To check that email arrives, set an alarm's state by hand for a moment (it goes
+back at its next check):
+
+```bash
+aws cloudwatch set-alarm-state --region eu-west-2 \
+  --alarm-name policy-atlas-v3-ingest-dlq-depth \
+  --state-value ALARM --state-reason "Test of the alarm email"
+```
+
+An account allows only one cost anomaly monitor of AWS services. If someone made
+one in the console, the deploy fails on `AnomalyMonitor`: delete the console one
+(`aws ce get-anomaly-monitors --region us-east-1` lists them) and deploy again.
+
 ### The ingest function (task 057)
 
 **What it is.** When a run needs the full text of its documents, the API can
@@ -857,9 +896,10 @@ inside the API task as before. Today staging is `queued` and production is
 `in_process`. The queue and function exist in both; in `in_process` mode nothing
 is sent to them. Changing the value is a config edit plus a deploy.
 
-**Alarms.** Three CloudWatch alarms watch this work. None sends a notification
-yet (the stacks have no alarm topic); check their state in the CloudWatch
-console, Alarms page.
+**Alarms.** Three CloudWatch alarms watch this work. They email through the
+alarm topic (see "Alarm email, budget and cost anomalies" above): in production
+all three email; in staging only the dead-letter alarm does. The state of every
+alarm shows in the CloudWatch console, Alarms page.
 
 | Alarm | Stack | Fires when |
 | --- | --- | --- |

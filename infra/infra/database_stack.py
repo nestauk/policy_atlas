@@ -12,9 +12,11 @@ from aws_cdk import (
     aws_ssm as ssm,
     aws_lambda as _lambda,
     aws_cloudwatch as cloudwatch,
+    aws_cloudwatch_actions as cloudwatch_actions,
     triggers,
 )
 
+from .components.alerts import import_alarm_topic
 from .components.nesta_db_jumpbox import NestaDBJumpbox
 from .components.nesta_ssm_endpoints import SsmConnectivity
 
@@ -28,7 +30,8 @@ WRITER_CPU_CREDIT_ALARM_THRESHOLD = 50
 class DatabaseStack(Stack):
     def __init__(self, scope: Stack, id: str,
                  db_config: dict, env_name: str,
-                 ssm_connectivity: SsmConnectivity, **kwargs) -> None:
+                 ssm_connectivity: SsmConnectivity,
+                 notify_all_alarms: bool = False, **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
         # LH 08/05/2026: As per PR 172, removed the vpc_id lookup and instead look up the VPC directly.
@@ -133,8 +136,8 @@ class DatabaseStack(Stack):
             local_port=15432,
         )
 
-        # No action: the stacks have no alarm topic yet (state shows in CloudWatch).
-        cloudwatch.Alarm(self, "WriterCpuCreditAlarm",
+        # Emails only where every alarm notifies (production).
+        cpu_credit_alarm = cloudwatch.Alarm(self, "WriterCpuCreditAlarm",
             alarm_name="policy-atlas-v3-db-writer-cpu-credits",
             alarm_description=(
                 "The Aurora writer's CPU credit balance fell below 50; at zero it is "
@@ -151,6 +154,8 @@ class DatabaseStack(Stack):
             evaluation_periods=1,
             comparison_operator=cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
         )
+        if notify_all_alarms:
+            cpu_credit_alarm.add_alarm_action(cloudwatch_actions.SnsAction(import_alarm_topic(self)))
 
         # --- SSM parameter exports ---
 

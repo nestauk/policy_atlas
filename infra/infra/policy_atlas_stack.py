@@ -32,9 +32,11 @@ from aws_cdk import (
     aws_certificatemanager as acm,
     aws_logs as logs,
     aws_iam as iam,
+    aws_cloudwatch_actions as cloudwatch_actions,
 )
 from aws_cdk import Fn
 from infra.cognito_auth import CognitoAuth, sign_in_block
+from infra.components.alerts import import_alarm_topic
 from infra.components.email import Email
 from infra.components.ingest_worker import IngestWorker
 from infra.components.shared_alb import import_shared_alb
@@ -215,6 +217,10 @@ class PolicyAtlasStack(Stack):
             db_secret=db_secret,
             db_security_group=db_security_group,
             model_route=model_route,
+        )
+        # Every environment emails a dead-lettered document.
+        ingest.dead_letter_alarm.add_alarm_action(
+            cloudwatch_actions.SnsAction(import_alarm_topic(self))
         )
 
         # Files users give a task (one bucket for every capability). Private,

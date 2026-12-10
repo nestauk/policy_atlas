@@ -182,8 +182,7 @@ class IngestWorker(Construct):
             )
         )
 
-        # No action: the stacks have no alarm topic yet; the alarm shows its
-        # state in the CloudWatch console.
+        # Emails in every environment: the stack adds the alarm topic.
         self.dead_letter_alarm = cloudwatch.Alarm(
             self,
             "DeadLetterAlarm",

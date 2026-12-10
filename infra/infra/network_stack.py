@@ -19,10 +19,12 @@ from aws_cdk import (
     aws_elasticloadbalancingv2 as elbv2,
     aws_certificatemanager as acm,
     aws_cloudwatch as cloudwatch,
+    aws_cloudwatch_actions as cloudwatch_actions,
 )
 
 from cdk_fck_nat import FckNatInstanceProvider, FckNatInstanceProps
 
+from .components.alerts import Alerts
 from .components.nesta_ssm_endpoints import SsmConnectivity, SsmVpcEndpoints
 
 # NAT traffic alarm. NetworkOut counts every byte a NAT instance
@@ -95,9 +97,14 @@ class NetworkStack(Stack):
             iam.ManagedPolicy.from_aws_managed_policy_name("AmazonSSMManagedInstanceCore")
         )
 
+        # The alarm topic lives here because this stack deploys first; the
+        # other stacks read its ARN from Parameter Store.
+        alerts_config = network_config["alerts"]
+        alerts = Alerts(self, "Alerts", alerts_config=alerts_config)
+
         # One fck-nat auto scaling group per availability zone; alarm when the
-        # busiest one sustains near its baseline bandwidth. No action: the
-        # stacks have no alarm topic yet (the state shows in CloudWatch).
+        # busiest one sustains near its baseline bandwidth. It emails only
+        # where every alarm notifies (production).
         nat_metrics = {
             f"nat{index}": cloudwatch.Metric(
                 namespace="AWS/EC2",
@@ -108,7 +115,7 @@ class NetworkStack(Stack):
             )
             for index, asg in enumerate(fck_nat.auto_scaling_groups)
         }
-        cloudwatch.Alarm(self, "NatNetworkOutAlarm",
+        nat_alarm = cloudwatch.Alarm(self, "NatNetworkOutAlarm",
             alarm_name="policy-atlas-v3-nat-network-out",
             alarm_description=(
                 "A NAT instance sent over 1 GB per 5 minutes for 15 minutes, near a "
@@ -125,6 +132,8 @@ class NetworkStack(Stack):
             comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
             treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
         )
+        if alerts_config["notify_all_alarms"]:
+            nat_alarm.add_alarm_action(cloudwatch_actions.SnsAction(alerts.topic))
 
         # Output the VPC ID into SSM for reference later.
         ssm.StringParameter(self, "VPCIdParameter",

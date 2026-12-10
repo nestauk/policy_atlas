@@ -128,6 +128,7 @@ if stage == "all":
         env=db_env,
         env_name=env_name,
         ssm_connectivity=network_stack.ssm_connectivity,
+        notify_all_alarms=network_config["alerts"]["notify_all_alarms"],
     )
 
     pa_env = Environment(
