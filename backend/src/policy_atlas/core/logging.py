@@ -26,6 +26,7 @@ def configure_logging() -> None:
     install_access_log_filter()
     processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
+        _process_fields(),
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso"),
     ]
@@ -63,6 +64,33 @@ def configure_logging() -> None:
         # for every test that runs after anything calls create_app.
         cache_logger_on_first_use=False,
     )
+
+
+def _process_fields() -> structlog.types.Processor:
+    """Add the release, environment and service names to every line, from the environment.
+
+    With these, a line can be joined to the deploy that wrote it. Only the
+    names that are set are added (``RELEASE``, ``METRICS_ENVIRONMENT``,
+    ``OTEL_SERVICE_NAME``).
+    """
+    fields = {
+        key: value
+        for key, value in (
+            ("release", os.getenv("RELEASE")),
+            ("environment", os.getenv("METRICS_ENVIRONMENT")),
+            ("service", os.getenv("OTEL_SERVICE_NAME")),
+        )
+        if value
+    }
+
+    def add(
+        _logger: object, _method: str, event_dict: structlog.types.EventDict
+    ) -> structlog.types.EventDict:
+        for key, value in fields.items():
+            event_dict.setdefault(key, value)
+        return event_dict
+
+    return add
 
 
 def drop_token_from_access_log(record: logging.LogRecord) -> bool:

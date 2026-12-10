@@ -453,6 +453,9 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
 
     engine = worker.engine
     with (
+        structlog.contextvars.bound_contextvars(
+            capability_run_id=str(claim.capability_run_id), task_id=str(claim.task_id)
+        ),
         on_walk_end(functools.partial(_after_walk, claim=claim)),
         metrics.first_event_clock(claim.queue_wait_s),
     ):
