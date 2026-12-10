@@ -108,7 +108,7 @@ import { DisclosureWord, useExpandForPrint } from "../ui/brand/Disclosure";
 import { Tooltip } from "../ui/radix/Tooltip";
 import { DOSSIER_LOADING_LINE, SourceDossierBody, useDossierRecords } from "./SourcesView";
 import { useActiveConversation } from "./workspace/chat/conversationState";
-import { runRead } from "./workspace/runProgress";
+import { RESUMES_EXHAUSTED_LINE, runRead } from "./workspace/runProgress";
 import "./artefact.css";
 import { scrollPane, useEasedHeight, useFollowTail, useHoldHeightWhileShorter, useRevealedText } from "./streamPacing";
 import { RetryCard } from "../ui/feedback/RetryCard";
@@ -2882,10 +2882,6 @@ type LiveClaimSheet = {
    *  it, so an open sheet stays open across the swap. */
   panel: ReactNode;
 };
-
-/** The partial banner's last sentence for a run interrupted too often to continue. */
-export const RESUMES_EXHAUSTED_LINE =
-  "This run was interrupted several times and could not continue. Start it again to carry on from the plan.";
 
 /**
  * The report while it is being written (the live page looks like the final

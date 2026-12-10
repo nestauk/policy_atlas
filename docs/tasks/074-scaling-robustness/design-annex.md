@@ -192,3 +192,7 @@ Round 2 (frontend-designer, after the read-driven stop and end states; mock mode
 
 - No change to the look. "Stopping after this step." takes Stop's slot in the trace in the stopped line's style (Meta, navy, on the words' indent), so the slot reads the same from the stop asked to the run stopped.
 - Not shown in the app: state 7's sentence. Once a run ends `interrupted`, the Result tab locks and moves the reader to the Agent tab, so the partial banner that carries the sentence is not reachable there (see the report to the lead).
+
+Round 3 (frontend-designer, the lead's ruling on state 7; mock mode, 1280 and 400 wide):
+
+- A run interrupted too often to continue says so in its trace, under "Stopped" in the stopped line's slot and style, to every reader; the mark keeps the failed tone, and the report's banner keeps the same sentence for a reader already on the Result tab.

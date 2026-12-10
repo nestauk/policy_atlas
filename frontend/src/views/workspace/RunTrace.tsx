@@ -14,6 +14,7 @@ import { useEasedHeight } from "../streamPacing";
 import { useRegisterTrace } from "../taskLive";
 import { RUN_BLOCK_STATUS } from "./planVocabulary";
 import {
+  RESUMES_EXHAUSTED_LINE,
   STALLED_LINE,
   STOPPING_LINE,
   cardRows,
@@ -495,6 +496,9 @@ type TraceProps = {
   stopping?: boolean;
   /** The run ended because the reader stopped it: the trace says so. */
   stoppedByYou?: boolean;
+  /** The run was interrupted too often to continue (its read's end reason):
+   *  the trace says so and how to carry on. */
+  resumesExhausted?: boolean;
   /** Where the run continued from after it was cut (`RunRef.resumes`). */
   resumes?: readonly Resume[];
 };
@@ -529,6 +533,7 @@ function TraceCard({
   stop,
   stopping = false,
   stoppedByYou = false,
+  resumesExhausted = false,
   resumes = [],
   past = false,
 }: TraceProps & { past?: boolean }) {
@@ -659,6 +664,9 @@ function TraceCard({
         )}
         {ended !== null && status === "aborted" && stoppedByYou && (
           <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{STOPPED_BY_YOU_LINE}</p>
+        )}
+        {ended !== null && status === "interrupted" && resumesExhausted && (
+          <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{RESUMES_EXHAUSTED_LINE}</p>
         )}
         {ended === null && stopping ? (
           <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{STOPPING_LINE}</p>

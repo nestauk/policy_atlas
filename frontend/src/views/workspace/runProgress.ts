@@ -472,6 +472,10 @@ export function waitingLine(reason: WaitingReason): string {
   return "Waiting to start. Other runs are in progress.";
 }
 
+/** Why a run ended `interrupted` when it ran out of resumes, and how to carry on. */
+export const RESUMES_EXHAUSTED_LINE =
+  "This run was interrupted several times and could not continue. Start it again to carry on from the plan.";
+
 /** The line while a stop asked of a running run waits for its step to end. */
 export const STOPPING_LINE = "Stopping after this step.";
 

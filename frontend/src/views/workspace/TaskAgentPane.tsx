@@ -1076,6 +1076,7 @@ export function TaskAgentPane({
         stop={stop}
         stopping={stopAsked && stream.run.status === "running"}
         stoppedByYou={isOwner && liveRunRead?.end_reason === "cancelled"}
+        resumesExhausted={liveRunRead?.end_reason === "resumes_exhausted"}
         resumes={stream.run.resumes}
       />
     );

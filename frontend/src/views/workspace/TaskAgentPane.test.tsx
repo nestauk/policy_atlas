@@ -1247,6 +1247,18 @@ describe("TaskAgentPane — the run trace", () => {
     expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("You stopped this run.");
   });
 
+  it("says a run interrupted too often could not continue, and another interruption does not", () => {
+    const interrupted = liveStream({ run: { id: LIVE, status: "interrupted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } });
+    const line = "This run was interrupted several times and could not continue. Start it again to carry on from the plan.";
+    taskReadOf({ status: "interrupted", ended_at: "2026-11-05T09:31:00Z", end_reason: "resumes_exhausted" }, "latest_run");
+    const view = renderPane({ isOwner: false, runStatus: "interrupted", stream: interrupted });
+    expect(screen.getByRole("region", { name: "Analysis run" })).toHaveTextContent(line);
+    view.unmount();
+    taskReadOf({ status: "interrupted", ended_at: "2026-11-05T09:31:00Z", end_reason: null }, "latest_run");
+    renderPane({ runStatus: "interrupted", stream: interrupted });
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("interrupted several times");
+  });
+
   it("says the run could not be stopped when the stop fails", () => {
     vi.mocked(mutations.useCancelRun).mockReturnValue({ mutate: vi.fn(), isPending: false, isError: true, error: new Error("network") } as unknown as ReturnType<typeof mutations.useCancelRun>);
     renderPane();
