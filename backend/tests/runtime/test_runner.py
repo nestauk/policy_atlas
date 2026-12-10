@@ -1434,19 +1434,19 @@ def test_walk_lifecycle_registers_top_level_and_child_runs_with_the_tick_hub(
 def test_the_summaries_pass_runs_bound_to_the_task_and_the_walk(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Task 058, round 14: the summaries pass runs after the harness's
-    binding has ended; the runner binds the task, the synthesise stage and the
-    walk around it, so its lines reach the hub."""
+    """The summaries pass runs inside synthesise, bound to the task, the
+    synthesise stage and the walk, so its lines reach the hub."""
     from policy_atlas.core import liveness
+    from policy_atlas.evidence_search.synthesis import synthesise as synthesise_module
 
     seen: list[tuple[Any, Any, Any]] = []
-    original = runner_module.write_summaries  # type: ignore[attr-defined]
+    original = synthesise_module.summarise_report
 
-    def recording(conn_: Connection, **kwargs: Any) -> Any:
+    def recording(read: Any, **kwargs: Any) -> Any:
         seen.append((liveness._task_id.get(), liveness._stage.get(), liveness._run_id.get()))
-        return original(conn_, **kwargs)
+        return original(read, **kwargs)
 
-    monkeypatch.setattr(runner_module, "write_summaries", recording)
+    monkeypatch.setattr(synthesise_module, "summarise_report", recording)
     task_id: uuid.UUID | None = None
     try:
         task_id, scope_id = _seed_task(engine)
