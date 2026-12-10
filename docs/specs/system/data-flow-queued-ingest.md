@@ -3,7 +3,7 @@ type: System contract
 title: Data flow of the queued full-text ingest
 description: What the queued full-text reading stage sends between the web server, the queue, the function, the document store and the publishers; what is kept where and for how long; which identifiers appear where. The input to the owner's DPIA addendum (task 057).
 tags: [system, data-flow, privacy, dpia, ingest, queue, "057"]
-timestamp: 2026-11-04
+timestamp: 2026-12-10
 ---
 
 # Data flow: queued full-text ingest (task 057)
@@ -26,7 +26,7 @@ never leaves the machine.
 
 | Service | Role | Data it handles | Kept for |
 |---|---|---|---|
-| Amazon SQS queue `policy-atlas-v3-ingest` | Holds one message per document until a function takes it | The message body only: `link_row_id` (a row id), `run_id` (a run id), `schema` (a version number). No URL, no document text, no user identifier. Encrypted at rest with SQS-managed keys; transport is TLS only. | At most 4 days; normally seconds |
+| Amazon SQS queue `policy-atlas-v3-ingest` | Holds one message per document until a function takes it | The message body only: `link_row_id` (a row id), `run_id` (a run id), `schema` (a version number). Each message also carries a **group id**: the id of the run the document is for (the run a person started, not one of its steps). The queue serves the groups fairly, so one run's documents do not wait behind another run's backlog. No URL, no document text, no user identifier. Encrypted at rest with SQS-managed keys; transport is TLS only. | At most 4 days; normally seconds |
 | Dead-letter queue `policy-atlas-v3-ingest-dlq` | Receives a message after its second failed attempt | The same three fields | 14 days |
 | AWS Lambda function `policy-atlas-v3-ingest` | Fetches the document from the publisher, parses it, writes the text into the database | The document's bytes and parsed text, in memory only, for one invocation (at most 3 minutes); no bytes are kept after parsing (data-model rule "no original bytes retained") | Nothing persists in the function |
 | Amazon Aurora (the existing database) | The document store | The parsed text (`source_snapshot`, `chunk`), the vectors (`chunk_embedding`), and the link from a task to its documents (`task_source_snapshot`) | As today; see the retention rule |
@@ -34,7 +34,10 @@ never leaves the machine.
 | Amazon CloudWatch Logs `/policy_atlas_v3/ingest` | The function's log | Structured JSON lines: message ids, the two row ids above, status and reason codes, timings, byte counts. Publisher URLs are redacted to their scheme, host and path (the query string, which is where access tokens would be, is dropped; the same redaction the web server applies today). No document text, no prompts. | 30 days |
 | Publishers (the open web, as today) | The source of the documents | The function sends the same requests the web server sent before: the document URL, from the NAT instance's address. Same hosts, same data, from a new place (contract G1). | n/a |
 
-Not used: Amazon S3 (no bucket), VPC endpoints, any model provider from the function.
+Not used by the function: Amazon S3 (no bucket), any model provider. The network has an S3
+gateway endpoint (a private route from the private subnets to Amazon S3, so traffic to S3 does
+not pass through the NAT, network address translation, instances); the function reads and
+writes no bucket through it.
 
 ## Identifiers
 
@@ -49,15 +52,17 @@ Not used: Amazon S3 (no bucket), VPC endpoints, any model provider from the func
   before task 057; whether to drop the query string on the shared row is an open owner item
   from the task 057 review.
 - Logs name message ids and the two row ids; a URL appears as its scheme, host and path only.
+- The group id is a run id, as pseudonymous as the two ids in the body.
+- Outside the function, the log lines that start and end a run carry an opaque user id: the
+  sign-in service's subject id, never a name or an email address.
 
 ## Retention rule for the store
 
 A full-text snapshot that no task links any more (no link row through either of its two
 snapshot columns), that no citation quotes and that no extraction record names, is deleted
-with its chunks and vectors once it is older than 90 days, by an operator running
-`scripts/prune_unlinked_snapshots.py --apply` by hand (dry run by default). There is no
-scheduler in this slice. The script locks each candidate and re-checks for a link inside
-the same transaction, so a link racing in cannot be orphaned.
+with its chunks and vectors once it is older than 90 days. A scheduled job runs the pruning
+once a day; an operator can also run it by hand. It locks each candidate and re-checks for a
+link inside the same transaction, so a link racing in cannot be orphaned.
 
 ## Where the rules live
 

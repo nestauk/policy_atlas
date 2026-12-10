@@ -73,3 +73,40 @@ A setting turns notices off; streams then read the table on a short timer, as be
 - **Tick content inside the notice.** Some ticks are far over the database's size limit for a
   notice.
 - **Send the access notice from application code.** It can miss a writer; triggers cannot.
+
+## Amendment, 2026-12-10: as built
+
+Recorded at the end of the build, from [the build record](../tasks/074-scaling-robustness/verification.md) (flagged deviations and the
+owner's rulings). The decisions above stand except where a point below says otherwise.
+
+- **Notices (decision 1)** are sent inside the event insert statement, not as a statement of
+  their own: alone, a notice added about 40% to a small transaction; inside the insert about
+  5% for one writer and 14% for eight, because Postgres takes one database-wide lock for
+  notices at commit (laptop figures; the owner decides on the load-test copy's numbers). The
+  listener's ping has its own time limit and drops the connection when it passes; after every
+  reconnect each stream reads the table once, because notices sent in the gap are lost.
+  Notices are a setting that is off in both environments until turned on; streams then read
+  on the short timer and check access at each read.
+- **Ticks (decision 2)** reach a browser every half second (the store's write period), not
+  every tenth of a second as before. A crashed worker's tick rows stay until its run ends;
+  the reader hides them.
+- **Access (decision 3)** holds as written; a removed user's worst case is the slow timer
+  when a notice is lost.
+- **The user stream (decision 5)** sends its own frame shape (ids, the capability and the
+  status, no sequence number), outside the task stream's frame list. A user may hold ten
+  streams on one API process; one more answers 429.
+- **Routes that waited on a model (decision 6)**: the Task Agent turn, the free-text check-in
+  compile, the Theory of change review, adding an option, the Theory of change upload and the
+  plan edit. The plan edit answers 202 only when it needs a model call (it adds or rewords
+  options); any other edit answers with the plan, as before (owner ruling), so that a plain
+  edit does not wait for a frame. Jobs run on a pool of 16 threads in each API process. A job
+  whose process stopped is failed with the code `lost` by a sweep that every API process
+  runs. The Task Agent turn lock is keyed by the task and held in the database. The reply
+  text so far is kept on the turn's pending row and sent, whole, to the caller only. If a
+  process dies between ending a turn's row and writing its end event, no frame is sent; the
+  browser's own timer covers it.
+- **Streamed section text** gains two fields, a restart counter and a character offset
+  (owner ruling), so that text is never shown twice after a reconnect now that ticks come
+  from the database. The release before ignores them.
+- **The firewall's 429 (decision 8)** uses the existing error envelope with the code
+  `rate_limited` and `Retry-After: 300`.

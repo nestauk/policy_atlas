@@ -801,10 +801,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   Condition: misuse, or a ledger too long for the later prompts.
 - `api/routers/baseline.py`: After a measure is added or changed, the route reads the whole baseline
   again to return one row. Condition: the check-in feels slow on a long ledger; then a one-row read.
-- `api/longlist_actions.py`: "Add an option" marks the option's status against the measures inside
-  the request, with a database transaction open through the model call (`_mark_added_status`).
-  Split `mark_status` (read, call, write) or run it in the background. Condition: the add feels
-  slow, or the connection pool runs short.
 
 ### Work to do
 
@@ -1232,8 +1228,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   0024](adr/0024-web-app-architecture.md). Condition: its own gated slice.
 - A task's name comes from its question at creation and never from the planner's `plan.title`.
   Writing it back is new behaviour (which write wins, and when). Condition: none recorded.
-- The chat pending cap is per acting user, so an organisation of N members can drive 2N chat turns
-  at once on one task. Condition: the scaling task.
 - Per-component progress is not durable: ticks are ephemeral by design. Condition: none recorded.
 - Resuming a paused walk after a check-in has no per-user run-cap check. The cap applies at the
   three start surfaces, and the person's decision is already committed when the resume runs.
@@ -1310,8 +1304,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Now** Plan-patch routes in `api/routers/task_agent.py` return `detail=str(exc)` on a 422
   (unprocessable entity), which echoes the caller's values and model names. Use the plain
   `validation_error` shape. Condition: the next cleanup chore.
-- **Now** `archive_task_route` takes the dispatch lock and the task row in the reverse order to the
-  openers: a latent deadlock. Condition: the next cleanup chore.
 - **Now** The projects list computes last activity three times (a correlated subquery, then
   `_task_counts` twice). Use one grouped CTE (common table expression). Condition: the next cleanup
   chore.
@@ -1810,8 +1802,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   while the Bedrock embedding quota is about 650,000 tokens a minute, and each copy holds a
   connection on the `db.t3.medium` writer. Condition: AWS raises the quota; measure queue waits and
   free connections, then raise the cap.
-- `scripts/prune_unlinked_snapshots.py` runs by hand (dry run by default). Condition: the document
-  store's growth is measured on staging; then a scheduled run.
 - `infra/infra/components/waf.py`: The WAF (web application firewall) rule exclusion list
   `COMMON_RULES_ALWAYS_COUNTED` holds one name (`SizeRestrictions_BODY`) in code. Condition: a count
   week finds a second name, or the environments need different lists; then a config key.

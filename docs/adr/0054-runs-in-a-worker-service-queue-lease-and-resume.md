@@ -105,3 +105,57 @@ lease still on), resume off (a lost run is marked interrupted, as before), and n
   at the plan review.
 - **Rebuild state from rows and events.** The existing rebuild misses several values and fails
   for one capability. Storing is simpler to prove.
+
+## Amendment, 2026-12-10: as built
+
+Recorded at the end of the build, from [the build record](../tasks/074-scaling-robustness/verification.md) (flagged deviations and the
+owner's rulings). The decisions above stand except where a point below says otherwise.
+
+- **Where runs are walked today (decision 1).** Both environments still walk runs inside the
+  API process (worker mode `in_process`); the worker service is held at zero until
+  production's rollout turns it on.
+- **The claim and the lease (decision 3).** The claim locks the run's row with `FOR NO KEY
+  UPDATE ... SKIP LOCKED`, because a child row being written holds a key lock on its run that
+  `FOR UPDATE` would wait for. Its lease test is a `NOT EXISTS` subquery on the workers'
+  table: a join locked with the run would lock worker rows and stall their heartbeats. A
+  worker takes a run whose lease ran out only after its own heartbeats have run unbroken for
+  90 s, and it judges that rule again just before the claim commits, so a claim in flight
+  when a database outage starts cannot land just after it (a hole the outage proof found). A
+  cancel takes the task's row before the run's row. "Nothing updates a run's row between its
+  claim and its end" holds for everyone but the walk itself: its step ends write the stored
+  state on that row (decision 6), and a Theory of change check that waits behind a run is
+  added to that run's queue payload (owner ruling). The deployment ceiling counts the runs
+  whose worker has a live heartbeat, not the walks that are in fact running: while a
+  worker's heartbeat has lapsed but its walks still work, others can start runs above the
+  ceiling until that worker is judged lost (owner ruling; fencing still stops two writers).
+- **Retries after a lost deadlock (decision 5).** A step's end write is tried again on a
+  deadlock or a serialisation conflict (5 tries). Of the item-by-item writes, one (the Theory
+  of change figures save) is tried again (3 tries); the other 21 are not, because their form
+  cannot repeat its body, and the step-opening write has no retry. A lost deadlock there
+  fails the step, and the step's own rerun repeats it (owner ruling; the rest is deferred).
+  A parent that ends its tree and a child that ends a step at the same moment can deadlock
+  for about a second; Postgres breaks it, the child's write loses and is tried again, and no
+  run fails (owner ruling; a weaker lock mode on the task lock is deferred).
+- **The stored state (decision 6).** Version 1 holds `slots`, `retries`, `outcomes`,
+  `flags`, `completed`, `follow_on`, `agent`, `unattended`, `plan`, `joins`, `boundary` and
+  `parked`. `boundary` is the after-step boundary still to run: a run taken over with one
+  runs it first. The plan's id and version are stored because the run's own plan column is
+  written once and an amendment mints a new plan; a paused walk goes on with the task's latest
+  approved plan, because an answer can amend it. The child lists of a fan-out are read from
+  that fan-out's record. The largest state measured was under 5 KB.
+- **The resume limit and the setting (decision 7).** A run taken over more than three times
+  ends `interrupted` with the reason `resume_limit`, shown to the person as
+  `end_reason: resumes_exhausted`. Resume is a setting that is off in staging and production
+  (the first deploy refuses otherwise) until the rollout turns it on. A run a deploy stops at
+  its step end goes back to the queue whole and does not count toward the three; a run still
+  inside a step when its worker must stop is given up with the process, and the next worker
+  takes it as a lost run, so that step repeats and it **does** count.
+- **Cancel (decision 9).** A cancel abandons the task's plan only for a walk that can pause.
+  For a walk that never pauses (a longlist, a shortlist, an assessment, any Theory of change
+  walk) the plan stays approved and the person can start again (owner ruling).
+- **Session time limits** (not in the decisions): on Postgres connections, a connect limit of
+  10 s, a lock wait of 60 s outside requests and 5 s inside a request (then the request
+  answers 503 `busy`), and 10 minutes for a session idle inside a transaction.
+- **Not tested:** a crash during a boundary's own writes (its steering events can then appear
+  twice); a kill inside a step for steps other than acquire and screen. A child walk taken
+  again gets a fresh start time, so its time limit starts over.

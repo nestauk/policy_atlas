@@ -71,3 +71,40 @@ Each limit has its old value as default. The guard has a setting for its share; 
   Rejected by the owner earlier.
 - **A budget of tokens for each minute.** Deferred until the load test shows a need.
 - **Our own count of tokens for the day.** It misses what other users of the account spend.
+
+## Amendment, 2026-12-10: as built
+
+Recorded at the end of the build, from [the build record](../tasks/074-scaling-robustness/verification.md) (flagged deviations and the
+owner's rulings). The decisions above stand except where a point below says otherwise.
+
+- **The limiter (decision 2)** lives in the core package (which cannot import the runtime)
+  and gates at the shared call seams (each model call attempt, the streamed answers, the
+  embedding requests), not through one fan-out helper. A call keeps its place across its
+  attempts and throttle waits; the chat and Task Agent streams hold one for each attempt. A
+  process's share is the limit divided by the live processes, API and workers both counted,
+  never below the widest single call site of the tier, from a hand-kept table. Contract B6
+  said the floor was 1; the owner accepted the decision's rule, so with many processes the
+  shares can add up to more than the limit (the provider's throttle and the retry layer
+  bound the rest). The start check against the largest worker count is not built: there is
+  no setting for that count. Inside a process the task that holds the fewest places is
+  served first, then turn order (turn order alone failed the fairness figures). Fairness
+  between tasks on the three walk pools is not built. The tiers are `fast`, `standard`,
+  `frontier` and `embed`. The model-call limits have no value in any environment until the
+  load test sets them, so the limiter is off until then.
+- **One retry layer (decision 3).** The call layer sends a call at most three times after a
+  timeout. The runner's second try of a whole step does not run after a throttle, but still
+  runs after a timeout, so a step can send up to six requests (owner ruling: that second try
+  saves a run from one bad minute at a provider). The 90 s throttle budget is not shortened
+  by a step's request time limit. A call a person is waiting on inside a request gets 20 s.
+  A throttle that arrives in the middle of a streamed answer is classed as a throttle and
+  retried when no text has reached a person.
+- **Output caps (decision 6)** changed for 12 call sites only: the owner narrowed the rule to
+  sites with at least 200 measured calls, none in Theory of change. The 17 sites with 30 to
+  199 calls and group clustering keep their caps. A call that ends at its cap is logged and
+  counted. Two sites already had answers cut at their cap; the rule only lowers caps, so they
+  are left for a later prompt task.
+- **The token guard (decision 7)** opens when there is no cap, no row for today, or a figure
+  more than 20 minutes old; otherwise new runs wait while the day's weighted tokens are above
+  the set share of the cap. The cap is set in both environments' config from the first deploy
+  (staging's figure is larger than production's and awaits the owner's confirmation). The
+  stale-figure alarm also fires when no figure arrives at all.

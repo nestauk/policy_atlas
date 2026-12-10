@@ -70,3 +70,31 @@ removal of the old stack cannot be undone; a final database snapshot is kept for
   stub data would enter shared stores.
 - **Move to Omni now and drop Langfuse.** Nothing shows yet that Omni does what Langfuse is
   used for.
+
+## Amendment, 2026-12-10: as built
+
+Recorded at the end of the build, from [the build record](../tasks/074-scaling-robustness/verification.md) (flagged deviations and the
+owner's rulings). The decisions above stand except where a point below says otherwise.
+
+- **Alarm thresholds (decision 1)** are provisional until the load test; the owner sets them
+  from its results. Some alarms can mislead as built (for example, "no process" fires during
+  every full-stop deploy); each runbook says so.
+- **Metrics (decision 2)** are one JSON line each on standard output, published only when the
+  metrics namespace setting is set. Run ends are counted from the one event write that ends a
+  run, just before its commit. The queue's waiting runs and runs for each live worker are
+  published by every process from one query of the whole deployment; the alarms read the
+  maximum or the average, so copies do not add up. Several new metrics are not yet on the
+  dashboard or in an alarm.
+- **Run lines (decision 3)** are `run.claimed` and `run.ended`; the opaque user id is the
+  sign-in subject of the person who started the run.
+- **Tracing (decision 4).** A run's trace id is its run id, so nothing is stored for it and a
+  resumed run writes into the same trace; the start request's own trace is not linked to it.
+  Prompt and answer text go on model-call spans only with their setting on and only when
+  Langfuse is on, cut at 60,000 characters. The app's spans use a provider of their own, so
+  Langfuse's traces are unchanged and prompt text reaches no exporter by accident. Embedding
+  calls have no model-call span. The parity record lists what the traces lack against
+  Langfuse: cost, scores, sessions, one call id across retries, cached and reasoning token
+  counts, error messages.
+- **Hand actions (decision 7).** Transaction Search and the Omni space stay hand actions on
+  staging: both already exist there, made by hand, and a template would collide with them.
+  The `Team` tag's value is a placeholder until it is named.
