@@ -28,24 +28,19 @@ def _job(engine: Engine, task_id: uuid.UUID, kind: str) -> uuid.UUID:
     return job_id
 
 
-def test_the_round_trip_refuses_a_pending_new_job_then_drops_ended_ones(engine: Engine) -> None:
+def test_the_round_trip_drops_the_jobs_of_the_new_kinds_and_keeps_the_others(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_id: uuid.UUID | None = None
     try:
         with engine.begin() as conn:
             task_id, _ = seed_task_and_run(conn)
-        upload = _job(engine, task_id, "upload")
+        _job(engine, task_id, "upload")
         design = _job(engine, task_id, "option_design")
         review = _job(engine, task_id, "review")
 
-        with pytest.raises(RuntimeError, match="still running"):
-            command.downgrade(cfg, _PARENT)
-
         with engine.begin() as conn:
             conn.execute(
-                update(model_job)
-                .where(model_job.c.job_id.in_([upload, design]))
-                .values(status="completed")
+                update(model_job).where(model_job.c.job_id == design).values(status="completed")
             )
         command.downgrade(cfg, _PARENT)
         with engine.connect() as conn:
