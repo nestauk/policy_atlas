@@ -308,7 +308,9 @@ synth-time context query and must not run before the VPC exists.
    cdk deploy -c env_name=staging -c stage=all --all
    ```
 
-   The API service is created at `desired_count=0` — nothing serves traffic yet.
+   The API service starts at one process (its autoscaling range); the worker
+   service is created at 0. The database is still empty, so `deploy.sh` then
+   takes the first-deploy path of § 4, which stops the API before it migrates.
 
 3. **Gate B** (now satisfiable, since the buckets/pool exist). On a genuinely
    fresh account `deploy.sh bootstrap` deliberately fails loud at this gate —
@@ -426,19 +428,12 @@ synth-time context query and must not run before the VPC exists.
      SES (see [Pool email through SES (task 065)](#pool-email-through-ses-task-065)).
      Either way it needs a real deliverable mailbox.
 
-4. **Migration task** — one-shot ECS task running the backend image
-   (`alembic upgrade head`), invoked with a fail-loud wait on the task's exit
-   code via `describe-tasks`.
-
-5. **Scale service to 1:**
-
-   ```bash
-   aws ecs update-service --cluster policy-atlas-v3-cluster \
-     --service policy-atlas-v3-api-service --desired-count 1
-   ```
-
-6. **Frontend publish** — `vite build` (with `VITE_*` baked at build time) →
-   `aws s3 sync` → CloudFront invalidation.
+4. **The first-deploy path of § 4** — stop the API, publish the frontend
+   (`vite build` with `VITE_*` baked at build time → `aws s3 sync` →
+   CloudFront invalidation), run the migration task (`alembic upgrade head`, a
+   one-shot ECS task from `PaV3MigrateStack` with a fail-loud wait on its exit
+   code) and the take-over, then start the services by putting their
+   autoscaling ranges back.
 
 ### Staging Metabase first-admin setup
 
@@ -591,42 +586,179 @@ link gets an account without an operator. Things to know:
 
 A rollback never drops a table while a service that reads it is running.
 
-## 4. Steady-state deploys + the deploy invariant
+## 4. Steady-state deploys: three services, three paths
 
-**`desired_count=0` is template-pinned.** A `cdk deploy` that changes the app
-stack stops the API service as part of the CloudFormation update. **Exception
-(E.2 finding):** CloudFormation only re-asserts a template value on a *changed*
-deploy — a no-op deploy leaves the scaled-up service running, so the script
-also scales to 0 explicitly before its stop-wait. The steady-state order
-(`deploy.sh update`):
+Policy Atlas runs three long-lived services from one image: the **API** (web
+requests), the **workers** (they walk runs taken from the queue) and **ops**
+(the operator pages). A setting in `pa_config.json`, `worker_mode`, says where
+runs are walked: `in_process` (inside the API process; the worker service is
+held at zero) or `service` (in the worker service; the API then runs no walk
+and is smaller, 1 vCPU and 2 GiB). Both environments are `in_process` until
+production's rollout turns the worker service on.
 
-0. when the environment's `backend.waf.captcha` is on: look up the CAPTCHA
-   script URL and API key in the account (`aws wafv2 list-api-keys`) and fail
-   if the key is missing — *before* `cdk deploy`, so a missing key or
-   permission changes nothing (task 064b; see "The firewall" below)
-1. `cdk deploy` (new task definition registered; service → 0 if the stack changed)
-2. resolve + validate the frontend publish config (SSM exports, production
-   build guard, which also requires the two CAPTCHA values when the CAPTCHA is
-   on) — fail-fast, *before* any outage-inducing step
-3. explicit scale to 0, then wait for tasks stopped
-4. migration task + fail-loud wait on exit code (`describe-tasks`, polled every
-   15 s up to `MIGRATION_WAIT_MAX_S`; see "Waiting for the migration task" below)
-5. scale to 1 (`aws ecs update-service --desired-count 1` — deliberate,
-   documented drift from the template until the next deploy)
-6. fonts injection → `vite build` → `s3 sync` (no `--delete`) → CloudFront
-   invalidation (waited) → pruning `s3 sync --delete`
+**Autoscaling owns the counts.** The templates set no count for the API and
+the workers (the worker service is pinned at 0 only while it is unused).
+Application Auto Scaling, AWS's service that adds and removes copies of a
+service, keeps each between a smallest and a largest count from config
+(`backend.min_count`/`max_count`, `worker.min_count`/`max_count`):
 
-Abort at the first non-zero step.
+| Service | Grows on | Worker mode `in_process` | Worker mode `service` |
+|---|---|---|---|
+| API | processor load, aim 60%; one process removed at most every 10 minutes | 1 to 1 | config, both environments 1 to 2 |
+| Workers | `RunsPerLiveWorker` (runs queued or running ÷ live workers, a metric the app publishes; namespace `PolicyAtlas`, dimension `Environment`), aim 80% of `run_executor_max` | 0 to 0 | config: staging 1 to 2; production 1 to 2 until the load test sets the largest |
+| Ops | no autoscaling: the template pins 0, `deploy.sh` sets `ops.desired_count` | — | — |
 
-**Recovery from a failed deploy:** any failure between steps 3 and 5 leaves the
-service at desired count 0 (the outage persists — ECS cannot self-heal to a
-count the template pins at 0). Fix the cause and rerun `deploy.sh update`, or
-restore service manually with
-`aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`
-(only if the migration step had already passed).
+A worker that holds runs turns on ECS task protection (a flag that stops ECS
+from stopping that task), so scaling in removes only idle workers, and a deploy
+leaves an old worker running until it has finished or its drain time
+(`drain_seconds`: 1,800 s production, 300 s staging) is up.
 
-**Waiting for the migration task (task 057).** `deploy.sh` asks ECS for the
-migration task's status (`aws ecs describe-tasks`) every 15 seconds until it
+**Which path a deploy takes.** Every Alembic migration file states, as a
+module-level line, whether the release *before* it can run on the schema it
+leaves:
+
+```python
+compatible_with_previous = True   # or False; a file that says nothing counts as False
+```
+
+Before anything changes, `deploy.sh update` deploys the small migration stack
+(`PaV3MigrateStack`, only the migration task definition) so the new image's
+migrations are in place, then runs `scripts/deploy_path_check.py` in a one-off
+task from it. That script compares the database's current revision with the
+new migrations and answers with its exit code:
+
+| Answer | When | Path |
+|---|---|---|
+| 0 | every migration the database has not run says `True` (or there is none) | rolling |
+| 10 | at least one says `False` or says nothing | full stop |
+| 20 | the database has no `deploy_state` table (the running release predates the run queue) | first deploy |
+
+Every path starts the same way: the CAPTCHA and PostHog values are looked up,
+the ops allowlist is checked and the ops pages are built, all before AWS
+changes (a missing key or permission changes nothing). `RELEASE`, the release
+number the image carries, must be set: the workflows pass their run number,
+which only grows; from a laptop, pass a number above the one running
+(`RELEASE=<n> make deploy-update DEPLOY_ENV=staging`).
+
+**Rolling path** (the release that is running keeps serving):
+
+1. Wait until the worker tasks all run one release (at most two releases ever
+   run side by side), up to the drain time plus 5 minutes.
+2. Run the migration.
+3. `cdk deploy --all`. CloudFormation rolls the API (in `service` mode: new
+   processes start before the old ones stop, 100% / 200%; in `in_process`
+   mode: the old process stops first, as before) and the workers (new ones
+   start; old ones are stopped later, when their protection ends: "deferred
+   clean-up"). The ops service drops to 0 if the stack changed.
+4. Put both autoscaling ranges back to config.
+5. Wait for the API and worker **service deployments** to succeed and their
+   tasks to run, then ask the API's `/readyz` (which opens a database
+   connection). Not `aws ecs wait services-stable`: while an old worker drains,
+   ECS never reports the service steady.
+6. Publish the frontend.
+7. Ops: check its database login in a one-off task, then start it.
+
+**Full-stop path** (no process of the old release runs while the schema
+changes):
+
+1. `python -m policy_atlas.ops.deploy_stop --wait <drain_seconds>` in a one-off
+   task: it sets "no claims" (no worker takes a new run), tells every active run
+   to stop at its next step end, and waits up to the drain time. A stopped run
+   is queued again with its state kept.
+2. Both autoscaling ranges to 0, ops to 0; wait until no task of the three is
+   left (each task's own status is read: a stopping task no longer shows in
+   the running count).
+3. Publish the frontend.
+4. Run the migration.
+5. `cdk deploy --all` (the services are at 0, so nothing starts yet).
+6. Put both ranges back to config; the new API and workers start. Wait as in
+   the rolling path, then `/readyz`.
+7. `python -m policy_atlas.ops.deploy_resume` in a one-off task: claiming
+   starts again.
+8. Ops, as in the rolling path.
+
+**First deploy of the run queue** (the release before it cannot read the new
+shape, so this is a full stop that cannot ask the old release to stop its
+runs). `deploy.sh` refuses it unless config holds `worker_mode: in_process`,
+`run_resume: false` and `auto_rollback: false`. Announce it and ask people to
+reload open tabs afterwards. Then:
+
+1. Stop the API and ops by count (they have no autoscaling range yet).
+2. Publish the new frontend (the old one cannot show a queued run).
+3. Run the migration, then `python -m policy_atlas.ops.takeover` in a one-off
+   task (it moves the old release's waiting work into the queue; safe to run
+   twice).
+4. `cdk deploy --all`: creates the worker service (at 0) and the autoscaling
+   ranges; the API starts at 1.
+5. Put both ranges back to config, wait, `/readyz`, then ops.
+
+There is no older image to go back to after step 3: the way back is the
+settings (`events_notify` off; worker mode and resume are already at their
+safe values) and a fix forward. `bootstrap` (an empty account) takes this path
+too, after it has created the stacks.
+
+**Automatic rollback.** Both the API and the worker service have ECS's
+deployment circuit breaker: when new tasks keep failing their health checks,
+ECS puts the previous release back without a person, `cdk deploy` fails and the
+script stops before the frontend. `auto_rollback` in config turns the rollback
+half on; it is off for the first deploy (nothing older can run on the new
+schema) and turned on afterwards. A worker's health check is
+`python -m policy_atlas.worker --healthy` (`worker.health_command`), which
+answers from the worker's heartbeat.
+
+**Stopping a process.** API and worker containers get 120 s between the stop
+signal and being killed (the Fargate maximum); the API's target group gives an
+old process 60 s to finish its requests, and open event streams reconnect to a
+new one.
+
+**Recovery from a failed deploy.**
+
+- *Rolling:* nothing was stopped. If the circuit breaker rolled a service
+  back, the previous release is serving; fix and deploy again.
+- *Full stop or first deploy, failed before the services started:* the API
+  and workers are at 0 and "no claims" is set. Fix the cause and run the deploy
+  again; it finds the migrations it already ran and goes on. To bring the
+  running release back by hand without a new deploy (only if the migration
+  step had not started), put the ranges back and clear "no claims":
+
+  ```bash
+  aws application-autoscaling register-scalable-target --service-namespace ecs \
+    --scalable-dimension ecs:service:DesiredCount \
+    --resource-id service/policy-atlas-v3-cluster/policy-atlas-v3-api-service \
+    --min-capacity 1 --max-capacity 1          # the API's range from config
+  # the same for policy-atlas-v3-worker-service with the workers' range
+  ```
+
+  then run `python -m policy_atlas.ops.deploy_resume` as a one-off task (the
+  command override is in `deploy.sh`, `run_one_off`). On the first deploy the
+  API has no range yet: `aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`.
+
+**The migration runs one at a time.** The migration command takes a Postgres
+advisory lock (a named lock held for the length of the migration), so a second
+migration started by an overlapping deploy waits for the first. The GitHub
+concurrency group already keeps two workflow deploys apart; the lock also
+covers a deploy from a laptop.
+
+**New rights for the GitHub deploy role.** The role is made by hand, outside
+CDK, so the DevOps engineer adds these before the first deploy that uses this
+script:
+
+| Right | Used for |
+|---|---|
+| `application-autoscaling:RegisterScalableTarget`, `application-autoscaling:DescribeScalableTargets` | setting the ranges to 0 and back |
+| `ecs:ListServiceDeployments`, `ecs:DescribeServiceDeployments` | waiting on service deployments |
+| `ecs:ListTasks`, `ecs:DescribeTasks`, `ecs:DescribeServices` on the worker service too | stop waits, the two-release wait |
+| `ecs:RunTask` on the `policy-atlas-v3-migrate` task definition with command overrides, and `iam:PassRole` for its task and execution roles (now in `PaV3MigrateStack`) | the path check, the deploy stop and resume, the take-over |
+| `ssm:GetParameter` on `/policy_atlas_v3/deploy/migrate_task_def_arn` | finding the migration task |
+
+CloudFormation changes themselves still go through CDK's own deploy roles. The
+GitHub runner's AWS command line must be recent enough to know
+`list-service-deployments` (older versions, such as 2.25, also hide
+`earlySuccessCriteria` in `describe-services`).
+
+**Waiting for a one-off task (task 057).** `deploy.sh` asks ECS for the
+migration task's status (and the other one-off tasks', which share the waiter)
+(`aws ecs describe-tasks`) every 15 seconds until it
 reports `STOPPED`, then fails the deploy unless the container exited with code 0,
 printing the exit code and ECS's `stoppedReason`. It gives up after
 `MIGRATION_WAIT_MAX_S` seconds, 5,400 (90 minutes) by default; set the variable
@@ -640,14 +772,14 @@ call counts as one more poll, not a failure. The previous
 057's backfill. `make deploy-migration-wait-test` checks the loop against a
 stubbed `aws`.
 
-**Readiness check after the service is stable (task 064a, Q4).** The load
-balancer's health check now asks the API only "is the process alive"
-(`/healthz`), not "can you reach the database" (`/readyz`). That is deliberate:
-with the old check a short database outage made ECS replace the only container
-and kill every run on it. The price is that a deploy with a broken database
-secret would look healthy. So after `services-stable`, `deploy.sh` calls
-`/readyz` once (up to ten tries, 15 seconds apart) and fails the deploy if it
-never returns 200. `/readyz` stays available for diagnosis.
+**Readiness check after the deployments (task 064a, Q4).** The load
+balancer's health check asks the API only "is the process alive" (`/healthz`),
+not "can you reach the database" (`/readyz`): with the old check a short
+database outage made ECS replace the only container and kill every run on it.
+The price is that a deploy with a broken database secret would look healthy.
+So once the service deployments have succeeded, `deploy.sh` calls `/readyz`
+(up to ten tries, 15 seconds apart) and fails the deploy if it never returns
+200.
 
 **Before each deploy: who is at the task quota (task 064a, Q8).** Each person
 may create at most `backend.task_quota_per_year` tasks (50) in any rolling
