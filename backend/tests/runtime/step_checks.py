@@ -185,14 +185,15 @@ _FRAME_EVENTS = frozenset(
 def task_rows(engine: Engine, task_id: uuid.UUID) -> dict[str, int]:
     """Row counts of everything a task owns, for comparing a cut-and-rerun with a clean run.
 
-    Every table with a ``task_id`` (but the attempts and the event log), the
-    task's documents' chunks and embeddings, and its events by type (but the
-    attempts' own lifecycle events).
+    Every table with a ``task_id`` (but the attempts, the event log and the
+    live ticks, which are progress of the moment and not results), the task's
+    documents' chunks and embeddings, and its events by type (but the attempts'
+    own lifecycle events).
     """
     counts: dict[str, int] = {}
     with engine.connect() as conn:
         for table in metadata.sorted_tables:
-            if "task_id" not in table.c or table.name in ("runs", "event_log"):
+            if "task_id" not in table.c or table.name in ("runs", "event_log", "live_tick"):
                 continue
             counts[table.name] = _count(conn, table, table.c.task_id == task_id)
         documents = select(task_source_snapshot.c.source_snapshot_id).where(

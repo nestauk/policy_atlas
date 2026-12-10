@@ -22,6 +22,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.core import events
+from policy_atlas.core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingBackend
 from policy_atlas.core.schema import capability_run, event_log, toc_item_evidence
 from policy_atlas.evidence_search.sourcing import acquire as acquire_module
 from policy_atlas.runtime import harness, step_io
@@ -101,6 +102,22 @@ def walks(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[
             delete_task_data(conn, task_id)
 
 
+class _OneVector(StubEmbeddingBackend):
+    """Every text gets one vector, so the nearest documents keep the walk's own order.
+
+    The stub search gives each document a random title, and the hash stub
+    embeds that title: two tasks would rank their shared pools differently,
+    pick different documents and screen a different number.
+    """
+
+    def embed_texts(self, texts: list[str], *, kind: Any = "document") -> list[list[float]]:
+        return [[1.0] * EMBEDDING_DIMENSIONS for _ in texts]
+
+
+def _backends(toc: Any, search: Any = None) -> RunnerBackends:
+    return RunnerBackends(search_backends=[search or Records()], toc=toc, embedding=_OneVector())
+
+
 def _slot(engine: Engine, walk: Walk, step: str, toc: Any, search: Any = None) -> Any:
     task_id, scope_id, walk_id = walk
     return run_slot(
@@ -110,12 +127,8 @@ def _slot(engine: Engine, walk: Walk, step: str, toc: Any, search: Any = None) -
         walk_id=walk_id,
         component=step,
         plan=toc_plan(),
-        backends=RunnerBackends(search_backends=[search or Records()], toc=toc),
+        backends=_backends(toc, search),
     )
-
-
-def _backends(toc: Any, search: Any = None) -> RunnerBackends:
-    return RunnerBackends(search_backends=[search or Records()], toc=toc)
 
 
 #: Each step, the stub that makes it call a model, and the search backend its walk needs.
