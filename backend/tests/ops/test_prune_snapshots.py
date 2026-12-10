@@ -1,6 +1,6 @@
-"""Coverage for the retention script `scripts/prune_unlinked_snapshots.py` (task 057, D3, N12).
+"""The pruning of stored full texts that nothing links to (`ops/prune_snapshots.py`).
 
-The script opens its own transactions, so every test seeds *committed* rows through
+The pruning opens its own transactions, so every test seeds *committed* rows through
 the session `engine` fixture and removes them afterwards. Seeded snapshots are dated
 ~11 years back and the script runs with a 10-year cutoff, so rows other tests leave
 behind (all dated now) are never candidates here.
@@ -8,13 +8,9 @@ behind (all dated now) are never candidates here.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import uuid
 from collections.abc import Generator
 from datetime import datetime, timedelta
-from pathlib import Path
-from types import ModuleType
 
 import pytest
 from sqlalchemy import text
@@ -27,24 +23,11 @@ from policy_atlas.core.schema import (
     source_snapshot,
     task_source_snapshot,
 )
+from policy_atlas.ops import prune_snapshots as prune
 from tests.helpers import now, seed_task_and_run
-
-_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "prune_unlinked_snapshots.py"
 
 _AGE_DAYS = 4000
 _CUTOFF_DAYS = 3650
-
-
-def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("prune_unlinked_snapshots", _SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["prune_unlinked_snapshots"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-prune = _load()
 
 
 class _Seeder:

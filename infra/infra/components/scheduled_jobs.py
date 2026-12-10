@@ -10,8 +10,8 @@ timer service, calls with one of two jobs:
   ``token_day`` row and publishes it as a metric. The run queue reads the row
   to hold new runs back near the cap.
 * ``{"job": "prune_snapshots"}`` once a day. It deletes stored full texts
-  that no task has linked to for 90 days, as ``scripts/prune_unlinked_snapshots.py``
-  did by hand.
+  that no task has linked to for 90 days (the backend's
+  ``policy_atlas/ops/prune_snapshots.py``, which can also be run by hand).
 
 The function reaches the database the way the ingest function does: its own
 security group, the database secret's ARN in its environment and the right to
