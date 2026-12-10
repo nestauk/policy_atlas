@@ -33,14 +33,18 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import random
 import sys
+import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from sqlalchemy import Column, Select, exists, false, select
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import DBAPIError
 
 from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, event_log, runs
@@ -52,6 +56,21 @@ from policy_atlas.runtime import fencing
 #: outcomes, flags, finished steps, follow-on, watch agent and unattended
 #: switches, current plan, joins, and the step whose boundary is still to run.
 RUN_STATE_VERSION = 1
+
+#: Tries of an item write that loses a deadlock or a serialisation conflict.
+ITEM_WRITE_TRIES = 3
+#: The longest random wait before the second try, in seconds (the third waits up to twice it).
+ITEM_WRITE_RETRY_WAIT_S = 0.2
+#: SQLSTATEs of a transaction the database ended to break a conflict: deadlock, serialisation.
+_CONFLICT_STATES = frozenset({"40P01", "40001"})
+_sleep = time.sleep
+
+log = structlog.get_logger()
+
+
+def lost_a_conflict(exc: BaseException) -> bool:
+    """Whether a database error is a deadlock or a serialisation failure (worth another try)."""
+    return isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) in _CONFLICT_STATES
 
 
 def short_transactions[F: Callable[..., Any]](step: F) -> F:
@@ -417,6 +436,37 @@ class StepIO:
         assert self._engine is not None
         with fencing.fenced_begin(self._engine) as conn:
             yield conn
+
+    def write_item[T](self, write: Callable[[Connection], T]) -> T:
+        """:meth:`write` as a callable, tried again when it loses a deadlock.
+
+        For an item save whose body is safe to run twice (it only writes
+        values worked out before it): when the database ends the transaction
+        to break a deadlock or a serialisation conflict, the whole write runs
+        again after a short random wait, up to :data:`ITEM_WRITE_TRIES` times.
+        Any other error is raised at once.
+
+        Args:
+            write: The item's writes, given the connection.
+
+        Returns:
+            What ``write`` returned.
+        """
+        for attempt in range(1, ITEM_WRITE_TRIES + 1):
+            try:
+                with self.write() as conn:
+                    return write(conn)
+            except DBAPIError as exc:
+                if attempt == ITEM_WRITE_TRIES or not lost_a_conflict(exc):
+                    raise
+                log.warning(
+                    "step.item_write_retried",
+                    run_id=str(self.run_id),
+                    component=self.component,
+                    attempt=attempt,
+                )
+                _sleep(random.uniform(0.0, ITEM_WRITE_RETRY_WAIT_S * attempt))
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def at_end(self, write: Callable[[Connection], None]) -> None:
         """Hand a write to the step's end transaction.

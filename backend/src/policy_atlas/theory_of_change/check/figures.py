@@ -320,7 +320,7 @@ def toc_figures_scope(
                     **checked.values,
                 }
             )
-        with io.write() as conn:
+        def write(conn: Connection) -> None:
             for row in rows:
                 conn.execute(toc_figure.insert().values(**row))
             conn.execute(
@@ -328,6 +328,8 @@ def toc_figures_scope(
                 .where(toc_item_evidence.c.evidence_id == job.evidence_id)
                 .values(figures_checked_at=now)
             )
+
+        io.write_item(write)
         stored += len(rows)
 
     _map_traced(run_job, jobs, FIGURES_WORKERS, on_done=save)
