@@ -206,25 +206,30 @@ def test_a_run_whose_worker_is_told_to_stop_goes_back_whole_and_ends_as_one_neve
 
 
 @pytest.mark.usefixtures("quiet_queue")
-def test_a_run_still_in_its_step_when_the_stop_wait_ends_is_taken_over_from_that_step(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID]
+@pytest.mark.parametrize("stops_in_step", [1, 4])
+def test_a_run_given_up_in_its_step_at_a_stop_is_taken_over_from_that_step_and_no_crash_counts(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID], stops_in_step: int
 ) -> None:
-    """The process gives the run up; another worker takes it at once and repeats the step."""
+    """Each stopped process gives the run up; the next worker takes it at once and repeats the step.
+
+    Stopped more times than the crash-resume limit, the run still ends as it would have.
+    """
     task_id = _evidence_search(engine)
     cleanup.append(task_id)
     release = threading.Event()
     entered = threading.Event()
+    stopping: set[uuid.UUID] = set()
+    stopped: list[Worker] = []
     deadline = time.monotonic() + 300
     with monkeypatch.context() as patched:
         patched.setattr(run_io, "ParkIO", runner_module.NullIO)
-        first = _worker(engine)
         original = getattr(runner_module, "run_harness")  # noqa: B009 - patched below
 
         def held_in_step(*args: Any, **kwargs: Any) -> Any:
             held = fencing.current()
             if (
                 held is not None
-                and held.worker_id == first.worker_id
+                and held.worker_id in stopping
                 and kwargs["config"].component == "screen"
             ):
                 entered.set()
@@ -232,10 +237,15 @@ def test_a_run_still_in_its_step_when_the_stop_wait_ends_is_taken_over_from_that
             return original(*args, **kwargs)
 
         patched.setattr(runner_module, "run_harness", held_in_step)
-        assert first.scan()
-        assert entered.wait(timeout=120)
         try:
-            assert first.shutdown(step_end_s=0.0) == 1
+            for _ in range(stops_in_step):
+                first = _worker(engine)
+                stopping.add(first.worker_id)
+                stopped.append(first)
+                entered.clear()
+                assert first.scan()
+                assert entered.wait(timeout=120)
+                assert first.shutdown(step_end_s=0.0) == 1
             second = _worker(engine)
             try:
                 _run_to_end(second, deadline)
@@ -243,7 +253,8 @@ def test_a_run_still_in_its_step_when_the_stop_wait_ends_is_taken_over_from_that
                 second.stop()
         finally:
             release.set()
-            first.wait_idle(timeout=60)
+            for first in stopped:
+                first.wait_idle(timeout=60)
 
     with engine.connect() as conn:
         root = conn.execute(
@@ -255,8 +266,8 @@ def test_a_run_still_in_its_step_when_the_stop_wait_ends_is_taken_over_from_that
         cut = conn.execute(
             select(runs.c.run_id).where(runs.c.task_id == task_id, runs.c.status == "cut")
         ).all()
-    assert tuple(root) == ("succeeded", 1)
-    assert len(cut) == 1
+    assert tuple(root) == ("succeeded", 0)
+    assert len(cut) == stops_in_step
     assert "run.resumed" in _event_types(engine, task_id)
 
 

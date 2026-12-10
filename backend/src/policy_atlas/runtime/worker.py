@@ -47,7 +47,9 @@ RUN_STATE_VERSION = step_io.RUN_STATE_VERSION
 #: after a check-in goes before new starts, then the oldest. A ``running`` run
 #: is taken only when its worker's heartbeat is older than the lease (a
 #: ``NOT EXISTS``, not a join: a join locked with the run would lock worker
-#: rows and stall their heartbeats). ``FOR NO KEY UPDATE``: a child row being
+#: rows and stall their heartbeats). Taking a ``running`` run counts one crash
+#: resume, unless the run carries the deploy stop flag: a worker stopped by a
+#: deploy gave it up. ``FOR NO KEY UPDATE``: a child row being
 #: written holds a key lock on the run that ``FOR UPDATE`` would wait for.
 _CLAIM = text(
     """
@@ -78,7 +80,9 @@ _CLAIM = text(
         fence = c.fence + 1,
         first_claimed_at = coalesce(c.first_claimed_at, now()),
         status = 'running',
-        crash_resumes = c.crash_resumes + CASE WHEN picked.was = 'running' THEN 1 ELSE 0 END,
+        crash_resumes = c.crash_resumes + CASE
+            WHEN picked.was = 'running' AND c.stop_reason IS DISTINCT FROM 'deploy' THEN 1
+            ELSE 0 END,
         stop_reason = CASE WHEN c.stop_reason = 'deploy' THEN NULL ELSE c.stop_reason END
     FROM picked
     WHERE c.capability_run_id = picked.capability_run_id
