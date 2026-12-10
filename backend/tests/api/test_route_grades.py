@@ -60,7 +60,7 @@ from tests.api.org_support import (
 )
 from tests.api.test_chat_turns import _citable_tools, _cleanup, _walk
 from tests.api.test_sse import _StreamingAsgiTransport
-from tests.helpers import now
+from tests.helpers import delete_task_data, now
 from tests.runtime.test_runner import _base_plan, _seed_task
 
 
@@ -585,14 +585,24 @@ def test_add_option_write_grade_colleague_403_outsider_404(
             )
 
         url = f"/api/v1/tasks/{task_id}/options"
-        forbidden = client.post(url, headers=colleague.headers, json={"text": "A wage subsidy"})
-        missing = client.post(url, headers=outsider.headers, json={"text": "A wage subsidy"})
+        try:
+            forbidden = client.post(
+                url, headers=colleague.headers, json={"text": "A wage subsidy"}
+            )
+            missing = client.post(url, headers=outsider.headers, json={"text": "A wage subsidy"})
 
-        assert forbidden.status_code == 403
-        assert missing.status_code == 404
-        with engine.connect() as conn:
-            jobs = conn.execute(select(model_job).where(model_job.c.task_id == task_id)).all()
-        assert jobs == []
+            assert forbidden.status_code == 403
+            assert missing.status_code == 404
+            with engine.connect() as conn:
+                jobs = conn.execute(
+                    select(model_job).where(model_job.c.task_id == task_id)
+                ).all()
+            assert jobs == []
+        finally:
+            # An options_scoping task left behind makes a migration round trip refuse
+            # to downgrade.
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
 
 
 def test_upload_toc_theory_write_grade_colleague_403_outsider_404(
@@ -618,17 +628,25 @@ def test_upload_toc_theory_write_grade_colleague_403_outsider_404(
             "content_type": "image/png",
             "data_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64).decode(),
         }
-        forbidden = client.post(url, headers=colleague.headers, json=body)
-        missing = client.post(url, headers=outsider.headers, json=body)
+        try:
+            forbidden = client.post(url, headers=colleague.headers, json=body)
+            missing = client.post(url, headers=outsider.headers, json=body)
 
-        assert forbidden.status_code == 403
-        assert missing.status_code == 404
-        with engine.connect() as conn:
-            jobs = conn.execute(select(model_job).where(model_job.c.task_id == task_id)).all()
-            stored = conn.execute(
-                select(task_upload).where(task_upload.c.task_id == task_id)
-            ).all()
-        assert jobs == [] and stored == []
+            assert forbidden.status_code == 403
+            assert missing.status_code == 404
+            with engine.connect() as conn:
+                jobs = conn.execute(
+                    select(model_job).where(model_job.c.task_id == task_id)
+                ).all()
+                stored = conn.execute(
+                    select(task_upload).where(task_upload.c.task_id == task_id)
+                ).all()
+            assert jobs == [] and stored == []
+        finally:
+            # A theory_of_change task left behind makes a migration round trip refuse
+            # to downgrade.
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
 
 
 def test_create_task_agent_turn_write_grade_colleague_403_outsider_404(
