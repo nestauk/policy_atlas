@@ -37,6 +37,8 @@
                 "cpu": 256,
                 "memory_limit_mib": 512,
                 "desired_count": 1,
+                "db_pool_size": 5,
+                "db_max_overflow": 5,
                 "allowed_cidrs_parameter_name": "/policy_atlas_v3/ops/allowed_cidrs"
             },
             "self_signup": {
@@ -85,6 +87,8 @@
                 "cpu": 256,
                 "memory_limit_mib": 512,
                 "desired_count": 1,
+                "db_pool_size": 5,
+                "db_max_overflow": 5,
                 "allowed_cidrs_parameter_name": "/policy_atlas_v3/ops/allowed_cidrs"
             },
             "self_signup": {

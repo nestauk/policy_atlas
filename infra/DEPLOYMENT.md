@@ -12,7 +12,7 @@ Four core CloudFormation stacks, plus a staging-only analytics stack:
 | Stack | Region | Contents |
 | --- | --- | --- |
 | `PaV3NetworkStack` | `eu-west-2` | VPC, fck-nat, S3 gateway endpoint, shared ALB + wildcard ACM cert, NAT traffic alarm, alarm email topic, monthly budget, cost anomaly detection |
-| `PaV3DatabaseStack` | `eu-west-2` | Aurora Postgres cluster, generated credentials secret, `load_secret` Lambda, SSM jumpbox, writer CPU-credit alarm |
+| `PaV3DatabaseStack` | `eu-west-2` | Aurora Postgres cluster (writer with its own parameter group, Postgres log group), generated credentials secret, `load_secret` Lambda, SSM jumpbox, writer CPU-credit alarm |
 | `PaV3AppStack` | `eu-west-2` | ECS Fargate API service + migration task, document-ingest queue + Lambda function (§ 4, "The ingest function"), Cognito, S3 + CloudFront frontend, font bucket |
 | `PaV3CertStack` | `us-east-1` | CloudFront's ACM certificate (AWS requires this region for CloudFront certs) |
 | `PaV3AnalyticsStack` (staging only) | `eu-west-2` | Metabase Fargate service, dedicated RDS PostgreSQL application database, secrets, shared-ALB route + DNS |
@@ -840,6 +840,36 @@ aws cloudwatch set-alarm-state --region eu-west-2 \
 An account allows only one cost anomaly monitor of AWS services. If someone made
 one in the console, the deploy fails on `AnomalyMonitor`: delete the console one
 (`aws ce get-anomaly-monitors --region us-east-1` lists them) and deploy again.
+
+### The database writer: size, lock-wait log, Postgres log
+
+- **Size.** `writer_instance_size` in `db_config.json`, per environment:
+  production `t4g.large` (8 GiB of memory), staging `t3.medium`. Staging is
+  raised to production's size by this one value for a load-test window, then
+  put back.
+- **Lock waits.** The writer uses a parameter group of our own (a parameter
+  group is the database's settings file in RDS, Amazon's managed database
+  service). It logs every wait for a lock longer than 1 second
+  (`log_lock_waits` on, `deadlock_timeout` 1 s).
+- **Postgres log.** The cluster sends its Postgres log to CloudWatch, log group
+  `/aws/rds/cluster/policy-atlas-v3-db-cluster/postgresql`, kept 30 days.
+
+**Restarts.** Changing the writer's size restarts it: a few minutes in which the
+API cannot reach the database. CloudFormation applies it during `cdk deploy`, so
+run that deploy in a quiet hour. Moving the writer onto our own parameter group
+the first time also needs a restart before the settings apply: if the size
+changes in the same deploy, that restart covers it. Afterwards check:
+
+```bash
+aws rds describe-db-instances --region eu-west-2 \
+  --db-instance-identifier policy-atlas-v3-db-writer \
+  --query 'DBInstances[0].[DBInstanceClass,DBParameterGroups[0].ParameterApplyStatus]'
+```
+
+`in-sync` means the settings are live. `pending-reboot` means a person restarts
+the writer in a quiet hour (`aws rds reboot-db-instance --db-instance-identifier
+policy-atlas-v3-db-writer`). Staging, whose size does not change, is likely to show
+`pending-reboot` after its first deploy with the new group.
 
 ### The ingest function (task 057)
 

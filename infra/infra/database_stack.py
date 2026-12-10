@@ -11,6 +11,7 @@ from aws_cdk import (
     aws_ec2 as ec2,
     aws_ssm as ssm,
     aws_lambda as _lambda,
+    aws_logs as logs,
     aws_cloudwatch as cloudwatch,
     aws_cloudwatch_actions as cloudwatch_actions,
     triggers,
@@ -21,6 +22,10 @@ from .components.nesta_db_jumpbox import NestaDBJumpbox
 from .components.nesta_ssm_endpoints import SsmConnectivity
 
 WRITER_INSTANCE_IDENTIFIER = "policy-atlas-v3-db-writer"
+CLUSTER_IDENTIFIER = "policy-atlas-v3-db-cluster"
+# Our own parameter group for the writer: log every lock wait longer than
+# deadlock_timeout (1 s). Both are instance-level settings in Aurora PostgreSQL.
+WRITER_PARAMETERS = {"log_lock_waits": "1", "deadlock_timeout": "1000"}
 # A burstable (t3) writer earns CPU credits while idle and spends them when
 # busy; at zero it is throttled to its baseline. Up to 20 ingest
 # functions write at once, so warn while credits remain (credits, not %).
@@ -59,10 +64,20 @@ class DatabaseStack(Stack):
                     )
                 )
 
+        # The writer's class is per environment (db_config.json). Changing the
+        # class, or the parameter group the first time, restarts the writer.
         writer = rds.ClusterInstance.provisioned(
             "PolicyAtlasDBWriterInstance",
             instance_type=ec2.InstanceType(db_config["writer_instance_size"]),
             instance_identifier=WRITER_INSTANCE_IDENTIFIER,
+            parameters=WRITER_PARAMETERS,
+        )
+
+        # Made here, with a retention period, before the cluster sends its
+        # Postgres log to it; cloudwatch_logs_retention would add a helper Lambda.
+        postgres_log_group = logs.LogGroup(self, "PostgresLogGroup",
+            log_group_name=f"/aws/rds/cluster/{CLUSTER_IDENTIFIER}/postgresql",
+            retention=logs.RetentionDays.ONE_MONTH,
         )
 
         # Create the RDS Aurora cluster.
@@ -86,9 +101,11 @@ class DatabaseStack(Stack):
             backup=rds.BackupProps(retention=Duration.days(db_config["backup_retention_days"])),
             vpc=vpc,
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
-            cluster_identifier="policy-atlas-v3-db-cluster",
-            security_groups=[db_security_group]
+            cluster_identifier=CLUSTER_IDENTIFIER,
+            security_groups=[db_security_group],
+            cloudwatch_logs_exports=["postgresql"],
         )
+        cluster.node.add_dependency(postgres_log_group)
 
         # --- Load secret Lambda (writes db_connection_string into the RDS secret) ---
         load_secret_function = _lambda.Function(self, "LoadSecretFunction",

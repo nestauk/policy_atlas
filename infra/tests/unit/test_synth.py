@@ -1186,6 +1186,49 @@ def test_aurora_cluster_is_encrypted_guarded_and_backed_up():
     assert properties["BackupRetentionPeriod"] == 7
 
 
+def test_writer_logs_lock_waits_through_its_own_parameter_group():
+    (_, writer), = [
+        resource
+        for resource in _resources(TEMPLATES["database"], "AWS::RDS::DBInstance")
+        if resource[1]["Properties"].get("DBInstanceIdentifier") == "policy-atlas-v3-db-writer"
+    ]
+    group_ref = writer["Properties"]["DBParameterGroupName"]["Ref"]
+    group = TEMPLATES["database"]["Resources"][group_ref]
+    assert group["Type"] == "AWS::RDS::DBParameterGroup"
+    assert group["Properties"]["Parameters"] == {"log_lock_waits": "1", "deadlock_timeout": "1000"}
+
+
+def test_postgres_log_goes_to_a_log_group_with_a_retention_period():
+    database = TEMPLATES["database"]
+    (cluster_id, cluster), = _resources(database, "AWS::RDS::DBCluster")
+    assert cluster["Properties"]["EnableCloudwatchLogsExports"] == ["postgresql"]
+    (log_group_id, log_group), = _resources(database, "AWS::Logs::LogGroup")
+    assert log_group["Properties"]["LogGroupName"] == (
+        "/aws/rds/cluster/policy-atlas-v3-db-cluster/postgresql"
+    )
+    assert log_group["Properties"]["RetentionInDays"] == 30
+    # The group exists before the cluster starts sending to it.
+    assert log_group_id in cluster["DependsOn"]
+
+
+def test_every_log_group_the_stacks_make_has_a_retention_period():
+    for stack_name, template in TEMPLATES.items():
+        for logical_id, log_group in _resources(template, "AWS::Logs::LogGroup"):
+            assert log_group["Properties"].get("RetentionInDays"), f"{stack_name}/{logical_id}"
+
+
+def test_writer_class_is_per_environment():
+    environments = _load_environments("db_config.json")
+    assert environments["prod"]["writer_instance_size"] == "t4g.large"
+    assert environments["staging"]["writer_instance_size"] == "t3.medium"
+    (_, writer), = [
+        resource
+        for resource in _resources(TEMPLATES["database"], "AWS::RDS::DBInstance")
+        if resource[1]["Properties"].get("DBInstanceIdentifier") == "policy-atlas-v3-db-writer"
+    ]
+    assert writer["Properties"]["DBInstanceClass"] == "db.t3.medium"
+
+
 def test_aurora_engine_pin_matches_the_live_version():
     # Read from both accounts with `aws rds describe-db-clusters`.
     _, cluster = _resources(TEMPLATES["database"], "AWS::RDS::DBCluster")[0]
