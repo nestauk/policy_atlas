@@ -216,7 +216,8 @@ export function SourcesView() {
     feedsSources(live),
   );
   const firstPaintDone = useFirstPaintDone(evidence.data !== undefined, `${taskId}?${viewKey}`);
-  useLiveRefetch(feedsSources(live), () => {
+  // The stream's ticks refresh these while it is connected.
+  useLiveRefetch(feedsSources(live) && stream.connectionStatus !== "connected", () => {
     void evidence.refetch();
     void landscape.refetch();
   });

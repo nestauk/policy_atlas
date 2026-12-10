@@ -369,6 +369,12 @@ export function useChatConversation(conversationId: string) {
       const poll = async () => {
         if (!isCurrent()) return;
         pollTimers.current.delete(turn.id);
+        // A hidden tab reads nothing; the poll's cap still runs.
+        if (document.visibilityState === "hidden") {
+          const remaining = ENRICHMENT_POLL_CAP_MS - (Date.now() - startedAt);
+          if (remaining > 0) schedule(Math.min(ENRICHMENT_POLL_MS, remaining));
+          return;
+        }
         const result = await turnsQuery.refetch();
         const refreshed = result.data?.data.find((candidate) => candidate.id === turn.id);
         if (refreshed !== undefined && isTerminalEnrichmentStatus(enrichmentStatus(refreshed))) return;

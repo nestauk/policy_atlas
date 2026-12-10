@@ -80,6 +80,5 @@ describe("the read policy", () => {
     const client = createQueryClient();
     const defaults = client.getQueryDefaults(["tasks", "t1", "evidence"]);
     expect(defaults.staleTime).toBe(Infinity);
-    expect(defaults.refetchOnWindowFocus).toBe(false);
   });
 });

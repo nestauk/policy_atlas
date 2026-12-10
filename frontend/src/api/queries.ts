@@ -3,6 +3,8 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 
 import { useAuth } from "../auth";
 import { apiError } from "../lib/errors";
+import { useTaskStreamConnected, useUserStreamStatus, type UserStreamStatus } from "../store/streamPresence";
+import { slowWhileFailing } from "./readPolicy";
 import { createAuthedApiClient } from "./client";
 import type { components } from "./gen/types";
 import { isRunActive } from "../views/scopingActivity";
@@ -178,12 +180,12 @@ export function useMe() {
   });
 }
 
-/** `GET /api/v1/tasks` — paginated, owner-scoped. Live landing statuses
- *  (contract strand 14): while any listed task's `latest_run.status` is
- *  non-terminal, the list refetches on a modest interval so a card never
- *  keeps showing "Analysing"/"Paused" after the run has actually moved on.
- *  `refetchIntervalInBackground` defaults to `false`, so this only polls
- *  while the tab is visible. */
+/** `GET /api/v1/tasks` — paginated, owner-scoped. Live landing statuses:
+ *  the user stream patches each run's status into the list as it moves.
+ *  While that stream is not connected and a listed run is active, the list
+ *  is read on a timer instead (every 15 s; every 60 s while the server
+ *  refuses the stream), so a card never keeps showing "Running" after the
+ *  run has moved on. */
 /**
  * The page size a one-page list read asks for when its caller names none: the
  * server's cap. The Tasks and Projects lists page at 20 by default,
@@ -192,8 +194,20 @@ export function useMe() {
  */
 export const WHOLE_LIST_PAGE_SIZE = 200;
 
+/** How often a task list is read while one of its runs is active and the user stream is not connected. */
+const LIST_POLL_MS = 15_000;
+/** The same while the server refuses the user stream (too many open). */
+const LIST_POLL_BLOCKED_MS = 60_000;
+
+/** A task list's timer: none while the user stream carries the runs' changes. */
+function listPollMs(userStream: UserStreamStatus): number | false {
+  if (userStream === "connected") return false;
+  return userStream === "blocked" ? LIST_POLL_BLOCKED_MS : LIST_POLL_MS;
+}
+
 export function useTasks(query?: TasksQuery, options?: { enabled?: boolean; background?: boolean }) {
   const client = useApiClient();
+  const pollMs = listPollMs(useUserStreamStatus());
   return useQuery({
     queryKey: queryKeys.tasks(query),
     enabled: options?.enabled,
@@ -208,9 +222,10 @@ export function useTasks(query?: TasksQuery, options?: { enabled?: boolean; back
       // A scoping task can be busy while its `latest_run` is finished (an
       // option search runs under `active_run` only).
       const hasActiveRun = activeQuery.state.data?.data.some(isRunActive);
-      return hasActiveRun ? 15_000 : false;
+      return hasActiveRun && pollMs !== false ? slowWhileFailing(pollMs, activeQuery) : false;
     },
-    // The finish alerts keep polling while the tab is in the background.
+    // The finish alerts keep polling while the tab is in the background,
+    // when the user stream is not there to tell them.
     refetchIntervalInBackground: options?.background === true,
   });
 }
@@ -226,6 +241,7 @@ export function useTasksPaged(
   options?: { enabled?: boolean },
 ) {
   const client = useApiClient();
+  const pollMs = listPollMs(useUserStreamStatus());
   return useInfiniteQuery({
     queryKey: queryKeys.tasksPaged(query),
     enabled: options?.enabled,
@@ -241,7 +257,7 @@ export function useTasksPaged(
       last.pagination.has_more === true ? last.pagination.page + 1 : undefined,
     refetchInterval: (activeQuery) => {
       const hasActiveRun = activeQuery.state.data?.pages.some((page) => page.data.some(isRunActive));
-      return hasActiveRun ? 15_000 : false;
+      return hasActiveRun && pollMs !== false ? slowWhileFailing(pollMs, activeQuery) : false;
     },
   });
 }
@@ -304,13 +320,11 @@ export function useProject(projectId: string) {
 
 /** `GET /api/v1/tasks/{task_id}`.
  *
- *  `options.pollWhileRunning` keeps `latest_run.status` fresh for a caller
- *  with no run stream of its own — historically the app shell's lifecycle
- *  locking. The shell now also owns `RunStreamProvider`, which invalidates
- *  this query on `stage.completed` / `run.status`; polling remains as a
- *  reconnect-gap belt-and-braces. */
+ *  `options.pollWhileRunning` keeps `latest_run.status` fresh while a run is
+ *  active and the task's stream, which says when it moves, is not connected. */
 export function useTask(taskId: string, options?: { pollWhileRunning?: boolean }) {
   const client = useApiClient();
+  const streamConnected = useTaskStreamConnected(taskId);
   return useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: async () => {
@@ -322,8 +336,8 @@ export function useTask(taskId: string, options?: { pollWhileRunning?: boolean }
     },
     enabled: Boolean(taskId),
     refetchInterval: (activeQuery) => {
-      if (options?.pollWhileRunning !== true) return false;
-      return isRunActive(activeQuery.state.data) ? 15_000 : false;
+      if (options?.pollWhileRunning !== true || streamConnected) return false;
+      return isRunActive(activeQuery.state.data) ? slowWhileFailing(15_000, activeQuery) : false;
     },
   });
 }
@@ -819,10 +833,12 @@ type TocGraph = components["schemas"]["TocGraphOut"];
 /** Whether the draft or the evidence check is still running: the theory's polling rule. */
 const tocBusy = (status: TocGraph["check_status"] | undefined) => status === "drafting" || status === "checking";
 
-/** `GET /api/v1/tasks/{task_id}/toc` — the graph, polled every 5 s while the
- *  draft or the evidence check is still running. */
+/** `GET /api/v1/tasks/{task_id}/toc` — the graph. The task's stream says
+ *  when the draft, the check or a review changes it; while that stream is
+ *  not connected, it is read every 5 s while one of them runs. */
 export function useToc(taskId: string) {
   const client = useApiClient();
+  const streamConnected = useTaskStreamConnected(taskId);
   return useQuery({
     queryKey: queryKeys.toc(taskId),
     queryFn: async () => {
@@ -836,7 +852,8 @@ export function useToc(taskId: string) {
     enabled: Boolean(taskId),
     refetchInterval: (activeQuery) => {
       const data = activeQuery.state.data;
-      return tocBusy(data?.check_status) || data?.reviewing === true ? 5_000 : false;
+      if (streamConnected) return false;
+      return tocBusy(data?.check_status) || data?.reviewing === true ? slowWhileFailing(5_000, activeQuery) : false;
     },
   });
 }
@@ -859,10 +876,11 @@ export function useTocDocumentContext(taskId: string, evidenceId: string | null,
 }
 
 /** `GET /api/v1/tasks/{task_id}/toc/evidence` — every judged document and
- *  case study; polled on the same rule as the graph. */
+ *  case study; read again on the same rule as the graph. */
 export function useTocEvidence(taskId: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
+  const streamConnected = useTaskStreamConnected(taskId);
   return useQuery({
     queryKey: queryKeys.tocEvidence(taskId),
     queryFn: async () => {
@@ -874,7 +892,10 @@ export function useTocEvidence(taskId: string) {
       return data ?? null;
     },
     enabled: Boolean(taskId),
-    refetchInterval: () => (tocBusy(queryClient.getQueryData<TocGraph | null>(queryKeys.toc(taskId))?.check_status) ? 5_000 : false),
+    refetchInterval: (activeQuery) =>
+      !streamConnected && tocBusy(queryClient.getQueryData<TocGraph | null>(queryKeys.toc(taskId))?.check_status)
+        ? slowWhileFailing(5_000, activeQuery)
+        : false,
   });
 }
 
@@ -928,9 +949,11 @@ export function useTocHistory(taskId: string, enabled: boolean) {
 }
 
 /** `GET /api/v1/tasks/{task_id}/toc/proposals` — open suggestions. Editors only.
- *  Polled while a review is expected, so its card appears without a reload. */
+ *  The review's end on the task's stream reads it again; while that stream
+ *  is not connected, it is read every 4 s while a review is expected. */
 export function useTocProposals(taskId: string, enabled: boolean, polling: boolean) {
   const client = useApiClient();
+  const streamConnected = useTaskStreamConnected(taskId);
   return useQuery({
     queryKey: queryKeys.tocProposals(taskId),
     queryFn: async () => {
@@ -941,6 +964,6 @@ export function useTocProposals(taskId: string, enabled: boolean, polling: boole
       return data ?? [];
     },
     enabled: Boolean(taskId) && enabled,
-    refetchInterval: polling ? 4_000 : false,
+    refetchInterval: (activeQuery) => (polling && !streamConnected ? slowWhileFailing(4_000, activeQuery) : false),
   });
 }

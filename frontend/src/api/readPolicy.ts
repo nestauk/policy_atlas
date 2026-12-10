@@ -68,7 +68,8 @@ export function slowWhileFailing(intervalMs: number, query: Pick<Query, "state">
  * - Retries and waits as `shouldRetryRead` and `readRetryDelayMs` say.
  * - A task's data is fed by its event stream, which says what changed, so
  *   it is read again only when the stream (or an action) marks it stale:
- *   never just because the tab got focus or a view mounted.
+ *   never just because the tab got focus or a view mounted. (Data the
+ *   stream marked stale while the tab was hidden is read when it shows.)
  * - Task lists are patched by the user stream and read again on mount
  *   after 30 s, since tasks shared by others do not arrive on it.
  * - Other data is fresh for 30 s, then read again on focus or mount.
@@ -89,7 +90,7 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
-  client.setQueryDefaults(["tasks"], { staleTime: Infinity, refetchOnWindowFocus: false });
+  client.setQueryDefaults(["tasks"], { staleTime: Infinity });
   client.setQueryDefaults(["tasks", "list"], { staleTime: 30_000, refetchOnWindowFocus: false });
   return client;
 }

@@ -91,7 +91,7 @@ describe("RunStreamProvider / useRunStream", () => {
     sequence,
   });
 
-  const tick = (stage: "ingest" | "classify"): SseFrame => ({
+  const tick = (stage: "ingest" | "synthesise"): SseFrame => ({
     type: "tick",
     activity: "Reading full texts",
     capability_run_id: null,
@@ -218,6 +218,7 @@ describe("RunStreamProvider / useRunStream", () => {
     expect(invalidatedKeys()).toEqual([
       ["tasks", TASK_ID, "evidence"],
       ["tasks", TASK_ID, "landscape"],
+      ["tasks", TASK_ID, "funnel"],
     ]);
 
     // A tick after the window closes opens the next one.
@@ -225,7 +226,7 @@ describe("RunStreamProvider / useRunStream", () => {
     await act(async () => {
       vi.advanceTimersByTime(INGEST_REFRESH_THROTTLE_MS);
     });
-    expect(invalidatedKeys()).toHaveLength(4);
+    expect(invalidatedKeys()).toHaveLength(6);
   });
 
   it("task.updated frames (a rename) refresh the task and the task lists once", async () => {
@@ -244,9 +245,9 @@ describe("RunStreamProvider / useRunStream", () => {
     expect(invalidatedKeys()).toEqual([["tasks", TASK_ID, "detail"], ["tasks", "list"]]);
   });
 
-  it("a tick from any other stage refreshes nothing", async () => {
+  it("a tick of a stage that writes only at its end refreshes nothing", async () => {
     const { invalidateQueries } = mountWithSpy();
-    act(() => sseState.onFrame?.(tick("classify")));
+    act(() => sseState.onFrame?.(tick("synthesise")));
     await act(async () => {
       vi.advanceTimersByTime(INGEST_REFRESH_THROTTLE_MS * 2);
     });

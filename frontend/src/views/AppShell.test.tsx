@@ -147,6 +147,9 @@ vi.mock("../api/sse", () => ({
   connectEventStream: sseState.connect,
 }));
 
+// The user's own stream has its own tests; here only the task's stream is watched.
+vi.mock("../store/userStream", () => ({ useUserStream: () => undefined }));
+
 /** A task page that sets its title the way every task view does. */
 function TitledTask() {
   useDocumentTitle("Acme task", "Sources");

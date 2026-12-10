@@ -886,8 +886,10 @@ export function TaskAgentPane({
         : new Set([...tocGraph.data.boxes, ...tocGraph.data.links].flatMap((item) => (item.code != null ? [item.code] : []))),
     [tocGraph.data],
   );
-  const decisionsQuery = useDecisions(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocLive ? 3000 : undefined);
-  const runsQuery = useRuns(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocLive ? 3000 : undefined);
+  // The stream's stage frames refresh both while it is connected.
+  const tocPoll = tocLive && stream.connectionStatus !== "connected" ? 3000 : undefined;
+  const decisionsQuery = useDecisions(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocPoll);
+  const runsQuery = useRuns(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocPoll);
   // When a walk ends, fetch its last steps and the Task Agent's message about it at once.
   const wasLive = useRef(false);
   const { refetch: refetchDecisions } = decisionsQuery;

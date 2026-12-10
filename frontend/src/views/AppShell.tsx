@@ -24,6 +24,8 @@ import { TaskLiveProvider, useTaskLive, withTabMarks } from "./taskLive";
 import { useTabOptions } from "./taskResult";
 import { ErrorBoundary } from "../ui/feedback/ErrorBoundary";
 import { RunStreamProvider } from "../store";
+import { useTaskStreamConnected } from "../store/streamPresence";
+import { useUserStream } from "../store/userStream";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/radix/Popover";
 import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
 import { iconButtonClass } from "../ui/brand/icons";
@@ -321,6 +323,8 @@ export function AppShell() {
   // a public Task briefly opened the run stream and mounted the chat panel
   // before access was known. Both gate on the query having resolved.
   const taskResolved = task.data !== undefined;
+  // The user's own stream keeps the task lists and the finish alerts current.
+  useUserStream(auth.status === "authenticated");
   // Browser alerts when a task's work finishes, on any page.
   useFinishAlerts();
   const inWorkspace = base !== null && location.pathname === base;
@@ -357,9 +361,12 @@ export function AppShell() {
   // A scoping task's Result tab unlocks on its baseline, not
   // on the walk's ending (`ArtefactView` shares the read's cache entry).
   const tabOptions = useTabOptions(taskId ?? "");
+  // The task's stream says when a check-in opens or closes; the timer runs
+  // only while it is not connected.
+  const streamConnected = useTaskStreamConnected(taskId ?? "");
   const pendingCheckIns = useCheckIns(taskId ?? "", "pending", {
     enabled: base !== null && !inWorkspace && isOwner,
-    refetchInterval: 15_000,
+    refetchInterval: streamConnected ? false : 15_000,
   });
   const hasPendingCheckIn =
     base !== null && !inWorkspace && isOwner && (pendingCheckIns.data?.data.length ?? 0) > 0;

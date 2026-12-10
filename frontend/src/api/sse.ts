@@ -41,8 +41,10 @@ const EPHEMERAL_FRAME_TYPES: ReadonlySet<SseFrame["type"]> = new Set([
 ] satisfies SseFrame["type"][]);
 
 interface ConnectEventStreamOptions {
-  /** Project whose event stream to open. */
-  taskId: string;
+  /** Task whose event stream to open, from its cursor. */
+  taskId?: string;
+  /** A stream with no cursor to open in place of a task's (`/api/v1/me/events`). */
+  path?: string;
   /** API base URL. Defaults to `VITE_API_BASE_URL`, falling back to same-origin. */
   baseUrl?: string;
   /** Starting cursor (last-seen `event_log` sequence). Defaults to 0 (full replay). */
@@ -120,6 +122,7 @@ interface EventStreamConnection {
 export function connectEventStream(options: ConnectEventStreamOptions): EventStreamConnection {
   const {
     taskId,
+    path,
     baseUrl = import.meta.env.VITE_API_BASE_URL ?? DEFAULT_BASE_URL,
     cursor: initialCursor = 0,
     getAccessToken,
@@ -152,6 +155,7 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
   let connectedAt: number | null = null;
 
   function buildUrl(): string {
+    if (path !== undefined) return `${baseUrl}${path}`;
     return `${baseUrl}/api/v1/tasks/${taskId}/events?cursor=${cursor}`;
   }
 
