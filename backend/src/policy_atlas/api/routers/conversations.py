@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import queue
 import threading
 import uuid
 from collections.abc import AsyncIterator
@@ -604,6 +603,34 @@ def list_chat_turns(
     )
 
 
+class _LoopInbox:
+    """Lines the turn's own thread puts, which the stream takes on the event loop.
+
+    The stream waits without holding a thread: reading a thread queue from the
+    loop would take one thread of the shared pool for each open stream, so a
+    few open streams could stop all the others.
+
+    Args:
+        loop: The event loop the stream runs on.
+    """
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._queue: asyncio.Queue[Any] = asyncio.Queue()
+
+    def put(self, item: Any) -> None:
+        """Hand one line to the stream (from any thread)."""
+        try:
+            self._loop.call_soon_threadsafe(self._queue.put_nowait, item)
+        except RuntimeError:
+            # The loop is closed: the client and the server are gone.
+            return
+
+    async def get(self) -> Any:
+        """Wait for the next line."""
+        return await self._queue.get()
+
+
 def _register_cancel(turn_id: uuid.UUID) -> threading.Event:
     """Register a bounded live-turn stop handle before provider work begins."""
     with _live_cancels_guard:
@@ -762,7 +789,7 @@ async def create_chat_turn_stream(
             == 0
         )
     capture_event(request, "chat_turn_submitted", properties={"is_first_turn": first_turn})
-    events: queue.Queue[Any] = queue.Queue()
+    events = _LoopInbox(asyncio.get_running_loop())
     # Whether the stream still reads ``events``: a title that lands after the
     # terminal line is not sent (the list's next read shows it).
     stream_open = threading.Event()
@@ -896,7 +923,7 @@ async def create_chat_turn_stream(
         # Cancellation of this generator (the client closing its fetch stream)
         # never reaches the independent worker above. It keeps its DB commit.
         while True:
-            item = await asyncio.get_running_loop().run_in_executor(None, events.get)
+            item = await events.get()
             if item is None:
                 return
             yield _line(item)

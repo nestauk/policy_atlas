@@ -16,7 +16,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import runner_backends_for
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events, limits
+from policy_atlas.core import events, limits, tick_store
 from policy_atlas.runtime import fencing
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.worker import Worker, WorkerConfig
@@ -69,6 +69,10 @@ def build_runtime(settings: Settings) -> WalkRuntime:
     )
     backends = runner_backends_for(
         engine, ingest_mode=settings.ingest_mode, ingest_queue_url=settings.ingest_queue_url
+    )
+    # The process's tick writer copies its walks' live progress to the database.
+    tick_store.install(
+        settings.database_url, notify=settings.events_notify, start=settings.worker_loop
     )
     return WalkRuntime(engine=engine, executor=executor, backends=backends)
 

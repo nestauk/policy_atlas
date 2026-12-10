@@ -33,7 +33,7 @@ from pydantic import TypeAdapter
 
 from policy_atlas.api.app import create_app
 from policy_atlas.api.contract.check_ins import CheckInResponse
-from policy_atlas.api.contract.sse import SseFrame
+from policy_atlas.api.contract.sse import SseFrame, UserRunStatusFrame
 from policy_atlas.api.dev_issuer import init
 from policy_atlas.api.settings import Settings
 
@@ -45,6 +45,7 @@ from policy_atlas.api.settings import Settings
 #: incidental component naming).
 _NAMED_UNIONS: tuple[tuple[str, Any], ...] = (
     ("SseFrame", SseFrame),
+    ("UserRunStatusFrame", UserRunStatusFrame),
     ("CheckInResponse", CheckInResponse),
 )
 

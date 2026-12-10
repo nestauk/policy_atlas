@@ -25,10 +25,12 @@ is written, the boxes and connections the model has closed so far are passed on
 as one sketch, sent whole each time; the hub keeps the latest for a newly
 connected browser until the draft's stage ends.
 
-Nothing here is saved to the database. The durable record stays in
-``event_log``; these messages may be lost (a full queue is emptied and
-refilled with where things stand, a restart forgets everything) and that is by
-design.
+The durable record stays in ``event_log``. What the hub remembers is copied to
+the database's tick store (``live_tick``) by this process's tick writer
+(:mod:`policy_atlas.core.tick_store`), so a browser on any API process sees the
+same progress; the hub tells the writer which tasks changed
+(:meth:`TickHub.take_changes`). These messages may be lost (a restart forgets
+everything, and the next tick replaces a lost one) and that is by design.
 
 Three things keep the stream calm and alive:
 
@@ -48,6 +50,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import heapq
 import threading
 import time
 import unicodedata
@@ -58,7 +61,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
-from typing import Literal
+from typing import Any, Literal, cast
 
 #: At most one tick per task per stage in this many seconds.
 COALESCE_SECONDS = 0.5
@@ -69,7 +72,9 @@ HEARTBEAT_SECONDS = 10.0
 #: Remembered ticks and the section draft are forgotten this long after their last update.
 MEMORY_TTL_SECONDS = 600.0
 #: The remembered section draft keeps at most this many characters (the stream is not cut).
-DRAFT_MAX_CHARS = 20_000
+#: Far above the longest section: a reader sends only the text past what it has
+#: sent, so a draft cut shorter than its section would leave a gap.
+DRAFT_MAX_CHARS = 200_000
 #: Longest model query shown in an activity line.
 ACTIVITY_QUERY_MAX = 120
 #: Longest query a ``search.query`` message carries. The Search queries table
@@ -130,12 +135,18 @@ class SectionDelta:
         mode: ``"append"`` adds ``text`` to the section's draft; ``"replace"``
             makes ``text`` the whole draft.
         occurred_at: When the message was sent.
+        attempt: The draft's restart counter: it rises each time the draft is
+            replaced (the section is written again), so a reader can drop text
+            of an earlier try.
+        start: The character offset in the draft where ``text`` begins.
     """
 
     index: int
     text: str
     mode: DeltaMode
     occurred_at: datetime
+    attempt: int = 0
+    start: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,6 +336,118 @@ type HubMessage = (
 )
 
 
+#: One row of the tick store: ``(kind, key)`` → its payload (plain JSON values).
+type LiveRows = dict[tuple[str, str], dict[str, object]]
+
+
+@dataclass(frozen=True, slots=True)
+class LiveState:
+    """What the hub remembers for one task's current run, as tick-store rows.
+
+    Attributes:
+        task_id: The task.
+        run_id: The task's current top-level run; every row is stored under it.
+        fence: What the run's worker held when the run began, or ``None``.
+        rows: The rows, by ``(kind, key)``. Kinds: ``tick`` (the latest line
+            of each stage of each walk), ``query``, ``themes``, ``sketch``,
+            ``note`` (the run's growing lists) and ``draft`` (the section
+            being written, with its sources, citations, cards and the ranges
+            being rewritten).
+    """
+
+    task_id: uuid.UUID
+    run_id: uuid.UUID
+    fence: object | None
+    rows: LiveRows
+
+
+def _plain(value: object) -> object:
+    """A message field as a JSON value (text without the NUL character JSON in Postgres refuses)."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, tuple | list):
+        return [_plain(item) for item in value]
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    return value
+
+
+def to_payload(message: HubMessage) -> dict[str, object]:
+    """Turn a hub message into the plain JSON object the tick store keeps.
+
+    Args:
+        message: Any hub message.
+
+    Returns:
+        Its fields as JSON values; :func:`from_payload` reverses it.
+    """
+    return {each.name: _plain(getattr(message, each.name)) for each in dataclasses.fields(message)}
+
+
+def _tuples(value: object) -> object:
+    return tuple(_tuples(item) for item in value) if isinstance(value, list) else value
+
+
+def from_payload[M: HubMessage](cls: type[M], payload: dict[str, object]) -> M:
+    """Rebuild a hub message from what :func:`to_payload` made of it.
+
+    Args:
+        cls: The message's class.
+        payload: The stored object; keys the class does not have are ignored.
+
+    Returns:
+        The message.
+    """
+    fields: dict[str, Any] = {}
+    for each in dataclasses.fields(cast(Any, cls)):
+        if each.name not in payload:
+            continue
+        value = payload[each.name]
+        if each.name == "occurred_at" and isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        elif each.name == "run_id":
+            value = uuid.UUID(str(value)) if value else None
+        else:
+            value = _tuples(value)
+        fields[each.name] = value
+    return cast(M, cls(**fields))
+
+
+def _rows(memory: _TaskMemory) -> LiveRows:
+    """The task memory's rows for the tick store (the caller holds the hub's lock)."""
+    rows: LiveRows = {}
+    for n, query in enumerate(memory.search_queries.values()):
+        rows[("query", f"{query.backend}|{query.kind}|{query.query}")] = {
+            **to_payload(query),
+            "n": n,
+        }
+    for themes_stage, themes in memory.themes.items():
+        rows[("themes", themes_stage)] = to_payload(themes)
+    if memory.sketch is not None:
+        rows[("sketch", "")] = to_payload(memory.sketch)
+    for n, ((stage, walk), entry) in enumerate(memory.stages.items()):
+        tick = entry.pending if entry.pending is not None else entry.last
+        if tick is not None:
+            rows[("tick", f"{stage or ''}|{walk or ''}")] = {**to_payload(tick), "n": n}
+    draft = memory.draft
+    if draft is not None:
+        rows[("draft", "")] = {
+            "index": draft.index,
+            "attempt": draft.attempt,
+            "text": _plain(draft.text),
+            "sources": _plain(draft.sources),
+            "claims": [to_payload(claim) for claim in draft.claims],
+            "cards": [to_payload(card) for card in draft.cards],
+            "revising": to_payload(draft.revising) if draft.revising is not None else None,
+            "revising_count": draft.revising_count,
+        }
+    for n, note in enumerate(memory.source_notes):
+        rows[("note", f"{n:06d}")] = to_payload(note)
+    return rows
+
+
 @dataclass(slots=True)
 class _Subscriber:
     """One queue, the event loop that owns it, and how far a resync covered."""
@@ -361,6 +484,11 @@ class _Draft:
     sources: tuple[SourceRef, ...] = ()
     claims: list[SectionClaim] = field(default_factory=list)
     cards: list[SectionCard] = field(default_factory=list)
+    #: The restart counter the draft was begun under (see :class:`SectionDelta`).
+    attempt: int = 0
+    #: The ranges being rewritten now, and how many times ranges were sent.
+    revising: SectionRevising | None = None
+    revising_count: int = 0
 
 
 @dataclass(slots=True)
@@ -371,6 +499,8 @@ class _PendingDelta:
     text: str
     due: float
     flush_scheduled: bool = False
+    #: Where ``text`` begins in the draft.
+    start: int = 0
 
 
 @dataclass(slots=True)
@@ -378,6 +508,12 @@ class _TaskMemory:
     """Everything the hub keeps for one task."""
 
     run_id: uuid.UUID | None = None
+    #: What the run's worker holds (its fence), taken when the run began; the
+    #: tick writer checks it before it writes the run's ticks.
+    fence: object | None = None
+    #: The section draft's restart counter. It starts at the clock's seconds,
+    #: so a run resumed by another process keeps counting upwards.
+    draft_attempt: int = field(default_factory=lambda: int(time.time()))
     stages: dict[_StageKey, _StageMemory] = field(default_factory=dict)
     draft: _Draft | None = None
     pending_delta: _PendingDelta | None = None
@@ -475,6 +611,12 @@ class TickHub:
         self._sweep_scheduled = False
         #: Every message fanned out gets the next number (see ``_offer``).
         self._sent = 0
+        #: Tasks whose remembered state changed since the tick writer last took it.
+        self._changed: set[uuid.UUID] = set()
+        #: Runs whose memory ended since then (run id → task id and fence).
+        self._ended: dict[uuid.UUID, tuple[uuid.UUID, object | None]] = {}
+        #: Returns what the calling thread's worker holds; set by the tick writer.
+        self.fence_hook: Callable[[], object | None] | None = None
 
     # Subscribers ---------------------------------------------------------
 
@@ -626,6 +768,7 @@ class TickHub:
             entry.pending_source = source
             entry.pending_due = entry.last_emit + COALESCE_SECONDS
             entry.updated_at = now
+            self._changed.add(task_id)
             if not entry.flush_scheduled and self._schedule is not None:
                 entry.flush_scheduled = True
                 self._schedule(
@@ -694,6 +837,7 @@ class TickHub:
             if mode == "replace":
                 self._emit_pending_delta(task_id, memory)
                 kept = memory.draft
+                memory.draft_attempt += 1
                 # The sources read stay; citations bound to the old text and
                 # cards from the old reply go.
                 memory.draft = _Draft(
@@ -701,17 +845,25 @@ class TickHub:
                     text[:DRAFT_MAX_CHARS],
                     now,
                     sources=kept.sources if kept is not None and kept.index == index else (),
+                    attempt=memory.draft_attempt,
                 )
                 self._fan_out(
                     task_id,
-                    SectionDelta(index=index, text=text, mode="replace", occurred_at=_now_utc()),
+                    SectionDelta(
+                        index=index,
+                        text=text,
+                        mode="replace",
+                        occurred_at=_now_utc(),
+                        attempt=memory.draft_attempt,
+                    ),
                 )
                 return
             draft = memory.draft
             if draft is None or draft.index != index:
-                draft = memory.draft = _Draft(index, "", now)
+                draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
             draft.text = (draft.text + text)[:DRAFT_MAX_CHARS]
             draft.updated_at = now
+            self._changed.add(task_id)
             pending = memory.pending_delta
             if pending is not None and pending.index != index:
                 self._emit_pending_delta(task_id, memory)
@@ -722,7 +874,7 @@ class TickHub:
                     self._emit_pending_delta(task_id, memory)
                 return
             pending = memory.pending_delta = _PendingDelta(
-                index, text, now + DELTA_COALESCE_SECONDS
+                index, text, now + DELTA_COALESCE_SECONDS, start=len(draft.text) - len(text)
             )
             if self._schedule is not None:
                 pending.flush_scheduled = True
@@ -741,18 +893,21 @@ class TickHub:
             index: The section's position in the report.
             spans: ``(start, end)`` character ranges in the draft.
         """
+        message = SectionRevising(
+            index=index,
+            spans=tuple((start, end) for start, end in spans),
+            occurred_at=_now_utc(),
+        )
         with self._lock:
             memory = self._tasks.get(task_id)
             if memory is not None:
                 self._emit_pending_delta(task_id, memory)
-            self._fan_out(
-                task_id,
-                SectionRevising(
-                    index=index,
-                    spans=tuple((start, end) for start, end in spans),
-                    occurred_at=_now_utc(),
-                ),
-            )
+                # Kept on the draft so the tick writer passes the ranges on.
+                draft = memory.draft
+                if draft is not None and draft.index == index:
+                    draft.revising = message
+                    draft.revising_count += 1
+            self._fan_out(task_id, message)
 
     def publish_sources(
         self, task_id: uuid.UUID, *, index: int, sources: Sequence[SourceRef]
@@ -773,7 +928,7 @@ class TickHub:
             draft = memory.draft
             if draft is None or draft.index != index:
                 self._emit_pending_delta(task_id, memory)
-                draft = memory.draft = _Draft(index, "", now)
+                draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
             seen = {source_id for source_id, _title in draft.sources}
             added: list[SourceRef] = []
             for source_id, title in sources:
@@ -824,7 +979,7 @@ class TickHub:
             self._emit_pending_delta(task_id, memory)
             draft = memory.draft
             if draft is None or draft.index != index:
-                draft = memory.draft = _Draft(index, "", now)
+                draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
             draft.claims.append(claim)
             draft.updated_at = now
             self._fan_out(task_id, claim)
@@ -849,7 +1004,7 @@ class TickHub:
             draft = memory.draft
             if draft is None or draft.index != index:
                 self._emit_pending_delta(task_id, memory)
-                draft = memory.draft = _Draft(index, "", now)
+                draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
             draft.cards.append(card)
             draft.updated_at = now
             self._fan_out(task_id, card)
@@ -983,6 +1138,7 @@ class TickHub:
                     self._emit_pending_delta(task_id, memory)
                 memory.draft = None
                 memory.pending_delta = None
+                self._changed.add(task_id)
                 self._forget_if_empty(task_id, memory)
 
     # Runs and stages -----------------------------------------------------
@@ -1009,9 +1165,14 @@ class TickHub:
         """
         if parent_run_id is not None:
             return
+        fence = self.fence_hook() if self.fence_hook is not None else None
         with self._lock:
-            self._tasks[task_id] = _TaskMemory(run_id=run_id)
+            earlier = self._tasks.get(task_id)
+            if earlier is not None and earlier.run_id is not None and earlier.run_id != run_id:
+                self._ended[earlier.run_id] = (task_id, earlier.fence)
+            self._tasks[task_id] = _TaskMemory(run_id=run_id, fence=fence)
             self._dropped.pop(task_id, None)
+            self._changed.add(task_id)
 
     def end_run(self, task_id: uuid.UUID, run_id: uuid.UUID) -> None:
         """Forget the task's memory when its current top-level run ends.
@@ -1028,6 +1189,7 @@ class TickHub:
                 return
             del self._tasks[task_id]
             self._dropped.pop(task_id, None)
+            self._ended[run_id] = (task_id, memory.fence)
 
     def end_stage(
         self, task_id: uuid.UUID, stage: str, run_id: uuid.UUID | None = None
@@ -1049,6 +1211,7 @@ class TickHub:
                 return
             memory.stages.pop((stage, run_id), None)
             memory.ended_stages.add((stage, run_id))
+            self._changed.add(task_id)
             if stage == "synthesise":
                 memory.draft = None
                 memory.pending_delta = None
@@ -1121,15 +1284,15 @@ class TickHub:
                         and entry.last_emit is not None
                         and now - entry.last_emit >= HEARTBEAT_SECONDS
                     ):
-                        self._fan_out(
-                            task_id,
-                            dataclasses.replace(
-                                entry.last,
-                                heartbeat=True,
-                                occurred_at=_now_utc(),
-                                dropped=self._dropped.get(task_id, 0),
-                            ),
+                        repeated = dataclasses.replace(
+                            entry.last,
+                            heartbeat=True,
+                            occurred_at=_now_utc(),
+                            dropped=self._dropped.get(task_id, 0),
                         )
+                        # Remembered, so the tick writer passes the repeat on.
+                        entry.last = repeated
+                        self._fan_out(task_id, repeated)
                         entry.last_emit = now
                     if (
                         entry.last is not None
@@ -1164,7 +1327,48 @@ class TickHub:
                 ):
                     # Nothing left to remember: drop the task (and its run id) for good.
                     del self._tasks[task_id]
+                    if memory.run_id is not None:
+                        self._ended[memory.run_id] = (task_id, memory.fence)
             self._schedule_sweep()
+
+    # The tick writer ------------------------------------------------------
+
+    def take_changes(
+        self,
+    ) -> tuple[list[LiveState], dict[uuid.UUID, tuple[uuid.UUID, object | None]]]:
+        """Hand the tick writer what changed since it last asked, and forget the marks.
+
+        Returns:
+            The remembered state of each changed task that has a current run
+            (as rows, see :class:`LiveState`), and the runs whose memory ended
+            (run id → task id and the fence their worker held).
+        """
+        with self._lock:
+            changed, self._changed = self._changed, set()
+            ended, self._ended = self._ended, {}
+            states: list[LiveState] = []
+            for task_id in changed:
+                memory = self._tasks.get(task_id)
+                if memory is None or memory.run_id is None:
+                    continue
+                states.append(
+                    LiveState(
+                        task_id=task_id,
+                        run_id=memory.run_id,
+                        fence=memory.fence,
+                        rows=_rows(memory),
+                    )
+                )
+            return states, ended
+
+    def mark_changed(self, task_ids: Iterator[uuid.UUID] | set[uuid.UUID]) -> None:
+        """Mark tasks as changed again, so the tick writer tries them on its next pass.
+
+        Args:
+            task_ids: The tasks whose last write failed.
+        """
+        with self._lock:
+            self._changed.update(task_id for task_id in task_ids if task_id in self._tasks)
 
     # Internals (the caller holds the lock) -------------------------------
 
@@ -1195,10 +1399,16 @@ class TickHub:
         if pending is None:
             return
         memory.pending_delta = None
+        draft = memory.draft
         self._fan_out(
             task_id,
             SectionDelta(
-                index=pending.index, text=pending.text, mode="append", occurred_at=_now_utc()
+                index=pending.index,
+                text=pending.text,
+                mode="append",
+                occurred_at=_now_utc(),
+                attempt=draft.attempt if draft is not None else memory.draft_attempt,
+                start=pending.start,
             ),
         )
 
@@ -1230,7 +1440,11 @@ class TickHub:
             # fallback's reset) drops it, and its cards and citations with it.
             snapshot.append(
                 SectionDelta(
-                    index=draft.index, text=draft.text, mode="replace", occurred_at=_now_utc()
+                    index=draft.index,
+                    text=draft.text,
+                    mode="replace",
+                    occurred_at=_now_utc(),
+                    attempt=draft.attempt,
                 )
             )
             if draft.sources:
@@ -1247,6 +1461,7 @@ class TickHub:
 
     def _fan_out(self, task_id: uuid.UUID, message: HubMessage) -> None:
         self._sent += 1
+        self._changed.add(task_id)
         self._schedule_sweep()
         for subscriber in self._subscribers.get(task_id, ()):
             try:
@@ -1327,17 +1542,55 @@ class TickHub:
         self.sweep()
 
 
-def _timer_schedule(delay_s: float, fn: Callable[[], None]) -> None:
-    """Call ``fn`` once after ``delay_s`` seconds on a background (daemon) timer thread."""
-    timer = threading.Timer(max(delay_s, 0.0), fn)
-    timer.daemon = True
-    timer.start()
+class _Scheduler:
+    """One background (daemon) thread that runs each scheduled call at its time.
+
+    The hub's held ticks, held text and sweeps all wait here, instead of one
+    timer thread for each wait.
+    """
+
+    def __init__(self) -> None:
+        self._due: list[tuple[float, int, Callable[[], None]]] = []
+        self._count = 0
+        self._wake = threading.Condition()
+        self._thread: threading.Thread | None = None
+
+    def schedule(self, delay_s: float, fn: Callable[[], None]) -> None:
+        """Call ``fn`` once after ``delay_s`` seconds.
+
+        Args:
+            delay_s: Seconds to wait; a negative value means at once.
+            fn: What to call; an exception it raises is not passed on.
+        """
+        with self._wake:
+            self._count += 1
+            heapq.heappush(self._due, (time.monotonic() + max(delay_s, 0.0), self._count, fn))
+            if self._thread is None:
+                self._thread = threading.Thread(
+                    target=self._run, name="policy-atlas-liveness", daemon=True
+                )
+                self._thread.start()
+            self._wake.notify()
+
+    def _run(self) -> None:
+        while True:
+            with self._wake:
+                while not self._due or self._due[0][0] > time.monotonic():
+                    self._wake.wait(self._due[0][0] - time.monotonic() if self._due else None)
+                _at, _n, fn = heapq.heappop(self._due)
+            try:
+                fn()
+            except Exception:  # noqa: BLE001 - a failed flush must not stop later ones
+                continue
+
+
+_scheduler = _Scheduler()
 
 
 _task_id: ContextVar[uuid.UUID | None] = ContextVar("liveness_task_id", default=None)
 _stage: ContextVar[str | None] = ContextVar("liveness_stage", default=None)
 _run_id: ContextVar[uuid.UUID | None] = ContextVar("liveness_run_id", default=None)
-tick_hub = TickHub(schedule=_timer_schedule)
+tick_hub = TickHub(schedule=_scheduler.schedule)
 
 
 @contextmanager

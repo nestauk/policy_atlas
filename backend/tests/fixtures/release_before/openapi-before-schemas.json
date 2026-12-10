@@ -1,0 +1,3602 @@
+{
+ "components": {
+  "schemas": {
+   "ArtefactSectionCardFrame": {
+    "description": "Ephemeral: one case-study card as it closes in the streamed reply (task 058).\n\nCards arrive in order and add to the ones before; a `replace`\n`artefact.section_delta` for the same section clears them (the reply is\nbeing written again). `artefact.section_completed` brings the checked\nsection. Display-only: never persisted, no `id:` line, no `sequence`.",
+    "properties": {
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "prose": {
+      "title": "Prose",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "type": {
+      "const": "artefact.section_card",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "index",
+     "title",
+     "prose",
+     "occurred_at"
+    ],
+    "title": "ArtefactSectionCardFrame",
+    "type": "object"
+   },
+   "ArtefactSectionClaimFrame": {
+    "description": "Ephemeral: one of the writer's citations, bound to the draft (task 058).\n\nThe span `[start, end)` counts code points of the section draft, as\n`artefact.section_revising` does. The citation is still to be checked;\n`artefact.section_completed` brings the checked section. Display-only:\nnever persisted, no `id:` line, no `sequence`.",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "integer"
+     },
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SectionSourceRef"
+      },
+      "title": "Sources",
+      "type": "array"
+     },
+     "start": {
+      "title": "Start",
+      "type": "integer"
+     },
+     "type": {
+      "const": "artefact.section_claim",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "index",
+     "start",
+     "end",
+     "sources",
+     "occurred_at"
+    ],
+    "title": "ArtefactSectionClaimFrame",
+    "type": "object"
+   },
+   "ArtefactSectionCompletedFrame": {
+    "description": "A live-artefact section's whole prose is available.\n\nArgs:\n    citations: The section's checked citations over `prose` (task 058,\n        round 7); empty when it has none, and on frames recorded before\n        the field existed.\n    claims: The section's checked claims with their verdicts (task 058,\n        round 13); empty on frames recorded before the field existed.",
+    "properties": {
+     "citations": {
+      "items": {
+       "$ref": "#/components/schemas/SectionCitation"
+      },
+      "title": "Citations",
+      "type": "array"
+     },
+     "claims": {
+      "items": {
+       "$ref": "#/components/schemas/SectionClaim"
+      },
+      "title": "Claims",
+      "type": "array"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "prose": {
+      "title": "Prose",
+      "type": "string"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "type": {
+      "const": "artefact.section_completed",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "index",
+     "title",
+     "prose"
+    ],
+    "title": "ArtefactSectionCompletedFrame",
+    "type": "object"
+   },
+   "ArtefactSectionDeltaFrame": {
+    "description": "Ephemeral: prose appended to the section being written (task 058, N7).\n\nDisplay-only. `artefact.section_completed` stays the record; a replay\ncarries no deltas. Never persisted, no `id:` line, no `sequence`.\n\nArgs:\n    index: The skeleton display index of the section.\n    text: The prose delta.\n    mode: `append` adds `text` to the client's draft; `replace` resets\n        the draft to `text` (a reconnect mid-section, or the streamed\n        turn's fallback resetting an abandoned draft with empty text).",
+    "properties": {
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "mode": {
+      "enum": [
+       "append",
+       "replace"
+      ],
+      "title": "Mode",
+      "type": "string"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "type": {
+      "const": "artefact.section_delta",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "index",
+     "text",
+     "mode",
+     "occurred_at"
+    ],
+    "title": "ArtefactSectionDeltaFrame",
+    "type": "object"
+   },
+   "ArtefactSectionRevisingFrame": {
+    "description": "Ephemeral: the sentences the judge failed, sent before the repair (N7).\n\nDisplay-only: the client blurs these spans of its draft until\n`artefact.section_completed` brings the repaired prose. Never persisted,\nno `id:` line, no `sequence`.",
+    "properties": {
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "spans": {
+      "items": {
+       "$ref": "#/components/schemas/SectionSpan"
+      },
+      "title": "Spans",
+      "type": "array"
+     },
+     "type": {
+      "const": "artefact.section_revising",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "index",
+     "spans",
+     "occurred_at"
+    ],
+    "title": "ArtefactSectionRevisingFrame",
+    "type": "object"
+   },
+   "ArtefactSectionSkeleton": {
+    "description": "One planned live-artefact section.\n\nArgs:\n    index: The section's display identity (the key findings at 0 when the\n        report has them, the body sections next, then the case studies,\n        then the introduction). The index is identity, not reading\n        order: the page orders by `role`.\n    title: The section's title.\n    focus: What the section covers.\n    role: `key_findings`, `case_studies`, `body` or `intro`; skeletons\n        recorded before the field existed read as `body`.",
+    "properties": {
+     "focus": {
+      "title": "Focus",
+      "type": "string"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "role": {
+      "default": "body",
+      "enum": [
+       "key_findings",
+       "case_studies",
+       "body",
+       "intro"
+      ],
+      "title": "Role",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "index",
+     "title",
+     "focus"
+    ],
+    "title": "ArtefactSectionSkeleton",
+    "type": "object"
+   },
+   "ArtefactSectionSourcesFrame": {
+    "description": "Ephemeral: the sources the writer has read so far for a section (task 058).\n\nEach frame carries the whole set, in the order the sources were first\nread; it replaces the one before. Display-only: never persisted, no\n`id:` line, no `sequence`. A reconnect mid-section gets the current set.",
+    "properties": {
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SectionSourceRef"
+      },
+      "title": "Sources",
+      "type": "array"
+     },
+     "type": {
+      "const": "artefact.section_sources",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "index",
+     "sources",
+     "occurred_at"
+    ],
+    "title": "ArtefactSectionSourcesFrame",
+    "type": "object"
+   },
+   "ArtefactSectionStartedFrame": {
+    "description": "A live-artefact section has started generation.",
+    "properties": {
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "type": {
+      "const": "artefact.section_started",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "index"
+    ],
+    "title": "ArtefactSectionStartedFrame",
+    "type": "object"
+   },
+   "ArtefactSkeletonFrame": {
+    "description": "Presentation-only outline for an artefact being synthesised.",
+    "properties": {
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "sections": {
+      "items": {
+       "$ref": "#/components/schemas/ArtefactSectionSkeleton"
+      },
+      "title": "Sections",
+      "type": "array"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "type": {
+      "const": "artefact.skeleton",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "sections"
+    ],
+    "title": "ArtefactSkeletonFrame",
+    "type": "object"
+   },
+   "ArtefactSourceNoteFrame": {
+    "description": "Ephemeral: one most-relevant-source note as it is written (task 058, round 8).\n\nThe notes arrive one at a time, in the order the saved report lists\nthem; each adds to the ones before. A reconnect gets the run's notes so\nfar. Display-only: never persisted, no `id:` line, no `sequence`.\n\nArgs:\n    source_id: The source's id in this task.\n    title: The source's title as the committed report's references name it.\n    note: The note's text.",
+    "properties": {
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "note": {
+      "title": "Note",
+      "type": "string"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "type": {
+      "const": "artefact.source_note",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "source_id",
+     "title",
+     "note",
+     "occurred_at"
+    ],
+    "title": "ArtefactSourceNoteFrame",
+    "type": "object"
+   },
+   "BaselineConfirmedOut": {
+    "description": "The record that a plan version was confirmed against a baseline.\n\nArgs:\n    artefact_id: The baseline artefact the user read.\n    plan_version: The plan version they confirmed.",
+    "properties": {
+     "artefact_id": {
+      "format": "uuid",
+      "title": "Artefact Id",
+      "type": "string"
+     },
+     "plan_version": {
+      "title": "Plan Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "artefact_id",
+     "plan_version"
+    ],
+    "title": "BaselineConfirmedOut",
+    "type": "object"
+   },
+   "CharacteriseThemesFrame": {
+    "description": "Ephemeral: the names a clustering found, before units are assigned (rounds 9, 11).\n\nSent once a clustering stage has found its names, in the order found:\n`characterise` its themes (sources into themes), `longlist` its options\n(sources into options; the residual pass sends the whole list again) and\n`theme` its themes (options into themes). The saved result brings them\nwith their counts when the stage ends. A reconnect gets each stage's\nlatest again. Display-only: never persisted, no `id:` line, no\n`sequence`.",
+    "properties": {
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "stage": {
+      "enum": [
+       "characterise",
+       "longlist",
+       "theme"
+      ],
+      "title": "Stage",
+      "type": "string"
+     },
+     "themes": {
+      "items": {
+       "$ref": "#/components/schemas/LiveTheme"
+      },
+      "title": "Themes",
+      "type": "array"
+     },
+     "type": {
+      "const": "characterise.themes",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "stage",
+     "themes",
+     "occurred_at"
+    ],
+    "title": "CharacteriseThemesFrame",
+    "type": "object"
+   },
+   "CheckInOption": {
+    "description": "One server-supplied option offered at a check-in.\n\nArgs:\n    id: Canonical or authored option id.\n    label: Short user-visible option label.\n    description: Longer user-visible option description.\n    requires_user_input: Whether picking this option requires an\n        additional `params` fill-in on the response.\n    suggested: Whether the server highlights this as the suggested pick.\n    why: Visible reason for a run-specific suggestion.\n    endorsement: Visible reason when the run endorses this canonical option.",
+    "properties": {
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "endorsement": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Endorsement"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "requires_user_input": {
+      "title": "Requires User Input",
+      "type": "boolean"
+     },
+     "suggested": {
+      "default": false,
+      "title": "Suggested",
+      "type": "boolean"
+     },
+     "why": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Why"
+     }
+    },
+    "required": [
+     "id",
+     "label",
+     "description",
+     "requires_user_input"
+    ],
+    "title": "CheckInOption",
+    "type": "object"
+   },
+   "CheckInOut": {
+    "description": "A pending or decided steering check-in.\n\nArgs:\n    check_in_id: The pause event id.\n    kind: Check-in kind.\n    boundary: Which side of the component boundary the pause sits at.\n    component: Composed-chain component the pause concerns, or `None`.\n    stage: Presentation stage key for the pause, or `None`.\n    render: The deterministic render \u2014 content of record; there is no\n        LLM prose wrap.\n    options: Server-supplied options. The client must never invent\n        options.\n    triggers: Fired floor triggers, if any.\n    bundle: Scrubbed per-point display data, or ``None`` for legacy pauses.\n    segment_reentry_allowed: Whether an additive segment re-entry is\n        available at this boundary.\n    rerun_component: Component a replacement re-run would target, or\n        `None` if unavailable.\n    status: Whether the check-in is still pending or already decided.\n    created_at: When the pause was recorded.\n    sequence: The pause event's `event_log` sequence.",
+    "properties": {
+     "boundary": {
+      "enum": [
+       "after_component",
+       "before_component"
+      ],
+      "title": "Boundary",
+      "type": "string"
+     },
+     "bundle": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Bundle"
+     },
+     "check_in_id": {
+      "format": "uuid",
+      "title": "Check In Id",
+      "type": "string"
+     },
+     "component": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Component"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "options": {
+      "items": {
+       "$ref": "#/components/schemas/CheckInOption"
+      },
+      "title": "Options",
+      "type": "array"
+     },
+     "render": {
+      "title": "Render",
+      "type": "string"
+     },
+     "rerun_component": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Rerun Component"
+     },
+     "segment_reentry_allowed": {
+      "title": "Segment Reentry Allowed",
+      "type": "boolean"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Stage"
+     },
+     "status": {
+      "enum": [
+       "pending",
+       "decided"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "triggers": {
+      "items": {
+       "$ref": "#/components/schemas/CheckInTrigger"
+      },
+      "title": "Triggers",
+      "type": "array"
+     }
+    },
+    "required": [
+     "check_in_id",
+     "kind",
+     "boundary",
+     "render",
+     "segment_reentry_allowed",
+     "status",
+     "created_at",
+     "sequence"
+    ],
+    "title": "CheckInOut",
+    "type": "object"
+   },
+   "CheckInTrigger": {
+    "description": "One fired floor trigger reported alongside a check-in.\n\nArgs:\n    trigger: Trigger name (e.g. `excluded_large_stratum`).\n    detail: Trigger-specific detail payload.",
+    "properties": {
+     "detail": {
+      "default": null,
+      "title": "Detail"
+     },
+     "trigger": {
+      "title": "Trigger",
+      "type": "string"
+     }
+    },
+    "required": [
+     "trigger"
+    ],
+    "title": "CheckInTrigger",
+    "type": "object"
+   },
+   "CheckinPendingFrame": {
+    "description": "A `steering.pause` \u2014 the full check-in resource.",
+    "properties": {
+     "check_in": {
+      "$ref": "#/components/schemas/CheckInOut"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "type": {
+      "const": "checkin.pending",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "check_in"
+    ],
+    "title": "CheckinPendingFrame",
+    "type": "object"
+   },
+   "CheckinResolvedFrame": {
+    "description": "A `steering.decision` resolving a prior pending check-in.",
+    "properties": {
+     "check_in_id": {
+      "format": "uuid",
+      "title": "Check In Id",
+      "type": "string"
+     },
+     "decided_by": {
+      "anyOf": [
+       {
+        "enum": [
+         "user",
+         "agent",
+         "standing_default"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Decided By"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "response": {
+      "additionalProperties": true,
+      "title": "Response",
+      "type": "object"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "type": {
+      "const": "checkin.resolved",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "check_in_id",
+     "response"
+    ],
+    "title": "CheckinResolvedFrame",
+    "type": "object"
+   },
+   "CountryGroupDraft": {
+    "description": "Draft mirror of the runtime `CountryGroup`.\n\nArgs:\n    label: Pinned Tier-1 label, or a user/task_agent label for an explicit\n        Tier-2 country list. `None` while undecided.\n    countries: Explicit ISO-3166 alpha-2 country list for Tier-2 groups.\n    authorship: Provenance of the group membership, when settled.",
+    "properties": {
+     "authorship": {
+      "anyOf": [
+       {
+        "enum": [
+         "pinned-table",
+         "planner-proposed",
+         "user-amended"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Authorship"
+     },
+     "countries": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Countries"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Label"
+     }
+    },
+    "title": "CountryGroupDraft",
+    "type": "object"
+   },
+   "LatestRun": {
+    "description": "The derived latest-run read model carried on a task.\n\nArgs:\n    capability_run_id: Identity of the task's most recent run.\n    status: That run's current status.\n    started_at: When that run started executing.\n    ended_at: When that run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: On `TaskOut.active_run` only: seconds that run spent\n        in finished pauses at check-ins; its timer leaves them out.\n    stage: On `TaskOut.active_run` only: the public stage the task's\n        parentless active walk last started, so a scoping task shows the\n        parent's stage rather than a child's (task 058, N15). `None` before\n        the walk starts a stage, and on every other use of this shape.\n    stage_label: The server's label for `stage` (the stage vocabulary),\n        or `None` with it.",
+    "properties": {
+     "capability_run_id": {
+      "format": "uuid",
+      "title": "Capability Run Id",
+      "type": "string"
+     },
+     "ended_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ended At"
+     },
+     "paused_seconds": {
+      "title": "Paused Seconds",
+      "type": "number"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "enum": [
+         "acquire",
+         "screen",
+         "classify",
+         "appraise",
+         "ingest",
+         "characterise",
+         "select",
+         "extract",
+         "group",
+         "synthesise",
+         "inherit",
+         "suggest",
+         "option_searches",
+         "extract_interventions",
+         "longlist",
+         "longlist_status",
+         "option_profile",
+         "constrain",
+         "theme",
+         "shortlist",
+         "baseline_search_plan",
+         "first_read",
+         "measures_ledger",
+         "baseline_analysts",
+         "baseline_write",
+         "option_assessments",
+         "assess_options",
+         "scoping_report",
+         "option_search_plan",
+         "option_screen",
+         "scheme_ledger",
+         "option_map",
+         "option_analysts",
+         "option_claims",
+         "page_write",
+         "option_preferences",
+         "toc_draft",
+         "toc_read",
+         "toc_item_searches",
+         "toc_select",
+         "toc_discover",
+         "toc_merge",
+         "toc_search_new",
+         "toc_new_link_searches",
+         "toc_judge",
+         "toc_search_again",
+         "toc_retry_searches",
+         "toc_figures",
+         "toc_choose",
+         "toc_summarise",
+         "toc_report"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
+     },
+     "stage_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage Label"
+     },
+     "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "running",
+       "paused",
+       "succeeded",
+       "degraded",
+       "failed",
+       "aborted",
+       "interrupted"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "capability_run_id",
+     "status",
+     "started_at"
+    ],
+    "title": "LatestRun",
+    "type": "object"
+   },
+   "LiveTheme": {
+    "description": "One theme as the characterise stage found it (task 058, round 9).\n\nArgs:\n    label: The theme's name.\n    description: Its one-line description, or null.",
+    "properties": {
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "label",
+     "description"
+    ],
+    "title": "LiveTheme",
+    "type": "object"
+   },
+   "OptionDesignOut": {
+    "description": "A specified design Policy Atlas proposed back from an option's words.\n\nArgs:\n    name: A short option name.\n    description: One sentence: what is done, by whom, for whom.\n    design_features: The features that define the option.\n    outcomes_served: Which of the plan's outcomes the option is for.\n    assumed: The features Policy Atlas supplied rather than the user\n        stated; shown as assumed.\n    version: The design's version.",
+    "properties": {
+     "assumed": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Assumed",
+      "type": "array"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "design_features": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Design Features",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "outcomes_served": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Outcomes Served",
+      "type": "array"
+     },
+     "version": {
+      "default": 1,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "description",
+     "design_features"
+    ],
+    "title": "OptionDesignOut",
+    "type": "object"
+   },
+   "PlanDraft": {
+    "description": "Draft or approved task plan, as surfaced to the client.\n\nMirrors the runtime `TaskPlan` field-by-field. Every field\nexcept `steps`/`ready` may be `None`/absent while drafting.\n\nArgs:\n    title: Short user-visible title for the run.\n    question: Refined evidence question.\n    scoping_notes: User-expressed scoping notes.\n    screening_criteria: Visible inclusion/exclusion criteria for screening.\n    backend_scope: Search backend scope.\n    scope_constraints: Optional recency and publisher-geography constraints.\n    search_effort: Acquisition effort rung.\n    analysis_depth: Analysis component and budget rung.\n    components: Discretionary plan components only.\n    component_rationale: Visible intent-fit rationale keyed by\n        discretionary component.\n    grouping_facets: Optional grouping facets, valid only when `group`\n        runs.\n    extract_profiles: Optional finding profile short names, valid only\n        when `extract` runs.\n    steering_mode: Steering mode for the run.\n    assumptions: Visible assumptions and open guesses.\n    expected_artefact_shape: Deterministic forecast derived from components.\n    time_band: Deterministic wall-clock band derived from the two axes.\n    section_budget: Optional future synthesis cap for ordinary sections.\n    steps: The composed chain, presentation-labelled, in execution order.\n    ready: Whether the draft has validated fail-closed into an\n        executable plan.",
+    "properties": {
+     "analysis_depth": {
+      "anyOf": [
+       {
+        "enum": [
+         "landscape",
+         "standard",
+         "deep"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Analysis Depth"
+     },
+     "assumptions": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Assumptions"
+     },
+     "backend_scope": {
+      "anyOf": [
+       {
+        "enum": [
+         "academic_only",
+         "grey_lit_only",
+         "both"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Backend Scope"
+     },
+     "component_rationale": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Component Rationale"
+     },
+     "components": {
+      "anyOf": [
+       {
+        "items": {
+         "enum": [
+          "characterise",
+          "screen_full",
+          "select",
+          "extract",
+          "group"
+         ],
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Components"
+     },
+     "expected_artefact_shape": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Expected Artefact Shape"
+     },
+     "extract_profiles": {
+      "anyOf": [
+       {
+        "items": {
+         "enum": [
+          "iof",
+          "icf"
+         ],
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Extract Profiles"
+     },
+     "grouping_facets": {
+      "anyOf": [
+       {
+        "items": {
+         "enum": [
+          "intervention",
+          "outcome",
+          "unit",
+          "barrier_theme",
+          "enabler_theme",
+          "mechanism_theme"
+         ],
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Grouping Facets"
+     },
+     "question": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Question"
+     },
+     "ready": {
+      "default": false,
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "scope_constraints": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScopeConstraintsDraft"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "scoping_notes": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Scoping Notes"
+     },
+     "screening_criteria": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Screening Criteria"
+     },
+     "search_effort": {
+      "anyOf": [
+       {
+        "enum": [
+         "rapid",
+         "standard",
+         "deep"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Search Effort"
+     },
+     "section_budget": {
+      "anyOf": [
+       {
+        "maximum": 8,
+        "minimum": 2,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Section Budget"
+     },
+     "steering_mode": {
+      "anyOf": [
+       {
+        "enum": [
+         "frequent",
+         "moderate",
+         "minimal",
+         "unattended"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Steering Mode"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/PlanStep"
+      },
+      "title": "Steps",
+      "type": "array"
+     },
+     "time_band": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Time Band"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Title"
+     }
+    },
+    "title": "PlanDraft",
+    "type": "object"
+   },
+   "PlanStep": {
+    "description": "One user-visible step in the composed chain, for progress display.\n\nArgs:\n    label: Short user-visible step label (presentation; may change).\n    blurb: Longer user-visible step description (presentation; may\n        change).\n    stage: Composed-chain stage name the step corresponds to.\n    row: The card row the step belongs to (task 058, N17). Steps that\n        share a row key render as one row, with the row's label; the\n        client groups by this key and decides nothing about rows.",
+    "properties": {
+     "blurb": {
+      "title": "Blurb",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "row": {
+      "title": "Row",
+      "type": "string"
+     },
+     "stage": {
+      "enum": [
+       "acquire",
+       "screen",
+       "classify",
+       "appraise",
+       "ingest",
+       "characterise",
+       "select",
+       "extract",
+       "group",
+       "synthesise",
+       "inherit",
+       "suggest",
+       "option_searches",
+       "extract_interventions",
+       "longlist",
+       "longlist_status",
+       "option_profile",
+       "constrain",
+       "theme",
+       "shortlist",
+       "baseline_search_plan",
+       "first_read",
+       "measures_ledger",
+       "baseline_analysts",
+       "baseline_write",
+       "option_assessments",
+       "assess_options",
+       "scoping_report",
+       "option_search_plan",
+       "option_screen",
+       "scheme_ledger",
+       "option_map",
+       "option_analysts",
+       "option_claims",
+       "page_write",
+       "option_preferences",
+       "toc_draft",
+       "toc_read",
+       "toc_item_searches",
+       "toc_select",
+       "toc_discover",
+       "toc_merge",
+       "toc_search_new",
+       "toc_new_link_searches",
+       "toc_judge",
+       "toc_search_again",
+       "toc_retry_searches",
+       "toc_figures",
+       "toc_choose",
+       "toc_summarise",
+       "toc_report"
+      ],
+      "title": "Stage",
+      "type": "string"
+     }
+    },
+    "required": [
+     "label",
+     "blurb",
+     "stage",
+     "row"
+    ],
+    "title": "PlanStep",
+    "type": "object"
+   },
+   "PlanUpdatedFrame": {
+    "description": "A plan row supersession (new draft turn, or approval).",
+    "properties": {
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "plan": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PlanDraft"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "scoping": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ScopingPlanDraft"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "toc": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TocPlanDraft"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "type": {
+      "const": "plan.updated",
+      "title": "Type",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "version"
+    ],
+    "title": "PlanUpdatedFrame",
+    "type": "object"
+   },
+   "RunOut": {
+    "description": "A capability run resource.\n\nArgs:\n    capability_run_id: The run's identity.\n    task_id: Owning task.\n    plan_id: Identity of the plan the run executes.\n    plan_version: Plan version current at run creation.\n    status: Current run status.\n    started_at: When the run started executing.\n    ended_at: When the run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: Seconds the run spent in finished pauses at\n        check-ins, on the list and the one-run reads. The run's working\n        time is its span from start to end less this.\n    artefact_id: The artefact this walk wrote, or `None` when it wrote\n        none (it has not reached synthesise, or ended before it). A\n        scoping walk that carries one produced a baseline, whatever its\n        terminal status (task 044 review, C5/C6).\n    parent_capability_run_id: The walk that dispatched this one (a longlist\n        walk's option search), or `None` for a parentless walk (task 045).\n    purpose: The walk's intent-record purpose (`baseline`, `longlist`,\n        `targeted`, ...), or `None` for an Evidence search walk.\n    stages: The walk's own steps in the order started (task 058, round\n        11), on the list and the one-run reads; empty elsewhere.\n    toc_walk: A theory-of-change walk's kind, or `None` for any other\n        walk (task 054, S3).\n    follows_capability_run_id: For a check the server started by itself\n        after a draft, that draft walk's id; `None` otherwise (task 054,\n        S3).",
+    "properties": {
+     "artefact_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artefact Id"
+     },
+     "capability_run_id": {
+      "format": "uuid",
+      "title": "Capability Run Id",
+      "type": "string"
+     },
+     "ended_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ended At"
+     },
+     "follows_capability_run_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Follows Capability Run Id"
+     },
+     "parent_capability_run_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Capability Run Id"
+     },
+     "paused_seconds": {
+      "title": "Paused Seconds",
+      "type": "number"
+     },
+     "plan_id": {
+      "format": "uuid",
+      "title": "Plan Id",
+      "type": "string"
+     },
+     "plan_version": {
+      "title": "Plan Version",
+      "type": "integer"
+     },
+     "purpose": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Purpose"
+     },
+     "stages": {
+      "items": {
+       "$ref": "#/components/schemas/RunStageOut"
+      },
+      "title": "Stages",
+      "type": "array"
+     },
+     "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "running",
+       "paused",
+       "succeeded",
+       "degraded",
+       "failed",
+       "aborted",
+       "interrupted"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "task_id": {
+      "format": "uuid",
+      "title": "Task Id",
+      "type": "string"
+     },
+     "toc_walk": {
+      "anyOf": [
+       {
+        "enum": [
+         "draft",
+         "read",
+         "check",
+         "report_update"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Toc Walk"
+     }
+    },
+    "required": [
+     "capability_run_id",
+     "task_id",
+     "plan_id",
+     "plan_version",
+     "status",
+     "started_at"
+    ],
+    "title": "RunOut",
+    "type": "object"
+   },
+   "RunStageOut": {
+    "description": "One step of a walk, as its stage frames told it (task 058, round 11).\n\nThe walk's own steps only: an option search's steps belong to that child\nwalk, not to the longlist walk that dispatched it. The same words the\n`stage.started` and `stage.completed` frames carry, so a walk that has\nended renders its rows as the live one did.\n\nArgs:\n    stage: The public stage key.\n    label: The row's label.\n    status: `started` (no end recorded), `completed`, `failed` or\n        `skipped`.\n    started_at: When the step started, or `None` when only its end is\n        recorded.\n    ended_at: When it ended, or `None` while started.\n    summary: The done row's scalar counts (`stage.completed.summary`),\n        or `{\"reason\": ...}` for a failed or skipped step.\n    counts: The counts the done row shows, each with its noun.\n    seconds: The step's wall time, when recorded.",
+    "properties": {
+     "counts": {
+      "items": {
+       "$ref": "#/components/schemas/StageCount"
+      },
+      "title": "Counts",
+      "type": "array"
+     },
+     "ended_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ended At"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seconds"
+     },
+     "stage": {
+      "enum": [
+       "acquire",
+       "screen",
+       "classify",
+       "appraise",
+       "ingest",
+       "characterise",
+       "select",
+       "extract",
+       "group",
+       "synthesise",
+       "inherit",
+       "suggest",
+       "option_searches",
+       "extract_interventions",
+       "longlist",
+       "longlist_status",
+       "option_profile",
+       "constrain",
+       "theme",
+       "shortlist",
+       "baseline_search_plan",
+       "first_read",
+       "measures_ledger",
+       "baseline_analysts",
+       "baseline_write",
+       "option_assessments",
+       "assess_options",
+       "scoping_report",
+       "option_search_plan",
+       "option_screen",
+       "scheme_ledger",
+       "option_map",
+       "option_analysts",
+       "option_claims",
+       "page_write",
+       "option_preferences",
+       "toc_draft",
+       "toc_read",
+       "toc_item_searches",
+       "toc_select",
+       "toc_discover",
+       "toc_merge",
+       "toc_search_new",
+       "toc_new_link_searches",
+       "toc_judge",
+       "toc_search_again",
+       "toc_retry_searches",
+       "toc_figures",
+       "toc_choose",
+       "toc_summarise",
+       "toc_report"
+      ],
+      "title": "Stage",
+      "type": "string"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "status": {
+      "enum": [
+       "started",
+       "completed",
+       "failed",
+       "skipped"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "summary": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "title": "Summary",
+      "type": "object"
+     }
+    },
+    "required": [
+     "stage",
+     "label",
+     "status"
+    ],
+    "title": "RunStageOut",
+    "type": "object"
+   },
+   "RunStatusFrame": {
+    "description": "Walk open/park/finish/interrupt.",
+    "properties": {
+     "capability_run_id": {
+      "format": "uuid",
+      "title": "Capability Run Id",
+      "type": "string"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "status": {
+      "enum": [
+       "running",
+       "paused",
+       "succeeded",
+       "degraded",
+       "failed",
+       "aborted",
+       "interrupted"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "type": {
+      "const": "run.status",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "capability_run_id",
+     "status"
+    ],
+    "title": "RunStatusFrame",
+    "type": "object"
+   },
+   "ScopeConstraintsDraft": {
+    "description": "Draft mirror of the runtime `ScopeConstraints`.\n\nArgs:\n    published_after: Optional lower publication-date bound (`YYYY-MM-DD`).\n    published_before: Optional upper publication-date bound (`YYYY-MM-DD`).\n    publisher_country: Optional Overton publisher-country filter.\n    author_affiliation_countries: Optional OpenAlex author-affiliation\n        country filter (2-letter alpha codes).\n    country_group: Optional named group applied to both search backends.\n    publisher_source: Optional Overton source-collection filter; the only\n        supported value is `apo` (Australian Policy Online).",
+    "properties": {
+     "author_affiliation_countries": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Author Affiliation Countries"
+     },
+     "country_group": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CountryGroupDraft"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "published_after": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Published After"
+     },
+     "published_before": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Published Before"
+     },
+     "publisher_country": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Publisher Country"
+     },
+     "publisher_source": {
+      "anyOf": [
+       {
+        "const": "apo",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Publisher Source"
+     }
+    },
+    "title": "ScopeConstraintsDraft",
+    "type": "object"
+   },
+   "ScopingConstraintOut": {
+    "description": "One typed constraint or preference on a scoping plan.\n\nArgs:\n    text: The user's ask.\n    kind: What the constraint is about.\n    origin: Where it came from.\n    checked_at: When it bites; fixed by `kind`.\n    aspect: The line a consideration speaks of; required on a\n        consideration, `null` on every other kind.\n    hard: True on a consideration that states a limit; false on every\n        other kind.\n    country_group: Source-origin restriction, when there is one.\n    published_after: ISO date floor, when there is one.\n    published_before: ISO date ceiling, when there is one.\n    languages: Language names. Stored and shown as not yet applied at\n        retrieval \u2014 the search grammar has no language filter.\n    setting: True on a boundary naming the delivery setting the\n        options must be delivered through; the longlist search carries it.\n    default: `transferability` on the default transferability preference\n        every scoping plan carries (checked at assessment, assumed, follows\n        Where until edited); `null` on a constraint the user asked for.\n        Omitting the default from a patch removes it.",
+    "properties": {
+     "aspect": {
+      "anyOf": [
+       {
+        "enum": [
+         "cost",
+         "time_to_set_up",
+         "time_to_effect",
+         "workforce",
+         "who_decides",
+         "dependencies",
+         "coordination",
+         "delivery_complexity",
+         "potential_impact",
+         "transferability"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Aspect"
+     },
+     "checked_at": {
+      "enum": [
+       "longlist",
+       "assessment",
+       "retrieval"
+      ],
+      "title": "Checked At",
+      "type": "string"
+     },
+     "country_group": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CountryGroupDraft"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "default": {
+      "anyOf": [
+       {
+        "const": "transferability",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Default"
+     },
+     "hard": {
+      "default": false,
+      "title": "Hard",
+      "type": "boolean"
+     },
+     "kind": {
+      "enum": [
+       "boundary",
+       "consideration",
+       "preference",
+       "evidence_restriction"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "languages": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Languages"
+     },
+     "origin": {
+      "enum": [
+       "from_your_question",
+       "assumed",
+       "your_call"
+      ],
+      "title": "Origin",
+      "type": "string"
+     },
+     "published_after": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Published After"
+     },
+     "published_before": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Published Before"
+     },
+     "setting": {
+      "default": false,
+      "title": "Setting",
+      "type": "boolean"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "kind",
+     "origin",
+     "checked_at"
+    ],
+    "title": "ScopingConstraintOut",
+    "type": "object"
+   },
+   "ScopingPlanDraft": {
+    "description": "Draft or approved options-scoping plan, as surfaced to the client.\n\nMirrors the runtime `ScopingPlan` field-by-field. Every field except\n`steps`/`ready` may be `None`/absent while drafting.\n\nArgs:\n    title: Short user-visible name for the task.\n    question: The user's ask.\n    intended_change: What we are trying to change.\n    target_unit: Who or what should change.\n    where: The jurisdiction the policy would apply to.\n    outcomes: The outcomes evidence is read against.\n    constraints: Typed constraints and preferences, including the default\n        transferability preference (marked by `default`).\n    your_context: The user's own situation, verbatim.\n    your_options: Options the user already has in mind, each with its\n        proposed design.\n    entry_branch: `explore` is the only branch in this release.\n    linked_task_ids: The tasks this plan starts from.\n    steering_mode: Check-in cadence for the run.\n    steer_point_defaults: Standing instructions.\n    assumptions: Every guess the plan is making.\n    steps: The three display steps, in order.\n    time_band: The coarse compute band for the baseline.\n    baseline_confirmed: The confirm-baseline record, once written.\n    risk_appetite: How far the shortlist may reach beyond options tried\n        elsewhere (task 055); set on every approved plan.\n    ready: Whether the draft has validated into an executable plan.",
+    "properties": {
+     "assumptions": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Assumptions"
+     },
+     "baseline_confirmed": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/BaselineConfirmedOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "constraints": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ScopingConstraintOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Constraints"
+     },
+     "entry_branch": {
+      "anyOf": [
+       {
+        "const": "explore",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Entry Branch"
+     },
+     "intended_change": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TaggedOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "linked_task_ids": {
+      "anyOf": [
+       {
+        "items": {
+         "format": "uuid",
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Linked Task Ids"
+     },
+     "outcomes": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/TaggedOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Outcomes"
+     },
+     "question": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Question"
+     },
+     "ready": {
+      "default": false,
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "risk_appetite": {
+      "anyOf": [
+       {
+        "enum": [
+         "tried_only",
+         "mostly_tried",
+         "open_to_untested"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Risk Appetite"
+     },
+     "steer_point_defaults": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ScopingSteerPointDefaultOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Steer Point Defaults"
+     },
+     "steering_mode": {
+      "anyOf": [
+       {
+        "enum": [
+         "frequent",
+         "moderate",
+         "minimal",
+         "unattended"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Steering Mode"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/PlanStep"
+      },
+      "title": "Steps",
+      "type": "array"
+     },
+     "target_unit": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TaggedOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "time_band": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Time Band"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Title"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TaggedOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "your_context": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/YourContextOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Your Context"
+     },
+     "your_options": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/YourOptionOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Your Options"
+     }
+    },
+    "title": "ScopingPlanDraft",
+    "type": "object"
+   },
+   "ScopingSteerPointDefaultOut": {
+    "description": "One standing instruction on a scoping plan.\n\nArgs:\n    steer_point: The check-in point the rule covers.\n    action: `proceed_flag` \u2014 the only value; unattended records the gate and continues.",
+    "properties": {
+     "action": {
+      "const": "proceed_flag",
+      "title": "Action",
+      "type": "string"
+     },
+     "steer_point": {
+      "title": "Steer Point",
+      "type": "string"
+     }
+    },
+    "required": [
+     "steer_point",
+     "action"
+    ],
+    "title": "ScopingSteerPointDefaultOut",
+    "type": "object"
+   },
+   "SearchQueryFrame": {
+    "description": "Ephemeral: one search query as it goes out, and again when it comes back (round 9).\n\nA query is identified by `(backend, query, kind)`: the frame sent when it\ncomes back (with `results`) replaces the one sent when it went out\n(`results` null). A reconnect gets the run's queries so far, each in its\nlatest state. Display-only: never persisted, no `id:` line, no\n`sequence`; the saved search record lists the queries after the stage.\n\nArgs:\n    backend: The database searched, `openalex` or `overton`.\n    query: The query text for a `topic` or `semantic` query; for a\n        `citations` or `lookup` pass a short description (\"Following\n        citations from 50 sources\"), never the ids.\n    kind: `topic`, `semantic`, `citations` or `lookup`.\n    results: Null while the query is out; the number of records it\n        returned once it is back.",
+    "properties": {
+     "backend": {
+      "title": "Backend",
+      "type": "string"
+     },
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "kind": {
+      "enum": [
+       "topic",
+       "semantic",
+       "citations",
+       "lookup"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "query": {
+      "title": "Query",
+      "type": "string"
+     },
+     "results": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Results"
+     },
+     "type": {
+      "const": "search.query",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "backend",
+     "query",
+     "kind",
+     "results",
+     "occurred_at"
+    ],
+    "title": "SearchQueryFrame",
+    "type": "object"
+   },
+   "SectionCitation": {
+    "description": "One checked citation on a completed live section (task 058, round 7).\n\nOne entry per citation row of the section's judged claims, so a claim\nciting two sources gives two entries over the same span.\n\nArgs:\n    start: First code point of the cited claim's text in `prose`.\n    end: One past its last code point.\n    n: The report-wide reference number, numbered as the committed\n        report numbers its references (by source, in order of first\n        citation).\n    source_id: The source's id in this task, or `null` when the cited\n        text is not one of the task's sources.\n    title: The source's title as the committed report's references name it.\n    citation_id: The saved citation's id, the one the committed report's\n        citation carries, so the page can ask for its chunk context while\n        the run is live (round 8); `null` on frames recorded before the\n        field existed.\n    claim_id: The saved claim's id, the one the committed report's claim\n        carries; `null` on older frames.\n    chunk_id: The cited chunk. The citation rows commit with the whole\n        report, so `citation_id` cannot be read until then; the chunks\n        are committed long before, so the page reads the passage by chunk\n        and quote (`GET .../chunks/{chunk_id}/context?quote=`) while the\n        report is still being written (owner, 2026-11-09). `null` on\n        frames recorded before the field existed.\n    quote: The checked quote the citation rests on; empty on older frames.",
+    "properties": {
+     "chunk_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Chunk Id"
+     },
+     "citation_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Citation Id"
+     },
+     "claim_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Claim Id"
+     },
+     "end": {
+      "title": "End",
+      "type": "integer"
+     },
+     "n": {
+      "title": "N",
+      "type": "integer"
+     },
+     "quote": {
+      "default": "",
+      "title": "Quote",
+      "type": "string"
+     },
+     "source_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Id"
+     },
+     "start": {
+      "title": "Start",
+      "type": "integer"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "start",
+     "end",
+     "n",
+     "source_id",
+     "title"
+    ],
+    "title": "SectionCitation",
+    "type": "object"
+   },
+   "SectionClaim": {
+    "description": "One checked claim on a completed live section (task 058, round 13).\n\nThe checker's verdict belongs to the claim, not to each of its citations.\n\nArgs:\n    claim_id: The saved claim's id, the one the committed report's claim\n        carries; `null` without a saved row to match.\n    start: First code point of the claim's text in `prose`.\n    end: One past its last code point.\n    tier: The checker's verdict (`tier_1` ... `tier_4`,\n        `unsupported_mis_cited`), or `null` when it was not checked.\n    rationale: The checker's reason for the verdict, when recorded.",
+    "properties": {
+     "claim_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Claim Id"
+     },
+     "end": {
+      "title": "End",
+      "type": "integer"
+     },
+     "rationale": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Rationale"
+     },
+     "start": {
+      "title": "Start",
+      "type": "integer"
+     },
+     "tier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Tier"
+     }
+    },
+    "required": [
+     "start",
+     "end"
+    ],
+    "title": "SectionClaim",
+    "type": "object"
+   },
+   "SectionSourceRef": {
+    "description": "One source as the page names it while a section is written.\n\nArgs:\n    source_id: The source's id in this task (display identity only).\n    title: The source's short name: first author or publisher and year\n        when both are known, else its title, else where it came from.",
+    "properties": {
+     "source_id": {
+      "title": "Source Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source_id",
+     "title"
+    ],
+    "title": "SectionSourceRef",
+    "type": "object"
+   },
+   "SectionSpan": {
+    "description": "A code-point span `[start, end)` of the section draft.",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "integer"
+     },
+     "start": {
+      "title": "Start",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "start",
+     "end"
+    ],
+    "title": "SectionSpan",
+    "type": "object"
+   },
+   "SketchBox": {
+    "description": "One box of the theory of change draft as the model wrote it (task 054, S12).\n\nArgs:\n    key: The model's key for the box in this draft (\"b1\", \"b2\", ...), not a\n        stored id; connections name their ends by it.\n    layer: The box's column on the canvas.\n    text: The box's words.",
+    "properties": {
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "layer": {
+      "enum": [
+       "input",
+       "output",
+       "outcome_short",
+       "outcome_long",
+       "impact",
+       "failure_outcome"
+      ],
+      "title": "Layer",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "layer",
+     "text"
+    ],
+    "title": "SketchBox",
+    "type": "object"
+   },
+   "SketchLink": {
+    "description": "One connection of the draft as the model wrote it (task 054, S12).\n\nArgs:\n    key: The model's key for the connection (\"l1\", ...).\n    source: The draft key of the box it starts from.\n    target: The draft key of the box it leads to.",
+    "properties": {
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "source": {
+      "title": "Source",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "source",
+     "target"
+    ],
+    "title": "SketchLink",
+    "type": "object"
+   },
+   "SseFrame": {
+    "discriminator": {
+     "mapping": {
+      "artefact.section_card": "#/components/schemas/ArtefactSectionCardFrame",
+      "artefact.section_claim": "#/components/schemas/ArtefactSectionClaimFrame",
+      "artefact.section_completed": "#/components/schemas/ArtefactSectionCompletedFrame",
+      "artefact.section_delta": "#/components/schemas/ArtefactSectionDeltaFrame",
+      "artefact.section_revising": "#/components/schemas/ArtefactSectionRevisingFrame",
+      "artefact.section_sources": "#/components/schemas/ArtefactSectionSourcesFrame",
+      "artefact.section_started": "#/components/schemas/ArtefactSectionStartedFrame",
+      "artefact.skeleton": "#/components/schemas/ArtefactSkeletonFrame",
+      "artefact.source_note": "#/components/schemas/ArtefactSourceNoteFrame",
+      "characterise.themes": "#/components/schemas/CharacteriseThemesFrame",
+      "checkin.pending": "#/components/schemas/CheckinPendingFrame",
+      "checkin.resolved": "#/components/schemas/CheckinResolvedFrame",
+      "plan.updated": "#/components/schemas/PlanUpdatedFrame",
+      "run.status": "#/components/schemas/RunStatusFrame",
+      "search.query": "#/components/schemas/SearchQueryFrame",
+      "stage.completed": "#/components/schemas/StageCompletedFrame",
+      "stage.failed": "#/components/schemas/StageFailedFrame",
+      "stage.started": "#/components/schemas/StageStartedFrame",
+      "task.updated": "#/components/schemas/TaskUpdatedFrame",
+      "tick": "#/components/schemas/TickFrame",
+      "toc.sketch": "#/components/schemas/TocSketchFrame"
+     },
+     "propertyName": "type"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/RunStatusFrame"
+     },
+     {
+      "$ref": "#/components/schemas/StageStartedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/StageCompletedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/StageFailedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSkeletonFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSectionStartedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSectionCompletedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/CheckinPendingFrame"
+     },
+     {
+      "$ref": "#/components/schemas/CheckinResolvedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/PlanUpdatedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/TaskUpdatedFrame"
+     },
+     {
+      "$ref": "#/components/schemas/TickFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSectionDeltaFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSectionRevisingFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSectionSourcesFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSectionClaimFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSectionCardFrame"
+     },
+     {
+      "$ref": "#/components/schemas/ArtefactSourceNoteFrame"
+     },
+     {
+      "$ref": "#/components/schemas/SearchQueryFrame"
+     },
+     {
+      "$ref": "#/components/schemas/CharacteriseThemesFrame"
+     },
+     {
+      "$ref": "#/components/schemas/TocSketchFrame"
+     }
+    ]
+   },
+   "StageCompletedFrame": {
+    "description": "A component reached its terminal (successful) outcome.\n\nArgs:\n    counts: The counts the done row shows, in order, each with the\n        server's noun (task 058, N17: the client keeps no copy of which\n        summary keys a stage shows). Empty when the stage names none.",
+    "properties": {
+     "capability_run_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Capability Run Id"
+     },
+     "counts": {
+      "items": {
+       "$ref": "#/components/schemas/StageCount"
+      },
+      "title": "Counts",
+      "type": "array"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Seconds"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "stage": {
+      "enum": [
+       "acquire",
+       "screen",
+       "classify",
+       "appraise",
+       "ingest",
+       "characterise",
+       "select",
+       "extract",
+       "group",
+       "synthesise",
+       "inherit",
+       "suggest",
+       "option_searches",
+       "extract_interventions",
+       "longlist",
+       "longlist_status",
+       "option_profile",
+       "constrain",
+       "theme",
+       "shortlist",
+       "baseline_search_plan",
+       "first_read",
+       "measures_ledger",
+       "baseline_analysts",
+       "baseline_write",
+       "option_assessments",
+       "assess_options",
+       "scoping_report",
+       "option_search_plan",
+       "option_screen",
+       "scheme_ledger",
+       "option_map",
+       "option_analysts",
+       "option_claims",
+       "page_write",
+       "option_preferences",
+       "toc_draft",
+       "toc_read",
+       "toc_item_searches",
+       "toc_select",
+       "toc_discover",
+       "toc_merge",
+       "toc_search_new",
+       "toc_new_link_searches",
+       "toc_judge",
+       "toc_search_again",
+       "toc_retry_searches",
+       "toc_figures",
+       "toc_choose",
+       "toc_summarise",
+       "toc_report"
+      ],
+      "title": "Stage",
+      "type": "string"
+     },
+     "summary": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "title": "Summary",
+      "type": "object"
+     },
+     "type": {
+      "const": "stage.completed",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "stage",
+     "label"
+    ],
+    "title": "StageCompletedFrame",
+    "type": "object"
+   },
+   "StageCount": {
+    "description": "One count a done row shows, with its noun: `312 found` (task 058, N17).",
+    "properties": {
+     "noun": {
+      "title": "Noun",
+      "type": "string"
+     },
+     "value": {
+      "title": "Value",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "value",
+     "noun"
+    ],
+    "title": "StageCount",
+    "type": "object"
+   },
+   "StageFailedFrame": {
+    "description": "A component failed or was skipped.",
+    "properties": {
+     "capability_run_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Capability Run Id"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "reason": {
+      "title": "Reason",
+      "type": "string"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "skipped": {
+      "title": "Skipped",
+      "type": "boolean"
+     },
+     "stage": {
+      "enum": [
+       "acquire",
+       "screen",
+       "classify",
+       "appraise",
+       "ingest",
+       "characterise",
+       "select",
+       "extract",
+       "group",
+       "synthesise",
+       "inherit",
+       "suggest",
+       "option_searches",
+       "extract_interventions",
+       "longlist",
+       "longlist_status",
+       "option_profile",
+       "constrain",
+       "theme",
+       "shortlist",
+       "baseline_search_plan",
+       "first_read",
+       "measures_ledger",
+       "baseline_analysts",
+       "baseline_write",
+       "option_assessments",
+       "assess_options",
+       "scoping_report",
+       "option_search_plan",
+       "option_screen",
+       "scheme_ledger",
+       "option_map",
+       "option_analysts",
+       "option_claims",
+       "page_write",
+       "option_preferences",
+       "toc_draft",
+       "toc_read",
+       "toc_item_searches",
+       "toc_select",
+       "toc_discover",
+       "toc_merge",
+       "toc_search_new",
+       "toc_new_link_searches",
+       "toc_judge",
+       "toc_search_again",
+       "toc_retry_searches",
+       "toc_figures",
+       "toc_choose",
+       "toc_summarise",
+       "toc_report"
+      ],
+      "title": "Stage",
+      "type": "string"
+     },
+     "type": {
+      "const": "stage.failed",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "stage",
+     "label",
+     "reason",
+     "skipped"
+    ],
+    "title": "StageFailedFrame",
+    "type": "object"
+   },
+   "StageStartedFrame": {
+    "description": "A component run started.",
+    "properties": {
+     "blurb": {
+      "title": "Blurb",
+      "type": "string"
+     },
+     "capability_run_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Capability Run Id"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "stage": {
+      "enum": [
+       "acquire",
+       "screen",
+       "classify",
+       "appraise",
+       "ingest",
+       "characterise",
+       "select",
+       "extract",
+       "group",
+       "synthesise",
+       "inherit",
+       "suggest",
+       "option_searches",
+       "extract_interventions",
+       "longlist",
+       "longlist_status",
+       "option_profile",
+       "constrain",
+       "theme",
+       "shortlist",
+       "baseline_search_plan",
+       "first_read",
+       "measures_ledger",
+       "baseline_analysts",
+       "baseline_write",
+       "option_assessments",
+       "assess_options",
+       "scoping_report",
+       "option_search_plan",
+       "option_screen",
+       "scheme_ledger",
+       "option_map",
+       "option_analysts",
+       "option_claims",
+       "page_write",
+       "option_preferences",
+       "toc_draft",
+       "toc_read",
+       "toc_item_searches",
+       "toc_select",
+       "toc_discover",
+       "toc_merge",
+       "toc_search_new",
+       "toc_new_link_searches",
+       "toc_judge",
+       "toc_search_again",
+       "toc_retry_searches",
+       "toc_figures",
+       "toc_choose",
+       "toc_summarise",
+       "toc_report"
+      ],
+      "title": "Stage",
+      "type": "string"
+     },
+     "type": {
+      "const": "stage.started",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type",
+     "stage",
+     "label",
+     "blurb"
+    ],
+    "title": "StageStartedFrame",
+    "type": "object"
+   },
+   "TaggedOut": {
+    "description": "One scoping plan field with the origin tag the user sees.\n\nArgs:\n    text: The field's content, in plain words.\n    origin: Where it came from.",
+    "properties": {
+     "origin": {
+      "enum": [
+       "from_your_question",
+       "assumed",
+       "your_call"
+      ],
+      "title": "Origin",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "origin"
+    ],
+    "title": "TaggedOut",
+    "type": "object"
+   },
+   "TaskUpdatedFrame": {
+    "description": "A lifecycle audit event (rename, archive).",
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Name"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "question": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Question"
+     },
+     "sequence": {
+      "title": "Sequence",
+      "type": "integer"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "enum": [
+         "active",
+         "archived"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Status"
+     },
+     "type": {
+      "const": "task.updated",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sequence",
+     "occurred_at",
+     "type"
+    ],
+    "title": "TaskUpdatedFrame",
+    "type": "object"
+   },
+   "TickFrame": {
+    "description": "Ephemeral activity frame (task 058, D2): what the model is doing now.\n\nNever persisted, never state-bearing, carries no `id:` line \u2014 so it has\nno `sequence` field at all (unlike every other frame type). One set of\nfields for every stage.\n\nArgs:\n    stage: The stage the activity belongs to.\n    activity: The activity line, in the server's plain voice; the client\n        shows it as it is.\n    done: Items finished so far, or null when the stage has no honest\n        count (no total known before its loop started).\n    total: The total known before the loop started, or null.\n    unit: What `done` and `total` count (`documents`, `batches`,\n        `searches`, `sections`), or null with no count.\n    section: The writer's section line (\"Section 3 of 7 \u00b7 Costs\"), or\n        null outside writing.\n    heartbeat: True when the hub repeated the current tick because a\n        model call is still in flight (every 10 s), not because anything\n        changed.\n    dropped: The hub's dropped-tick counter for this task (slow\n        subscriber evictions), for the silent-gap measure (N25).\n    capability_run_id: The walk the line belongs to (round 11): a\n        longlist walk's option searches are walks of their own and run\n        the same stages, so the page keeps the tracked walk's lines only.\n        Null when the server could not tell.",
+    "properties": {
+     "activity": {
+      "title": "Activity",
+      "type": "string"
+     },
+     "capability_run_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Capability Run Id"
+     },
+     "done": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Done"
+     },
+     "dropped": {
+      "default": 0,
+      "title": "Dropped",
+      "type": "integer"
+     },
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "heartbeat": {
+      "default": false,
+      "title": "Heartbeat",
+      "type": "boolean"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "section": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Section"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "enum": [
+         "acquire",
+         "screen",
+         "classify",
+         "appraise",
+         "ingest",
+         "characterise",
+         "select",
+         "extract",
+         "group",
+         "synthesise",
+         "inherit",
+         "suggest",
+         "option_searches",
+         "extract_interventions",
+         "longlist",
+         "longlist_status",
+         "option_profile",
+         "constrain",
+         "theme",
+         "shortlist",
+         "baseline_search_plan",
+         "first_read",
+         "measures_ledger",
+         "baseline_analysts",
+         "baseline_write",
+         "option_assessments",
+         "assess_options",
+         "scoping_report",
+         "option_search_plan",
+         "option_screen",
+         "scheme_ledger",
+         "option_map",
+         "option_analysts",
+         "option_claims",
+         "page_write",
+         "option_preferences",
+         "toc_draft",
+         "toc_read",
+         "toc_item_searches",
+         "toc_select",
+         "toc_discover",
+         "toc_merge",
+         "toc_search_new",
+         "toc_new_link_searches",
+         "toc_judge",
+         "toc_search_again",
+         "toc_retry_searches",
+         "toc_figures",
+         "toc_choose",
+         "toc_summarise",
+         "toc_report"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Stage"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Total"
+     },
+     "type": {
+      "const": "tick",
+      "title": "Type",
+      "type": "string"
+     },
+     "unit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Unit"
+     }
+    },
+    "required": [
+     "type",
+     "activity",
+     "occurred_at"
+    ],
+    "title": "TickFrame",
+    "type": "object"
+   },
+   "TocPlanDraft": {
+    "description": "Draft or approved theory-of-change plan, as surfaced to the client (task 054).\n\nMirrors the runtime `TocPlan`. Every field except `ready` may be absent\nwhile drafting.\n\nArgs:\n    title: Short user-visible name for the task.\n    question: The user's ask.\n    entry_point: `outcome_first`, `intervention_first` or `existing_theory`.\n    intended_change: The impact, in measurable words.\n    target_population: Who the change is for.\n    intervention: What would be done.\n    dosage: How much of the intervention each beneficiary gets.\n    existing_theory_text: The user's own theory, verbatim.\n    where: The place the theory is for.\n    time_horizon: When the impact is expected.\n    context: What the user said about the setting.\n    published_after: The evidence searched starts at this date (`YYYY-MM-DD`);\n        `None` means any year.\n    published_before: The evidence searched ends at this date, or `None`.\n    assumptions: Every guess the plan is making.\n    ready: Whether the draft has validated into an executable plan.",
+    "properties": {
+     "assumptions": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Assumptions",
+      "type": "array"
+     },
+     "context": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Context"
+     },
+     "dosage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Dosage"
+     },
+     "entry_point": {
+      "anyOf": [
+       {
+        "enum": [
+         "outcome_first",
+         "intervention_first",
+         "existing_theory"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Entry Point"
+     },
+     "existing_theory_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Existing Theory Text"
+     },
+     "intended_change": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Intended Change"
+     },
+     "intervention": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Intervention"
+     },
+     "published_after": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Published After"
+     },
+     "published_before": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Published Before"
+     },
+     "question": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Question"
+     },
+     "ready": {
+      "default": false,
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "target_population": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Target Population"
+     },
+     "time_horizon": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Time Horizon"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Title"
+     },
+     "upload_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Upload Id"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Where"
+     }
+    },
+    "title": "TocPlanDraft",
+    "type": "object"
+   },
+   "TocSketchFrame": {
+    "description": "Ephemeral: the theory of change's first draft while it is written (task 054, S12).\n\nSent whole each time a box or connection closes in the model's answer:\neach frame replaces the one before. The boxes come first, then the\nconnections; a connection names its ends by the boxes' draft keys, and\nonly after both boxes were sent. An empty frame (no boxes, no\nconnections) means the draft is being written again: the page drops\nits sketch. The stored graph (`GET /toc`, read when the `toc_draft`\nstage completes) replaces the sketch; its ids are not the draft keys. A\nreconnect gets the sketch so far. Display-only: never persisted, no\n`id:` line, no `sequence`.",
+    "properties": {
+     "boxes": {
+      "items": {
+       "$ref": "#/components/schemas/SketchBox"
+      },
+      "title": "Boxes",
+      "type": "array"
+     },
+     "ephemeral": {
+      "const": true,
+      "default": true,
+      "title": "Ephemeral",
+      "type": "boolean"
+     },
+     "links": {
+      "items": {
+       "$ref": "#/components/schemas/SketchLink"
+      },
+      "title": "Links",
+      "type": "array"
+     },
+     "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+     },
+     "type": {
+      "const": "toc.sketch",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "boxes",
+     "links",
+     "occurred_at"
+    ],
+    "title": "TocSketchFrame",
+    "type": "object"
+   },
+   "YourContextOut": {
+    "description": "One entry of the user's own context, verbatim.\n\nArgs:\n    text: The user's words, exactly as written.\n    type: Something true now, or something they plan or promise.\n    turn_index: The Task Agent turn the entry came from.\n    test_as_condition: Whether they asked for it to be tested.",
+    "properties": {
+     "test_as_condition": {
+      "default": false,
+      "title": "Test As Condition",
+      "type": "boolean"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "turn_index": {
+      "title": "Turn Index",
+      "type": "integer"
+     },
+     "type": {
+      "enum": [
+       "present_fact",
+       "commitment"
+      ],
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "type",
+     "turn_index"
+    ],
+    "title": "YourContextOut",
+    "type": "object"
+   },
+   "YourOptionOut": {
+    "description": "One option the user already has in mind.\n\nArgs:\n    text: The user's words, verbatim.\n    design: The proposed design; `null` until proposed.\n    turn_index: The Task Agent turn it came from; `null` on a draft not\n        yet approved.",
+    "properties": {
+     "design": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OptionDesignOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "turn_index": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Turn Index"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "YourOptionOut",
+    "type": "object"
+   }
+  }
+ }
+}

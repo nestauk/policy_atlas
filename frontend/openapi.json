@@ -338,8 +338,20 @@
         "type": "object"
       },
       "ArtefactSectionDeltaFrame": {
-        "description": "Ephemeral: prose appended to the section being written (task 058, N7).\n\nDisplay-only. `artefact.section_completed` stays the record; a replay\ncarries no deltas. Never persisted, no `id:` line, no `sequence`.\n\nArgs:\n    index: The skeleton display index of the section.\n    text: The prose delta.\n    mode: `append` adds `text` to the client's draft; `replace` resets\n        the draft to `text` (a reconnect mid-section, or the streamed\n        turn's fallback resetting an abandoned draft with empty text).",
+        "description": "Ephemeral: prose appended to the section being written (task 058, N7).\n\nDisplay-only. `artefact.section_completed` stays the record; a replay\ncarries no deltas. Never persisted, no `id:` line, no `sequence`.\n\nArgs:\n    index: The skeleton display index of the section.\n    text: The prose delta.\n    mode: `append` adds `text` to the client's draft; `replace` resets\n        the draft to `text` (a reconnect mid-section, or the streamed\n        turn's fallback resetting an abandoned draft with empty text).\n    attempt: The draft's restart counter: it rises each time the section\n        is written again, so text of an earlier try can be dropped.\n    start: The character offset in that attempt's draft where `text`\n        begins (`0` for a `replace`).",
         "properties": {
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Attempt"
+          },
           "ephemeral": {
             "const": true,
             "default": true,
@@ -362,6 +374,18 @@
             "format": "date-time",
             "title": "Occurred At",
             "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start"
           },
           "text": {
             "title": "Text",
@@ -8743,6 +8767,103 @@
         "title": "RunOut",
         "type": "object"
       },
+      "RunResumedFrame": {
+        "description": "A run whose worker was lost goes on from its last finished step on another worker.",
+        "properties": {
+          "capability_run_id": {
+            "format": "uuid",
+            "title": "Capability Run Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "acquire",
+                  "screen",
+                  "classify",
+                  "appraise",
+                  "ingest",
+                  "characterise",
+                  "select",
+                  "extract",
+                  "group",
+                  "synthesise",
+                  "inherit",
+                  "suggest",
+                  "option_searches",
+                  "extract_interventions",
+                  "longlist",
+                  "longlist_status",
+                  "option_profile",
+                  "constrain",
+                  "theme",
+                  "shortlist",
+                  "baseline_search_plan",
+                  "first_read",
+                  "measures_ledger",
+                  "baseline_analysts",
+                  "baseline_write",
+                  "option_assessments",
+                  "assess_options",
+                  "scoping_report",
+                  "option_search_plan",
+                  "option_screen",
+                  "scheme_ledger",
+                  "option_map",
+                  "option_analysts",
+                  "option_claims",
+                  "page_write",
+                  "option_preferences",
+                  "toc_draft",
+                  "toc_read",
+                  "toc_item_searches",
+                  "toc_select",
+                  "toc_discover",
+                  "toc_merge",
+                  "toc_search_new",
+                  "toc_new_link_searches",
+                  "toc_judge",
+                  "toc_search_again",
+                  "toc_retry_searches",
+                  "toc_figures",
+                  "toc_choose",
+                  "toc_summarise",
+                  "toc_report"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          },
+          "type": {
+            "const": "run.resumed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "capability_run_id"
+        ],
+        "title": "RunResumedFrame",
+        "type": "object"
+      },
       "RunStageOut": {
         "description": "One step of a walk, as its stage frames told it (task 058, round 11).\n\nThe walk's own steps only: an option search's steps belong to that child\nwalk, not to the longlist walk that dispatched it. The same words the\n`stage.started` and `stage.completed` frames carry, so a walk that has\nended renders its rows as the live one did.\n\nArgs:\n    stage: The public stage key.\n    label: The row's label.\n    status: `started` (no end recorded), `completed`, `failed` or\n        `skipped`.\n    started_at: When the step started, or `None` when only its end is\n        recorded.\n    ended_at: When it ended, or `None` while started.\n    summary: The done row's scalar counts (`stage.completed.summary`),\n        or `{\"reason\": ...}` for a failed or skipped step.\n    counts: The counts the done row shows, each with its noun.\n    seconds: The step's wall time, when recorded.",
         "properties": {
@@ -10600,10 +10721,12 @@
             "checkin.pending": "#/components/schemas/CheckinPendingFrame",
             "checkin.resolved": "#/components/schemas/CheckinResolvedFrame",
             "plan.updated": "#/components/schemas/PlanUpdatedFrame",
+            "run.resumed": "#/components/schemas/RunResumedFrame",
             "run.status": "#/components/schemas/RunStatusFrame",
             "search.query": "#/components/schemas/SearchQueryFrame",
             "stage.completed": "#/components/schemas/StageCompletedFrame",
             "stage.failed": "#/components/schemas/StageFailedFrame",
+            "stage.restarted": "#/components/schemas/StageRestartedFrame",
             "stage.started": "#/components/schemas/StageStartedFrame",
             "task.updated": "#/components/schemas/TaskUpdatedFrame",
             "tick": "#/components/schemas/TickFrame",
@@ -10614,6 +10737,12 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/RunStatusFrame"
+          },
+          {
+            "$ref": "#/components/schemas/RunResumedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/StageRestartedFrame"
           },
           {
             "$ref": "#/components/schemas/StageStartedFrame"
@@ -10944,6 +11073,103 @@
           "skipped"
         ],
         "title": "StageFailedFrame",
+        "type": "object"
+      },
+      "StageRestartedFrame": {
+        "description": "A step that was cut runs again: drop that stage's partial output.",
+        "properties": {
+          "capability_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Capability Run Id"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "acquire",
+              "screen",
+              "classify",
+              "appraise",
+              "ingest",
+              "characterise",
+              "select",
+              "extract",
+              "group",
+              "synthesise",
+              "inherit",
+              "suggest",
+              "option_searches",
+              "extract_interventions",
+              "longlist",
+              "longlist_status",
+              "option_profile",
+              "constrain",
+              "theme",
+              "shortlist",
+              "baseline_search_plan",
+              "first_read",
+              "measures_ledger",
+              "baseline_analysts",
+              "baseline_write",
+              "option_assessments",
+              "assess_options",
+              "scoping_report",
+              "option_search_plan",
+              "option_screen",
+              "scheme_ledger",
+              "option_map",
+              "option_analysts",
+              "option_claims",
+              "page_write",
+              "option_preferences",
+              "toc_draft",
+              "toc_read",
+              "toc_item_searches",
+              "toc_select",
+              "toc_discover",
+              "toc_merge",
+              "toc_search_new",
+              "toc_new_link_searches",
+              "toc_judge",
+              "toc_search_again",
+              "toc_retry_searches",
+              "toc_figures",
+              "toc_choose",
+              "toc_summarise",
+              "toc_report"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "type": {
+            "const": "stage.restarted",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "stage"
+        ],
+        "title": "StageRestartedFrame",
         "type": "object"
       },
       "StageStartedFrame": {
@@ -15792,6 +16018,59 @@
         "title": "TurnDecisionOut",
         "type": "object"
       },
+      "UserRunStatusFrame": {
+        "description": "The user stream's frame: one run of a task the user owns changed status.\n\nSent on ``GET /me/events``: on connect for each run that is queued,\nrunning or paused, then for each change. Carries ids, the capability and\nthe status only; no ``sequence`` (the user stream has no cursor).\n\nArgs:\n    task_id: The task.\n    capability_run_id: The run (a parentless walk).\n    capability: Which capability the run is.\n    status: Its status now.\n    occurred_at: When the change was recorded (on connect: when it was read).",
+        "properties": {
+          "capability": {
+            "title": "Capability",
+            "type": "string"
+          },
+          "capability_run_id": {
+            "format": "uuid",
+            "title": "Capability Run Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "degraded",
+              "failed",
+              "aborted",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "run.status",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "task_id",
+          "capability_run_id",
+          "capability",
+          "status",
+          "occurred_at"
+        ],
+        "title": "UserRunStatusFrame",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -16443,6 +16722,31 @@
         "summary": "Get Me",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/v1/me/events": {
+      "get": {
+        "description": "Stream the status of the runs of every task the user owns.\n\nOn connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for each\nrun (a parentless walk) that is queued, running or paused, and the comment\nline ``: replay.done``; then one frame for each change. No cursor. The\nstream reads when a run status notice names the user, and on the slow\ntimer (the short timer with notices off). Access to each task is checked before each frame: the verdict is kept and asked\nagain on an access notice for the user or the task, and on each timer read.\n\nRaises:\n    StreamLimit: The caller already holds the most streams allowed on this\n        process (answered 429 with ``Retry-After``).",
+        "operationId": "stream_user_events_api_v1_me_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream User Events",
+        "tags": [
+          "events"
         ]
       }
     },
@@ -18057,7 +18361,7 @@
     },
     "/api/v1/tasks/{task_id}/events": {
       "get": {
-        "description": "Stream a read-graded durable replay followed by a re-authorising live tail.\n\nThe replay is authorised once by ``_snapshot``; the tail re-authorises on\nevery batch through the same read legs and ends the response the moment the\ncaller's access is gone (contract \u00a7 5). **Re-authorisation precedes every\nframe of its iteration, ephemeral ticks included** \u2014 see the loop.",
+        "description": "Stream a read-graded durable replay, then the task's events and live progress.\n\nThe replay is authorised once by ``_snapshot`` and ends with the comment\nline ``: replay.done``. After it the stream reads the database only when\nthere is something to read: a notice names the task (a new event, live\nprogress, or a change of access), or the slow timer\n(``stream_slow_seconds``) passes, the net for a lost notice. With notices\noff it reads on the short timer (``sse_poll_interval_seconds``), as before.\nThe stream keeps its last access verdict and asks the database again on\nan access notice and on each timer read; every frame, ticks included, is\nsent only while that verdict allows it, and each read is also gated by the\naccess predicate in the same statement. The response ends normally when\naccess is gone (contract \u00a7 5) or the process is stopping.\n\nRaises:\n    StreamLimit: The caller already holds the most streams allowed on this\n        process (answered 429 with ``Retry-After``).",
         "operationId": "stream_events_api_v1_tasks__task_id__events_get",
         "parameters": [
           {
