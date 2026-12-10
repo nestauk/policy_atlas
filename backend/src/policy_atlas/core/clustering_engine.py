@@ -691,6 +691,12 @@ def _discover_labels(
             _append_rejection(discovery_rejections, error_detail, policy=policy)
             _append_rejection(rejection_reasons, error_detail, policy=policy)
         except Exception as exc:
+            if tracing.is_transport_failure(exc):
+                # Already retried by the one retry layer: not tried again here.
+                raise ClusteringFailure(
+                    f"discovery failed: {type(exc).__name__}: "
+                    f"{_truncate_detail(str(exc), max_len=policy.rejection_detail_max_len)}"
+                ) from exc
             error_type = type(exc).__name__
             error_detail = _truncate_detail(
                 str(exc), max_len=policy.rejection_detail_max_len

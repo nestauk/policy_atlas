@@ -303,20 +303,22 @@ class OpenAITaskAgentBackend:
         session_id: uuid.UUID | None,
         metadata: dict[str, Any],
     ) -> Any:
-        """Stream one turn, retrying once only if nothing has arrived yet.
+        """Stream one turn, retrying only while nothing has arrived yet.
 
         In plain terms: the reply reaches the user piece by piece, so a request
         that fails after the first piece cannot be sent again without showing
         the user the same words twice; that failure fails the turn. A passing
         failure *before* the first word of the reply has shown the user
-        nothing, so it is sent once more, as its own traced attempt
-        (deferred.md, the chat stream's missing pre-token retry).
-        "Passing" is the rule every other model call retries on
-        (:func:`tracing._retryable`: a timeout, a dropped connection, a 429 or
-        a 5xx), and the wait before the retry is theirs too.
+        nothing, so it is sent again, each time as its own traced attempt, by
+        the rule every other model call retries on (:class:`tracing.Retries`:
+        a timeout, a dropped connection, a throttle or a 5xx, with the short
+        budget of a person who is waiting).
         """
         logical_call_id = uuid.uuid4().hex[:12]
-        for attempt in (1, 2):
+        retries = tracing.Retries(name="task_agent.turn", step=profile.step)
+        attempt = 0
+        while True:
+            attempt += 1
             started: list[bool] = []
             try:
                 return self._stream_attempt(
@@ -332,10 +334,10 @@ class OpenAITaskAgentBackend:
                     },
                 )
             except Exception as exc:
-                # The same failures traced_attempts retries.
-                if attempt == 2 or started or not tracing._retryable(exc):
+                # The same rule traced_attempts retries by.
+                wait_s = None if started else retries.wait_after(exc)
+                if wait_s is None:
                     raise
-                wait_s = tracing._retry_wait_s(exc)
                 log.warning(
                     "task_agent.turn.pre_token_retry",
                     step=profile.step,
@@ -345,7 +347,6 @@ class OpenAITaskAgentBackend:
                     wait_s=wait_s,
                 )
                 time.sleep(wait_s)
-        raise AssertionError("unreachable: the second attempt returns or raises")
 
     def _stream_attempt(
         self,

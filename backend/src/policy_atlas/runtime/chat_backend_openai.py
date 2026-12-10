@@ -281,15 +281,15 @@ class OpenAIChatBackend(ChatBackend):
         max_output_tokens: int | None,
         on_delta: Callable[[str], None] | None,
     ) -> tuple[str, TokenUsage | None]:
-        """Stream the reply prose, trying once more only if no text has arrived yet.
+        """Stream the reply prose, trying again only while no text has arrived yet.
 
         In plain terms: the reply reaches the user piece by piece, so a failure
         after the first piece fails the answer (sending again would show the
         user the same words twice). A passing failure before the first piece
-        has shown nothing, so the request is sent once more, as its own traced
-        attempt. "Passing" and the wait before the retry are the rule every
-        other model call uses (:func:`tracing._retryable`,
-        :func:`tracing._retry_wait_s`), as in the task agent's streamed turn.
+        has shown nothing, so the request is sent again, each time as its own
+        traced attempt, by the rule every other model call uses
+        (:class:`tracing.Retries`, with the short budget of a person who is
+        waiting), as in the task agent's streamed turn.
 
         Args:
             messages: The request's messages (carried entries included); a
@@ -302,7 +302,10 @@ class OpenAIChatBackend(ChatBackend):
             The reply prose and its token usage.
         """
         logical_call_id = uuid.uuid4().hex[:12]
-        for attempt in (1, 2):
+        retries = tracing.Retries(name="chat.reply", step="chat")
+        attempt = 0
+        while True:
+            attempt += 1
             started: list[bool] = []
             try:
                 return self._reply_attempt(
@@ -318,9 +321,9 @@ class OpenAIChatBackend(ChatBackend):
                     },
                 )
             except Exception as exc:
-                if attempt == 2 or started or not tracing._retryable(exc):
+                wait_s = None if started else retries.wait_after(exc)
+                if wait_s is None:
                     raise
-                wait_s = tracing._retry_wait_s(exc)
                 log.warning(
                     "chat.reply.pre_token_retry",
                     attempt=attempt,
@@ -329,7 +332,6 @@ class OpenAIChatBackend(ChatBackend):
                     wait_s=wait_s,
                 )
                 time.sleep(wait_s)
-        raise AssertionError("unreachable: the second attempt returns or raises")
 
     def _reply_attempt(
         self,

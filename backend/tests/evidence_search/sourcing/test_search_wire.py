@@ -194,7 +194,6 @@ def test_semantic_retry_and_interval(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     OpenAlexLiveBackend("openalex-test-key", fetch=retry_fetch).search_semantic("housing")
     assert len(retry_fetch.calls) == 2
-    assert len(retry_fetch.calls) <= search_live.RETRY_MAX_ATTEMPTS
 
     sleeps.clear()  # the retry half's back-off sleep must not satisfy the interval check
     monkeypatch.setattr(
@@ -291,8 +290,7 @@ def test_a_429_pauses_every_threads_admission(monkeypatch: pytest.MonkeyPatch) -
     # No retry back-off: the only thing that can delay the retry is the pause
     # itself (review finding, 2026-10-09: with the back-off in place the old
     # assertion held with the pause deleted).
-    monkeypatch.setattr(search_live, "RETRY_BACKOFF_S", 0.0)
-    monkeypatch.setattr(search_live, "RATE_LIMIT_BACKOFF_S", 0.0)
+    monkeypatch.setattr(search_live, "_random", lambda: 0.0)
     fetch = ScriptedFetch(
         [search_live.SearchTransportError(429, "api.openalex.org"), {"results": []}]
     )

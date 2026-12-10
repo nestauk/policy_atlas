@@ -20,7 +20,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.stage_vocabulary import STAGE_BY_REGISTRY
-from policy_atlas.core import events, liveness
+from policy_atlas.core import events, liveness, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend, StubEmbeddingBackend
 from policy_atlas.core.inference import InferenceProvider
 from policy_atlas.core.schema import evidence_scope, runs, task_plan
@@ -223,6 +223,19 @@ def _stamp(state: HarnessState) -> dict[str, Any]:
     return {"stage": stage} if stage is not None else {}
 
 
+def _throttled(exc: BaseException) -> str | None:
+    """``"throttled"`` when a call of the step stayed throttled, else ``None``.
+
+    The runner reads this reason and does not run the step again.
+    """
+    return tracing.Throttled.reason if tracing.throttled_in(exc) else None
+
+
+def _throttled_reason(exc: BaseException) -> dict[str, str]:
+    reason = _throttled(exc)
+    return {"reason": reason} if reason is not None else {}
+
+
 def _run_scope_component(
     state: HarnessState,
     context_cls: Callable[..., Any],
@@ -266,7 +279,7 @@ def _run_scope_component(
         # "stage2_supersession_collision") must persist alongside the message —
         # the 013 rule: a persisted rejection must persist its reason, or the
         # halt-and-re-gate is undiagnosable from the record.
-        reason = getattr(exc, "reason", None)
+        reason = getattr(exc, "reason", None) or _throttled(exc)
         payload: dict[str, Any] = {"component": config.component, "error": err, **_stamp(state)}
         if reason is not None:
             payload["reason"] = reason
@@ -710,7 +723,12 @@ def _run_characterise(state: HarnessState) -> HarnessState:
         events.append(
             conn, task_id=task_id, run_id=run_id,
             event_type="component.failed",
-            payload={"component": config.component, "error": exc.error, "coverage": exc.coverage},
+            payload={
+                "component": config.component,
+                "error": exc.error,
+                "coverage": exc.coverage,
+                **_throttled_reason(exc),
+            },
         )
         return {**state, "error": exc.error}
     except Exception as exc:
@@ -721,7 +739,7 @@ def _run_characterise(state: HarnessState) -> HarnessState:
         events.append(
             conn, task_id=task_id, run_id=run_id,
             event_type="component.failed",
-            payload={"component": config.component, "error": err},
+            payload={"component": config.component, "error": err, **_throttled_reason(exc)},
         )
         return {**state, "error": err}
 
@@ -790,6 +808,7 @@ def _run_synthesise(state: HarnessState) -> HarnessState:
                 "component": config.component,
                 "error": exc.error,
                 "blocks_written": exc.blocks_written,
+                **_throttled_reason(exc),
             },
         )
         return {**state, "error": exc.error}
@@ -803,7 +822,7 @@ def _run_synthesise(state: HarnessState) -> HarnessState:
             task_id=task_id,
             run_id=run_id,
             event_type="component.failed",
-            payload={"component": config.component, "error": err},
+            payload={"component": config.component, "error": err, **_throttled_reason(exc)},
         )
         return {**state, "error": err}
 

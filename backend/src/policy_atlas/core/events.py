@@ -21,6 +21,7 @@ from sqlalchemy import Text, cast, func, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from policy_atlas.core import metrics
 from policy_atlas.core.schema import event_log, task
 
 log = structlog.get_logger()
@@ -139,6 +140,7 @@ def append(
             savepoint.rollback()
             if attempt == APPEND_ATTEMPTS - 1:
                 raise
+            metrics.count("events.number_retries")
             _sleep(random.uniform(0.0, APPEND_RETRY_WAIT_S))
     raise AssertionError("unreachable")  # pragma: no cover
 

@@ -8,6 +8,7 @@ and polite-pool mailto values are excluded from cache structures.
 
 import html
 import os
+import random
 import re
 import threading
 import time
@@ -21,6 +22,7 @@ from urllib.parse import parse_qsl, quote, urlparse
 import httpx
 import structlog
 
+from policy_atlas.core import tracing
 from policy_atlas.evidence_search.sourcing.acquire import BackendCaps
 
 log = structlog.get_logger()
@@ -35,8 +37,6 @@ __all__ = (
     "OVERTON_MIN_INTERVAL_S",
     "OpenAlexLiveBackend",
     "OvertonLiveBackend",
-    "RETRY_BACKOFF_S",
-    "RETRY_MAX_ATTEMPTS",
     "SearchTransportError",
     "USER_AGENT",
     "live_search_backends",
@@ -58,16 +58,11 @@ OVERTON_MIN_INTERVAL_S = 1.2
 # if a fixed gap ever proves too blunt.
 OPENALEX_MIN_INTERVAL_S = 0.2
 OPENALEX_SEMANTIC_MIN_INTERVAL_S = 1.0
-# Transient-failure retry (see ``_TransportMixin._request_json``). Four attempts
-# with a doubling wait: try, wait 1s, try, wait 2s, try, wait 4s, try, give up.
-# OpenAlex returns 500/504 in bursts under load, and a burst usually outlasts a
-# single short wait — one flat retry gave up while the API was still coming
-# back. Worst case a dead host costs 7s of waiting before the call fails (35s for repeated
-# 429s, which wait 5s, 10s and 20s: RATE_LIMIT_BACKOFF_S).
-RETRY_BACKOFF_S = 1.0
-# A 429 means "too many requests": wait longer than for other errors (5 s, 10 s, 20 s).
-RATE_LIMIT_BACKOFF_S = 5.0
-RETRY_MAX_ATTEMPTS = 4
+# Retries follow the one retry rule (``core/tracing.py``, see
+# ``_TransportMixin._request_json``): a timeout, a dropped connection or a
+# 500/502/503/504 is tried up to three times with short random waits; a 429
+# ("too many requests") waits growing random times for at least 90 s in total,
+# obeying a ``Retry-After`` header up to 30 s.
 # A 429 means the provider is refusing the current rate, which with concurrent
 # callers is the backend's whole pacing, not one thread's. The refused thread
 # backs off (above) and every thread's next admission is pushed this far out.
@@ -105,6 +100,8 @@ OA_SELECT: tuple[str, ...] = (
 
 _sleep = time.sleep
 _monotonic = time.monotonic
+#: A number in [0, 1) that sets each retry wait; tests fix it.
+_random = random.random
 
 _Fetch = Callable[[str, dict[str, str]], Any]
 _SearchCacheKey = tuple[str, str, str, tuple[tuple[str, str], ...]]
@@ -276,6 +273,12 @@ class _TransportMixin:
             if cached is not None:
                 return cached
 
+        retries = tracing.Retries(
+            name=f"search {host}",
+            classify=_failure_kind,
+            rand=_random,
+            provider="overton" if host == _host_from_url(OVERTON_HOST) else "openalex",
+        )
         attempts = 0
         while True:
             paced_at = time.perf_counter()
@@ -290,8 +293,18 @@ class _TransportMixin:
             except Exception as exc:
                 redacted = _redacted_error(exc, host)
                 _log_request(host, sent_at, redacted.status_code, sent_at - paced_at)
-                retryable = _is_retryable_error(exc, redacted)
-                if attempts + 1 >= RETRY_MAX_ATTEMPTS or not retryable:
+                try:
+                    wait_s = retries.wait_after(exc)
+                except tracing.Throttled as throttled:
+                    # Built anew, so the provider's own error (its URL carries
+                    # the key) is not chained to what the caller sees.
+                    wait_s = None
+                    cause: BaseException | None = tracing.Throttled(
+                        name=throttled.name, waited_s=throttled.waited_s
+                    )
+                else:
+                    cause = None
+                if wait_s is None:
                     log.warning(
                         "search.http_failed",
                         host=host,
@@ -299,7 +312,7 @@ class _TransportMixin:
                         attempts=attempts + 1,
                         params=_loggable_params(params),
                     )
-                    raise redacted from None
+                    raise redacted from cause
                 log.warning(
                     "search.http_retry",
                     host=host,
@@ -308,8 +321,7 @@ class _TransportMixin:
                 )
                 if redacted.status_code == 429:
                     self._pause_admission(RATE_LIMIT_PAUSE_S)
-                backoff_s = RATE_LIMIT_BACKOFF_S if redacted.status_code == 429 else RETRY_BACKOFF_S
-                _sleep(backoff_s * 2**attempts)
+                _sleep(wait_s)
                 if overton_retry_wait and redacted.status_code == 429:
                     _sleep(OVERTON_MIN_INTERVAL_S)
                 attempts += 1
@@ -1090,12 +1102,26 @@ def _status_code(exc: Exception) -> int | None:
     return None
 
 
-def _is_retryable_error(exc: Exception, redacted: SearchTransportError) -> bool:
-    if isinstance(exc, httpx.TimeoutException):
-        return True
-    if isinstance(exc, SearchTransportError) and redacted.status_code is None:
-        return True
-    return redacted.status_code in _RETRYABLE_STATUSES
+def _failure_kind(exc: BaseException) -> tracing.FailureKind | None:
+    """How the one retry rule treats a failed search request.
+
+    A 429 is a throttle. A timeout, a dropped or refused connection, a request
+    that never got an answer, and a 500/502/503/504 are transient. Anything
+    else (a 400, a refused key) would fail the same way again.
+    """
+    if isinstance(exc, httpx.TransportError):
+        return "transient"
+    if isinstance(exc, SearchTransportError):
+        status: int | None = exc.status_code
+    elif isinstance(exc, httpx.HTTPStatusError):
+        status = int(exc.response.status_code)
+    else:
+        return None
+    if status == 429:
+        return "throttle"
+    if status is None or status in _RETRYABLE_STATUSES:
+        return "transient"
+    return None
 
 
 def _json_object(data: Any, host: str) -> dict[str, Any]:
@@ -1147,10 +1173,6 @@ CROSSREF_URL = "https://api.crossref.org/works/{doi}"
 CROSSREF_TIMEOUT_S = 5.0
 #: Crossref's polite pool allows about 3 requests at once.
 CROSSREF_WORKERS = 3
-#: The wait before the one retry after a 429 when Crossref sends no Retry-After,
-#: and the longest Retry-After honoured.
-CROSSREF_RETRY_S = 1.0
-CROSSREF_RETRY_MAX_S = 10.0
 
 _TAG = re.compile(r"<[^>]+>")
 
@@ -1174,8 +1196,9 @@ def crossref_abstracts(dois: list[str], *, client: httpx.Client | None = None) -
         dois: DOIs, bare (``10.1/abc``).
         client: Optional HTTP client (tests pass one with a mock transport).
 
-    A 429 (too many requests) is retried once, after its Retry-After or
-    :data:`CROSSREF_RETRY_S`. One summary line is logged per call.
+    A failed lookup is retried by the one retry rule, as a search is (a 429,
+    a timeout, a dropped connection, a server error). One summary line is
+    logged per call.
 
     Returns:
         DOI → plain-text abstract, for the DOIs Crossref had one for.
@@ -1187,16 +1210,20 @@ def crossref_abstracts(dois: list[str], *, client: httpx.Client | None = None) -
     def one(doi: str) -> tuple[str, str | None, bool]:
         """``(doi, abstract or None, whether the lookup failed)``."""
         url = CROSSREF_URL.format(doi=quote(doi, safe="/"))
+        retries = tracing.Retries(
+            name="crossref", classify=_failure_kind, rand=_random, provider="crossref"
+        )
         try:
-            response = http.get(url)
-            if response.status_code == 429:
+            while True:
                 try:
-                    wait = float(response.headers.get("Retry-After", CROSSREF_RETRY_S))
-                except ValueError:
-                    wait = CROSSREF_RETRY_S
-                time.sleep(min(max(wait, 0.0), CROSSREF_RETRY_MAX_S))
-                response = http.get(url)
-            response.raise_for_status()
+                    response = http.get(url)
+                    response.raise_for_status()
+                    break
+                except Exception as exc:  # noqa: BLE001 - sorted by the retry rule
+                    wait_s = retries.wait_after(exc)
+                    if wait_s is None:
+                        raise
+                    _sleep(wait_s)
             jats = response.json().get("message", {}).get("abstract")
         except Exception as exc:  # noqa: BLE001 - a missing abstract is not an error
             log.debug("crossref.abstract_failed", doi=doi, error_type=type(exc).__name__)

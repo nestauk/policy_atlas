@@ -244,7 +244,7 @@ def test_a_stream_cut_off_hands_out_its_text_then_raises_answer_cut_off() -> Non
     assert pieces == ["cut ", "off"]
     assert stream.usage == _TOKENS
     assert (caught.value.label, caught.value.usage) == ("test stream", _TOKENS)
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_a_refused_stream_raises_model_refusal_when_the_loop_ends() -> None:
@@ -253,7 +253,7 @@ def test_a_refused_stream_raises_model_refusal_when_the_loop_ends() -> None:
     with pytest.raises(ModelRefusal) as caught:
         list(stream)
     assert caught.value.label == "test stream"
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def _parse(client: openai.OpenAI) -> Any:
@@ -279,7 +279,7 @@ def test_parse_structured_cut_off_raises_answer_cut_off_and_logs_usage() -> None
         _parse(client)
     assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
     assert [entry["event"] for entry in logs] == ["test.usage"]
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_parse_structured_refusal_raises_model_refusal() -> None:
@@ -345,7 +345,7 @@ def test_a_streamed_structured_call_cut_off_raises_answer_cut_off_and_logs_usage
         _parse_streamed(client)
     assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
     assert [entry["event"] for entry in logs] == ["test.usage"]
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 class _SilentAfter(httpx.SyncByteStream):
@@ -360,7 +360,7 @@ class _SilentAfter(httpx.SyncByteStream):
         raise httpx.ReadTimeout("no piece within the timeout")
 
 
-def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_not_tried_again_here(
+def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_a_passing_failure(
 ) -> None:
     events = [event.to_dict() for event in text_stream_events(['{"text": '], usage=_USAGE)[:-1]]
     client, _sent = _client(
@@ -371,7 +371,8 @@ def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_not_tried_aga
 
     with pytest.raises(httpx.ReadTimeout) as caught:
         _parse_streamed(client)
-    assert not tracing._retryable(caught.value)
+    # The one retry layer sends it again; no text of a structured call reached anyone.
+    assert tracing.failure_kind(caught.value) == "transient"
 
 
 def test_send_turn_cut_off_raises_answer_cut_off() -> None:
@@ -408,7 +409,7 @@ def test_a_failed_stream_raises_a_provider_error_that_is_not_tried_again(final: 
     with pytest.raises(openai.APIError) as caught:
         next(pieces)
     assert not isinstance(caught.value, openai.APIConnectionError)
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_a_stream_with_no_final_event_raises_a_connection_error() -> None:
@@ -416,7 +417,7 @@ def test_a_stream_with_no_final_event_raises_a_connection_error() -> None:
 
     with pytest.raises(openai.APIConnectionError) as caught:
         list(stream)
-    assert tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) == "transient"
 
 
 @pytest.mark.parametrize("call", [send_turn, stream_turn])
@@ -443,7 +444,7 @@ def test_a_failed_answer_raises_a_provider_error_with_its_message() -> None:
 
     with pytest.raises(openai.APIError, match="The model failed") as caught:
         send_turn(client, label="test turn", model="gpt-test", messages=[])
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_an_answer_stopped_by_the_content_filter_raises_model_refusal() -> None:

@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import contextvars
 import os
+import random
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, Future
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
@@ -25,7 +26,7 @@ import openai
 import structlog
 from langfuse import Langfuse, propagate_attributes
 
-from policy_atlas.core import embeddings, liveness
+from policy_atlas.core import embeddings, liveness, metrics
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.posthog_ai import context as posthog_ai_context
 from policy_atlas.core.usage import UsageResult, usage_details, usage_metadata
@@ -42,15 +43,26 @@ _ObservationType = Literal["embedding", "generation", "span", "tool"]
 
 log = structlog.get_logger()
 
-#: Attempts per model call under :func:`traced_attempts`: the call and two retries
-#: (one retry is too few: two consecutive stalls on one step can lose a whole run, and
-#: stalls measured 4 to 6% per call on Bedrock).
-#: The OpenAI clients never retry on their own (``max_retries=0``).
+#: Attempts for one call that times out, loses its connection or meets a server
+#: error, across every layer: the call and two retries (one retry is too few: two
+#: consecutive stalls on one step can lose a whole run, and stalls measured 4 to
+#: 6% per call on Bedrock). The OpenAI clients never retry on their own
+#: (``max_retries=0``), and no caller retries these failures again.
 MODEL_CALL_ATTEMPTS = 3
-#: The longest wait before the retry that a provider's ``Retry-After`` header can ask for.
-RETRY_AFTER_CAP_S = 30.0
-#: The wait before the retry when the provider names none.
-DEFAULT_RETRY_WAIT_S = 1.0
+#: The ceiling of the first random wait after a timeout or a dropped connection;
+#: each later ceiling doubles.
+TRANSIENT_WAIT_S = 1.0
+#: Seconds of waiting a throttled call is given in total before it fails with
+#: :class:`Throttled`: the provider's quota window is one minute, so the waits
+#: span more than one window.
+THROTTLE_BUDGET_S = 90.0
+#: The same budget for a call a person is waiting for (chat, a Task Agent turn).
+WAITING_BUDGET_S = 20.0
+#: The ceiling of the first random wait after a throttle; each later ceiling
+#: doubles, up to :data:`THROTTLE_WAIT_CAP_S`.
+THROTTLE_WAIT_S = 2.0
+#: The highest ceiling of one random wait after a throttle.
+THROTTLE_WAIT_CAP_S = 30.0
 
 
 def submit_with_context[T](
@@ -197,58 +209,269 @@ def traced_call[T](
         return result
 
 
-_RETRYABLE_BOTOCORE_CODES = frozenset(
-    {
-        "ThrottlingException",
-        "TooManyRequestsException",
-        "ServiceUnavailableException",
-        "ModelNotReadyException",
-    }
-)
+_THROTTLE_BOTOCORE_CODES = frozenset({"ThrottlingException", "TooManyRequestsException"})
+_PASSING_BOTOCORE_CODES = frozenset({"ServiceUnavailableException", "ModelNotReadyException"})
+#: Words in a provider's error code or type that mean "rate limited".
+_RATE_LIMIT_WORDS = ("rate_limit", "ratelimit", "throttl", "too_many_requests")
+
+#: How a failed request is retried: ``throttle`` (the provider's rate limit) or
+#: ``transient`` (a timeout, a dropped connection, a server error).
+FailureKind = Literal["throttle", "transient"]
 
 
-def _retryable(exc: BaseException) -> bool:
-    """Whether a failed model request is worth one more try.
+class Throttled(Exception):  # noqa: N818 - named for what the provider said
+    """A call the provider kept refusing for its rate limit, after every wait it was given.
 
-    The same failures the OpenAI SDK would retry on its own: a
-    timeout, a dropped connection, "too many requests" (429) and a server
-    error (5xx). Anything else (a bad request, a refused key, an answer that
-    does not parse) would fail the same way again. On the Bedrock routes the
-    botocore equivalents count too: a throttle or not-ready error code, a read
-    or connect timeout and an unreachable endpoint.
+    A fan-out fails the one item, as an item fails for any other error; the
+    runner does not run a step again for it (``reason`` names it).
+
+    Args:
+        name: The call's name.
+        waited_s: The seconds the call waited in total before giving up.
     """
-    # The bedrock-claude backend runs botocore
-    # with max_attempts=1, so its passing failures must be retried here.
+
+    reason = "throttled"
+
+    def __init__(self, *, name: str, waited_s: float) -> None:
+        super().__init__(f"{name}: still throttled after waiting {waited_s:.0f} s")
+        self.name = name
+        self.waited_s = waited_s
+
+
+def failure_kind(exc: BaseException) -> FailureKind | None:
+    """Whether a failed model request is worth sending again, and by which rule.
+
+    A throttle: "too many requests" (429), a Bedrock throttling code, or a rate
+    limit reported inside a streamed answer (a plain ``openai.APIError`` whose
+    code or type says so, including a failed response). Transient: a timeout,
+    a dropped connection (also part-way through a stream) and a server error
+    (5xx), and Bedrock's not-ready codes. Anything else (a bad request, a
+    refused key, an answer that does not parse) would fail the same way again.
+
+    Args:
+        exc: The error the request raised.
+
+    Returns:
+        ``throttle``, ``transient``, or ``None`` when it is not worth retrying.
+    """
+    # The bedrock-claude backend runs botocore with max_attempts=1, so its
+    # passing failures are retried here.
     if isinstance(exc, botocore.exceptions.ClientError):
-        return exc.response.get("Error", {}).get("Code") in _RETRYABLE_BOTOCORE_CODES
+        code = exc.response.get("Error", {}).get("Code")
+        if code in _THROTTLE_BOTOCORE_CODES:
+            return "throttle"
+        return "transient" if code in _PASSING_BOTOCORE_CODES else None
     if isinstance(
         exc,
         botocore.exceptions.ReadTimeoutError
         | botocore.exceptions.ConnectTimeoutError
         | botocore.exceptions.EndpointConnectionError,
     ):
-        return True
-    if isinstance(exc, openai.APITimeoutError | openai.APIConnectionError | openai.RateLimitError):
-        return True
-    return isinstance(exc, openai.APIStatusError) and exc.status_code >= 500
+        return "transient"
+    if isinstance(exc, openai.APIConnectionError) or _is_httpx_transport_error(exc):
+        return "transient"
+    if isinstance(exc, openai.APIStatusError):
+        if exc.status_code == 429:
+            return "throttle"
+        return "transient" if exc.status_code >= 500 else None
+    if isinstance(exc, openai.APIError):
+        said = f"{exc.code or ''} {exc.type or ''}".lower()
+        return "throttle" if any(word in said for word in _RATE_LIMIT_WORDS) else None
+    return None
 
 
-def _retry_wait_s(exc: BaseException) -> float:
-    """Seconds to wait before the retry.
+def _is_httpx_transport_error(exc: BaseException) -> bool:
+    # A streamed answer that drops or goes silent part-way raises the HTTP
+    # library's own error. Matched by name: only the live transports import an
+    # HTTP client (the egress guard).
+    return any(
+        cls.__name__ == "TransportError" and cls.__module__.startswith("httpx")
+        for cls in type(exc).__mro__
+    )
 
-    A 429 that carries a ``Retry-After`` header (a number of seconds) is
-    honoured up to :data:`RETRY_AFTER_CAP_S`; every other case waits
-    :data:`DEFAULT_RETRY_WAIT_S`.
+
+def is_transport_failure(exc: BaseException) -> bool:
+    """Whether the one retry layer has already retried this failure.
+
+    A caller with its own second try (a per-item retry, ``call_with_retry``)
+    asks this and does not send the request again: the layer here already
+    did, as often as the rule allows.
+
+    Args:
+        exc: The error a call raised.
+
+    Returns:
+        True for a throttle, a timeout, a dropped connection or a server error,
+        and for :class:`Throttled`.
     """
-    if isinstance(exc, openai.RateLimitError):
-        header = exc.response.headers.get("retry-after")
-        if header is not None:
-            try:
-                seconds = float(header)
-            except ValueError:  # an HTTP date, not seconds: use the default
-                return DEFAULT_RETRY_WAIT_S
-            return min(max(seconds, 0.0), RETRY_AFTER_CAP_S)
-    return DEFAULT_RETRY_WAIT_S
+    return isinstance(exc, Throttled) or failure_kind(exc) is not None
+
+
+def throttled_in(exc: BaseException) -> bool:
+    """Whether :class:`Throttled` is the error or among the errors that caused it.
+
+    Args:
+        exc: The error a step ended with.
+
+    Returns:
+        True when the step failed because a call stayed throttled.
+    """
+    seen: BaseException | None = exc
+    while seen is not None:
+        if isinstance(seen, Throttled):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
+def retry_after_s(exc: BaseException) -> float | None:
+    """The wait a provider's ``Retry-After`` header asks for, at most 30 s.
+
+    Read by the one ``Retry-After`` parser
+    (``fetch_live.retry_after_seconds``): whole seconds or an HTTP date.
+
+    Args:
+        exc: An error that may carry the provider's response.
+
+    Returns:
+        Seconds, or ``None`` when the error has no usable header.
+    """
+    from policy_atlas.evidence_search.sourcing.fetch_live import retry_after_seconds
+
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    return retry_after_seconds(headers.get("retry-after"), now=datetime.now(UTC))
+
+
+_PERSON_WAITING: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "person_waiting", default=False
+)
+
+
+@contextmanager
+def person_waiting() -> Iterator[None]:
+    """Mark the calls made inside the block as made for a person who is waiting.
+
+    Such calls give a throttle :data:`WAITING_BUDGET_S` of waiting, not
+    :data:`THROTTLE_BUDGET_S`. The API marks every request this way; walks run
+    on their own threads and are not marked.
+    """
+    token = _PERSON_WAITING.set(True)
+    try:
+        yield
+    finally:
+        _PERSON_WAITING.reset(token)
+
+
+def throttle_budget_s(step: str | None = None) -> float:
+    """Seconds of waiting a throttled call is given in total.
+
+    :data:`THROTTLE_BUDGET_S`, cut to the step's own request timeout when that
+    is shorter (the waits end with the step's timeout), and to
+    :data:`WAITING_BUDGET_S` when a person is waiting.
+
+    Args:
+        step: The model route's step name, or ``None`` for a call that is not
+            a model step (a search, an embedding).
+
+    Returns:
+        The budget in seconds.
+    """
+    budget = THROTTLE_BUDGET_S
+    if step is not None:
+        from policy_atlas.core.model_routes import route
+
+        # A name that is not a route step has no timeout of its own.
+        with suppress(RuntimeError):
+            budget = min(budget, route().timeout_for(step))
+    if _PERSON_WAITING.get():
+        budget = min(budget, WAITING_BUDGET_S)
+    return budget
+
+
+class Retries:
+    """The one retry rule, applied failure by failure to one logical call.
+
+    In plain terms: after a timeout, a dropped connection or a server error the
+    call is sent again after a short random wait, up to
+    :data:`MODEL_CALL_ATTEMPTS` attempts. After a throttle it is sent again
+    after a random wait whose ceiling doubles each time ("full jitter", so
+    calls throttled together do not all come back together), until the waits
+    add up to the throttle budget; a ``Retry-After`` header (up to 30 s) is
+    obeyed instead of the random wait. A throttle that outlasts the budget
+    raises :class:`Throttled`.
+
+    Args:
+        name: The call's name, for :class:`Throttled` and the log.
+        step: The model route's step, which may shorten the throttle budget.
+        budget_s: The throttle budget; ``None`` takes :func:`throttle_budget_s`.
+        classify: Sorts a failure into a :data:`FailureKind`, or ``None``.
+        retry_after: The wait a failure asks for, or ``None``.
+        rand: A number in [0, 1); tests pass a fixed one.
+        provider: Who answers the call, for the metrics.
+    """
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        step: str | None = None,
+        budget_s: float | None = None,
+        classify: Callable[[BaseException], FailureKind | None] = failure_kind,
+        retry_after: Callable[[BaseException], float | None] = retry_after_s,
+        rand: Callable[[], float] = random.random,
+        provider: metrics.Provider = "model",
+    ) -> None:
+        self._name = name
+        self._step = step
+        self._budget_s = throttle_budget_s(step) if budget_s is None else budget_s
+        self._classify = classify
+        self._retry_after = retry_after
+        self._rand = rand
+        self._provider = provider
+        self._transient_failures = 0
+        self._throttles = 0
+        self.waited_s = 0.0
+
+    def wait_after(self, exc: BaseException) -> float | None:
+        """Seconds to wait before sending the call again, or ``None`` to give up.
+
+        Args:
+            exc: The error the last attempt raised.
+
+        Returns:
+            The wait, or ``None`` when the caller should raise ``exc``.
+
+        Raises:
+            Throttled: The call was throttled again after its whole budget.
+        """
+        kind = self._classify(exc)
+        if kind == "transient":
+            self._transient_failures += 1
+            if self._transient_failures >= MODEL_CALL_ATTEMPTS:
+                return None
+            ceiling = TRANSIENT_WAIT_S * 2 ** (self._transient_failures - 1)
+            return self._retry(ceiling * self._rand())
+        if kind == "throttle":
+            metrics.count("provider.throttles", provider=self._provider, step=self._step)
+            left = self._budget_s - self.waited_s
+            if left <= 0:
+                raise Throttled(name=self._name, waited_s=self.waited_s) from exc
+            self._throttles += 1
+            asked = self._retry_after(exc)
+            if asked is None:
+                ceiling = min(THROTTLE_WAIT_S * 2 ** (self._throttles - 1), THROTTLE_WAIT_CAP_S)
+                asked = ceiling * self._rand()
+            wait_s = min(asked, left)
+            self.waited_s += wait_s
+            return self._retry(wait_s)
+        return None
+
+    def _retry(self, wait_s: float) -> float:
+        metrics.count("provider.retries", provider=self._provider, step=self._step)
+        return wait_s
 
 
 @dataclass
@@ -344,12 +567,12 @@ def traced_attempts[T](
 ) -> T:
     """Run one model call with traced retries, each attempt its own generation.
 
-    In plain terms: the request is sent; if it times out or fails for a passing
-    reason (see :func:`_retryable`) it is sent again after a short wait, up to
-    :data:`MODEL_CALL_ATTEMPTS` attempts (three today). Every attempt opens
-    its own Langfuse generation and, before
-    the request goes out, stamps it with the step name, the attempt number
-    (1 to :data:`MODEL_CALL_ATTEMPTS`) and a call id the attempts share. A
+    In plain terms: the request is sent; if it fails for a passing reason it is
+    sent again by the one retry rule (:class:`Retries`): a timeout or a dropped
+    connection up to :data:`MODEL_CALL_ATTEMPTS` attempts, a throttle until its
+    waits reach the throttle budget. Every attempt opens its own Langfuse
+    generation and, before the request goes out, stamps it with the step name,
+    the attempt number (from 1) and a call id the attempts share. A
     request that never comes back is therefore still visible and countable. A
     failed attempt's generation is marked ``ERROR`` with the error class and
     message. Each attempt runs in its own :func:`request_id_scope`, so its
@@ -371,22 +594,27 @@ def traced_attempts[T](
             added to the attempt's metadata, not put in its place.
         after: Optional callback for extra work on the successful attempt
             before its observation closes (trace scores, for example).
-        sleep: Waits before the retry; tests pass a fake.
+        sleep: Waits before the retry; tests pass a fake that does not wait.
 
     Returns:
         The value returned by ``call`` on the attempt that succeeded.
 
     Raises:
         Exception: Whatever the last attempt raised: a failure that is not
-            worth retrying is raised at once; a retryable one is raised after
-            the last of the :data:`MODEL_CALL_ATTEMPTS` attempts also fails.
+            worth retrying is raised at once; a timeout or a dropped connection
+            after the last of the :data:`MODEL_CALL_ATTEMPTS` attempts.
+        Throttled: The provider still refused the call after the throttle budget.
     """
     logical_call_id = uuid.uuid4().hex[:12]
-    for attempt in range(1, MODEL_CALL_ATTEMPTS + 1):
+    retries = Retries(name=name, step=step)
+    attempt = 0
+    while True:
+        attempt += 1
         verb = _verb(step)
         if verb is not None:
             liveness.publish_verb(verb)
         liveness.model_call_opened()
+        metrics.count("provider.calls", provider="model", step=step)
         try:
             try:
                 if client is None:
@@ -424,9 +652,10 @@ def traced_attempts[T](
             finally:
                 liveness.model_call_closed()
         except Exception as exc:
-            if attempt == MODEL_CALL_ATTEMPTS or not _retryable(exc):
+            metrics.count("provider.errors", provider="model", step=step)
+            wait_s = retries.wait_after(exc)
+            if wait_s is None:
                 raise
-            wait_s = _retry_wait_s(exc)
             log.warning(
                 "model_call.retry",
                 step=step,
@@ -437,7 +666,6 @@ def traced_attempts[T](
                 wait_s=wait_s,
             )
             sleep(wait_s)
-    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
 @contextmanager

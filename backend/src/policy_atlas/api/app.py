@@ -422,7 +422,11 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
             http_path=request.url.path,
         )
         try:
-            return await call_next(request)
+            # A person is waiting for whatever this request asks a model:
+            # such calls get the short throttle budget. Walks run on their own
+            # threads and do not inherit it.
+            with tracing.person_waiting():
+                return await call_next(request)
         finally:
             structlog.contextvars.clear_contextvars()
 

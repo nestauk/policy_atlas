@@ -724,31 +724,19 @@ def _stalls_then(answers: list[BaselineWire | None]) -> Any:
     return answer
 
 
-def test_a_writer_stream_that_goes_silent_once_is_sent_again_and_stored(
+def test_a_writer_stream_that_goes_silent_is_not_sent_again_by_the_writer(
     conn: Connection,
 ) -> None:
+    # The one retry layer under the backend's call already sent it again.
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
     reply = _baseline([_sentence("About it.", "own", [])])
     backend = StubReadsBackend(answers={"baseline_write": _stalls_then([None, reply])})
 
-    _write(conn, task_id, walk, backend)
-
-    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
-    assert artefact_out(conn, task_id) is not None
-
-
-def test_a_writer_stream_that_goes_silent_twice_fails_the_write_after_two_calls(
-    conn: Connection,
-) -> None:
-    task_id, walk = _walk(conn)
-    _papers(conn, task_id, walk)
-    backend = StubReadsBackend(answers={"baseline_write": _stalls_then([None, None, None])})
-
     with pytest.raises(WriteFailed):
         _write(conn, task_id, walk, backend)
 
-    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"]
 
 
 def test_a_writer_answer_with_the_wrong_sections_is_asked_for_once_more(

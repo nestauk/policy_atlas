@@ -179,7 +179,8 @@ def test_a_reply_that_fails_before_its_first_piece_is_tried_again(
     assert deltas == ["Hello ", "world."]
     assert result["answer"] is not None
     assert result["answer"].prose == "Hello world."
-    assert waits == [1.0]
+    [wait] = waits
+    assert 0 <= wait <= 1.0
 
 
 def test_a_reply_that_fails_after_its_first_piece_is_not_tried_again(

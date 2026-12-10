@@ -936,6 +936,9 @@ def _run_windows(
 
     retry_count = 0
     for key in list(errors):
+        if tracing.is_transport_failure(errors[key]):
+            # A transport failure was already retried by the one retry layer.
+            continue
         if not budget.reserve():
             continue
         retry_count += 1

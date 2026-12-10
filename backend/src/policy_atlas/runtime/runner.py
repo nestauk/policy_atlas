@@ -545,6 +545,8 @@ class _AttemptOutcome:
     wall_clock_s: float
     headline_counts: dict[str, Any]
     error: str | None
+    # A call of the step stayed throttled: the step is not run again for it.
+    throttled: bool = False
 
 
 @dataclass
@@ -1642,7 +1644,7 @@ def _run_plan_impl(
             )
             attempts.append(attempt)
             most_recent_attempted_run_id = attempt.run_id
-            if attempt.status == "succeeded":
+            if attempt.status == "succeeded" or attempt.throttled:
                 break
             if attempt_index < retry_cap:
                 flagged_events.append(
@@ -4066,7 +4068,7 @@ def _run_component_rerun(
             capability_run_id=capability_run_id,
         )
         attempts.append(attempt)
-        if attempt.status == "succeeded":
+        if attempt.status == "succeeded" or attempt.throttled:
             break
         if attempt_index < retry_cap:
             flagged_events.append(
@@ -4343,7 +4345,7 @@ def _run_segment_reentry(
             )
             attempts.append(attempt)
             most_recent_attempted_run_id = attempt.run_id
-            if attempt.status == "succeeded":
+            if attempt.status == "succeeded" or attempt.throttled:
                 break
             if attempt_index < retry_cap:
                 flagged_events.append(
@@ -6399,6 +6401,7 @@ def _run_step_attempt(
             wall_clock_s=wall_clock_s,
             headline_counts=headline_counts,
             error=error,
+            throttled=tracing.throttled_in(exc),
         )
     wall_clock_s = time.monotonic() - started
 
@@ -6439,12 +6442,16 @@ def _run_step_attempt(
         usage_totals=usage_totals,
         headline_counts=headline_counts,
     )
+    failed = _find_component_payload(
+        log_entries, registry_component, event_type="component.failed", run_id=run_id
+    )
     return _AttemptOutcome(
         run_id=run_id,
         status="failed",
         wall_clock_s=wall_clock_s,
         headline_counts=headline_counts,
         error=failure_error,
+        throttled=failed is not None and failed.get("reason") == tracing.Throttled.reason,
     )
 
 

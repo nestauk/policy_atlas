@@ -1108,16 +1108,6 @@ def _repair_summaries(
     return repaired
 
 
-def _stream_went_silent(exc: Exception) -> bool:
-    # A streamed answer that goes silent part-way fails as a raw httpx transport error,
-    # which the client does not resend (it resends only what fails before the stream
-    # starts). Matched by name: this package imports no HTTP client (the egress guard).
-    return any(
-        cls.__name__ == "TransportError" and cls.__module__.startswith("httpx")
-        for cls in type(exc).__mro__
-    )
-
-
 def write_sections[W: BaseModel](
     conn: Connection,
     *,
@@ -1202,7 +1192,7 @@ def write_sections[W: BaseModel](
         ),
         with_summaries,
         final_check=in_order,
-        retry_errors=_stream_went_silent,
+        retry_errors=False,
         event="written",
     )
     for call_usage in outcome.usages:

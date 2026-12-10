@@ -390,6 +390,9 @@ def _run_classification_calls(
 
     retries = 0
     for doc_index in list(errors):
+        if tracing.is_transport_failure(errors[doc_index]):
+            # A transport failure was already retried by the one retry layer.
+            continue
         retries += 1
         try:
             wire, usage = classify_in_slot(docs[doc_index].payload)

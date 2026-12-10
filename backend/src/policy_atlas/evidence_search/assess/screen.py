@@ -606,6 +606,9 @@ def _run_stage1_calls(
                 batch_errors[key] = exc
 
         for key in list(batch_errors):
+            if tracing.is_transport_failure(batch_errors[key]):
+                # A transport failure was already retried by the one retry layer.
+                continue
             if not budget.reserve():
                 continue
             retry_count[0] += 1
@@ -1224,6 +1227,9 @@ def _run_stage2_reps(
 
     retry_count = 0
     for doc_index in list(errors):
+        if tracing.is_transport_failure(errors[doc_index]):
+            # A transport failure was already retried by the one retry layer.
+            continue
         if not budget.reserve():
             continue
         retry_count += 1

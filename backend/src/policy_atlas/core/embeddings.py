@@ -299,7 +299,13 @@ class OpenAIEmbeddingBackend:
         return vectors
 
     def _create_embeddings_with_backoff(self, texts: list[str]) -> Any:
-        for attempt in range(EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS):
+        # The one retry layer (``core/tracing.py``) sends the request again after
+        # a timeout, a dropped connection or a server error. Imported here: the
+        # tracing module imports this one.
+        from policy_atlas.core import tracing
+
+        retries = tracing.Retries(name="embedding", provider="embedding")
+        while True:
             try:
                 return self._client.embeddings.create(
                     model=EMBEDDING_MODEL,
@@ -310,42 +316,19 @@ class OpenAIEmbeddingBackend:
                 )
             except RateLimitError as exc:
                 # "Too many requests" is the caller's to wait out.
-                raise Throttled(provider="openai", retry_after_s=_retry_after_s(exc)) from exc
-            except (APITimeoutError, APIConnectionError, APIStatusError) as exc:
-                # Retry a timeout, a dropped connection and a server error (5xx)
-                # with the same backoff. The client no longer retries on its own
-                # , so this loop covers them.
-                if isinstance(exc, APIStatusError) and exc.status_code < 500:
+                raise Throttled(
+                    provider="openai", retry_after_s=tracing.retry_after_s(exc)
+                ) from exc
+            except Exception as exc:
+                delay_s = retries.wait_after(exc)
+                if delay_s is None:
                     raise
-                if attempt == EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS - 1:
-                    raise
-                delay_s = _embedding_rate_limit_delay_s(attempt)
                 log.warning(
                     "embedding.openai_retry",
                     error=type(exc).__name__,
-                    attempt=attempt + 1,
-                    max_attempts=EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS,
                     sleep_s=delay_s,
                 )
                 _sleep(delay_s)
-
-        raise RuntimeError("unreachable embedding retry state")
-
-
-def _retry_after_s(exc: Exception) -> float | None:
-    """The ``Retry-After`` seconds on a provider error's response, if it gave one."""
-    response = getattr(exc, "response", None)
-    headers = getattr(response, "headers", None)
-    if headers is None:
-        return None
-    value = headers.get("retry-after")
-    try:
-        seconds = float(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
-    if seconds is None or not math.isfinite(seconds) or seconds < 0:
-        return None
-    return seconds
 
 
 class CohereEmbeddingBackend:
