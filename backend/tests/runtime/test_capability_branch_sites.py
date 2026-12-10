@@ -27,9 +27,6 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/runner.py", "_finish_run"): (
         1, "done 1.2: a toc walk abandons its item-search children, as a longlist walk"
     ),
-    ("api/routers/common.py", "_latest_run_row"): (
-        1, "done 1.2: a ToC task's latest run leaves out child walks, as OS"
-    ),
     ("runtime/agent.py", "persist_approved_plan"): (
         1, "done 1.2: a TocPlan writes purpose='toc', context.toc_walk='draft'"
     ),
@@ -43,7 +40,7 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         "follow-ons stay OS-only",
     ),
     ("api/routers/task_agent.py", "get_plan"): (1, "done 1.3: a ToC branch before it"),
-    ("api/routers/task_agent.py", "patch_plan"): (
+    ("api/routers/task_agent.py", "_apply_patch"): (
         1, "done 1.3: ToC refused 422 before it (the plan is set through the Task Agent)"
     ),
     # Left for later steps.
@@ -63,7 +60,7 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         1, "right for ToC: a source must be an Evidence search; increment 7 adds options"
     ),
     # Right for a theory of change as they stand.
-    ("api/routers/common.py", "task_out"): (1, "OS-only: has_longlist"),
+    ("api/routers/common.py", "task_outs"): (1, "OS-only: has_longlist"),
     ("api/longlist_actions.py", "admit_longlist_action"): (1, "OS-only route: ToC refused"),
     ("api/longlist_start.py", "admit_and_mint_in"): (1, "OS-only route: ToC refused"),
     ("api/longlist_start.py", "longlist_walk_exists"): (1, "OS-only: longlist walks"),
@@ -77,7 +74,7 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ),
     ("api/routers/check_ins.py", "respond_to_check_in"): (1, "OS-only: a toc walk never pauses"),
     ("api/routers/task_agent.py", "_dispatch_gate_turn"): (2, "OS-only: the baseline gate"),
-    ("api/routers/task_agent.py", "_propose_patch_designs"): (1, "OS-only: option designs"),
+    ("api/routers/task_agent.py", "_patch_design_call"): (1, "OS-only: option designs"),
     ("api/routers/task_agent.py", "confirm_baseline"): (1, "OS-only: ToC refused 422"),
     ("options_scoping/longlist/longlist.py", "current_profile_fingerprints"): (1, "OS module"),
     ("options_scoping/suggest/suggest.py", "walk_plan"): (1, "OS module"),
