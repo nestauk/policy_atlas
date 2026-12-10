@@ -3,9 +3,8 @@
 The script for the new states that this task adds to the product's pages (contract L9, L12,
 L13). The contract pins the behaviours; where each state shows and its words live here.
 
-> **Version:** 1, draft by the lead, 2026-12-09. **Not yet seen by the owner.** The states
-> are built only after the owner has seen this file (plan Phase 9). No mock: every state
-> reuses a part that exists. Polish rounds: _log below_.
+> **Version:** 2, by the lead, 2026-12-10. The owner ruled on the three open questions
+> (end of file). No mock: every state reuses a part that exists. Polish rounds: _log below_.
 
 ## Rules for this slice
 
@@ -96,7 +95,7 @@ the failure frame arrives, or when the browser has waited 3 minutes with no resu
 | Task Agent turn | The turn shows its failed line with Retry, as today |
 | Plan change | "The plan change did not finish. Try again." |
 | Check-in free text | "Your answer could not be prepared. Send it again." |
-| Add an option | "The option was added, but its design did not finish. Open it to try again." |
+| Add an option | The longlist's existing notice: "The option couldn't be added. Try again." (no option exists when its design is lost) |
 | Theory of change diagram upload | "The diagram could not be read. Upload it again." |
 | Theory of change review | "The review did not finish. Run it again." |
 
