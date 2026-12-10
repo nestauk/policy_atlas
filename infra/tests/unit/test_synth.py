@@ -23,6 +23,7 @@ from infra.components.nesta_ssm_endpoints import (
     SsmConnectivityMode,
     SsmVpcEndpoints,
 )
+from infra.app_tags import REQUIRED_TAGS, tag_app
 from infra.database_stack import DatabaseStack
 from infra.cert_stack import PaV3CertStack
 import infra.cognito_auth as cognito_auth
@@ -102,6 +103,8 @@ OPS_ALLOWLIST_SIZE = 5
 SIGN_IN_ALIAS_FLAG = "@aws-cdk/aws-route53-targets:userPoolDomainNameMethodWithoutCustomResource"
 CDK_CONTEXT = {SIGN_IN_ALIAS_FLAG: _load_environments("cdk.json")["context"][SIGN_IN_ALIAS_FLAG]}
 APP = cdk.App(context={**CDK_CONTEXT, "aws:cdk:bundling-stacks": []})
+# As infra/app.py tags its app root.
+tag_app(APP, PA_CONFIG["tags"])
 ENV = Environment(account=DUMMY_ACCOUNT, region=NETWORK_CONFIG["aws_region"])
 CERT_ENV = Environment(account=DUMMY_ACCOUNT, region="us-east-1")
 NETWORK_STACK = NetworkStack(
@@ -355,6 +358,28 @@ ALL_RENDERED_TEMPLATES = "\n".join(RENDERED_TEMPLATES.values())
 
 def test_all_stacks_synth_without_aws_calls():
     assert all(template["Resources"] for template in TEMPLATES.values())
+
+
+def test_every_taggable_resource_carries_the_team_and_project_tags():
+    for environment in _load_environments("pa_config.json").values():
+        assert all(environment["tags"].get(name) for name in REQUIRED_TAGS)
+    taggable = [
+        construct
+        for construct in APP.node.find_all()
+        if isinstance(construct, cdk.CfnResource) and cdk.TagManager.is_taggable(construct)
+    ]
+    assert taggable
+    for resource in taggable:
+        tag_values = resource.tags.tag_values()
+        assert tag_values.get("Team") == PA_CONFIG["tags"]["Team"], resource.node.path
+        assert tag_values.get("Project") == PA_CONFIG["tags"]["Project"], resource.node.path
+    # And the tags reach the rendered templates.
+    for stack_name, template in TEMPLATES.items():
+        for logical_id, resource in template["Resources"].items():
+            tags = resource.get("Properties", {}).get("Tags")
+            if isinstance(tags, list):
+                keys = {tag.get("Key") for tag in tags}
+                assert set(REQUIRED_TAGS) <= keys, f"{stack_name}/{logical_id}"
 
 
 def test_analytics_is_enabled_in_every_environment_with_its_own_config():

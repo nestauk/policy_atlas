@@ -4,6 +4,7 @@ import json
 import aws_cdk as cdk
 from aws_cdk import Environment
 
+from infra.app_tags import tag_app
 from infra.cognito_auth import sign_in_block
 from infra.database_stack import DatabaseStack
 from infra.cert_stack import PaV3CertStack
@@ -79,6 +80,8 @@ if stage == "all":
 # Add 'VPCManaged': true tag to all resources recursively.
 # Just in case we're looking manually and need to spot what this has built.
 cdk.Tags.of(app).add("VPCManaged", "true", apply_to_launched_instances=True)
+# Team and Project on every resource (Nesta rule), from pa_config.json.
+tag_app(app, pa_config.get("tags", {}))
 
 # Why separate stacks?
 # CDK will pick up on changes needed independently - so if

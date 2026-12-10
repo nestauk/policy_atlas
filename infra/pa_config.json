@@ -45,7 +45,8 @@
             },
             "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.v3.policyatlas.uk"}
         },
-        "deploy_analytics": true
+        "deploy_analytics": true,
+        "tags": {"Team": "data-science", "Project": "policy-atlas"}
     },
     "prod": {
         "aws_region": "eu-west-2",
@@ -92,6 +93,7 @@
             },
             "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.policyatlas.uk"}
         },
-        "deploy_analytics": true
+        "deploy_analytics": true,
+        "tags": {"Team": "data-science", "Project": "policy-atlas"}
     }
 }
