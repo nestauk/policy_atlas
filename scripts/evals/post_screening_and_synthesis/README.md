@@ -133,7 +133,7 @@ uv run --project backend python \
   --run <run-directory>
 ```
 
-This produces coverage visualisations for the specified evaluation run.
+This writes `results/runs/<run-directory>/coverage_ingested.html`, an interactive chart of strict and lenient coverage per briefing. Open it in a browser.
 
 ### To update ground truth
 

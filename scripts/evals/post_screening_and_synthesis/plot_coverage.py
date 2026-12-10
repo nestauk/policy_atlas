@@ -9,8 +9,8 @@ Usage (from the repo root)::
         scripts/evals/post_screening_and_synthesis/plot_coverage.py \
         --run 2026-11-05-deep-necessary-facts
 
-Writes ``results/runs/<run>/coverage_ingested.html`` and ``.png`` (the PNG
-needs ``kaleido``, declared in the backend ``dev`` dependency group).
+Writes ``results/runs/<run>/coverage_ingested.html``: one self-contained file
+(the plotly script is inside it) that opens in any browser.
 """
 
 from __future__ import annotations
@@ -37,8 +37,7 @@ MUTED_INK = "#52514e"
 GRID = "#E6E6E6"
 FONT = "Century Gothic, sans-serif"
 OUT_STEM = "coverage_ingested"
-PNG_SCALE = 2
-FIG_WIDTH = 1200  # px; without this the PNG export defaults to 700 and looks portrait
+FIG_WIDTH = 1200  # px; wide enough for the briefing names beside the bars
 
 HOVER = (
     "<b>%{y}</b><br>"
@@ -159,10 +158,9 @@ def plot(run: str) -> None:
 
     out = RESULTS_DIR / run / OUT_STEM
     fig.write_html(out.with_suffix(".html"))
-    fig.write_image(out.with_suffix(".png"), scale=PNG_SCALE)
 
     logging.info(
-        "mean strict %.3f, lenient %.3f -> %s.{html,png}",
+        "mean strict %.3f, lenient %.3f -> %s.html",
         *mean,
         out,
     )

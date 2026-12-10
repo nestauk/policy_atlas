@@ -38,8 +38,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlparse
 
+import httpx
 import pandas as pd
-import requests
 
 from utils import GROUND_TRUTH_DIR, RESULTS_DIR, briefing_path, ref_cache_path
 
@@ -53,7 +53,8 @@ TITLE_COLUMN = "title"
 MAX_PAGES = 1  # Maximum pages of results to retrieve per title
 TITLE_TAG = re.compile(r"<title[^>]*>(.*?)</title>", re.S | re.I)
 
-session = requests.Session()
+# One client for every call; follows redirects as the cited pages need.
+session = httpx.Client(follow_redirects=True)
 
 
 def normalise_title(title: str) -> str:
@@ -108,10 +109,13 @@ def infer_title(doc_id: str, label: str, url: str) -> tuple[str, str]:
         response = session.get(
             html.unescape(url), timeout=30, headers={"User-Agent": "Mozilla/5.0"}
         )
-        is_html = response.ok and "html" in response.headers.get("content-type", "")
+        is_html = response.status_code < 400 and "html" in response.headers.get(
+            "content-type", ""
+        )
         found = TITLE_TAG.search(response.text) if is_html else None
-    # ValueError: some ``url`` values are not URLs ("https://uk%20civil%20aviation...").
-    except (requests.exceptions.RequestException, ValueError):
+    # InvalidURL, ValueError: some ``url`` values are not URLs
+    # ("https://uk%20civil%20aviation...").
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         found = None
     if found:
         page_title = " ".join(html.unescape(found.group(1)).split())
@@ -345,7 +349,7 @@ if __name__ == "__main__":
                 }
 
             except (
-                requests.exceptions.RequestException,
+                httpx.HTTPError,
                 RuntimeError,
                 ValueError,
             ) as e:
