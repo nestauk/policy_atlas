@@ -396,3 +396,45 @@ def test_a_cancelled_run_starts_no_follow_on_and_an_unattended_plan_stays(
     finally:
         with engine.begin() as conn:
             delete_task_data(conn, task_id)
+
+
+def test_a_run_a_deploy_hands_back_with_a_pause_snapshot_waits_again_and_the_claim_clears_its_flag(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resume on: the run goes back to ``queued``; the next claim clears ``deploy`` and
+    raises the fence, and does not count a crash resume."""
+    from policy_atlas.api import continuation
+    from policy_atlas.api.run_queue import release_for_deploy
+    from policy_atlas.runtime import fencing
+
+    monkeypatch.setattr(continuation, "has_pause_snapshot", lambda *_a, **_k: True)
+    task_id, walk_id = _owned_task_with_queued_run(engine, f"owner-{uuid.uuid4()}")
+    holders = [
+        Worker(engine, WorkerConfig(cap=1, ceiling=100), execute=lambda _w, _c: None,
+               heartbeat_engine=engine)
+        for _ in range(2)
+    ]
+    for each in holders:
+        each.register()
+    try:
+        claim = holders[0].claim()
+        assert claim is not None and claim.capability_run_id == walk_id
+        _deploy_stop(engine, walk_id)
+        with fencing.holding(claim.held):
+            release_for_deploy(engine, claim, run_resume=True)
+        handed_back = _row(engine, walk_id)
+        assert (handed_back["status"], handed_back["stop_reason"]) == ("queued", "deploy")
+        assert handed_back["queue_payload"]["resume"] is True
+
+        again = holders[1].claim()
+        assert again is not None and again.capability_run_id == walk_id
+        assert again.stop_reason is None and again.queue_payload["resume"] is True
+        taken = _row(engine, walk_id)
+        assert (taken["status"], taken["stop_reason"]) == ("running", None)
+        assert (taken["fence"], taken["crash_resumes"]) == (claim.fence + 1, 0)
+        assert taken["claimed_by"] == holders[1].worker_id
+    finally:
+        for each in holders:
+            each.stop()
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)

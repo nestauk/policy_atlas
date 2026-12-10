@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.core import events
@@ -264,5 +264,28 @@ def test_takeover_brings_each_kind_of_old_shape_data_into_the_queue_and_twice_is
         assert check.context["links"] == ["a", "b"] and check.context["mode"] == "new_items"
 
         assert takeover.take_over(engine) == dict.fromkeys(counts, 0)
+
+        # Later, the new release holds a check behind that queued check run; a
+        # takeover run then leaves it where it is.
+        from policy_atlas.api.toc_start import queue_check, queued_link_ids
+
+        with engine.begin() as conn:
+            active = conn.execute(
+                select(capability_run.c.capability_run_id)
+                .where(capability_run.c.task_id == toc_task)
+                .where(capability_run.c.status == "queued")
+            ).scalar_one()
+            queue_check(
+                conn, task_id=toc_task, walk_id=active, link_ids=["c"], mode="find_more",
+                studies=None, user_id="someone",
+            )
+        assert takeover.take_over(engine) == dict.fromkeys(counts, 0)
+        with engine.connect() as conn:
+            assert queued_link_ids(conn, toc_task) == ["c"]
+            assert conn.execute(
+                select(func.count())
+                .select_from(capability_run)
+                .where(capability_run.c.task_id == toc_task)
+            ).scalar_one() == 1
     finally:
         _drop(engine, [*tasks, toc_task])

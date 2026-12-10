@@ -97,12 +97,15 @@ UNCLAIMED_ANSWERS = text(
     """
 )
 
-#: Step 4: Theory of change checks queued as events that no dequeue names.
+#: Step 4: Theory of change checks queued as events that no dequeue names. An
+#: event with ``held_in`` was written by this release, whose checks wait in a
+#: run's payload: it is history, never taken over.
 UNTAKEN_CHECKS = text(
     """
     SELECT q.task_id, q.sequence, q.payload
     FROM event_log q
     WHERE q.event_type = 'toc.check_queued'
+      AND NOT q.payload ? 'held_in'
       AND NOT EXISTS (
         SELECT 1 FROM event_log d, jsonb_array_elements_text(d.payload -> 'sequences') s(seq)
         WHERE d.task_id = q.task_id AND d.event_type = 'toc.check_dequeued'

@@ -447,6 +447,10 @@ TOC_CHECK_DEQUEUED_EVENT = "toc.check_dequeued"
 #: Where a check that waits behind a walk is kept: a list in that walk's
 #: ``queue_payload``, one entry for each request (links, mode, studies, user).
 PENDING_CHECKS_KEY = "pending_checks"
+#: On a ``toc.check_queued`` event: where the check is held. The release before
+#: this one held it in the event itself and wrote no such field.
+HELD_IN_KEY = "held_in"
+PENDING_CHECKS_HOME = "queue_payload"
 
 
 def queue_check(
@@ -468,8 +472,13 @@ def queue_check(
 
     entry = {"links": link_ids, "mode": mode, "studies": studies or {}, "by": user_id}
     _set_pending(conn, walk_id, [*_pending(conn, walk_id), entry])
+    # The event is history; the check itself is held in the run's payload.
     events.append(
-        conn, task_id=task_id, run_id=None, event_type=TOC_CHECK_QUEUED_EVENT, payload=entry
+        conn,
+        task_id=task_id,
+        run_id=None,
+        event_type=TOC_CHECK_QUEUED_EVENT,
+        payload={**entry, HELD_IN_KEY: PENDING_CHECKS_HOME},
     )
 
 
