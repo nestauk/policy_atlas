@@ -40,6 +40,7 @@ from policy_atlas.evidence_search.corpus.ranking import (
     validate_ranked,
 )
 from policy_atlas.evidence_search.corpus.theme_grouping import UNCLUSTERED, GroupingDoc
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -1689,8 +1690,9 @@ def _empty_summary(
     }
 
 
+@short_transactions
 def select_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1699,8 +1701,12 @@ def select_scope(
 ) -> dict[str, Any]:
     """Select Tier-1 extraction documents and persist the run-local result.
 
+    The candidates are read in a short transaction, the optional rerank calls
+    run with no connection held, and the selection row is written in the
+    step's end transaction.
+
     Args:
-        conn: Open database connection; all writes use its active transaction.
+        target: The step's database access (a connection works too).
         task_id: Owning task.
         run_id: Run writing the selection result.
         context: Scope-level select input.
@@ -1715,7 +1721,9 @@ def select_scope(
     """
     strategy = "llm_rerank_v1" if ranking_backend is not None else "coverage_stratified_v1"
     directive, directive_source = _parse_directive(context.context.get("selection"))
-    candidates = screened_sources(conn, task_id=task_id, scope_id=context.scope_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        candidates = screened_sources(conn, task_id=task_id, scope_id=context.scope_id)
     non_evidence_free = [
         source
         for source in candidates
@@ -1746,20 +1754,21 @@ def select_scope(
             excluded_by_directive_ids=[source.tss_id for source in excluded_by_directive_sources],
         )
 
-    tags_by_tss = _tags_by_source(
-        conn,
-        task_id=task_id,
-        tss_ids=[source.tss_id for source in eligible_sources],
-    )
-    pure_candidates = _candidate_inputs(eligible_sources, tags_by_tss)
     eligible_ids = {source.tss_id for source in eligible_sources}
-    strata = _load_strata(
-        conn,
-        task_id=task_id,
-        scope_id=context.scope_id,
-        characterisation_run_id=context.characterisation_run_id,
-        eligible_ids=eligible_ids,
-    )
+    with io.read() as conn:
+        tags_by_tss = _tags_by_source(
+            conn,
+            task_id=task_id,
+            tss_ids=[source.tss_id for source in eligible_sources],
+        )
+        strata = _load_strata(
+            conn,
+            task_id=task_id,
+            scope_id=context.scope_id,
+            characterisation_run_id=context.characterisation_run_id,
+            eligible_ids=eligible_ids,
+        )
+    pure_candidates = _candidate_inputs(eligible_sources, tags_by_tss)
     outcome = select_documents(
         pure_candidates,
         strata=strata,
@@ -1807,21 +1816,26 @@ def select_scope(
         outcome=outcome,
     )
 
-    conn.execute(
-        selection_result.insert().values(
-            selection_result_id=uuid.uuid4(),
-            task_id=task_id,
-            evidence_scope_id=context.scope_id,
-            run_id=run_id,
-            strategy=outcome.strategy,
-            budget=outcome.budget,
-            selection_provenance=provenance,
-            selected=outcome.selected,
-            excluded=excluded,
-            flags=outcome.flags,
-            created_at=datetime.now(UTC),
+    created_at = datetime.now(UTC)
+
+    def save(conn: Connection) -> None:
+        conn.execute(
+            selection_result.insert().values(
+                selection_result_id=uuid.uuid4(),
+                task_id=task_id,
+                evidence_scope_id=context.scope_id,
+                run_id=run_id,
+                strategy=outcome.strategy,
+                budget=outcome.budget,
+                selection_provenance=provenance,
+                selected=outcome.selected,
+                excluded=excluded,
+                flags=outcome.flags,
+                created_at=created_at,
+            )
         )
-    )
+
+    io.at_end(save)
     return _summary(
         outcome=outcome,
         excluded=excluded,
