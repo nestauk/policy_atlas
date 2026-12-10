@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.contract.runs import WaitingReason
 from policy_atlas.api.locks import task_lock
-from policy_atlas.core import events, tracing
+from policy_atlas.core import events, token_day, tracing
 from policy_atlas.core.schema import capability_run, task, task_plan
 from policy_atlas.runtime import fencing, stops
 from policy_atlas.runtime.runner import WalkEnd
@@ -210,6 +210,7 @@ def waiting_reason(
 
     Returns:
         ``deploy`` while deploys hold claims (or the run was stopped by one),
+        ``token_limit`` while the day's tokens are above the set share of the cap,
         ``ceiling`` when the deployment holds all the runs it may,
         ``no_worker`` when no live worker takes runs, else ``None``.
     """
@@ -219,6 +220,8 @@ def waiting_reason(
         text("SELECT no_claims FROM deploy_state WHERE id = 1")
     ).scalar_one_or_none():
         return "deploy"
+    if not token_day.guard_open(conn):
+        return "token_limit"
     live = conn.execute(
         text(
             """
