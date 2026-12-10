@@ -30,6 +30,8 @@ A fresh conversation can go on from this table. One row for each phase of plan Â
 | 13 join, simplify, exit | Not started | | | |
 | 14 staging | Not started | | | |
 
+**Gate map changed by the owner, 10 December.** The plan's map has each lane run full `make verify` before it hands back. From Phase 5b on: each lane gates with the tests of its own area, the type check and lint; the lead runs the full suite once at each join, one run at a time. Full `make verify` stays at phase ends that touch the schema and at the exit. Reason: five lanes that ran the suite together took 40 minutes and more for a 12-minute suite, with false timing failures, one 48-minute hang and one local database crash.
+
 How the gates run in this worktree: `COMPOSE_PROJECT_NAME=policy_atlas make verify
 TEST_DATABASE_URL=postgresql+psycopg://policy_atlas:policy_atlas@localhost:5432/policy_atlas_074_test`
 (the worktree's folder name differs from the compose project, and the main folder's suite owns
