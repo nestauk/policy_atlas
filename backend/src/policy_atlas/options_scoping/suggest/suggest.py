@@ -36,6 +36,7 @@ under ``report_sections`` (``{option_id: heading}``), which the row's
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
@@ -67,6 +68,7 @@ from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.inherit import linked_reports
 from policy_atlas.runtime.scoping_plan import ScopingPlan, YourOption
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -210,8 +212,8 @@ def _own_option_design(own: YourOption) -> tuple[OptionDesign, bool]:
     """Return the design an own option enters with, and whether it fell back.
 
     The design is normally present: ``ensure_option_designs`` runs when a plan
-    version is approved. A failed proposal leaves it ``None``; the step runs
-    inside the component transaction, so it does not call the model again —
+    version is approved. A failed proposal leaves it ``None``; the step does
+    not call the model again for it —
     the option still becomes an entrant, on a design read straight from the
     user's words (name, description and one feature: the words; nothing
     assumed), so its option search searches on the words.
@@ -273,14 +275,10 @@ def _mint(
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
+    option_id: uuid.UUID,
     entrant: _Entrant,
-    existing: dict[tuple[str, str], uuid.UUID],
-) -> tuple[uuid.UUID, bool]:
-    """Insert one entrant's option row, or return the existing one."""
-    key = (entrant.origin, entrant.design.name)
-    if key in existing:
-        return existing[key], False
-    option_id = uuid.uuid4()
+) -> None:
+    """Insert one entrant's option row."""
     now = datetime.now(UTC)
     conn.execute(
         option.insert().values(
@@ -301,12 +299,11 @@ def _mint(
             updated_at=now,
         )
     )
-    existing[key] = option_id
-    return option_id, True
 
 
+@short_transactions
 def suggest_options(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -315,13 +312,15 @@ def suggest_options(
 ) -> dict[str, Any]:
     """Suggest options and mint the longlist walk's entrants.
 
-    The plan's own options are minted **before** the model call: a failed
-    call fails the step (non-spine, so the walk degrades) but the harness
-    commits the step's transaction with its failure record, so the user's own
-    options still stand as ``added_by_you`` rows for the option searches.
+    Reads in one short transaction, makes the one model call holding no
+    database connection, then saves. The plan's own options are saved
+    **before** the call: a failed call fails the step (non-spine, so the walk
+    degrades) but the user's own options still stand as ``added_by_you`` rows
+    for the option searches. The suggestions are saved with the step's end, so
+    a step stopped part-way leaves none of them behind.
 
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (or one open connection).
         task_id: The scoping task.
         run_id: This ``suggest`` run (``option.created_by_run_id``).
         context: The walk's intent record.
@@ -337,15 +336,22 @@ def suggest_options(
         ``report_sections`` (``{option_id: heading}`` for the report's; a
         heading the model named but no linked report carries is ``None``).
     """
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    # Every option already on the task, every origin, in creation order: on a
-    # rebuild the model is shown them and must not propose one again; a
-    # suggestion repeating one by name or description is dropped in code too.
-    prior_rows = conn.execute(
-        select(option.c.option_id, option.c.origin, option.c.name, option.c.description)
-        .where(option.c.task_id == task_id)
-        .order_by(option.c.created_at, option.c.option_id)
-    ).all()
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        # Every option already on the task, every origin, in creation order: on a
+        # rebuild the model is shown them and must not propose one again; a
+        # suggestion repeating one by name or description is dropped in code too.
+        prior_rows = conn.execute(
+            select(option.c.option_id, option.c.origin, option.c.name, option.c.description)
+            .where(option.c.task_id == task_id)
+            .order_by(option.c.created_at, option.c.option_id)
+        ).all()
+        reports = [
+            LinkedReportContext(title=title, report_markdown=markdown)
+            for title, markdown in linked_reports(conn, task_id)
+        ]
+        baseline = baseline_short_form(conn, task_id)
     existing: dict[tuple[str, str], uuid.UUID] = {
         (row.origin, row.name): row.option_id
         for row in prior_rows
@@ -360,20 +366,30 @@ def suggest_options(
     minted_ids: dict[EntrantOrigin, list[str]] = {origin: [] for origin in ENTRANT_ORDER}
     report_sections: dict[str, str | None] = {}
 
-    def _enter(entrant: _Entrant) -> None:
+    def _enter(entrant: _Entrant, new_rows: list[tuple[uuid.UUID, _Entrant]]) -> None:
         nonlocal minted
-        option_id, created = _mint(
-            conn, task_id=task_id, run_id=run_id, entrant=entrant, existing=existing
-        )
-        minted += int(created)
+        key = (entrant.origin, entrant.design.name)
+        option_id = existing.get(key)
+        if option_id is None:
+            option_id = existing[key] = uuid.uuid4()
+            new_rows.append((option_id, entrant))
+            minted += 1
         counts[entrant.origin] += 1
         minted_ids[entrant.origin].append(str(option_id))
         if entrant.origin == "from_evidence_search":
             report_sections[str(option_id)] = entrant.report_section
 
+    def _save(new_rows: list[tuple[uuid.UUID, _Entrant]]) -> Callable[[Connection], None]:
+        def save(conn: Connection) -> None:
+            for option_id, entrant in new_rows:
+                _mint(conn, task_id=task_id, run_id=run_id, option_id=option_id, entrant=entrant)
+
+        return save
+
     taken: set[str] = {fold_text(row.name) for row in prior_rows}
     own_taken: set[str] = set()
     fallback_designs = 0
+    own_rows: list[tuple[uuid.UUID, _Entrant]] = []
     for own in plan.your_options:
         design, fell_back = _own_option_design(own)
         if fold_text(design.name) in own_taken:
@@ -381,17 +397,16 @@ def suggest_options(
         own_taken.add(fold_text(design.name))
         taken.add(fold_text(design.name))
         fallback_designs += int(fell_back)
-        _enter(_Entrant(origin="added_by_you", design=design))
+        _enter(_Entrant(origin="added_by_you", design=design), own_rows)
     if fallback_designs:
         log.warning("suggest.own_option_without_design", count=fallback_designs)
+    if own_rows:
+        with io.write() as conn:
+            _save(own_rows)(conn)
 
-    reports = [
-        LinkedReportContext(title=title, report_markdown=markdown)
-        for title, markdown in linked_reports(conn, task_id)
-    ]
     response = backend.suggest_options(
         plan=suggest_plan_context(plan, existing_options),
-        baseline=baseline_short_form(conn, task_id),
+        baseline=baseline,
         linked_reports=reports,
         bound=SUGGEST_BOUND,
         session_id=task_id,
@@ -399,6 +414,7 @@ def suggest_options(
 
     headings = _headings(reports)
     dropped = max(len(response.options) - SUGGEST_BOUND, 0)
+    suggested_rows: list[tuple[uuid.UUID, _Entrant]] = []
     for wire in response.options[:SUGGEST_BOUND]:
         entrant = _suggested_entrant(wire, headings=headings, has_reports=bool(reports))
         if (
@@ -410,7 +426,8 @@ def suggest_options(
             continue
         taken.add(fold_text(entrant.design.name))
         prior_descriptions.add(fold_text(entrant.design.description))
-        _enter(entrant)
+        _enter(entrant, suggested_rows)
+    io.at_end(_save(suggested_rows))
 
     log.info(
         "suggest.entrants",
