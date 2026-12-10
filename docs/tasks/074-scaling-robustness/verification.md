@@ -64,6 +64,28 @@ Each proof's note is `research/proofs/<id>.md`. A "no" is a stop.
 | P19 | A throttle in the middle of a streamed answer | **Recorded.** A 429 before the stream opens is a `RateLimitError` and is retried. A throttle after text has started arrives as a plain `openai.APIError`, which today's classifier does not retry. Chat and the Task Agent retry once before the first text only; after text went out the user keeps the partial text and a failed line with Retry. Synthesise and Theory of change streams wipe the partial text and fall back to one call without streaming. The three steps that stream a structured answer have no call-level retry: only the runner's second try of the step. Effect on Decision 7, resolved inside it: the one retry layer learns the mid-stream throttle shape, and retries it as a throttle when no text has reached a user | Decision 7 |
 | P20 | Fencing under load | **Pass.** 48 writer threads for 60 s (45,363 commits): heartbeat wait at most 51 ms, claim scan at most 334 ms, fence check at most 149 ms, 0 deadlocks, cancels 17 of 17, 30 stale writes refused, no sequence gap. Three statement details the build must follow: the claim's lease test is a `NOT EXISTS` subquery (a join with `FOR UPDATE` locks worker rows and stalls heartbeats); the claim and the cancel lock the run row `FOR NO KEY UPDATE` (a child insert's foreign-key lock blocks `FOR UPDATE`); a cancel follows the lock order, task row then run row (the other order deadlocked with a walk write). Laptop figures | Phase 3 |
 
+## The state-field table of Decision 4, signed by the lead (10 December)
+
+The table is in `research/proofs/P1-state-fields.md` (46 fields, read at 3b482fde). Signed as it
+stands, with the two additions the proofs already ruled:
+
+- **Stored in `run_state` (14):** step outcomes; flagged events; completed components;
+  `follow_on`; watch agent on or off; the "run unattended" switch; the current plan id, version
+  and row id; the five join flags (option searches joined, options assessed, and the three
+  Theory of change joins); the retry count of each step; the slot counter of each step.
+- **Rebuilt from rows by `continuation_state.build` (21):** fields 15 to 35 of the table. Four
+  of them are not rebuilt today and Phase 6 must add them: `scope_context` and
+  `parent_capability_run_id` (a resumed Theory of change walk would raise, a resumed child
+  would skip its cut-off check), and the child lists of the two fan-outs, read from the child
+  rows by parent id.
+- **Built by the worker at claim (11):** fields 36 to 46 (backends, sinks, hooks, engine, live
+  tick registration, handles, the trace user).
+- **Rules for the builder:** the watch agent's on or off is the stored value, never today's
+  resume default (which switches it on); `follow_on` survives a claim and the three state
+  rebuilds after an amendment; the most recent attempted run falls back to the latest attempt
+  that is not `cut`.
+- Largest stored state measured: 4,731 bytes, against a limit of 256 KB.
+
 ## Items for the owner's ruling
 
 Found in the build. The lead recommends; the owner rules. Nothing here is built until ruled,
