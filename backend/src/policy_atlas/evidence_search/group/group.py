@@ -12,7 +12,8 @@ import hashlib
 import json
 import math
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast
@@ -71,6 +72,7 @@ from policy_atlas.evidence_search.group.group_clustering import (
 from policy_atlas.evidence_search.group.group_clustering import (
     GROUP_RESIDUAL_LABEL as _GROUP_RESIDUAL_LABEL,
 )
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -415,8 +417,9 @@ class FacetAssembly:
     expected_finding_ids: list[str]
 
 
+@short_transactions
 def group_findings(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -425,8 +428,11 @@ def group_findings(
 ) -> dict[str, Any]:
     """Group extracted findings across one or more facets.
 
+    Each read is short, the clustering calls run with no connection held, and
+    the grouping row is written in the step's end transaction.
+
     Args:
-        conn: Open database connection; all writes use its active transaction.
+        target: The step's database access (a connection works too).
         task_id: Owning task.
         run_id: Run writing the grouping result.
         context: Scope-level group input with the explicit extraction run.
@@ -445,21 +451,23 @@ def group_findings(
         else StubGroupClusteringBackend()
     )
 
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
     facets, facet_source, granularity, guidance = parse_grouping_directive(context.context)
-    docs, extraction_profile_counts, extraction_profile_provenance, raw_counts = (
-        _load_extraction_rollup(
+    with io.read() as conn:
+        docs, extraction_profile_counts, extraction_profile_provenance, raw_counts = (
+            _load_extraction_rollup(
+                conn,
+                task_id=task_id,
+                scope_id=context.scope_id,
+                extraction_run_id=context.extraction_run_id,
+            )
+        )
+        extraction_record_ids_by_kind = _extraction_record_ids_by_kind(docs)
+        references = _load_finding_references(
             conn,
             task_id=task_id,
-            scope_id=context.scope_id,
-            extraction_run_id=context.extraction_run_id,
+            extraction_record_ids_by_kind=extraction_record_ids_by_kind,
         )
-    )
-    extraction_record_ids_by_kind = _extraction_record_ids_by_kind(docs)
-    references = _load_finding_references(
-        conn,
-        task_id=task_id,
-        extraction_record_ids_by_kind=extraction_record_ids_by_kind,
-    )
     expected_findings_total = _all_extraction_findings_total(raw_counts)
     if len(references) != expected_findings_total:
         raise GroupError(
@@ -468,11 +476,12 @@ def group_findings(
             f"expected {expected_findings_total}"
         )
 
-    finding_details = _load_finding_details(
-        conn,
-        task_id=task_id,
-        extraction_record_ids_by_kind=extraction_record_ids_by_kind,
-    )
+    with io.read() as conn:
+        finding_details = _load_finding_details(
+            conn,
+            task_id=task_id,
+            extraction_record_ids_by_kind=extraction_record_ids_by_kind,
+        )
     payload: dict[str, Any] = {}
     counts: dict[str, dict[str, int]] = {}
     flags: dict[str, dict[str, Any]] = {}
@@ -494,7 +503,7 @@ def group_findings(
             )
         elif facet in CLAIM_THEME_FACETS:
             assembly = _run_claim_theme_facet(
-                conn,
+                io.read,
                 task_id=task_id,
                 facet=facet,
                 extraction_record_ids_by_kind=extraction_record_ids_by_kind,
@@ -543,20 +552,25 @@ def group_findings(
         usage_totals=usage_totals.payload(),
     )
 
-    conn.execute(
-        grouping_result.insert().values(
-            grouping_result_id=uuid.uuid4(),
-            task_id=task_id,
-            evidence_scope_id=context.scope_id,
-            run_id=run_id,
-            extraction_run_id=context.extraction_run_id,
-            grouping_provenance=provenance,
-            groups=payload,
-            counts=counts,
-            flags=flags,
-            created_at=datetime.now(UTC),
+    created_at = datetime.now(UTC)
+
+    def save(conn: Connection) -> None:
+        conn.execute(
+            grouping_result.insert().values(
+                grouping_result_id=uuid.uuid4(),
+                task_id=task_id,
+                evidence_scope_id=context.scope_id,
+                run_id=run_id,
+                extraction_run_id=context.extraction_run_id,
+                grouping_provenance=provenance,
+                groups=payload,
+                counts=counts,
+                flags=flags,
+                created_at=created_at,
+            )
         )
-    )
+
+    io.at_end(save)
     log.info("group.completed", facets=facets, counts=counts)
     return summary
 
@@ -700,7 +714,7 @@ def _run_value_facet(
 
 
 def _run_claim_theme_facet(
-    conn: Connection,
+    read: Callable[[], AbstractContextManager[Connection]],
     *,
     task_id: uuid.UUID,
     facet: str,
@@ -709,12 +723,13 @@ def _run_claim_theme_facet(
     granularity: str = "standard",
     guidance: list[str] | None = None,
 ) -> FacetAssembly:
-    claims = _load_claim_theme_units(
-        conn,
-        task_id=task_id,
-        facet=facet,
-        extraction_record_ids=extraction_record_ids_by_kind.get("icf", ()),
-    )
+    with read() as conn:
+        claims = _load_claim_theme_units(
+            conn,
+            task_id=task_id,
+            facet=facet,
+            extraction_record_ids=extraction_record_ids_by_kind.get("icf", ()),
+        )
     finding_ids = [claim.finding_id for claim in claims]
     base_sha = claim_theme_base_sha256(claims)
     call_budget = group_call_budget(len(claims))

@@ -3853,9 +3853,10 @@ def test_each_section_start_publishes_its_number_title_and_sections_done(
 
     summary = _run_synthesise(conn, task_id=task_id, run_id=run_id, scope_id=scope_id)
 
-    # The section starts are the lines that count sections; the writer's other
-    # lines (task 058, N3) carry no count.
-    calls = [call for call in recorded if call.get("unit") == "sections"]
+    # The section starts are the lines that count sections and name one; the
+    # writer's other lines carry no count, and the summary pass's count
+    # sections without naming one.
+    calls = [call for call in recorded if call.get("unit") == "sections" and "section" in call]
     total = summary["section_count"]
     assert total >= 1
     assert [c["done"] for c in calls] == list(range(total))

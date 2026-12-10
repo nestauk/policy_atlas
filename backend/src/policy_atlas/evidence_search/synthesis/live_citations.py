@@ -17,34 +17,85 @@ claim, citations by chunk id, then quote. One :class:`ReferenceNumbering`
 lives for one synthesis run and numbers the sections in the order they are
 saved, so a number once given never changes during the run.
 
-Each entry also carries the ids the saved report gives the citation and its
-claim, and the checked quote, read back from the rows the run has just saved
-for the section, so the page can show a citation's context and its
-provenance sheet before the whole report is committed.
+Each entry also carries the ids the saved report will give the citation and
+its claim, and the checked quote, taken from the section's rows the run holds
+in memory until it saves the whole report, so the page can show a citation's
+context and its provenance sheet before the report is committed.
 """
 
 from __future__ import annotations
 
 import html
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Protocol, cast
 
 from sqlalchemy import or_, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.schema import (
-    addressable_unit,
-    annotation,
     chunk,
-    citation,
     source_snapshot,
     task_source_snapshot,
 )
-from policy_atlas.evidence_search.synthesis.synthesis_tools import source_short_name
+from policy_atlas.evidence_search.synthesis.synthesis_tools import (
+    ConnectionFactory,
+    reading,
+    source_short_name,
+)
 
 #: The title the read model gives a source whose record is missing.
 UNKNOWN_SOURCE = "Unknown source"
+
+#: A section's saved ids: ``(claim start, claim end, chunk id, quote)`` to the
+#: ``(citation id, claim id)`` pairs of the citations with that key, in id order.
+SavedIds = dict[tuple[int, int, uuid.UUID, str], list[tuple[str, str]]]
+
+
+def saved_ids(
+    block_id: str | uuid.UUID,
+    *,
+    units: Iterable[Mapping[str, Any]],
+    annotations: Iterable[Mapping[str, Any]],
+    citations: Iterable[Mapping[str, Any]],
+) -> SavedIds:
+    """The ids a section's citations and claims are saved under, from the rows to save.
+
+    A claim's span is unique in its block (claims never overlap), so the key
+    finds the claim's row; two citations of one claim with the same chunk and
+    quote take their ids in id order, the read model's order.
+
+    Args:
+        block_id: The section's block.
+        units: ``addressable_unit`` rows (``unit_id``, ``block_id``, ``locator``).
+        annotations: ``annotation`` rows (``annotation_id``, ``block_id``, ``unit_id``).
+        citations: ``citation`` rows (``citation_id``, ``annotation_id``,
+            ``chunk_id``, ``quote``).
+
+    Returns:
+        The section's ids by claim span, chunk and quote.
+    """
+    block = uuid.UUID(str(block_id))
+    locator_by_unit = {row["unit_id"]: row["locator"] for row in units if row["block_id"] == block}
+    unit_by_annotation = {
+        row["annotation_id"]: row["unit_id"]
+        for row in annotations
+        if row["block_id"] == block and row["unit_id"] in locator_by_unit
+    }
+    saved: SavedIds = {}
+    for row in sorted(citations, key=lambda row: row["citation_id"]):
+        unit_id = unit_by_annotation.get(row["annotation_id"])
+        if unit_id is None:
+            continue
+        locator = locator_by_unit[unit_id]
+        locator = locator if isinstance(locator, Mapping) else {}
+        start, end = locator.get("start"), locator.get("end")
+        if not isinstance(start, int) or not isinstance(end, int):
+            continue
+        saved.setdefault((start, end, row["chunk_id"], row["quote"]), []).append(
+            (str(row["citation_id"]), str(unit_id))
+        )
+    return saved
 
 
 class _CitationRow(Protocol):
@@ -81,17 +132,17 @@ class ReferenceNumbering:
     """Number a run's cited sources as the saved report will, section by section.
 
     Args:
-        conn: Open database connection (the synthesis run's own).
+        source: A connection to read on, or a factory of short reads.
         task_id: The task whose sources are cited.
     """
 
-    def __init__(self, conn: Connection, *, task_id: uuid.UUID) -> None:
-        self._conn = conn
+    def __init__(self, source: Connection | ConnectionFactory, *, task_id: uuid.UUID) -> None:
+        self._source = source
         self._task_id = task_id
         self._numbers: dict[uuid.UUID, int] = {}
 
     def citations(
-        self, claims: Sequence[_Claim], *, block_id: str | uuid.UUID | None = None
+        self, claims: Sequence[_Claim], *, saved: SavedIds | None = None
     ) -> list[dict[str, Any]]:
         """Give one section's checked claims their citation entries, numbering new sources.
 
@@ -102,10 +153,11 @@ class ReferenceNumbering:
             claims: The section's claims as persisted (each with its bound
                 ``span`` into the section prose, its ``citation_rows`` and
                 its ``verdict``).
-            block_id: The block the section's claims were just saved in. When
-                given, each entry carries the saved ``citation_id`` and
-                ``claim_id`` (the claim's addressable-unit id, the id the
-                committed report's claim carries); otherwise both are ``None``.
+            saved: The ids the section's rows are saved under
+                (:func:`saved_ids`). When given, each entry carries the
+                ``citation_id`` and ``claim_id`` (the claim's addressable-unit
+                id, the id the committed report's claim carries); otherwise
+                both are ``None``.
 
         Returns:
             One entry per citation row, claims by span and each claim's
@@ -126,9 +178,19 @@ class ReferenceNumbering:
                 chunk_ids.add(uuid.UUID(str(row.chunk_id)))
         if not chunk_ids:
             return []
+        with reading(self._source) as conn:
+            return self._entries(conn, claims, chunk_ids, saved or {})
+
+    def _entries(
+        self,
+        conn: Connection,
+        claims: Sequence[_Claim],
+        chunk_ids: set[uuid.UUID],
+        saved: SavedIds,
+    ) -> list[dict[str, Any]]:
         snapshot_by_chunk = {
             row.chunk_id: row.source_snapshot_id
-            for row in self._conn.execute(
+            for row in conn.execute(
                 select(chunk.c.chunk_id, chunk.c.source_snapshot_id).where(
                     chunk.c.chunk_id.in_(chunk_ids)
                 )
@@ -138,7 +200,7 @@ class ReferenceNumbering:
         snapshot_to_tss: dict[uuid.UUID, uuid.UUID] = {}
         tss_to_envelope: dict[uuid.UUID, uuid.UUID] = {}
         if snapshots:
-            for row in self._conn.execute(
+            for row in conn.execute(
                 select(
                     task_source_snapshot.c.task_source_snapshot_id,
                     task_source_snapshot.c.source_snapshot_id,
@@ -168,7 +230,7 @@ class ReferenceNumbering:
                 row.metadata if isinstance(row.metadata, Mapping) else {},
                 row.source_locator,
             )
-            for row in self._conn.execute(
+            for row in conn.execute(
                 select(
                     source_snapshot.c.source_snapshot_id,
                     source_snapshot.c.metadata,
@@ -176,7 +238,7 @@ class ReferenceNumbering:
                 ).where(source_snapshot.c.source_snapshot_id.in_(envelopes))
             )
         }
-        saved = self._saved_ids(block_id) if block_id is not None else {}
+        remaining = {key: list(ids) for key, ids in saved.items()}
         entries: list[dict[str, Any]] = []
         spanned = sorted(
             (claim for claim in claims if claim.span is not None),
@@ -188,8 +250,8 @@ class ReferenceNumbering:
                 claim.citation_rows,
                 key=lambda row: (uuid.UUID(str(row.chunk_id)), row.quote),
             )
-            for row in rows:
-                snapshot_id = snapshot_by_chunk.get(uuid.UUID(str(row.chunk_id)))
+            for cited in rows:
+                snapshot_id = snapshot_by_chunk.get(uuid.UUID(str(cited.chunk_id)))
                 if snapshot_id is None:
                     continue
                 tss_id = snapshot_to_tss.get(snapshot_id)
@@ -197,7 +259,7 @@ class ReferenceNumbering:
                 doc_key = tss_id if tss_id is not None else snapshot_id
                 if doc_key not in self._numbers:
                     self._numbers[doc_key] = len(self._numbers) + 1
-                ids = saved.get((start, end, uuid.UUID(str(row.chunk_id)), row.quote))
+                ids = remaining.get((start, end, uuid.UUID(str(cited.chunk_id)), cited.quote))
                 citation_id, claim_id = ids.pop(0) if ids else (None, None)
                 entries.append(
                     {
@@ -208,14 +270,14 @@ class ReferenceNumbering:
                         "title": titles.get(envelope_of(snapshot_id), UNKNOWN_SOURCE),
                         "citation_id": citation_id,
                         "claim_id": claim_id,
-                        "chunk_id": str(row.chunk_id),
-                        "quote": row.quote,
+                        "chunk_id": str(cited.chunk_id),
+                        "quote": cited.quote,
                     }
                 )
         return entries
 
     def claim_verdicts(
-        self, claims: Sequence[_Claim], *, block_id: str | uuid.UUID | None = None
+        self, claims: Sequence[_Claim], *, saved: SavedIds | None = None
     ) -> list[dict[str, Any]]:
         """One section's checked claims with the checker's verdict.
 
@@ -224,18 +286,18 @@ class ReferenceNumbering:
 
         Args:
             claims: The section's claims as persisted.
-            block_id: The block they were saved in; when given, each entry
-                carries the saved claim's id.
+            saved: The ids the section's rows are saved under
+                (:func:`saved_ids`); when given, each entry carries the
+                claim's id.
 
         Returns:
             ``claim_id`` (string, or ``None``), ``start``, ``end``, ``tier``
             (the verdict, or ``None`` when not checked) and ``rationale``.
         """
         claim_ids: dict[tuple[int, int], str] = {}
-        if block_id is not None:
-            for (start, end, _chunk, _quote), ids in self._saved_ids(block_id).items():
-                if ids:
-                    claim_ids.setdefault((start, end), ids[0][1])
+        for (start, end, _chunk, _quote), ids in (saved or {}).items():
+            if ids:
+                claim_ids.setdefault((start, end), ids[0][1])
         entries: list[dict[str, Any]] = []
         for claim in sorted(
             (claim for claim in claims if claim.span is not None and claim.citation_rows),
@@ -252,46 +314,6 @@ class ReferenceNumbering:
                 }
             )
         return entries
-
-    def _saved_ids(
-        self, block_id: str | uuid.UUID
-    ) -> dict[tuple[int, int, uuid.UUID, str], list[tuple[str, str]]]:
-        """Read the ids saved for a block's citations, keyed by claim span, chunk and quote.
-
-        A claim's span is unique in its block (claims never overlap), so the
-        key finds the claim's row; two citations of one claim with the same
-        chunk and quote take their ids in id order, the read model's order.
-        """
-        rows = self._conn.execute(
-            select(
-                addressable_unit.c.unit_id,
-                addressable_unit.c.locator,
-                citation.c.citation_id,
-                citation.c.chunk_id,
-                citation.c.quote,
-            )
-            .select_from(
-                citation.join(
-                    annotation, citation.c.annotation_id == annotation.c.annotation_id
-                ).join(
-                    addressable_unit,
-                    (annotation.c.block_id == addressable_unit.c.block_id)
-                    & (annotation.c.unit_id == addressable_unit.c.unit_id),
-                )
-            )
-            .where(annotation.c.block_id == uuid.UUID(str(block_id)))
-            .order_by(citation.c.citation_id)
-        )
-        saved: dict[tuple[int, int, uuid.UUID, str], list[tuple[str, str]]] = {}
-        for row in rows:
-            locator = row.locator if isinstance(row.locator, Mapping) else {}
-            start, end = locator.get("start"), locator.get("end")
-            if not isinstance(start, int) or not isinstance(end, int):
-                continue
-            saved.setdefault((start, end, row.chunk_id, row.quote), []).append(
-                (str(row.citation_id), str(row.unit_id))
-            )
-        return saved
 
 
 def source_names(
