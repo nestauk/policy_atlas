@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run, execute_claim, queue_run
+from policy_atlas.api.run_queue import cancel_run, end_cancelled, execute_claim, queue_run
 from policy_atlas.core.schema import (
     capability_run,
     deploy_state,
@@ -438,3 +438,56 @@ def test_a_run_a_deploy_hands_back_with_a_pause_snapshot_waits_again_and_the_cla
             each.stop()
         with engine.begin() as conn:
             delete_task_data(conn, task_id)
+
+
+# --- what the run reads say --------------------------------------------------------
+
+
+def test_a_run_cancelled_while_it_runs_reads_stop_requested_then_cancelled_once_ended(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with tenancy_client(tmp_path, count=1) as (client, (a,)):
+        task_id, walk_id = _owned_task_with_queued_run(engine, a.user_id)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    update(capability_run)
+                    .where(capability_run.c.capability_run_id == walk_id)
+                    .values(status="running")
+                )
+            url = f"/api/v1/tasks/{task_id}/runs/{walk_id}"
+            assert client.post(f"{url}/cancel", headers=a.headers).status_code == 202
+            running = client.get(url, headers=a.headers).json()
+            assert (running["stop_requested"], running["end_reason"]) == (True, None)
+            with engine.begin() as conn:
+                end_cancelled(conn, task_id=task_id, run_id=walk_id)
+            ended = client.get(url, headers=a.headers).json()
+            assert (ended["status"], ended["stop_requested"], ended["end_reason"]) == (
+                "aborted",
+                False,
+                "cancelled",
+            )
+        finally:
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
+
+
+def test_a_run_past_the_resume_limit_reads_resumes_exhausted(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with tenancy_client(tmp_path, count=1) as (client, (a,)):
+        task_id, walk_id = _owned_task_with_queued_run(engine, a.user_id)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    update(capability_run)
+                    .where(capability_run.c.capability_run_id == walk_id)
+                    .values(status="interrupted", ended_at=now(), crash_resumes=4)
+                )
+            run = client.get(f"/api/v1/tasks/{task_id}/runs/{walk_id}", headers=a.headers)
+            assert run.json()["end_reason"] == "resumes_exhausted"
+            task = client.get(f"/api/v1/tasks/{task_id}", headers=a.headers).json()
+            assert task["latest_run"]["end_reason"] == "resumes_exhausted"
+        finally:
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)

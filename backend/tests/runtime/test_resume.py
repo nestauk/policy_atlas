@@ -84,6 +84,7 @@ def test_a_run_killed_inside_a_step_goes_on_from_that_step_and_says_so(
     resumed = [frame for frame in frames if frame["type"] == "run.resumed"]
     assert len(restarted) == 1 and len(resumed) == 1
     assert resumed[0]["stage"] == restarted[0]["stage"] is not None
+    assert resumed[0]["label"]
     assert walk_statuses(engine, task_id) == walk_statuses(engine, clean_task)
     assert task_rows(engine, task_id) == {
         **task_rows(engine, clean_task),

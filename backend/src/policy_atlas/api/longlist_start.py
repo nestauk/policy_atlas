@@ -40,6 +40,7 @@ from policy_atlas.api.run_queue import (
     RunRefused,
     check_user_capacity,
     queue_run,
+    run_end_facts,
     waiting_reason,
     wake,
 )
@@ -497,6 +498,7 @@ def opened_run(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UU
         first_claimed_at=row["first_claimed_at"],
         ended_at=row["ended_at"],
         waiting_reason=waiting,
+        **run_end_facts(row),
     )
 
 

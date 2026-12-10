@@ -454,13 +454,13 @@ def _frames_for_row(
         if capability_run_id is None:
             return []
         resumed_stage = payload.get("stage")
+        known = resumed_stage in _STAGE_PRESENTATION
         return [
             RunResumedFrame(
                 type="run.resumed",
                 capability_run_id=capability_run_id,
-                stage=cast(StageKey, resumed_stage)
-                if resumed_stage in _STAGE_PRESENTATION
-                else None,
+                stage=cast(StageKey, resumed_stage) if known else None,
+                label=_presentation(cast(StageKey, resumed_stage))[0] if known else None,
                 **persisted,
             ).model_dump(mode="json")
         ]

@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import functools
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
 from sqlalchemy import func, select, text, update
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import IntegrityError
 
-from policy_atlas.api.contract.runs import WaitingReason
+from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events, tracing
 from policy_atlas.core.schema import capability_run, event_log, task, task_plan
@@ -192,6 +193,28 @@ def queue_run(
         start_surface=start_surface,
     )
     return run_id
+
+
+def run_end_facts(row: Mapping[str, Any] | RowMapping) -> dict[str, Any]:
+    """What a run's row says about a stop asked for and how the run ended, for the reads.
+
+    Read from stored facts only: the stop flag, the status and the
+    crash-resume count against :data:`CRASH_RESUME_LIMIT`.
+
+    Args:
+        row: A ``capability_run`` row (``status``, ``stop_reason``, ``crash_resumes``).
+
+    Returns:
+        ``stop_requested`` and ``end_reason`` (see ``RunOut``).
+    """
+    status = row["status"]
+    cancelled = row.get("stop_reason") == stops.CANCEL
+    end_reason: RunEndReason | None = None
+    if status == "aborted" and cancelled:
+        end_reason = "cancelled"
+    elif status == "interrupted" and int(row.get("crash_resumes") or 0) > CRASH_RESUME_LIMIT:
+        end_reason = "resumes_exhausted"
+    return {"stop_requested": status == "running" and cancelled, "end_reason": end_reason}
 
 
 def wake() -> None:
