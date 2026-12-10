@@ -54,7 +54,7 @@ UNCLASSIFIED_EVIDENCE_TYPE = "Unclassified"
 # truncated 5 of 9 full-text docs at 8192 (honest window_failed:
 # LengthFinishReasonError, but a tuning miss). The cap is a fingerprint
 # component, so the change creates records alongside, never stale reuse.
-EXTRACT_MAX_OUTPUT_TOKENS = 25_000
+EXTRACT_MAX_OUTPUT_TOKENS = 32_768
 
 # --- The few-shot example (compact, in-schema, pre-flight validated) ---
 

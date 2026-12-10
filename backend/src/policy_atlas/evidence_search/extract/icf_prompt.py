@@ -40,7 +40,7 @@ ICF_EXTRACTION_MODEL = route().model_for("extract_icf_findings")
 ICF_EXTRACTION_EFFORT = route().effort_for("extract_icf_findings")
 # Reasoning + output together (the IOF 32K lesson: gpt-5.4-mini is a reasoning
 # model and max_output_tokens covers both). A fingerprint component.
-ICF_EXTRACT_MAX_OUTPUT_TOKENS = 26_000
+ICF_EXTRACT_MAX_OUTPUT_TOKENS = 32_768
 
 # --- The few-shot example (compact, in-schema, pre-flight validated) ---
 

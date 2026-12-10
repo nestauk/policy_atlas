@@ -8,9 +8,13 @@ This table lists each site's cap so they can be read and compared in one
 place. A site is named by the constant its code reads (module and name, under
 ``policy_atlas``).
 
-The caps of the sites with enough traced calls are set from measured output:
-at most twice the largest output seen at that site, reasoning tokens included.
-Every other site keeps its earlier cap. The constants in each module carry the
+Most sites with enough traced calls have a cap set from measured output: at
+most twice the largest output seen at that site, reasoning tokens included.
+Three of them keep their earlier cap: the two extraction steps, because the
+stored extraction memo key includes the cap and a new cap would extract every
+stored document again, and search generation, because its one cap serves
+several steps and providers of which only one was measured. Every other site
+keeps its earlier cap. The constants in each module carry the
 values (most sit in prompt files whose text is hash-pinned); a test keeps
 every constant equal to its row here.
 """
@@ -23,11 +27,11 @@ OUTPUT_CAPS: dict[str, int | None] = {
     "evidence_search.assess.screen_prompt.SCREEN_MAX_OUTPUT_TOKENS": 2_048,
     "evidence_search.extract.finding_vetter.FINDING_VETTER_MAX_OUTPUT_TOKENS": 32_768,
     "evidence_search.extract.finding_vetter.ICF_FINDING_VETTER_MAX_OUTPUT_TOKENS": 32_768,
-    "evidence_search.extract.icf_prompt.ICF_EXTRACT_MAX_OUTPUT_TOKENS": 26_000,
+    "evidence_search.extract.icf_prompt.ICF_EXTRACT_MAX_OUTPUT_TOKENS": 32_768,
     "evidence_search.extract.interventions_prompt.INTERVENTIONS_MAX_OUTPUT_TOKENS": 8_192,
-    "evidence_search.extract.iof_prompt.EXTRACT_MAX_OUTPUT_TOKENS": 25_000,
+    "evidence_search.extract.iof_prompt.EXTRACT_MAX_OUTPUT_TOKENS": 32_768,
     "evidence_search.extract.relevance_prompt.RELEVANCE_MAX_OUTPUT_TOKENS": 4_096,
-    "evidence_search.sourcing.search_prompts.SEARCH_GEN_MAX_OUTPUT_TOKENS": 1_500,
+    "evidence_search.sourcing.search_prompts.SEARCH_GEN_MAX_OUTPUT_TOKENS": 8_192,
     "options_scoping.assess.chain_repair_prompt.OPTION_CHAIN_REPAIR_MAX_OUTPUT_TOKENS": 4_000,
     "options_scoping.assess.map_prompt.OPTION_MAP_MAX_OUTPUT_TOKENS": 12_000,
     "options_scoping.assess.page_prompt.OPTION_PAGE_MAX_OUTPUT_TOKENS": 32_000,
@@ -83,10 +87,10 @@ OUTPUT_CAPS: dict[str, int | None] = {
     "theory_of_change.plausibility_prompt.PLAUSIBILITY_MAX_OUTPUT_TOKENS": 4_000,
     "theory_of_change.report_prompt.TOC_REPORT_MAX_OUTPUT_TOKENS": 12_000,
     "theory_of_change.review_prompt.TOC_REVIEW_MAX_OUTPUT_TOKENS": 8_000,
-    # A site that sets no cap: the provider's default applies.
     "evidence_search.synthesis.synthesis_backend.SYNTHESIS_MAX_OUTPUT_TOKENS": 4_800,
     "evidence_search.corpus.ranking.RERANK_MAX_OUTPUT_TOKENS": 6_100,
     "evidence_search.synthesis.grounding_judge.JUDGE_MAX_OUTPUT_TOKENS": 5_800,
+    # A site that sets no cap: the provider's default applies.
     "evidence_search.group.group_clustering": None,
     "evidence_search.corpus.theme_grouping.THEME_GROUPING_MAX_OUTPUT_TOKENS": 6_700,
 }

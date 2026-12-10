@@ -583,7 +583,7 @@
     "system:6aabd39bc38ab191",
     "user:3a6c6b6bee350fc4"
    ],
-   "max_output_tokens": 26000,
+   "max_output_tokens": 32768,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -637,7 +637,7 @@
     "system:154282f82a522a4d",
     "user:3a6c6b6bee350fc4"
    ],
-   "max_output_tokens": 25000,
+   "max_output_tokens": 32768,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1752,7 +1752,7 @@
     "system:5685a815840e2dad",
     "user:c8a00f9ad65a544c"
    ],
-   "max_output_tokens": 1500,
+   "max_output_tokens": 8192,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1779,7 +1779,7 @@
     "system:9fe4f760400e4b3b",
     "user:5933691bba7b6f13"
    ],
-   "max_output_tokens": 1500,
+   "max_output_tokens": 8192,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1806,7 +1806,7 @@
     "system:d532df69680f0ee5",
     "user:5933691bba7b6f13"
    ],
-   "max_output_tokens": 1500,
+   "max_output_tokens": 8192,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1833,7 +1833,7 @@
     "system:9271bd9994fb186a",
     "user:7a5d941b4d982cad"
    ],
-   "max_output_tokens": 1500,
+   "max_output_tokens": 8192,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1860,7 +1860,7 @@
     "system:9fe4f760400e4b3b",
     "user:f5ce10dcf00be1f7"
    ],
-   "max_output_tokens": 1500,
+   "max_output_tokens": 8192,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1887,7 +1887,7 @@
     "system:d532df69680f0ee5",
     "user:f5ce10dcf00be1f7"
    ],
-   "max_output_tokens": 1500,
+   "max_output_tokens": 8192,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1914,7 +1914,7 @@
     "system:d41661fc1080212b",
     "user:66350fca9fd3d2a4"
    ],
-   "max_output_tokens": 1500,
+   "max_output_tokens": 8192,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
