@@ -85,6 +85,7 @@ class IngestWorker(Construct):
         db_security_group: ec2.ISecurityGroup,
         model_route: str,
         name_prefix: str = "",
+        tracing: bool = False,
     ) -> None:
         super().__init__(scope, id)
 
@@ -166,6 +167,9 @@ class IngestWorker(Construct):
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
             security_groups=[self.security_group],
             log_group=log_group,
+            # Tracing on (staging): AWS X-Ray records each invocation; the
+            # image's OpenTelemetry set-up adds the spans inside it.
+            tracing=lambda_.Tracing.ACTIVE if tracing else lambda_.Tracing.DISABLED,
             environment={
                 # The ARN only: the function fetches the secret at cold start.
                 "POLICY_ATLAS_DB_SECRET_ARN": db_secret.secret_arn,

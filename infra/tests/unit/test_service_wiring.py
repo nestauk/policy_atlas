@@ -51,6 +51,12 @@ API_ENVIRONMENT_NAMES = {
     "TOC_JOIN_ROUND_S",
     "ASSESS_WALK_LIMIT_S",
     "ASSESS_WAIT_CEILING_S",
+    # Tracing (on in staging's config).
+    "TRACE_MODEL_IO",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_PROTOCOL",
+    "OTEL_SERVICE_NAME",
+    "OTEL_RESOURCE_ATTRIBUTES",
 }
 # The worker walks runs as the API does, so it gets the API's map without the
 # names that only serve web requests.
@@ -95,8 +101,11 @@ def _task_definition(family: str, template: dict | None = None) -> dict:
 
 
 def _container(task_definition: dict) -> dict:
-    """Return the only application container in a task definition."""
-    containers = task_definition["ContainerDefinitions"]
+    """Return the only application container in a task definition (not the tracing agent)."""
+    containers = [
+        container for container in task_definition["ContainerDefinitions"]
+        if container["Name"] != "cloudwatch-agent"
+    ]
     assert len(containers) == 1
     return containers[0]
 
@@ -172,7 +181,7 @@ def test_worker_container_walks_runs_with_the_api_settings_and_its_own_pool():
     assert set(environment) == WORKER_ENVIRONMENT_NAMES
     assert (environment["DB_POOL_SIZE"], environment["DB_MAX_OVERFLOW"]) == ("10", "5")
     api = _environment("policy-atlas-v3-api", OPENAI_APP_TEMPLATE)
-    shared = WORKER_ENVIRONMENT_NAMES - {"DB_POOL_SIZE", "DB_MAX_OVERFLOW"}
+    shared = WORKER_ENVIRONMENT_NAMES - {"DB_POOL_SIZE", "DB_MAX_OVERFLOW", "OTEL_SERVICE_NAME"}
     assert {name: environment[name] for name in shared} == {name: api[name] for name in shared}
     assert set(_secret_map(container)) == set(_secret_map(_container(
         _task_definition("policy-atlas-v3-api", OPENAI_APP_TEMPLATE))))
@@ -492,3 +501,45 @@ def test_alb_timeout_and_migration_deploy_export_are_present():
         for _, resource in _resources(TEMPLATES["migrate"], "AWS::SSM::Parameter")
     }
     assert parameter_names == {"/policy_atlas_v3/deploy/migrate_task_def_arn"}
+
+
+def test_staging_traces_through_a_cloudwatch_agent_beside_the_api_and_the_workers():
+    for family, service in (("policy-atlas-v3-api", "api"), ("policy-atlas-v3-worker", "worker")):
+        task = _task_definition(family)
+        agent = next(c for c in task["ContainerDefinitions"] if c["Name"] == "cloudwatch-agent")
+        assert agent["Image"].startswith("public.ecr.aws/cloudwatch-agent/cloudwatch-agent:")
+        assert not agent["Image"].endswith(":latest")
+        assert agent["Essential"] is False
+        config = json.loads({e["Name"]: e["Value"] for e in agent["Environment"]}["CW_CONFIG_CONTENT"])
+        assert config["traces"]["traces_collected"]["otlp"]["http_endpoint"] == "127.0.0.1:4318"
+        app = _container(task)
+        assert app["DependsOn"] == [{"Condition": "START", "ContainerName": "cloudwatch-agent"}]
+        # The containers' memory fits the task's.
+        assert app["Memory"] + agent["Memory"] == int(task["Memory"])
+        environment = _environment(family, TEMPLATES["app"])
+        assert environment["OTEL_SERVICE_NAME"] == f"policy-atlas-{service}"
+        assert environment["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://localhost:4318"
+        assert "deployment.environment.name=staging" in environment["OTEL_RESOURCE_ATTRIBUTES"]
+        assert environment["TRACE_MODEL_IO"] == "1"
+        role = task["TaskRoleArn"]["Fn::GetAtt"][0]
+        managed = json.dumps(TEMPLATES["app"]["Resources"][role]["Properties"].get("ManagedPolicyArns", []))
+        assert "AWSXrayWriteOnlyAccess" in managed
+
+
+def test_production_has_no_tracing_agent_and_no_model_text_in_traces():
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        task = _task_definition(family, PROD_APP_TEMPLATE)
+        assert [c["Name"] for c in task["ContainerDefinitions"]] == [_container(task)["Name"]]
+        environment = _environment(family, PROD_APP_TEMPLATE)
+        assert environment["TRACE_MODEL_IO"] == "0"
+        assert not [name for name in environment if name.startswith("OTEL_")]
+    function = next(
+        resource["Properties"] for _, resource in _resources(PROD_APP_TEMPLATE, "AWS::Lambda::Function")
+        if resource["Properties"].get("FunctionName") == "policy-atlas-v3-ingest"
+    )
+    assert "TracingConfig" not in function
+    staging_function = next(
+        resource["Properties"] for _, resource in _resources(TEMPLATES["app"], "AWS::Lambda::Function")
+        if resource["Properties"].get("FunctionName") == "policy-atlas-v3-ingest"
+    )
+    assert staging_function["TracingConfig"] == {"Mode": "Active"}

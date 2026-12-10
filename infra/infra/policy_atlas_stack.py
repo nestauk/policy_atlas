@@ -16,6 +16,8 @@
 #
 # Frontend (Next.js, served from S3/CloudFront) and its DNS are added in Phase B
 # alongside PaV3CertStack — this stack no longer builds or serves the frontend.
+import json
+
 from aws_cdk import (
     Stack,
     Duration,
@@ -77,6 +79,15 @@ SCALING_METRIC_DIMENSION = "Environment"
 # Workers are added when they average more than this share of the runs one
 # process may walk at once (RUN_EXECUTOR_MAX).
 WORKER_TARGET_SHARE = 0.8
+# Tracing (tracing.enabled in pa_config.json; staging only for now): the
+# CloudWatch agent runs beside the API and worker containers and takes their
+# OpenTelemetry traces on localhost, sending them to AWS X-Ray, whose
+# Transaction Search keeps them in CloudWatch Logs. The image is pinned.
+TRACING_AGENT_IMAGE = "public.ecr.aws/cloudwatch-agent/cloudwatch-agent:1.300075.0b2061"
+TRACING_AGENT_MEMORY_MIB = 256
+TRACING_AGENT_CONFIG = {"traces": {"traces_collected": {"otlp": {
+    "grpc_endpoint": "127.0.0.1:4317", "http_endpoint": "127.0.0.1:4318",
+}}}}
 
 
 class PolicyAtlasStack(Stack):
@@ -192,6 +203,44 @@ class PolicyAtlasStack(Stack):
         # run against; a new task that fails its health check otherwise rolls back.
         auto_rollback = pa_app_config["auto_rollback"]
         check_alarm_settings(pa_app_config["alarms"])
+        tracing = pa_app_config["tracing"]
+        tracing_on = tracing["enabled"]
+        # The app container gives up the agent's share of the task's memory.
+        agent_memory = TRACING_AGENT_MEMORY_MIB if tracing_on else 0
+
+        def tracing_environment(service: str) -> dict:
+            # TRACE_MODEL_IO: whether model-call spans (prompt and answer text)
+            # also go to the traces, as they go to Langfuse.
+            environment = {"TRACE_MODEL_IO": "1" if tracing["model_io"] else "0"}
+            if tracing_on:
+                environment.update({
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318",
+                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+                    "OTEL_SERVICE_NAME": f"policy-atlas-{service}",
+                    "OTEL_RESOURCE_ATTRIBUTES": (
+                        f"deployment.environment.name={metrics_environment},service.namespace=policy-atlas"
+                    ),
+                })
+            return environment
+
+        def add_tracing_agent(task_def: ecs.FargateTaskDefinition, app_container: ecs.ContainerDefinition) -> None:
+            if not tracing_on:
+                return
+            agent = task_def.add_container("cloudwatch-agent",
+                image=ecs.ContainerImage.from_registry(TRACING_AGENT_IMAGE),
+                memory_limit_mib=TRACING_AGENT_MEMORY_MIB,
+                # A fault in tracing never stops the service.
+                essential=False,
+                environment={"CW_CONFIG_CONTENT": json.dumps(TRACING_AGENT_CONFIG)},
+                logging=ecs.LogDrivers.aws_logs(stream_prefix="CloudWatchAgent",
+                                                log_group=shared_log_group),
+            )
+            # START, not HEALTHY: the agent image has no health check.
+            app_container.add_container_dependencies(ecs.ContainerDependency(
+                container=agent, condition=ecs.ContainerDependencyCondition.START))
+            task_def.task_role.add_managed_policy(
+                iam.ManagedPolicy.from_aws_managed_policy_name("AWSXrayWriteOnlyAccess"))
+
         limits = be_config.get("limits", {})
         unknown_limits = set(limits) - LIMIT_SETTINGS
         if unknown_limits:
@@ -284,6 +333,7 @@ class PolicyAtlasStack(Stack):
             db_secret=db_secret,
             db_security_group=db_security_group,
             model_route=model_route,
+            tracing=tracing_on,
             name_prefix=name_prefix,
         )
         # Every environment emails a dead-lettered document.
@@ -345,10 +395,10 @@ class PolicyAtlasStack(Stack):
             "METRICS_ENVIRONMENT": metrics_environment,
         }
 
-        be_task_def.add_container("policy-atlas-backend-container",
+        api_container = be_task_def.add_container("policy-atlas-backend-container",
             image=backend_image,
             cpu=api_size["cpu"],
-            memory_limit_mib=api_size["memory_limit_mib"],
+            memory_limit_mib=api_size["memory_limit_mib"] - agent_memory,
             logging=ecs.LogDrivers.aws_logs(stream_prefix="PolicyAtlasBackend",
                                             log_group=shared_log_group),
             environment={
@@ -365,6 +415,7 @@ class PolicyAtlasStack(Stack):
                 "DB_POOL_SIZE": str(be_config["db_pool_size"]),
                 "DB_MAX_OVERFLOW": str(be_config["db_max_overflow"]),
                 **walk_environment,
+                **tracing_environment("api"),
             },
             secrets=app_secrets,
             port_mappings=[ecs.PortMapping(
@@ -384,17 +435,18 @@ class PolicyAtlasStack(Stack):
             memory_limit_mib=worker_config["memory_limit_mib"],
             family=prefixed(name_prefix, "policy-atlas-v3-worker"),
         )
-        worker_task_def.add_container("policy-atlas-worker-container",
+        worker_container = worker_task_def.add_container("policy-atlas-worker-container",
             image=backend_image,
             command=["python", "-m", "policy_atlas.worker"],
             cpu=worker_config["cpu"],
-            memory_limit_mib=worker_config["memory_limit_mib"],
+            memory_limit_mib=worker_config["memory_limit_mib"] - agent_memory,
             logging=ecs.LogDrivers.aws_logs(stream_prefix="PolicyAtlasWorker",
                                             log_group=shared_log_group),
             environment={
                 "DB_POOL_SIZE": str(worker_config["db_pool_size"]),
                 "DB_MAX_OVERFLOW": str(worker_config["db_max_overflow"]),
                 **walk_environment,
+                **tracing_environment("worker"),
             },
             secrets=app_secrets,
             health_check=ecs.HealthCheck(
@@ -406,6 +458,9 @@ class PolicyAtlasStack(Stack):
             ),
             stop_timeout=STOP_TIMEOUT,
         )
+        add_tracing_agent(be_task_def, api_container)
+        add_tracing_agent(worker_task_def, worker_container)
+
         # Task protection: the worker asks the ECS agent on its own host to
         # protect itself, which needs these two rights on the cluster's tasks.
         worker_task_def.task_role.add_to_principal_policy(iam.PolicyStatement(
