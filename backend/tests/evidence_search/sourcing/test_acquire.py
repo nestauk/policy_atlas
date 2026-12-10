@@ -1170,6 +1170,10 @@ def test_acquire_module_has_no_http_client() -> None:
     verification is the contract-approved auth boundary) and ``api/app.py``
     owns the process-singleton HTTP client in the lifespan — both are
     auth-plane egress to the identity provider, never search/model egress.
+    ``runtime/task_protection.py`` calls one address only, the container
+    service's own agent inside the task (``ECS_AGENT_URI``), with the fixed
+    body that asks not to be stopped: no project data leaves, and no outside
+    service is reached.
     Every other module stays HTTP-import-free (``urllib.parse`` is pure URL
     parsing, not a client, and stays allowed), ``acquire.py`` must never
     import its live module, and ``ingest_full_text.py`` must never import
@@ -1180,7 +1184,11 @@ def test_acquire_module_has_no_http_client() -> None:
         r"^\s*(import|from)\s+(urllib(?!\.parse\b)|requests|httpx|aiohttp|http\.client|socket)\b",
         re.MULTILINE,
     )
-    api_http_homes = (src_dir / "api" / "auth.py", src_dir / "api" / "app.py")
+    api_http_homes = (
+        src_dir / "api" / "auth.py",
+        src_dir / "api" / "app.py",
+        src_dir / "runtime" / "task_protection.py",
+    )
     # task 057 review (security 1): ingest_full_text.py names ``socket`` only to
     # replace ``socket.socket`` with a refuser inside the parse worker; its own
     # guard (test_ingest_module_has_no_http_client) forbids constructing one.
