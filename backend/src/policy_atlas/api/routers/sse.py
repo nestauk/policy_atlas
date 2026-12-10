@@ -15,10 +15,12 @@ import anyio
 import structlog
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.elements import ColumnElement
 
+from policy_atlas.api import turn_text
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.check_ins_read import _check_in
 from policy_atlas.api.contract import (
@@ -52,8 +54,15 @@ from policy_atlas.api.contract import (
     TocSketchFrame,
 )
 from policy_atlas.api.contract.sse import (
+    AgentTurnCompletedFrame,
+    AgentTurnDeltaFrame,
+    AgentTurnFailedFrame,
+    CheckinCompiledFrame,
+    CheckinCompileFailedFrame,
+    PlanPatchFailedFrame,
     RunResumedFrame,
     StageRestartedFrame,
+    TocReviewChangedFrame,
     UserRunStatusFrame,
 )
 from policy_atlas.api.deps import get_current_user, get_engine, get_settings
@@ -104,6 +113,7 @@ from policy_atlas.runtime.capability_registry import (
     spec_for,
     validate_plan,
 )
+from policy_atlas.theory_of_change.review import REVIEW_FINISHED, REVIEW_STARTED
 
 log = structlog.get_logger()
 
@@ -158,6 +168,7 @@ class _Read:
     last_sequence: int
     frames: list[dict[str, Any]]
     ticks: list[StoredTick]
+    turn_texts: dict[uuid.UUID, str]
 
 
 def _read(
@@ -221,7 +232,13 @@ def _read(
             if ticks
             else []
         )
-        return _Read(last_sequence=last_sequence, frames=frames, ticks=stored)
+        # The caller's own Task Agent replies while they are written.
+        texts = (
+            turn_text.texts_for(conn, task_id=task_id, user_id=user_id, guard=guard)
+            if ticks
+            else {}
+        )
+        return _Read(last_sequence=last_sequence, frames=frames, ticks=stored, turn_texts=texts)
 
 
 def _event_rows(
@@ -552,6 +569,18 @@ def _frames_for_row(
     if event_type == "plan.approved":
         plan_frame = _plan_frame(conn, task_id=task_id, payload=payload, persisted=persisted)
         return [plan_frame.model_dump(mode="json")] if plan_frame is not None else []
+    job_frame = _JOB_FRAMES.get(event_type)
+    if job_frame is not None:
+        try:
+            return [job_frame(type=event_type, **payload, **persisted).model_dump(mode="json")]
+        except (TypeError, ValueError):
+            return []
+    if event_type in (REVIEW_STARTED, REVIEW_FINISHED):
+        return [
+            TocReviewChangedFrame(
+                type="toc.review_changed", reviewing=event_type == REVIEW_STARTED, **persisted
+            ).model_dump(mode="json")
+        ]
     # Both generations: rows written before the project-to-task rename say
     # `project.*`.
     if event_type in both_generations(*LIFECYCLE_EVENT_KINDS):
@@ -565,6 +594,16 @@ def _frames_for_row(
         return [task_frame.model_dump(mode="json")]
     return []
 
+
+#: The result and failure events of work a route answered 202 for; each event's
+#: payload holds its frame's fields.
+_JOB_FRAMES: dict[str, type[BaseModel]] = {
+    "agent_turn.completed": AgentTurnCompletedFrame,
+    "agent_turn.failed": AgentTurnFailedFrame,
+    "plan.patch_failed": PlanPatchFailedFrame,
+    "checkin.compiled": CheckinCompiledFrame,
+    "checkin.compile_failed": CheckinCompileFailedFrame,
+}
 
 #: A run status event and the status it sets; ``run.finished`` carries its own.
 _RUN_STATUS_OF = {
@@ -940,6 +979,24 @@ def _encode_ephemeral(message: HubMessage) -> str:
     return f"event: {frame.type}\ndata: {frame.model_dump_json()}\n\n"
 
 
+class _ReplyReader:
+    """Sends a Task Agent reply's text only when it changed since this stream last sent it."""
+
+    def __init__(self) -> None:
+        self._sent: dict[uuid.UUID, str] = {}
+
+    def lines(self, texts: dict[uuid.UUID, str]) -> Iterator[str]:
+        """Encoded ``agent_turn.delta`` frames for the replies that grew."""
+        for client_turn_id, text in texts.items():
+            if self._sent.get(client_turn_id) == text:
+                continue
+            self._sent[client_turn_id] = text
+            frame = AgentTurnDeltaFrame(
+                type="agent_turn.delta", client_turn_id=client_turn_id, text=text
+            )
+            yield f"event: agent_turn.delta\ndata: {frame.model_dump_json()}\n\n"
+
+
 def _ephemeral_lines(messages: Iterable[HubMessage]) -> Iterator[str]:
     """Encode each ephemeral message, skipping one that cannot be encoded.
 
@@ -1007,6 +1064,7 @@ async def stream_events(
         next_sequence = max(snapshot + 1, cursor + 1)
         last_heartbeat = last_full_read = loop.time()
         ticks = TickReader()
+        replies = _ReplyReader()
         try:
             for frame in replay:
                 yield _encode_frame(frame)
@@ -1023,6 +1081,8 @@ async def stream_events(
                 )
             )
             for line in _ephemeral_lines(ticks.messages(first.ticks if first else [])):
+                yield line
+            for line in replies.lines(first.turn_texts if first else {}):
                 yield line
             yield ": replay.done\n\n"
             while True:
@@ -1069,6 +1129,8 @@ async def stream_events(
                     for frame in batch.frames:
                         yield _encode_frame(frame)
                     for line in _ephemeral_lines(ticks.messages(batch.ticks)):
+                        yield line
+                    for line in replies.lines(batch.turn_texts):
                         yield line
                     next_sequence = batch.last_sequence + 1 if read_events else next_sequence
                 now = loop.time()

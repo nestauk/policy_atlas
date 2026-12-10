@@ -25,7 +25,7 @@ from policy_atlas.theory_of_change.graph import Layer
 from .check_ins import CheckInOut
 from .common import StageKey
 from .runs import RunStatus, StageCount
-from .task_agent import PlanDraft, ScopingPlanDraft, TocPlanDraft
+from .task_agent import PlanDraft, ScopingPlanDraft, TaskAgentTurnOut, TocPlanDraft
 from .tasks import TaskStatus
 
 #: Who decided a resolved check-in. Mirrors `steering_events.DecidedBy`.
@@ -295,6 +295,77 @@ class TaskUpdatedFrame(_PersistedFrameBase):
     name: str | None = None
     question: str | None = None
     status: TaskStatus | None = None
+
+
+class AgentTurnCompletedFrame(_PersistedFrameBase):
+    """A Task Agent turn the route accepted has ended and is stored."""
+
+    type: Literal["agent_turn.completed"]
+    client_turn_id: uuid.UUID
+    turn_index: int
+    turn: TaskAgentTurnOut
+
+
+class AgentTurnFailedFrame(_PersistedFrameBase):
+    """A Task Agent turn the route accepted failed; ``code`` says why.
+
+    ``lost`` means the server that ran it stopped.
+    """
+
+    type: Literal["agent_turn.failed"]
+    client_turn_id: uuid.UUID
+    turn_index: int
+    code: str
+
+
+class PlanPatchFailedFrame(_PersistedFrameBase):
+    """A plan edit the route accepted failed; a success arrives as ``plan.updated``."""
+
+    type: Literal["plan.patch_failed"]
+    job_id: uuid.UUID
+    code: str
+
+
+class CheckinCompiledFrame(_PersistedFrameBase):
+    """A free-text check-in answer is compiled.
+
+    Ids only: the person who asked reads the preview and its confirm token from
+    ``GET …/check-ins/{check_in_id}/compile/{job_id}``.
+    """
+
+    type: Literal["checkin.compiled"]
+    check_in_id: uuid.UUID
+    job_id: uuid.UUID
+
+
+class CheckinCompileFailedFrame(_PersistedFrameBase):
+    """A free-text check-in compile failed."""
+
+    type: Literal["checkin.compile_failed"]
+    check_in_id: uuid.UUID
+    job_id: uuid.UUID
+    code: str
+
+
+class TocReviewChangedFrame(_PersistedFrameBase):
+    """The Theory of change review started (``reviewing``) or ended."""
+
+    type: Literal["toc.review_changed"]
+    reviewing: bool
+
+
+class AgentTurnDeltaFrame(BaseModel):
+    """Ephemeral: the newest text of a Task Agent reply while it is written.
+
+    Sent only to the streams of the person who made the turn. ``text`` is the
+    reply so far, whole (each frame replaces the one before). Never persisted,
+    no ``id:`` line, no ``sequence``.
+    """
+
+    type: Literal["agent_turn.delta"]
+    ephemeral: Literal[True] = True
+    client_turn_id: uuid.UUID
+    text: str
 
 
 class TickFrame(BaseModel):
@@ -604,6 +675,13 @@ SseFrame = Annotated[
     | CheckinResolvedFrame
     | PlanUpdatedFrame
     | TaskUpdatedFrame
+    | AgentTurnCompletedFrame
+    | AgentTurnFailedFrame
+    | PlanPatchFailedFrame
+    | CheckinCompiledFrame
+    | CheckinCompileFailedFrame
+    | TocReviewChangedFrame
+    | AgentTurnDeltaFrame
     | TickFrame
     | ArtefactSectionDeltaFrame
     | ArtefactSectionRevisingFrame

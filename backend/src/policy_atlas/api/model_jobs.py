@@ -1,0 +1,273 @@
+"""Model calls that a route answers at once (HTTP 202) and runs afterwards in this process.
+
+A route that would otherwise wait minutes for a model checks its input, stores a
+job (a ``model_job`` row, or for a Task Agent turn its transcript row), answers
+202 with the job's id, and hands the work to the API process's thread pool. When
+the work ends, its result or its failure is written as an event on the task's log
+in the same transaction that ends the job, so every API process and every open
+stream learns of it through the usual notice.
+
+Each stored job names the process that runs it (``owner_process``, the id of that
+process's row in ``worker``). A process that stops cleanly finishes its jobs
+before it removes its row. A process that dies leaves its jobs pending: the sweep
+(:func:`sweep_lost`), run by every API process on a timer, ends each job whose
+process has no live heartbeat with its kind's failure event, so the browser is
+told and never waits for ever.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Literal
+
+import structlog
+from fastapi import HTTPException
+from sqlalchemy import and_, exists, func, insert, select, update
+from sqlalchemy.engine import Connection, Engine
+
+from policy_atlas.core import events
+from policy_atlas.core.schema import model_job, task_agent_transcript, worker
+from policy_atlas.theory_of_change.review import REVIEW_FINISHED
+
+log = structlog.get_logger()
+
+JobKind = Literal["compile", "plan_patch", "review"]
+
+#: Jobs one process runs at once. They wait on a model, not on this machine;
+#: more wait in the pool's queue.
+WORKERS = 16
+
+#: The error code of a job whose process stopped before it ended.
+LOST = "lost"
+
+#: The event written when a job of each kind ends well (``None``: the work wrote its own).
+_DONE_EVENT: dict[str, str | None] = {
+    "compile": "checkin.compiled",
+    "plan_patch": None,
+    "review": REVIEW_FINISHED,
+}
+#: The event written when a job of each kind fails.
+_FAILED_EVENT: dict[str, str] = {
+    "compile": "checkin.compile_failed",
+    "plan_patch": "plan.patch_failed",
+    "review": REVIEW_FINISHED,
+}
+AGENT_TURN_COMPLETED = "agent_turn.completed"
+AGENT_TURN_FAILED = "agent_turn.failed"
+
+
+def error_code(exc: BaseException) -> str:
+    """The short code a failure frame carries for an exception.
+
+    Args:
+        exc: What the work raised.
+
+    Returns:
+        The exception's own ``code`` when it has one (the API's error classes
+        do), ``invalid`` for a refused input, else ``model_failed``.
+    """
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code:
+        return code
+    if isinstance(exc, HTTPException | ValueError):
+        return "invalid"
+    if isinstance(exc, LookupError):
+        return "not_found"
+    return "model_failed"
+
+
+def _event_payload(row: Any, *, code: str | None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"job_id": str(row.job_id)}
+    if row.subject_id is not None:
+        payload["check_in_id"] = str(row.subject_id)
+    if code is not None:
+        payload["code"] = code
+    return payload
+
+
+def new_executor() -> ThreadPoolExecutor:
+    """The API process's pool for jobs; the process shuts it down, waiting, when it stops."""
+    return ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="policy-atlas-job")
+
+
+def create(
+    engine: Engine,
+    *,
+    task_id: uuid.UUID,
+    kind: JobKind,
+    caller: str,
+    owner_process: uuid.UUID,
+    subject_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """Store a pending job and commit it, so it exists before the route answers.
+
+    Args:
+        engine: Database engine.
+        task_id: The task the job belongs to.
+        kind: ``compile``, ``plan_patch`` or ``review``.
+        caller: The user id that asked.
+        owner_process: The id of the process that will run it.
+        subject_id: The check-in a compile is for.
+
+    Returns:
+        The new job's id.
+    """
+    job_id = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            insert(model_job).values(
+                job_id=job_id,
+                task_id=task_id,
+                kind=kind,
+                status="pending",
+                caller=caller,
+                owner_process=owner_process,
+                subject_id=subject_id,
+            )
+        )
+    return job_id
+
+
+def finish(
+    conn: Connection,
+    job_id: uuid.UUID,
+    *,
+    result: dict[str, Any] | None = None,
+    code: str | None = None,
+) -> bool:
+    """End a pending job and write its event; a job already ended is left alone.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        job_id: The job.
+        result: What the work produced (stored on the row), for a success.
+        code: The failure code; set means the job failed.
+
+    Returns:
+        Whether this call ended the job.
+    """
+    row = conn.execute(
+        update(model_job)
+        .where(model_job.c.job_id == job_id, model_job.c.status == "pending")
+        .values(
+            status="failed" if code is not None else "completed",
+            result=result,
+            error_code=code,
+            finished_at=func.now(),
+        )
+        .returning(
+            model_job.c.job_id, model_job.c.task_id, model_job.c.kind, model_job.c.subject_id
+        )
+    ).one_or_none()
+    if row is None:
+        return False
+    event_type = _FAILED_EVENT[row.kind] if code is not None else _DONE_EVENT[row.kind]
+    if event_type is not None:
+        events.append(
+            conn,
+            task_id=row.task_id,
+            run_id=None,
+            event_type=event_type,
+            payload=_event_payload(row, code=code) if event_type != REVIEW_FINISHED else {},
+        )
+    return True
+
+
+def run(engine: Engine, job_id: uuid.UUID, work: Callable[[], dict[str, Any] | None]) -> None:
+    """Run a job's work and end the job with its result or its failure.
+
+    Args:
+        engine: Database engine.
+        job_id: The stored job.
+        work: The model call and whatever it writes; returns the result to store.
+    """
+    try:
+        result = work()
+    except Exception as exc:  # noqa: BLE001 - every failure is reported on the stream
+        code = error_code(exc)
+        log.warning("model_job.failed", job_id=str(job_id), code=code, error=type(exc).__name__)
+        with engine.begin() as conn:
+            finish(conn, job_id, code=code)
+        return
+    with engine.begin() as conn:
+        finish(conn, job_id, result=result)
+
+
+def submit(
+    engine: Engine,
+    executor: ThreadPoolExecutor,
+    job_id: uuid.UUID,
+    work: Callable[[], dict[str, Any] | None],
+) -> None:
+    """Hand a stored job to the process's thread pool.
+
+    Args:
+        engine: Database engine.
+        executor: The API process's pool for work off the request.
+        job_id: The stored job.
+        work: See :func:`run`.
+    """
+    executor.submit(run, engine, job_id, work)
+
+
+def _process_alive(owner: Any, lease_s: float) -> Any:
+    return exists().where(
+        and_(
+            worker.c.worker_id == owner,
+            worker.c.heartbeat_at > func.now() - func.make_interval(0, 0, 0, 0, 0, 0, lease_s),
+        )
+    )
+
+
+def sweep_lost(engine: Engine, *, lease_s: float) -> int:
+    """Fail the jobs and Task Agent turns whose process has no live heartbeat.
+
+    A process's heartbeat is live while its ``worker`` row was written within
+    the last ``lease_s`` seconds. Each job ended here gets its kind's failure
+    event with the code ``lost``, in the same transaction.
+
+    Args:
+        engine: Database engine.
+        lease_s: How old a heartbeat may be before its process counts as gone.
+
+    Returns:
+        How many jobs and turns were ended.
+    """
+    with engine.begin() as conn:
+        lost_jobs = conn.execute(
+            select(model_job.c.job_id)
+            .where(model_job.c.status == "pending")
+            .where(~_process_alive(model_job.c.owner_process, lease_s))
+            .with_for_update(skip_locked=True)
+        ).scalars().all()
+        ended = sum(finish(conn, job_id, code=LOST) for job_id in lost_jobs)
+        lost_turns = conn.execute(
+            update(task_agent_transcript)
+            .where(task_agent_transcript.c.status == "pending")
+            .where(task_agent_transcript.c.owner_process.is_not(None))
+            .where(~_process_alive(task_agent_transcript.c.owner_process, lease_s))
+            .values(status="failed", completed_at=func.now(), reply=None)
+            .returning(
+                task_agent_transcript.c.task_id,
+                task_agent_transcript.c.client_turn_id,
+                task_agent_transcript.c.turn_index,
+            )
+        ).all()
+        for turn in lost_turns:
+            events.append(
+                conn,
+                task_id=turn.task_id,
+                run_id=None,
+                event_type=AGENT_TURN_FAILED,
+                payload={
+                    "client_turn_id": str(turn.client_turn_id),
+                    "turn_index": turn.turn_index,
+                    "code": LOST,
+                },
+            )
+    ended += len(lost_turns)
+    if ended:
+        log.warning("model_job.lost_swept", ended=ended)
+    return ended

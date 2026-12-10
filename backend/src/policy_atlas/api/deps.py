@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -242,6 +243,30 @@ def get_executor(request: Request) -> ThreadPoolExecutor:
         The lifespan-owned pool.
     """
     return cast(ThreadPoolExecutor, request.app.state.run_executor)
+
+
+def get_job_executor(request: Request) -> ThreadPoolExecutor:
+    """Return the API process's pool for model jobs a route answered 202 for.
+
+    Args:
+        request: Incoming request whose application owns the pool.
+
+    Returns:
+        The lifespan-owned pool.
+    """
+    return cast(ThreadPoolExecutor, request.app.state.job_executor)
+
+
+def get_process_id(request: Request) -> uuid.UUID:
+    """Return the id of this API process's ``worker`` row, which owns the jobs it runs.
+
+    Args:
+        request: Incoming request whose application registered the row.
+
+    Returns:
+        The process's worker id.
+    """
+    return cast(uuid.UUID, request.app.state.worker.worker_id)
 
 
 def get_task_agent_backend() -> TaskAgentTurnBackend:

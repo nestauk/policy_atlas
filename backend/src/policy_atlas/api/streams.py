@@ -161,6 +161,12 @@ class StreamRegistry:
             if not user_streams_only or waker.task_id is None:
                 waker.ring(**due)
 
+    def wake_user_on_task(self, user_id: str, task_id: uuid.UUID, **due: bool) -> None:
+        """Wake one user's streams of one task with what is due."""
+        for waker in self._by_user.get(user_id, ()):
+            if waker.task_id == task_id:
+                waker.ring(**due)
+
     def wake_all(self) -> None:
         """Wake every stream to read everything once (after notices may have been lost)."""
         for waker in self._all:
@@ -202,6 +208,11 @@ def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
             registry.wake_task(task_id, access=True)
         if isinstance(user_id, str):
             registry.wake_user(user_id, user_streams_only=False, access=True)
+        return False
+    if "turn" in data:
+        # A Task Agent reply grew: only its caller's streams of that task read it.
+        if task_id is not None and isinstance(user_id, str):
+            registry.wake_user_on_task(user_id, task_id, ticks=True)
         return False
     if isinstance(data.get("tick"), list):
         for pair in data["tick"]:

@@ -543,6 +543,27 @@ def test_respond_to_check_in_write_grade_colleague_403_outsider_404(
         assert missing.status_code == 404
 
 
+def test_get_compiled_answer_write_grade_colleague_403_outsider_404(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A compiled check-in answer is read under the write grade, before any job is looked up."""
+    with tenancy_client(tmp_path, count=3) as (client, (owner, colleague, outsider)):
+        with seeded(engine) as conn:
+            org_id = make_org(conn)
+            ops_enrol(conn, user_id=owner.user_id, org_id=org_id, display_name="Owner")
+            ops_enrol(conn, user_id=colleague.user_id, org_id=org_id, display_name="Colleague")
+            task_id = make_task(
+                conn, owner_user_id=owner.user_id, org_id=org_id, visibility="org"
+            )
+
+        url = f"/api/v1/tasks/{task_id}/check-ins/{uuid.uuid4()}/compile/{uuid.uuid4()}"
+        forbidden = client.get(url, headers=colleague.headers)
+        missing = client.get(url, headers=outsider.headers)
+
+        assert forbidden.status_code == 403
+        assert missing.status_code == 404
+
+
 def test_create_task_agent_turn_write_grade_colleague_403_outsider_404(
     engine: Engine, tmp_path: Path
 ) -> None:

@@ -345,7 +345,7 @@ def test_a_question_is_answered_over_the_longlist_and_its_option_searches(
             chunk_ids = _chunk_ids(conn, found)
 
         response = _turn(client, owner.headers, built.task_id, "Which options cut the NEET rate?")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["kind"] == "answer"
         citation = body["answer"]["citations"][0]
@@ -416,7 +416,7 @@ def test_an_inherited_document_is_cited_with_its_inherited_label(
         try:
             question = "What did the deep read report as gains?"
             response = _turn(client, owner.headers, built.task_id, question)
-            assert response.status_code == 200, response.text
+            assert response.status_code == 202, response.text
             citation = response.json()["answer"]["citations"][0]
             assert citation["source_id"] == str(own)
             assert citation["evidence_type"] == RCT
@@ -555,7 +555,7 @@ def test_other_with_nothing_pending_says_what_the_chat_can_do(
     with tenancy_client(tmp_path, overrides=_overrides(agent)) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         response = _turn(client, owner.headers, built.task_id, "Assess the options for me")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["reply"] == longlist_turns.OTHER_REPLY
         assert body["kind"] == "reply" and body["part"] is None
@@ -583,7 +583,7 @@ def test_exclude_is_proposed_then_applied_on_assent_and_writes_what_the_button_w
             built.task_id,
             "Exclude mentoring, volunteers cannot deliver it",
         )
-        assert proposed.status_code == 200, proposed.text
+        assert proposed.status_code == 202, proposed.text
         body = proposed.json()
         assert body["reply"] == (
             "Exclude Mentoring? Reason: volunteers cannot deliver it. Confirm to apply."
@@ -597,7 +597,7 @@ def test_exclude_is_proposed_then_applied_on_assent_and_writes_what_the_button_w
         assert _latest_row(engine, built.task_id).task_agent_state["pending"]["verb"] == "exclude"
 
         applied = _turn(client, owner2.headers, built.task_id, "Yes, go ahead")
-        assert applied.status_code == 200, applied.text
+        assert applied.status_code == 202, applied.text
         action = applied.json()
         assert action["kind"] == "action"
         assert action["action"] == {
@@ -673,7 +673,7 @@ def test_the_button_confirms_include_again_without_a_second_sort(
         assert _option_row(engine, guarantee).state == "excluded"
 
         confirmed = _turn(client, owner2.headers, built.task_id, _CONFIRM)
-        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.status_code == 202, confirmed.text
         assert confirmed.json()["kind"] == "action"
         assert confirmed.json()["action"]["verb"] == "include_again"
         assert agent.longlist_sort_calls == 1  # the button is never sorted
@@ -705,7 +705,7 @@ def test_a_question_never_applies_and_keeps_the_pending_action(
             "Exclude Mentoring? Reason: none given. Confirm to apply."
         )
         asked = _turn(client, owner2.headers, built.task_id, "Should we? Is there UK evidence?")
-        assert asked.status_code == 200, asked.text
+        assert asked.status_code == 202, asked.text
         assert asked.json()["kind"] == "answer"
         assert _option_row(engine, mentoring).state == "included"
         assert _latest_row(engine, built.task_id).task_agent_state["pending"]["option_id"] == str(
@@ -793,7 +793,7 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
             built.task_id,
             "Add an option: pay employers to hire young people",
         )
-        assert proposed.status_code == 200, proposed.text
+        assert proposed.status_code == 202, proposed.text
         assert proposed.json()["reply"] == (
             "Add Wage subsidy — Employers are paid part of a young recruit's wage? "
             "Design: a wage subsidy for six months; for 16 to 24 year olds. "
@@ -809,7 +809,7 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
         conversation_id = uuid.UUID(proposed.json()["conversation_id"])
 
         applied = _turn(client, owner2.headers, built.task_id, "Go ahead")
-        assert applied.status_code == 200, applied.text
+        assert applied.status_code == 202, applied.text
         action = applied.json()["action"]
         assert applied.json()["kind"] == "action"
         assert action["verb"] == "add" and action["label"] == "Wage subsidy"
@@ -874,14 +874,15 @@ def test_a_confirmed_add_that_fails_after_its_commit_is_never_applied_twice(
     with tenancy_client(tmp_path, overrides=_overrides(agent)) as (client, (owner2, colleague, _)):
         built = _org_build(engine, owner2, colleague, linked=False)
         proposed = _turn(client, owner2.headers, built.task_id, "Add a wage subsidy")
-        assert proposed.status_code == 200, proposed.text
+        assert proposed.status_code == 202, proposed.text
         failed = _turn(client, owner2.headers, built.task_id, "Go ahead")
-        assert failed.status_code == 500, failed.text
+        assert failed.status_code == 202, failed.text
+        assert not failed.completed
         # The option search was stored with the option; it ends before the retry.
         assert len(queued_runs(engine, built.task_id)) == 1
         end_queued(engine, built.task_id)
         retried = _turn(client, owner2.headers, built.task_id, "Go ahead")
-        assert retried.status_code == 200, retried.text
+        assert retried.status_code == 202, retried.text
         assert retried.json()["kind"] == "reply"
         with engine.connect() as conn:
             names = list(
@@ -961,7 +962,7 @@ def test_assess_is_proposed_and_starts_nothing(engine: Engine, tmp_path: Path) -
         built = _org_build(engine, owner, colleague, linked=False)
         places = _shortlist(engine, built, "Mentoring", "Youth guarantee")
         proposed = _turn(client, owner.headers, built.task_id, "Assess these")
-        assert proposed.status_code == 200, proposed.text
+        assert proposed.status_code == 202, proposed.text
         body = proposed.json()
         assert body["reply"] == (
             "Assess the 2 options on the shortlist: Mentoring; Youth guarantee? "
@@ -1010,7 +1011,7 @@ def test_a_confirmed_assess_starts_one_assessment_walk_and_a_retry_starts_none(
         )
         words = _CONFIRM if confirm == "button" else "Yes, go ahead"
         applied = _turn(client, owner.headers, built.task_id, words)
-        assert applied.status_code == 200, applied.text
+        assert applied.status_code == 202, applied.text
         body = applied.json()
         assert body["kind"] == "action"
         assert body["reply"] == "The assessment has started."
@@ -1126,14 +1127,15 @@ def test_an_assessment_that_fails_to_open_says_so_and_can_be_confirmed_again(
         _shortlist(engine, built, "Mentoring")
         _turn(client, owner.headers, built.task_id, "Assess these")
         failed = _turn(client, owner.headers, built.task_id, _CONFIRM)
-        assert failed.status_code == 500, failed.text
+        assert failed.status_code == 202, failed.text
+        assert not failed.completed
         stored = _latest_row(engine, built.task_id)
         assert stored.reply == longlist_turns.ASSESS_FAILED_REPLY
         assert stored.task_agent_state["pending"]["verb"] == "assess"
         assert queued_runs(engine, built.task_id) == []
 
         retried = _turn(client, owner.headers, built.task_id, _CONFIRM)
-        assert retried.status_code == 200, retried.text
+        assert retried.status_code == 202, retried.text
         assert retried.json()["kind"] == "action"
         assert len(queued_runs(engine, built.task_id)) == 1
         end_walks(engine, built.task_id)
@@ -1173,7 +1175,7 @@ def test_an_evidence_search_task_never_reaches_the_longlist_sort(tmp_path: Path)
     with api_client(tmp_path, overrides) as (client, owner, _other):
         task_id = create_task(client, owner)
         response = _turn(client, owner, task_id, "What works to reduce NEET rates?")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         assert response.json()["capability"] == "evidence_search"
         assert response.json()["kind"] is None
         assert agent.longlist_sort_calls == 0

@@ -1,9 +1,8 @@
-"""NDJSON wire tests for the streamed Task Agent turn (task 058, N9 and N10)."""
+"""The Task Agent turn: answered 202, its text and its end sent on the task's stream."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 import time
 import uuid
@@ -21,13 +20,9 @@ from policy_atlas.core.schema import task_agent_transcript
 from policy_atlas.runtime.capability_registry import TaskAgentProfile
 from policy_atlas.runtime.task_agent import StubTaskAgentBackend, TaskAgentTurnWire
 from tests.api.resource_support import api_client, create_task, post_turn
+from tests.api.test_sse import _api_session, _caught_up, _cleanup
 
 _FIRST_MESSAGE = "How can cities reduce heat risk?"
-
-
-def _reset_turn_locks() -> None:
-    with task_agent_router._turn_locks_guard:
-        task_agent_router._turn_locks.clear()
 
 
 def _url(task_id: str) -> str:
@@ -107,46 +102,80 @@ def _row(engine: Engine, task_id: str) -> Any:
         )
 
 
-def test_the_stream_sends_progress_deltas_and_one_completed_turn(
+def test_a_turn_answers_202_before_the_planner_and_its_end_is_one_completed_frame(
     engine: Engine, tmp_path: Path
 ) -> None:
-    _reset_turn_locks()
+    """202 while the planner is held; the caller sees the text so far, then the turn."""
+    agent = GatedTaskAgent()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path, overrides={get_task_agent_backend: lambda: agent}
+            ) as api:
+                created = await api.client.post(
+                    "/api/v1/tasks",
+                    headers=api.owner_headers,
+                    json={"name": "T", "question": "What works?"},
+                )
+                task_id = uuid.UUID(created.json()["task_id"])
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                body = _body()
+                accepted = await api.client.post(
+                    _url(str(task_id)), headers=api.owner_headers, json=body
+                )
+                assert accepted.status_code == 202, accepted.text
+                assert accepted.json()["client_turn_id"] == body["client_turn_id"]
+                items = await stream.collect_until(lambda item: item.event == "agent_turn.delta")
+                assert items[-1].sequence is None and items[-1].data is not None
+                so_far = items[-1].data["text"]
+                listed = await api.client.get(_url(str(task_id)), headers=api.owner_headers)
+                assert listed.json()["data"][0]["reply"] is None
+                agent.release.set()
+                items = await stream.collect_until(
+                    lambda item: item.event == "agent_turn.completed"
+                )
+                await stream.aclose()
+                ended = items[-1].data
+                assert ended is not None
+                assert ended["client_turn_id"] == body["client_turn_id"]
+                assert ended["turn_index"] == 0
+                assert ended["turn"]["reply"].startswith(so_far)
+                # N10: the planner's clarifying question reaches the client beside its chips.
+                assert ended["turn"]["question"] == (
+                    "What decision should this evidence review inform?"
+                )
+        finally:
+            agent.release.set()
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
+def test_a_replay_of_a_settled_turn_ends_with_the_stored_turn(
+    engine: Engine, tmp_path: Path
+) -> None:
     with api_client(tmp_path, {get_task_agent_backend: PiecewiseTaskAgent}) as (
         client,
         owner,
         _,
     ):
         task_id = create_task(client, owner)
-        turn_id = str(uuid.uuid4())
-        body = _body(client_turn_id=turn_id)
-        streamed = post_turn(client, _url(task_id), headers=owner, json=body)
-        _reset_turn_locks()
+        body = _body()
+        first = post_turn(client, _url(task_id), headers=owner, json=body)
         replay = post_turn(client, _url(task_id), headers=owner, json=body)
 
-    assert streamed.status_code == 200
-    assert streamed.headers["content-type"].startswith("application/x-ndjson")
-    types = [event["type"] for event in streamed.events]
-    assert types[0] == "progress"
-    assert streamed.events[0]["label"] == "Drafting the plan"
-    assert types[-1] == "completed"
-    assert types.count("completed") == 1 and "failed" not in types
-    deltas = [event["text"] for event in streamed.events if event["type"] == "delta"]
-    assert len(deltas) > 1
-    turn = streamed.events[-1]["turn"]
-    assert "".join(deltas) == turn["reply"]
-    # N10: the planner's clarifying question reaches the client beside its chips.
-    assert turn["question"] == "What decision should this evidence review inform?"
-    assert len(turn["suggestions"]) == 3
-    # A replay is one completed line carrying the stored turn.
-    assert [event["type"] for event in replay.events] == ["completed"]
-    assert replay.events[0]["turn"] == turn
+    assert first.status_code == replay.status_code == 202
+    assert first.completed and replay.completed
+    assert replay.json() == first.json()
 
 
-def test_the_completed_line_does_not_wait_for_the_task_title(
+def test_the_completed_frame_does_not_wait_for_the_task_title(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Task 058 review: the title is written on its own thread, after the turn."""
-    _reset_turn_locks()
     release = threading.Event()
     calls: list[tuple[uuid.UUID, bool]] = []
     done = threading.Event()
@@ -171,35 +200,29 @@ def test_the_completed_line_does_not_wait_for_the_task_title(
             headers=owner,
             json=_body("Yes\n\n[confirm part=question option=as_written]"),
         )
-        types = [event["type"] for event in confirmed.events]
         release.set()
         assert done.wait(timeout=5)
 
-    assert types[-1] == "completed"
+    assert confirmed.completed
     assert calls == [(uuid.UUID(task_id), True)]
 
 
-def test_a_planner_failure_is_one_failed_line_and_the_row_is_failed(
+def test_a_planner_failure_is_one_failed_frame_and_the_row_is_failed(
     engine: Engine, tmp_path: Path
 ) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: FailingTaskAgent}) as (client, owner, _):
         task_id = create_task(client, owner)
         response = post_turn(client, _url(task_id), headers=owner, json=_body())
         # The lock is released when the worker ends, so the next turn is admitted.
         follow_up = post_turn(client, _url(task_id), headers=owner, json=_body("Try again"))
 
-    assert response.status_code == 200
-    types = [event["type"] for event in response.events]
-    assert types == ["progress", "delta", "failed"]
-    assert response.events[-1] == {
-        "type": "failed",
-        "error": {"code": "task_agent_turn_failed", "message": "Task Agent turn failed"},
+    assert response.status_code == 202
+    assert response.ended == {
+        "client_turn_id": response.raw.json()["client_turn_id"],
         "turn_index": 0,
+        "code": "task_agent_turn_failed",
     }
-    # The provider's own message never reaches the caller.
-    assert "provider failed" not in response.text
-    assert follow_up.status_code == 200
+    assert follow_up.status_code == 202
     with engine.connect() as conn:
         statuses = conn.execute(
             select(task_agent_transcript.c.status)
@@ -209,15 +232,13 @@ def test_a_planner_failure_is_one_failed_line_and_the_row_is_failed(
     assert statuses == ["failed", "failed"]
 
 
-def test_refusals_before_the_stream_are_json_errors(engine: Engine, tmp_path: Path) -> None:
-    _reset_turn_locks()
+def test_refusals_before_the_answer_are_json_errors(engine: Engine, tmp_path: Path) -> None:
     agent = GatedTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: agent}) as (client, owner, _):
         task_id = create_task(client, owner)
         unknown = post_turn(client, _url(str(uuid.uuid4())), headers=owner, json=_body())
         assert unknown.status_code == 404
         assert unknown.headers["content-type"].startswith("application/json")
-        assert unknown.events == []
 
         results: dict[str, Any] = {}
         first = threading.Thread(
@@ -238,7 +259,7 @@ def test_refusals_before_the_stream_are_json_errors(engine: Engine, tmp_path: Pa
     assert second.status_code == 409
     assert second.headers["content-type"].startswith("application/json")
     assert second.json()["error"]["code"] == "task_agent_turn_in_progress"
-    assert results["first"].events[-1]["type"] == "completed"
+    assert results["first"].completed
 
 
 def _pending(engine: Engine, task_id: str) -> int:
@@ -252,95 +273,10 @@ def _pending(engine: Engine, task_id: str) -> int:
         )
 
 
-async def _read_then_disconnect(
-    app: Any, path: str, headers: dict[str, str]
-) -> list[dict[str, Any]]:
-    """Post a turn over raw ASGI, read up to the first delta, then disconnect."""
-    body = json.dumps(_body()).encode()
-    lines: list[dict[str, Any]] = []
-    saw_delta = asyncio.Event()
-    request_sent = False
-
-    async def receive() -> dict[str, Any]:
-        nonlocal request_sent
-        if not request_sent:
-            request_sent = True
-            return {"type": "http.request", "body": body, "more_body": False}
-        await saw_delta.wait()
-        return {"type": "http.disconnect"}
-
-    async def send(message: dict[str, Any]) -> None:
-        if message["type"] == "http.response.start":
-            assert message["status"] == 200
-        elif message["type"] == "http.response.body":
-            for line in message.get("body", b"").decode().splitlines():
-                if line.strip():
-                    lines.append(json.loads(line))
-            if any(line["type"] == "delta" for line in lines):
-                saw_delta.set()
-
-    scope = {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode(),
-        "query_string": b"",
-        "root_path": "",
-        "headers": [
-            (b"content-type", b"application/json"),
-            *((key.lower().encode(), value.encode()) for key, value in headers.items()),
-        ],
-        "client": ("testclient", 50000),
-        "server": ("testserver", 80),
-    }
-    await asyncio.wait_for(app(scope, receive, send), timeout=10)
-    return lines
-
-
-def test_a_client_that_stops_reading_still_gets_the_turn_stored(
-    engine: Engine, tmp_path: Path
-) -> None:
-    _reset_turn_locks()
-    agent = GatedTaskAgent()
-    with api_client(tmp_path, {get_task_agent_backend: lambda: agent}) as (client, owner, _):
-        task_id = create_task(client, owner)
-        # The test client buffers a whole response, so the disconnect is driven
-        # at the ASGI level: read until the first delta, then hang up.
-        # Not asyncio.run: it would wait for the stream's queue reader thread,
-        # which only wakes when the worker posts again, after the release below.
-        loop = asyncio.new_event_loop()
-        try:
-            first_two = loop.run_until_complete(
-                _read_then_disconnect(client.app, _url(task_id), owner)
-            )
-        finally:
-            agent.release.set()
-            loop.close()
-        # The reader has gone; the planner finishes and the worker stores the turn.
-        agent.release.set()
-        deadline = time.monotonic() + 10
-        while _row(engine, task_id)["status"] == "pending" and time.monotonic() < deadline:
-            time.sleep(0.02)
-        listed = client.get(_url(task_id), headers=owner)
-
-    assert [event["type"] for event in first_two] == ["progress", "delta"]
-    row = _row(engine, task_id)
-    assert row["status"] == "completed"
-    assert row["reply"].startswith(first_two[1]["text"])
-    stored = listed.json()["data"][0]
-    assert stored["status"] == "completed"
-    assert stored["question"] == "What decision should this evidence review inform?"
-    assert len(stored["suggestions"]) == 3
-
-
 @pytest.mark.parametrize("message", ["A comparison of intervention options"])
-def test_a_ready_turn_streams_and_approves_the_plan(
+def test_a_ready_turn_approves_the_plan(
     engine: Engine, tmp_path: Path, message: str
 ) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: PiecewiseTaskAgent}) as (
         client,
         owner,

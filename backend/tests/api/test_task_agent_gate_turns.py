@@ -299,7 +299,7 @@ def test_a_question_at_the_gate_is_answered_from_the_baseline(
             _own(engine, task_id, owner)
             response = task_agent_turn(client, owner, task_id, "Is the rise in the baseline real?")
 
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["kind"] == "answer"
         assert body["answer"]["citations"][0]["id"] == chunk_id
@@ -375,7 +375,7 @@ def test_a_gate_answer_carries_the_appraisal_label_not_the_score(
                 f"/api/v1/tasks/{task_id}/task-agent-turns", headers=owner
             )
 
-        assert posted.status_code == 200, posted.text
+        assert posted.status_code == 202, posted.text
         stored = _rows(engine, task_id)[-1]["response"]["answer"]["citations"][0]
         assert stored["appraisal_score"] is not None
         assert "appraisal_label" not in stored
@@ -412,7 +412,7 @@ def test_a_question_that_loses_the_race_to_the_card_is_not_a_500(
             _own(engine, task_id, owner)
             response = task_agent_turn(client, owner, task_id, "Is the rise real?")
 
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["kind"] == "reply"
         assert body["reply"] == gate_turns.ALREADY_ANSWERED_REPLY
@@ -443,7 +443,7 @@ def test_a_decision_in_words_lands_in_the_check_in_transaction(
         ):
             _own(engine, task_id, owner)
             response = task_agent_turn(client, owner, task_id, "Looks right, go ahead")
-            assert response.status_code == 200, response.text
+            assert response.status_code == 202, response.text
             ended = _await_walk_ended(engine, walk_id, transient=("paused", "running"))
 
         body = response.json()
@@ -508,7 +508,7 @@ def test_a_confirm_whose_longlist_did_not_open_says_so(
         ):
             _own(engine, task_id, owner)
             response = task_agent_turn(client, owner, task_id, "Looks right, go ahead")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["decision"]["opened_run"] is None
         assert body["reply"] == gate_turns.CONFIRM_NOT_STARTED_REPLY
@@ -569,7 +569,7 @@ def test_one_decision_survives_a_race_between_the_chat_and_the_card(
             response = task_agent_turn(client, owner, task_id, "Change the plan")
             thread.join(timeout=30)
 
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["kind"] == "decision"
         # One durable decision, one durable turn saying what happened to it.
@@ -605,7 +605,7 @@ def test_change_the_plan_with_an_instruction_ends_the_walk_and_replans(
             response = task_agent_turn(client, owner, task_id, f"No — {_CHANGE_WHERE}")
             plan_read = client.get(f"/api/v1/tasks/{task_id}/plan", headers=owner)
 
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         # Both halves are this one turn's.
         assert body["kind"] == "decision"
@@ -659,7 +659,7 @@ def test_a_carried_instruction_the_user_never_typed_falls_back_to_the_utterance(
             _own(engine, task_id, owner)
             response = task_agent_turn(client, owner, task_id, utterance)
 
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         assert agent.messages == [utterance]
     finally:
         _cleanup(engine, task_id)
@@ -713,7 +713,7 @@ def test_a_replayed_gate_turn_returns_its_stored_projection(
                 client, owner, task_id, "Change it", client_turn_id=client_turn_id
             )
 
-        assert first.status_code == second.status_code == 200, second.text
+        assert first.status_code == second.status_code == 202, second.text
         assert first.json() == second.json()
         # The replay re-ran nothing: one planner call, one decision, one row.
         assert len(agent.messages) == 1
@@ -745,8 +745,7 @@ def test_a_failure_after_the_decision_leaves_it_durable_and_the_retry_replans(
                 client, owner, task_id, "Change it", client_turn_id=client_turn_id
             )
             # Task 058, N9: a planner failure is the stream's failed line.
-            assert failed.status_code == 200, failed.text
-            assert failed.json()["type"] == "failed"
+            assert failed.status_code == 202, failed.text
             assert _walk_status(engine, walk_id) == "aborted"
             assert len(_decision_events(engine, task_id)) == 1
             assert _rows(engine, task_id)[-1]["status"] == "failed"
@@ -756,7 +755,7 @@ def test_a_failure_after_the_decision_leaves_it_durable_and_the_retry_replans(
                 client, owner, task_id, "Change it", client_turn_id=client_turn_id
             )
 
-        assert retried.status_code == 200, retried.text
+        assert retried.status_code == 202, retried.text
         # Only the planning half re-ran: the walk was already ended, so the
         # fence saw no gate and the sort was not consulted again.
         assert len(_decision_events(engine, task_id)) == 1
@@ -883,7 +882,7 @@ def test_an_unsortable_turn_is_asked_back_and_applies_nothing(
             _own(engine, task_id, owner)
             response = task_agent_turn(client, owner, task_id, "Search for more evidence first")
 
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["kind"] == "reply"
         assert body["reply"] == gate_turns.ASK_BACK_REPLY
@@ -977,9 +976,9 @@ def test_an_evidence_search_pause_still_refuses_turns(
         task_id = uuid.UUID(create_task(client, owner))
         try:
             first = task_agent_turn(client, owner, task_id, "What works for youth employment?")
-            assert first.status_code == 200, first.text
+            assert first.status_code == 202, first.text
             second = task_agent_turn(client, owner, task_id, "A one-off briefing")
-            assert second.status_code == 200, second.text
+            assert second.status_code == 202, second.text
             with engine.begin() as conn:
                 row = conn.execute(
                     select(task_plan)
@@ -1030,8 +1029,7 @@ def test_the_approving_branch_refuses_a_run_that_started_meanwhile(
 
         # Task 058, N9: the fence is re-checked after the planner call, so the
         # refusal is the stream's failed line, not a 409.
-        assert refused.status_code == 200, refused.text
-        assert refused.json()["type"] == "failed"
+        assert refused.status_code == 202, refused.text
         assert refused.json()["error"]["code"] == "run_active"
         assert len(_plans(engine, task_id)) == 1
         assert _rows(engine, task_id)[-1]["status"] == "failed"

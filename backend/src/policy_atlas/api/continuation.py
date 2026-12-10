@@ -8,9 +8,7 @@ domain exceptions and result objects into their transport contract, then dispatc
 from __future__ import annotations
 
 import copy
-import threading
 import uuid
-from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,6 +25,7 @@ from policy_atlas.core.schema import (
     capability_run,
     characterisation_result,
     event_log,
+    model_job,
     task_plan,
 )
 from policy_atlas.core.tags import has_control_character
@@ -53,9 +52,11 @@ from policy_atlas.runtime.scoping_plan import ASSESSMENT_PURPOSE, LONGLIST_PURPO
 from policy_atlas.runtime.steering import (
     BASELINE_CONFIRM,
     Adjust,
+    CompiledFragment,
     FanOut,
     PausePoint,
     ReEnterSegment,
+    RefusedFragment,
     RerunSurface,
     SteeringAdjustmentError,
     SteeringDeltaInvalid,
@@ -73,11 +74,6 @@ from policy_atlas.runtime.task_plan import canonical_steer_point
 from policy_atlas.runtime.worker import QUEUE_PAYLOAD_VERSION
 
 log = structlog.get_logger()
-
-_COMPILE_CACHE_LIMIT = 128
-_COMPILE_CACHE: OrderedDict[str, _PendingCompilation] = OrderedDict()
-_COMPILE_CACHE_LOCK = threading.Lock()
-
 
 class ConfirmTokenExpiredError(Exception):
     """A free-text confirm token was lost to restart/eviction — recompile to proceed.
@@ -127,11 +123,15 @@ class CompiledSteer:
 
     Args:
         render: Deterministic confirmation render.
-        confirm_token: Process-local opaque token for the compiled fan-out.
+        confirm_token: Opaque one-use token that confirms this compilation.
+        stored: What the compile job stores, so a confirm on any API process
+            can apply it: the render, the token, the parked walk, the user's
+            words and the compiled fan-out.
     """
 
     render: str
     confirm_token: str
+    stored: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -143,17 +143,6 @@ class _Pause:
     run_id: uuid.UUID
     sequence: int
     payload: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class _PendingCompilation:
-    """A process-local compiled fan-out awaiting confirmation."""
-
-    task_id: uuid.UUID
-    check_in_id: uuid.UUID
-    capability_run_id: uuid.UUID
-    fanout: FanOut
-    user_text: str
 
 
 def answer_check_in(
@@ -276,14 +265,13 @@ def compile_free_text(
         text: User's free-text steering request.
 
     Returns:
-        A deterministic confirmation render and process-local token.
+        A deterministic confirmation render, its token, and what to store.
 
     Raises:
         LookupError: If the pause is absent or already decided.
         InvalidResponseError: If ``text`` is empty.
     """
-    if not text.strip():
-        raise InvalidResponseError("free-text steering must not be empty")
+    check_compilable(engine, task_id=task_id, check_in_id=check_in_id, text=text)
     with engine.begin() as conn:
         task_lock(conn, task_id)
         pause = _pending_pause(conn, task_id=task_id, check_in_id=check_in_id)
@@ -325,17 +313,48 @@ def compile_free_text(
         ),
     )
     token = uuid.uuid4().hex
-    _put_compilation(
-        token,
-        _PendingCompilation(
-            task_id=task_id,
-            check_in_id=check_in_id,
-            capability_run_id=pause.capability_run_id,
-            fanout=fanout,
-            user_text=text,
-        ),
+    render = render_fanout_confirmation(fanout)
+    return CompiledSteer(
+        render=render,
+        confirm_token=token,
+        stored={
+            "render": render,
+            "confirm_token": token,
+            "capability_run_id": str(pause.capability_run_id),
+            "user_text": text,
+            "fanout": fanout.as_interpreted_action(),
+        },
     )
-    return CompiledSteer(render=render_fanout_confirmation(fanout), confirm_token=token)
+
+
+def check_compilable(
+    engine: Engine, *, task_id: uuid.UUID, check_in_id: uuid.UUID, text: str
+) -> None:
+    """Refuse a free-text compile that cannot start, before any model call.
+
+    Args:
+        engine: Database engine.
+        task_id: Task owning the parked walk.
+        check_in_id: Durable ``steering.pause`` event identity.
+        text: User's free-text steering request.
+
+    Raises:
+        LookupError: If the pause is absent or already decided.
+        InvalidResponseError: If ``text`` is empty.
+    """
+    if not text.strip():
+        raise InvalidResponseError("free-text steering must not be empty")
+    with engine.connect() as conn:
+        _pending_pause(conn, task_id=task_id, check_in_id=check_in_id)
+
+
+def _stored_fanout(stored: dict[str, Any]) -> FanOut:
+    """Rebuild a compiled fan-out from its stored form."""
+    return FanOut(
+        compiled=[CompiledFragment(**fragment) for fragment in stored["compiled"]],
+        refused=[RefusedFragment(**fragment) for fragment in stored["refused"]],
+        summary=stored["summary"],
+    )
 
 
 def confirm_free_text(
@@ -347,13 +366,17 @@ def confirm_free_text(
     apply: bool,
     actor: str,
 ) -> AnswerResult | None:
-    """Confirm or discard one process-local free-text compilation.
+    """Confirm or discard one stored free-text compilation.
+
+    The compilation is read from its compile job's stored result, so the
+    confirm works on any API process. Its token is used once: it is taken off
+    the stored result in the same transaction that applies it.
 
     Args:
         engine: Database engine.
         task_id: Task owning the parked walk.
         check_in_id: Pause the compilation belongs to.
-        confirm_token: Opaque token returned by :func:`compile_free_text`.
+        confirm_token: Opaque token from the compile's stored result.
         apply: Whether to persist the compiled fan-out.
         actor: Authenticated actor recorded in logs.
 
@@ -361,26 +384,40 @@ def confirm_free_text(
         ``None`` when discarded, otherwise the committed answer result.
 
     Raises:
-        ConfirmTokenExpiredError: If the token was lost on restart/eviction.
-        LookupError: If the token has a different scope.
+        ConfirmTokenExpiredError: If no compilation of this check-in holds the
+            token (never compiled, or already used).
+        LookupError: If the parked walk changed since the compile.
         AlreadyAnsweredError: If another answer resolved the pause first.
         InvalidResponseError: If the compilation contains no applicable fragment.
     """
-    pending = _take_compilation(confirm_token)
-    if pending is None:
-        raise ConfirmTokenExpiredError(
-            "the compiled preview is no longer available - compile the request again"
-        )
-    if pending.task_id != task_id or pending.check_in_id != check_in_id:
-        raise LookupError("free-text confirmation does not belong to this check-in")
-    if not apply:
-        return None
-    if not pending.fanout.compiled:
-        raise InvalidResponseError("the compiled steering request has no applicable change")
     with engine.begin() as conn:
         task_lock(conn, task_id)
+        job = conn.execute(
+            select(model_job.c.job_id, model_job.c.result)
+            .where(model_job.c.task_id == task_id)
+            .where(model_job.c.kind == "compile")
+            .where(model_job.c.subject_id == check_in_id)
+            .where(model_job.c.status == "completed")
+            .where(model_job.c.result["confirm_token"].astext == confirm_token)
+            .with_for_update()
+        ).one_or_none()
+        if job is None:
+            raise ConfirmTokenExpiredError(
+                "the compiled preview is no longer available - compile the request again"
+            )
+        stored = dict(job.result)
+        conn.execute(
+            update(model_job)
+            .where(model_job.c.job_id == job.job_id)
+            .values(result={key: value for key, value in stored.items() if key != "confirm_token"})
+        )
+        if not apply:
+            return None
+        fanout = _stored_fanout(stored["fanout"])
+        if not fanout.compiled:
+            raise InvalidResponseError("the compiled steering request has no applicable change")
         pause = _pending_pause(conn, task_id=task_id, check_in_id=check_in_id)
-        if pause.capability_run_id != pending.capability_run_id:
+        if str(pause.capability_run_id) != stored["capability_run_id"]:
             raise LookupError("free-text confirmation no longer matches the parked walk")
         state = build(engine, task_id=task_id, capability_run_id=pause.capability_run_id)
         try:
@@ -389,8 +426,8 @@ def confirm_free_text(
                 task_id=task_id,
                 pause=pause,
                 state=state,
-                fanout=pending.fanout,
-                user_text=pending.user_text,
+                fanout=fanout,
+                user_text=stored["user_text"],
                 actor=actor,
             )
         except SteeringAdjustmentError as exc:
@@ -1720,21 +1757,6 @@ def _latest_attachment(
         ):
             return row["run_id"]
     return None
-
-
-def _put_compilation(token: str, pending: _PendingCompilation) -> None:
-    """Add a compilation to the bounded process-local confirmation cache."""
-    with _COMPILE_CACHE_LOCK:
-        _COMPILE_CACHE[token] = pending
-        _COMPILE_CACHE.move_to_end(token)
-        while len(_COMPILE_CACHE) > _COMPILE_CACHE_LIMIT:
-            _COMPILE_CACHE.popitem(last=False)
-
-
-def _take_compilation(token: str) -> _PendingCompilation | None:
-    """Consume a one-shot compilation token (honest loss on process restart)."""
-    with _COMPILE_CACHE_LOCK:
-        return _COMPILE_CACHE.pop(token, None)
 
 
 def _field(value: Any, name: str) -> Any:
