@@ -128,7 +128,6 @@ vi.mock("../api/mutations", () => ({
   useUpdateTask: () => ({ mutate: projectsState.update, isPending: false }),
   useCreateProject: () => ({ mutate: projectsState.createProject, isPending: false }),
   useArchiveTask: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
-  useStopsAsked: () => new Map(),
 }));
 
 vi.mock("../auth", () => ({

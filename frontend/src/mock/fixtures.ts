@@ -292,6 +292,7 @@ mockOtherTasks.unshift({
     stage: null,
     stage_label: null,
     waiting_reason: null,
+    end_reason: null,
   },
   visibility: "org",
   is_owner: true,

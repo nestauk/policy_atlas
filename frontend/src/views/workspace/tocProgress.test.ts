@@ -55,7 +55,7 @@ describe("ToC walk kinds and finish words (A6)", () => {
     expect(endedLine("succeeded", "toc_check")).toEqual({ words: "Evidence checked", tone: "complete", link: true });
     expect(endedLine("succeeded", "toc_read")).toEqual({ words: "Theory drafted", tone: "complete", link: true });
     expect(endedLine("failed", "toc_check")).toEqual({ words: "Failed", tone: "failed", link: false });
-    expect(endedLine("aborted", "toc_check")).toEqual({ words: "Stopped", tone: "failed", link: false });
+    expect(endedLine("aborted", "toc_check")).toEqual({ words: "Stopped", tone: "idle", link: false });
   });
 
   it("points Read it at the theory of change's Result", () => {

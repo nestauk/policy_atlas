@@ -41,9 +41,15 @@ interface RunRef {
    *  waits, so a wait that started before a reload is still measured from
    *  its start. */
   queuedAt?: string;
-  /** The step each resume of this run continued from (`run.resumed`), in
-   *  order; `null` when the server did not name it. */
-  resumes?: (string | null)[];
+  /** Where each resume of this run continued from (`run.resumed`), in order. */
+  resumes?: Resume[];
+}
+
+/** One `run.resumed`: the stage the run continued from and the server's
+ *  label for it, each `null` when the frame did not carry it. */
+export interface Resume {
+  stage: string | null;
+  label: string | null;
 }
 
 /** One entry in the resolved-decisions log (a `checkin.resolved` frame,

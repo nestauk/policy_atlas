@@ -9,7 +9,7 @@ import { TaskListRow } from "./TaskListRow";
 import * as taskLive from "./taskLive";
 
 /** The run fields a test leaves at their quiet values. */
-const RUN_DEFAULTS = { ended_at: null, first_claimed_at: null, stage: null, stage_label: null, waiting_reason: null };
+const RUN_DEFAULTS = { ended_at: null, first_claimed_at: null, stage: null, stage_label: null, waiting_reason: null, end_reason: null };
 
 /*
  * The run status bar and the task list row for a theory of change's walks
@@ -31,11 +31,6 @@ const reads = vi.hoisted(() => {
     notify: () => listeners.forEach((listener) => listener()),
   };
 });
-
-/** The runs this tab asked to stop, with the status the cancel answered. */
-const stopsAsked = vi.hoisted(() => new Map<string, string>());
-
-vi.mock("../api/mutations", () => ({ useStopsAsked: () => stopsAsked }));
 
 vi.mock("../api/queries", () => ({
   useTask: () => ({ data: { task_id: "t1", latest_run: null } }),

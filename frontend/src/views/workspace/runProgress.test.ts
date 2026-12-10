@@ -482,7 +482,7 @@ describe("walk kinds and finished words (tasks 045, 055, 058)", () => {
 
   it("reads a bad ending as Stopped or Failed with no link; a degraded shortlist walk says it proposed none", () => {
     expect(endedLine("failed", "evidence_search")).toEqual({ words: "Failed", tone: "failed", link: false });
-    expect(endedLine("aborted", "evidence_search")).toEqual({ words: "Stopped", tone: "failed", link: false });
+    expect(endedLine("aborted", "evidence_search")).toEqual({ words: "Stopped", tone: "idle", link: false });
     expect(endedLine("interrupted", "baseline")).toEqual({ words: "Stopped", tone: "failed", link: false });
     expect(endedLine("degraded", "shortlist")).toEqual({
       words: "Policy Atlas could not propose a shortlist. Your places are unchanged.",

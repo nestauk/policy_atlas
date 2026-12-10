@@ -108,6 +108,7 @@ import { DisclosureWord, useExpandForPrint } from "../ui/brand/Disclosure";
 import { Tooltip } from "../ui/radix/Tooltip";
 import { DOSSIER_LOADING_LINE, SourceDossierBody, useDossierRecords } from "./SourcesView";
 import { useActiveConversation } from "./workspace/chat/conversationState";
+import { runRead } from "./workspace/runProgress";
 import "./artefact.css";
 import { scrollPane, useEasedHeight, useFollowTail, useHoldHeightWhileShorter, useRevealedText } from "./streamPacing";
 import { RetryCard } from "../ui/feedback/RetryCard";
@@ -2882,6 +2883,10 @@ type LiveClaimSheet = {
   panel: ReactNode;
 };
 
+/** The partial banner's last sentence for a run interrupted too often to continue. */
+export const RESUMES_EXHAUSTED_LINE =
+  "This run was interrupted several times and could not continue. Start it again to carry on from the plan.";
+
 /**
  * The report while it is being written (the live page looks like the final
  * page).
@@ -2904,13 +2909,16 @@ type LiveClaimSheet = {
  *
  * Returns the page's contents entries and its children, for the
  * committed report to render through the same `ReportPage` element, so
- * React updates the page in place at the swap.
+ * React updates the page in place at the swap. `endReason` is why the run
+ * ended, from its read: a run interrupted too often to continue says so in
+ * the partial banner.
  */
 function useLiveReport(
   stream: RunStreamState,
   question: string | null | undefined,
   onSeePlan: (() => void) | undefined,
   sheet?: LiveClaimSheet,
+  endReason: string | null = null,
 ): { entries: SidebarEntry[]; children: ReactNode } {
   const reduceMotion = usePrefersReducedMotion();
   const { sections, intro } = orderedLiveSections(stream);
@@ -3029,8 +3037,10 @@ function useLiveReport(
           <p className="font-bold">This run ended before the write-up completed.</p>
           <p className="mt-0.5">
             The sections below are drafted text from the interrupted run — not the checked
-            report. Citations were never attached. Start a fresh run to produce the full
-            artefact.
+            report. Citations were never attached.{" "}
+            {stream.run?.status === "interrupted" && endReason === "resumes_exhausted"
+              ? RESUMES_EXHAUSTED_LINE
+              : "Start a fresh run to produce the full artefact."}
           </p>
         </div>
       )}
@@ -3119,23 +3129,32 @@ function TailFollower({ active }: { active: boolean }) {
  *   question: The task's question, the page title.
  *   onSeePlan: Opens the plan document.
  *   taskId: The task, for the provenance sheet's source passages.
+ *   endReason: Why the run ended, from its read (`LatestRun.end_reason`).
  */
 export function LiveArtefactBody({
   stream,
   question,
   onSeePlan,
   taskId = "",
+  endReason = null,
 }: {
   stream: RunStreamState;
   question?: string | null;
   onSeePlan?: () => void;
   taskId?: string;
+  endReason?: string | null;
 }) {
   const [claim, setClaim] = useState<ClaimLike | null>(null);
-  const live = useLiveReport(stream, question, onSeePlan, {
-    onOpenClaim: setClaim,
-    panel: <ClaimPanel key="claim-panel" taskId={taskId} claim={claim} onClose={() => setClaim(null)} onOpenDossier={() => undefined} />,
-  });
+  const live = useLiveReport(
+    stream,
+    question,
+    onSeePlan,
+    {
+      onOpenClaim: setClaim,
+      panel: <ClaimPanel key="claim-panel" taskId={taskId} claim={claim} onClose={() => setClaim(null)} onOpenDossier={() => undefined} />,
+    },
+    endReason,
+  );
   return <ReportPage entries={live.entries}>{live.children}</ReportPage>;
 }
 
@@ -3759,10 +3778,13 @@ function ArtefactReport() {
       }
     />
   );
-  const live = useLiveReport(stream, question, isPublicView ? undefined : planPanel.openPlan, {
-    onOpenClaim: setDetailClaim,
-    panel: claimPanel,
-  });
+  const live = useLiveReport(
+    stream,
+    question,
+    isPublicView ? undefined : planPanel.openPlan,
+    { onOpenClaim: setDetailClaim, panel: claimPanel },
+    runRead(task.data, stream.run?.id)?.end_reason ?? null,
+  );
   // The swap: the live page and the committed report are
   // the same element tree (the swap context, then `ReportPage`, then keyed
   // slots), so React updates the page in place; the scroll position stays.

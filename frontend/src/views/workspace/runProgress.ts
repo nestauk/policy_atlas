@@ -9,6 +9,7 @@ import {
   taskStatusWord,
   type WalkKind,
 } from "../../ui/brand/taskStatus";
+import type { components } from "../../api/gen/types";
 
 /** How a step row reads: done, in progress, still to come, or ended badly. */
 export type RowState = "done" | "progress" | "upcoming" | "failed" | "skipped";
@@ -471,6 +472,31 @@ export function waitingLine(reason: WaitingReason): string {
   return "Waiting to start. Other runs are in progress.";
 }
 
+/** The line while a stop asked of a running run waits for its step to end. */
+export const STOPPING_LINE = "Stopping after this step.";
+
+type RunRead = components["schemas"]["LatestRun"];
+
+/**
+ * The task read's view of one run: its active run, else its latest run,
+ * when that is the run asked about.
+ *
+ * Args:
+ *   task: The task's read, or none while it loads.
+ *   runId: The run.
+ *
+ * Returns:
+ *   The read of that run, or null when the task read does not carry it.
+ */
+export function runRead(
+  task: { active_run?: RunRead | null; latest_run?: RunRead | null } | undefined,
+  runId: string | undefined,
+): RunRead | null {
+  if (task === undefined || runId === undefined) return null;
+  if (task.active_run?.capability_run_id === runId) return task.active_run;
+  return task.latest_run?.capability_run_id === runId ? task.latest_run : null;
+}
+
 /** A degraded shortlist walk's ended words: it proposed nothing. */
 export const NO_SHORTLIST = "Policy Atlas could not propose a shortlist. Your places are unchanged.";
 
@@ -498,7 +524,7 @@ export function endedLine(
   status: RunStatus | undefined,
   kind: WalkKind,
   review: StatusContext | null = null,
-): { words: string; tone: "complete" | "failed" | "paused"; link: boolean; guidance?: string } | null {
+): { words: string; tone: "complete" | "failed" | "paused" | "idle"; link: boolean; guidance?: string } | null {
   if (kind === "shortlist" && status === "degraded") return { words: NO_SHORTLIST, tone: "failed", link: false };
   if (isFinished(status) && review !== null && (kind === "longlist" || kind === "shortlist")) {
     return {
@@ -510,7 +536,8 @@ export function endedLine(
   }
   if (isFinished(status)) return { words: READY_WORDS[kind], tone: "complete", link: true };
   if (status === "failed" || status === "aborted" || status === "interrupted") {
-    return { words: taskStatusWord(status), tone: "failed", link: false };
+    // A stopped run takes the idle tone, as the task list shows it.
+    return { words: taskStatusWord(status), tone: status === "aborted" ? "idle" : "failed", link: false };
   }
   return null;
 }
