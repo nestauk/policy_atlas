@@ -22,6 +22,7 @@ from policy_atlas.api.settings import Settings
 from policy_atlas.core import db, events, limits, tick_store
 from policy_atlas.runtime import fencing
 from policy_atlas.runtime.runner import RunnerBackends
+from policy_atlas.runtime.task_protection import TaskProtection
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 
 log = structlog.get_logger()
@@ -126,6 +127,9 @@ def build_worker(
         kind=kind,
         runs_walks=runs_walks,
         worker_id=worker_id,
+        # Only the worker service may protect its task (its role holds the
+        # right); the API is stopped and started by deploys as before.
+        protection=TaskProtection.from_environment() if kind == "worker" else None,
     )
 
 

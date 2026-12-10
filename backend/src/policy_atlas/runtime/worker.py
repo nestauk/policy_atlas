@@ -13,6 +13,7 @@ that calls them on a timer.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
@@ -30,6 +31,7 @@ from sqlalchemy.pool import NullPool
 from policy_atlas.core import db, tracing
 from policy_atlas.core.schema import worker as worker_table
 from policy_atlas.runtime import fencing, step_io, stops
+from policy_atlas.runtime.task_protection import TaskProtection
 
 log = structlog.get_logger()
 
@@ -105,6 +107,10 @@ UNDRAIN_AFTER_S = 60.0
 #: the process gives them up (seconds). The container is killed 120 s after
 #: the signal; the rest is for the flush and the exit.
 STOP_SIGNAL_STEP_END_S = 90.0
+#: Task protection asked for while a worker holds runs (minutes), and how close
+#: to its end it is asked for again (seconds): every 5 minutes.
+PROTECT_MINUTES = 15
+PROTECT_RENEW_BEFORE_S = 600.0
 
 #: Parentless runs that are running under a live lease: what the ceiling counts.
 _LIVE_RUNS = text(
@@ -234,6 +240,8 @@ class Worker:
             engine with no pool, so a heartbeat never waits for a pooled
             connection.
         worker_id: The worker's id; a new one by default.
+        protection: The container's ECS task protection, or ``None`` (not on
+            ECS, or a process that must not protect itself).
     """
 
     def __init__(
@@ -247,8 +255,11 @@ class Worker:
         clock: Callable[[], float] = time.monotonic,
         heartbeat_engine: Engine | None = None,
         worker_id: uuid.UUID | None = None,
+        protection: TaskProtection | None = None,
     ) -> None:
         self.engine = engine
+        self.protection = protection
+        self._protected_until: float | None = None
         self.config = config
         self.execute = execute
         self.kind = kind
@@ -556,6 +567,34 @@ class Worker:
             return None
         return self._draining_since + self.config.drain_s
 
+    def keep_protection(self) -> None:
+        """Keep ECS task protection on while this worker holds runs, and off when it holds none.
+
+        Protection is asked for :data:`PROTECT_MINUTES` minutes and asked for
+        again when less than :data:`PROTECT_RENEW_BEFORE_S` seconds are left.
+        A draining worker is never protected past the end of its drain, so ECS
+        may stop it then. A failed call is logged by the protection and tried
+        again at the next look.
+        """
+        if self.protection is None:
+            return
+        now = self.clock()
+        until = now + PROTECT_MINUTES * 60
+        if self.drain_ends_at is not None:
+            until = min(until, self.drain_ends_at)
+        minutes = math.ceil((until - now) / 60)
+        if self.held and minutes >= 1:
+            wanted = now + minutes * 60
+            protected = self._protected_until
+            due = protected is None or (
+                protected - now <= PROTECT_RENEW_BEFORE_S and wanted > protected + 60
+            )
+            if due and self.protection.protect(minutes):
+                self._protected_until = wanted
+            return
+        if self._protected_until is not None and self.protection.release():
+            self._protected_until = None
+
     def _mark_draining(self, draining: bool) -> None:
         try:
             with self.engine.begin() as conn:
@@ -670,6 +709,7 @@ class Worker:
                         self.check_drain()
                     except Exception:  # noqa: BLE001 - the next heartbeat looks again
                         log.warning("worker.drain_check_failed", worker_id=str(self.worker_id))
+                self.keep_protection()
             woken = self._wake.is_set()
             if beating and self.runs_walks and (woken or now >= next_scan):
                 self._wake.clear()
@@ -678,6 +718,7 @@ class Worker:
                 except Exception:  # noqa: BLE001 - the next scan tries again
                     log.exception("worker.scan_failed", worker_id=str(self.worker_id))
                 next_scan = now + self.config.scan_s
+                self.keep_protection()
             self._wake.wait(timeout=max(0.0, min(next_heartbeat, next_scan) - self.clock()))
 
     def stop(self, *, remove: bool = True, wait_for_runs: bool = True) -> None:
@@ -696,6 +737,9 @@ class Worker:
         with _local_lock:
             _local_workers.discard(self)
         tracing.set_model_call_gate(self, None)
+        if self.protection is not None and self._protected_until is not None:
+            self.protection.release()
+            self._protected_until = None
         self._drop_heartbeat_connection()
         if remove:
             try:
