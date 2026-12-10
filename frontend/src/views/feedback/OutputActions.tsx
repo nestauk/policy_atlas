@@ -1,22 +1,22 @@
 /**
- * The action row under one output (in-app feedback): Copy, Report, thumbs-up
- * and thumbs-down.
+ * The action row under one output (in-app feedback): Copy, thumbs-up and
+ * thumbs-down.
  *
  * Any output can have the row. The thumbs are the `rating` feedback kind and
  * are saved here, on the click. A thumbs-up opens nothing. A thumbs-down
  * opens a panel for an optional note, with the reason chips of the output
  * above it when the output has reasons. A second click on the pressed thumb
- * retracts the rating. A report is a different record for each output, so the
- * caller gives the report form. Without one, the row has no Report button.
+ * retracts the rating.
  *
  * The row has a compact form for the hover preview of a claim: glyphs with no
- * words and no panel. There, Report calls the caller, which opens the full row.
+ * words and no panel. There, a thumbs-down calls the caller, which opens the
+ * full row at its panel.
  *
  * The row has a quiet form for an output in running text (a chat answer, a
  * report section): it shows on hover or focus of its `group` ancestor, and it
  * is glyphs with no words until a thumb is pressed.
  */
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 
 import {
   useFeedback,
@@ -31,8 +31,6 @@ import { ChoiceChip } from "../../ui/feedback/ChoiceChip";
 
 type RatingBody = Extract<FeedbackBody, { kind: "rating" }>;
 type Rating = RatingBody["rating"];
-/** The panel that is open under the row: the report form, or the note of a thumbs-down. */
-type Panel = "report" | "down" | null;
 
 /** How long the Copy button shows "Copied", in milliseconds. */
 const COPIED_MS = 2000;
@@ -47,7 +45,6 @@ const GLYPH_PATHS = {
     "M17 14V2",
     "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z",
   ],
-  flag: ["M4 22V4", "M4 4h13l-2 4 2 4H4"],
   copy: [
     "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z",
     "M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2",
@@ -56,7 +53,7 @@ const GLYPH_PATHS = {
 
 const IDLE_CLASS = "text-grey hover:bg-hover-fill hover:text-navy";
 const PRESSED_CLASS = "bg-blue-tint-2 text-navy";
-/** Copy and Report: a glyph, then the word, in a 44 px target. */
+/** Copy: a glyph, then the word, in a 44 px target. */
 const TEXT_BUTTON_CLASS =
   "flex min-h-11 cursor-pointer items-center gap-1.5 px-2 text-meta font-semibold " +
   "transition-colors duration-150 disabled:cursor-default";
@@ -153,12 +150,9 @@ export function ThumbButton({
  *   surface: Where the row is.
  *   noun: What the output is, for the names of the buttons ("claim").
  *   copyText: The text that Copy puts on the clipboard.
- *   report: Draws the report form. It gets a function that closes the form.
- *     Absent, the row has no Report button.
- *   reported: Whether the user has a report on this output.
- *   defaultReportOpen: Whether the report form is open at the start.
- *   onReport: The compact form. Report calls this and opens no form here,
- *     and a thumb is saved with no panel for a note.
+ *   defaultPanelOpen: Whether the panel of a thumbs-down is open at the start.
+ *   onDown: The compact form. A thumb is saved with no panel here, and a
+ *     thumbs-down then calls this.
  *   reasons: The reasons after a thumbs-down: code, then label. Absent, the
  *     panel has the note only.
  *   quiet: The quiet form. An ancestor with the class `group` must wrap the
@@ -172,10 +166,8 @@ export function OutputActions({
   surface,
   noun,
   copyText,
-  report,
-  reported = false,
-  defaultReportOpen = false,
-  onReport,
+  defaultPanelOpen = false,
+  onDown,
   reasons,
   quiet = false,
   className,
@@ -186,10 +178,8 @@ export function OutputActions({
   surface: RatingBody["surface"];
   noun: string;
   copyText: string;
-  report?: (close: () => void) => ReactNode;
-  reported?: boolean;
-  defaultReportOpen?: boolean;
-  onReport?: () => void;
+  defaultPanelOpen?: boolean;
+  onDown?: () => void;
   reasons?: Readonly<Record<string, string>>;
   quiet?: boolean;
   className?: string;
@@ -205,11 +195,11 @@ export function OutputActions({
   );
   const rating = record?.payload.rating as Rating | undefined;
 
-  const [panel, setPanel] = useState<Panel>(defaultReportOpen ? "report" : null);
+  const [panelOpen, setPanelOpen] = useState(defaultPanelOpen);
   const [note, setNote] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
   // The quiet form has no words until the user has pressed a thumb.
-  const compact = onReport !== undefined || (quiet && rating === undefined);
+  const compact = onDown !== undefined || (quiet && rating === undefined);
   const [copied, setCopied] = useState(false);
   const busy = submit.isPending || retract.isPending;
 
@@ -240,7 +230,7 @@ export function OutputActions({
     });
   const undo = () => {
     if (record !== undefined) retract.mutate(record.feedback_event_id);
-    setPanel(null);
+    setPanelOpen(false);
   };
   const press = (pressed: Rating) => {
     if (rating === pressed) {
@@ -250,8 +240,10 @@ export function OutputActions({
     send(pressed, null);
     setNote("");
     setChosen([]);
-    // Only a thumbs-down asks for more, and the claim's hover preview never does.
-    setPanel(pressed === "down" && onReport === undefined ? "down" : null);
+    // Only a thumbs-down asks for more. The claim's hover preview has no room
+    // for the panel: the caller opens it in the full row.
+    setPanelOpen(pressed === "down" && onDown === undefined);
+    if (pressed === "down") onDown?.();
   };
 
   return (
@@ -262,7 +254,7 @@ export function OutputActions({
         // reading order. A touch screen has no hover: the row is always there.
         quiet &&
           rating === undefined &&
-          panel === null &&
+          !panelOpen &&
           "opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
         className,
       )}
@@ -279,23 +271,6 @@ export function OutputActions({
           {/* The compact form has no words, but it must still say "Copied". */}
           {copied ? "Copied" : !compact && "Copy"}
         </button>
-        {(report !== undefined || onReport !== undefined) && (
-          <button
-            type="button"
-            aria-label={`Report ${noun}`}
-            title={compact ? `Report ${noun}` : undefined}
-            aria-expanded={compact ? undefined : panel === "report"}
-            onClick={onReport ?? (() => setPanel(panel === "report" ? null : "report"))}
-            className={cn(
-              TEXT_BUTTON_CLASS,
-              reported || panel === "report" ? PRESSED_CLASS : IDLE_CLASS,
-              compact && "min-w-11 justify-center",
-            )}
-          >
-            <FeedbackGlyph name="flag" filled={reported} className="size-4" />
-            {!compact && "Report"}
-          </button>
-        )}
         <span role="status" className="sr-only">
           {copied ? "Copied" : ""}
         </span>
@@ -318,8 +293,7 @@ export function OutputActions({
           />
         </div>
       </div>
-      {panel === "report" && report?.(() => setPanel(null))}
-      {panel === "down" && (
+      {panelOpen && (
         <div className="mt-2 flex flex-col gap-3 border border-line-2 bg-paper p-3">
           {reasons !== undefined && (
             <div role="group" aria-label="What is wrong?" className="flex flex-wrap gap-2">
@@ -361,7 +335,7 @@ export function OutputActions({
                 if (note.trim() !== "" || chosen.length > 0) {
                   send("down", note.trim() || null, chosen);
                 }
-                setPanel(null);
+                setPanelOpen(false);
               }}
             >
               Save

@@ -7017,7 +7017,7 @@ export interface components {
              * Reasons
              * @description Why the output is bad. Optional, and only with a thumbs-down. Each code must belong to the target type.
              */
-            reasons?: (("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other") | ("not_relevant" | "wrong_type" | "wrong_strength" | "other"))[];
+            reasons?: (("wrong_fact" | "overstated" | "not_supported" | "misses_nuance") | ("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other") | ("not_relevant" | "wrong_type" | "wrong_strength" | "other"))[];
             /**
              * Surface
              * @enum {string}

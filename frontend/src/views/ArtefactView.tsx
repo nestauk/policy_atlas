@@ -85,12 +85,7 @@ import {
 } from "./reportPage";
 import { usePublicView } from "./publicView";
 import { CitationFlag } from "./feedback/CitationFlag";
-import {
-  ClaimActions,
-  ClaimFlagProvider,
-  ClaimHoverActions,
-  ViewedSource,
-} from "./feedback/ClaimFlag";
+import { ClaimActions, ClaimHoverActions } from "./feedback/ClaimFlag";
 import { ReferencesMissingPaper } from "./feedback/MissingPaper";
 import { OutputQuestion } from "./feedback/OutputQuestion";
 import { REPORT_QUESTIONS } from "./feedback/questions";
@@ -164,9 +159,9 @@ interface ClaimLike {
    *  (the span, the tier, each citation's id, quote and title) and leaves out
    *  what only the committed report has. */
   live?: boolean;
-  /** In-app feedback, element D: the sheet opens scrolled to the flag form
-   *  (the claim's flag control was pressed). */
-  openAtFlag?: boolean;
+  /** In-app feedback, element D: the sheet opens scrolled to the thumbs-down
+   *  panel (the thumbs-down in the claim's hover preview was pressed). */
+  openAtPanel?: boolean;
 }
 interface BlockLike {
   block_id: string;
@@ -982,8 +977,6 @@ export function ClaimPanel({
   flagArtefactId?: string;
 }) {
   if (claim === null) return null;
-  // A claim of the report while it is written has no stored id to flag.
-  const flagging = flagArtefactId !== undefined && claim.live !== true;
   const openDossier = (sourceRef: string) => {
     track("source_opened", { task_id: taskId, from: "claim" });
     onOpenDossier(sourceRef);
@@ -1079,42 +1072,30 @@ export function ClaimPanel({
       live={claim.live === true}
     />
   );
-  const sheet = (
+  return (
     <ProvenanceSheet
       description="Claim provenance"
       claimTexts={[claim.text]}
       extras={extras}
       judgement={claimJudgement(claim)}
       onClose={onClose}
-      footer={flagging ? <ClaimActions copyText={claimCopyText(claim, references)} /> : undefined}
+      footer={
+        // A claim of the report while it is written has no stored id to flag.
+        flagArtefactId !== undefined && claim.live !== true ? (
+          <ClaimActions
+            // A sheet that stays open for another claim starts again.
+            key={claim.claim_id}
+            taskId={taskId}
+            artefactId={flagArtefactId}
+            claimId={claim.claim_id}
+            copyText={claimCopyText(claim, references)}
+            openAtPanel={claim.openAtPanel === true}
+          />
+        ) : undefined
+      }
     >
-      {citationsBySource(claim.citations ?? []).map((group) =>
-        flagging ? (
-          // A report of the claim stores which source blocks came into view.
-          <ViewedSource
-            key={group[0].citation_id}
-            citationIds={group.map((citation) => citation.citation_id)}
-          >
-            {sourceBlock(group)}
-          </ViewedSource>
-        ) : (
-          sourceBlock(group)
-        ),
-      )}
+      {citationsBySource(claim.citations ?? []).map(sourceBlock)}
     </ProvenanceSheet>
-  );
-  return flagging ? (
-    <ClaimFlagProvider
-      key={claim.claim_id}
-      taskId={taskId}
-      artefactId={flagArtefactId}
-      claimId={claim.claim_id}
-      openAtFlag={claim.openAtFlag === true}
-    >
-      {sheet}
-    </ClaimFlagProvider>
-  ) : (
-    sheet
   );
 }
 
@@ -1242,7 +1223,7 @@ function ClaimSpan({
     onOpen(claim);
   };
   // In-app feedback, element D: a claim of the committed report has the
-  // action row in its hover preview. Its Report opens the sheet at the form.
+  // action row in its hover preview. Its thumbs-down opens the sheet at the panel.
   const actions =
     feedback !== null && taskId !== undefined && !live && claim.live !== true ? (
       <ClaimHoverActions
@@ -1250,7 +1231,7 @@ function ClaimSpan({
         artefactId={feedback.artefactId}
         claimId={claim.claim_id}
         copyText={claimCopyText(claim, feedback.references)}
-        onFlag={() => onOpen({ ...claim, openAtFlag: true })}
+        onDown={() => onOpen({ ...claim, openAtPanel: true })}
       />
     ) : undefined;
   const hint =

@@ -251,9 +251,15 @@ type RatingBody = Extract<FeedbackBody, { kind: "rating" }>;
  * The reasons after a thumbs-down, for each type of output that has them.
  * The codes are the API's (`RATING_RULES` in the feedback router). A code that
  * two outputs share has the same label, so that reasons compare across
- * outputs. A claim has none: its Report form holds a claim's reasons.
+ * outputs.
  */
 export const RATING_REASONS = {
+  claim: {
+    wrong_fact: "Wrong fact or number",
+    overstated: "Overstated",
+    not_supported: "Not supported by sources",
+    misses_nuance: "Misses nuance",
+  },
   chat_answer: {
     not_supported: "Not supported by sources",
     misses_question: "Doesn't answer the question",

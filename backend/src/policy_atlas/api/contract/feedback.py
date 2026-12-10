@@ -315,8 +315,8 @@ RatingSurface = Literal[
     "source_dossier",
 ]
 #: The reasons after a thumbs-down, for each output. A code that two outputs
-#: share has the same spelling, so that reasons compare across outputs. A claim
-#: has none: its Report form holds a claim's reasons.
+#: share has the same spelling, so that reasons compare across outputs.
+ClaimRatingReason = Literal["wrong_fact", "overstated", "not_supported", "misses_nuance"]
 ChatAnswerRatingReason = Literal["not_supported", "misses_question", "wrong_fact", "other"]
 SectionRatingReason = Literal["not_supported", "missing_evidence", "wrong_emphasis", "other"]
 FindingRatingReason = Literal["wrong_direction", "wrong_number", "not_in_source", "other"]
@@ -355,7 +355,8 @@ class RatingIn(BaseModel):
     )
     rating: Literal["up", "down"]
     reasons: list[
-        ChatAnswerRatingReason
+        ClaimRatingReason
+        | ChatAnswerRatingReason
         | SectionRatingReason
         | FindingRatingReason
         | TocLinkRatingReason

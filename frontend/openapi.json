@@ -8975,6 +8975,15 @@
               "anyOf": [
                 {
                   "enum": [
+                    "wrong_fact",
+                    "overstated",
+                    "not_supported",
+                    "misses_nuance"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
                     "not_supported",
                     "misses_question",
                     "wrong_fact",

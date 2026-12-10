@@ -33,7 +33,7 @@ const BODY = {
   target_id: "claim-1",
 };
 
-function renderRow(withReport = true) {
+function renderRow() {
   return render(
     <OutputActions
       taskId="task-1"
@@ -42,7 +42,6 @@ function renderRow(withReport = true) {
       surface="report_claim_sidebar"
       noun="claim"
       copyText="A claim."
-      report={withReport ? (close) => <button onClick={close}>Close the form</button> : undefined}
     />,
   );
 }
@@ -108,25 +107,6 @@ describe("OutputActions", () => {
 
     expect(state.retract).toHaveBeenCalledWith("event-1");
     expect(state.submit).not.toHaveBeenCalled();
-  });
-
-  it("opens the caller's report form from Report, and the form can close it", async () => {
-    const user = userEvent.setup();
-    renderRow();
-    const report = screen.getByRole("button", { name: "Report claim" });
-
-    expect(report).toHaveAttribute("aria-expanded", "false");
-    await user.click(report);
-    expect(report).toHaveAttribute("aria-expanded", "true");
-    await user.click(screen.getByRole("button", { name: "Close the form" }));
-
-    expect(screen.queryByRole("button", { name: "Close the form" })).not.toBeInTheDocument();
-  });
-
-  it("has no Report button without a report form", () => {
-    renderRow(false);
-
-    expect(screen.queryByRole("button", { name: "Report claim" })).not.toBeInTheDocument();
   });
 
   it("saves a thumbs-up and opens no panel", async () => {

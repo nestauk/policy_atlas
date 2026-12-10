@@ -42,6 +42,7 @@ from policy_atlas.api.contract.feedback import (
     ChatAnswerRatingReason,
     CitationFlagIn,
     ClaimFlagIn,
+    ClaimRatingReason,
     FeedbackIn,
     FeedbackKind,
     FeedbackListOut,
@@ -985,7 +986,9 @@ def _rated_source(conn: Connection, body: RatingIn, user_id: str) -> Rated:
 #: The rating of each type of output. The flag and the trace step come from
 #: the target type: the browser does not send them.
 RATING_RULES: dict[str, _RatingRules] = {
-    "claim": _RatingRules("claim_flag", "report_claim_sidebar", frozenset(), _rated_claim),
+    "claim": _RatingRules(
+        "claim_flag", "report_claim_sidebar", frozenset(get_args(ClaimRatingReason)), _rated_claim
+    ),
     "chat_answer": _RatingRules(
         "rating_chat", "chat_answer", frozenset(get_args(ChatAnswerRatingReason)), rated_chat_answer
     ),
