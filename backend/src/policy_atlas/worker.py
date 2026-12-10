@@ -108,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     langfuse_client = tracing.get_langfuse()
     if langfuse_client is not None:
         langfuse_client.shutdown()
+    otel.shutdown(otel.SHUTDOWN_FLUSH_S)
     runtime.engine.dispose()
     return 0
 

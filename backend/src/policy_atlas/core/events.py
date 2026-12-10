@@ -147,8 +147,8 @@ def append(
             )
             conn.execute(_with_notice(insert, event_type) if _notify else insert)
             savepoint.commit()
-            if event_type in ("run.finished", "run.interrupted") and metrics.enabled():
-                _count_run_end(conn, payload)
+            if event_type in ("run.finished", "run.interrupted"):
+                _on_run_end(conn, payload)
             if attempt:
                 log.info(
                     "event_log.append_retried",
@@ -166,25 +166,59 @@ def append(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-def _count_run_end(conn: Connection, payload: dict[str, Any]) -> None:
-    """Count a parentless run's end in ``RunsFinished`` once the transaction commits.
+def _on_run_end(conn: Connection, payload: dict[str, Any]) -> None:
+    """Write a parentless run's end line and count it in ``RunsFinished``, once the end commits.
 
     Every path that ends a run writes ``run.finished`` or ``run.interrupted``
     in the transaction that sets its end status, so this is the one place
-    that sees them all. A walk under another run is not counted.
+    that sees them all. A walk under another run is neither logged nor
+    counted. The line names the run, its task, who started it (the opaque
+    user id of the sign-in token, never a name), the capability and where the
+    run was started.
     """
     row = conn.execute(
-        select(capability_run.c.status, capability_run.c.parent_capability_run_id).where(
-            capability_run.c.capability_run_id == payload.get("capability_run_id")
-        )
+        select(
+            capability_run.c.status,
+            capability_run.c.parent_capability_run_id,
+            capability_run.c.task_id,
+            capability_run.c.capability,
+            capability_run.c.started_by,
+            capability_run.c.start_surface,
+        ).where(capability_run.c.capability_run_id == payload.get("capability_run_id"))
     ).one_or_none()
     if row is None or row.parent_capability_run_id is not None or row.status not in RUN_OUTCOMES:
         return
-    conn.info.setdefault(_AFTER_COMMIT, []).append(
+    on_commit(
+        conn,
+        functools.partial(
+            log.info,
+            "run.ended",
+            capability_run_id=str(payload["capability_run_id"]),
+            task_id=str(row.task_id),
+            user_id=row.started_by,
+            capability=row.capability,
+            entry_point=row.start_surface,
+            outcome=row.status,
+        ),
+    )
+    on_commit(
+        conn,
         functools.partial(
             metrics.count, "RunsFinished", outcome=typing.cast("metrics.Outcome", row.status)
-        )
+        ),
     )
+
+
+def on_commit(conn: Connection, publish: Callable[[], object]) -> None:
+    """Call ``publish`` once the connection's transaction commits; never if it rolls back.
+
+    For a log line or a metric that must say only what was stored.
+
+    Args:
+        conn: A connection inside the transaction.
+        publish: What to call after the commit.
+    """
+    conn.info.setdefault(_AFTER_COMMIT, []).append(publish)
 
 
 # shortcut: SQLAlchemy's "commit" event fires just before the database commits, so a

@@ -23,12 +23,46 @@ measures peak connection use with four children running.
 from __future__ import annotations
 
 import threading
-from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
+import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Any, Literal
 
-from policy_atlas.core import limits
+from policy_atlas.core import limits, metrics
 
 _PoolKind = Literal["option-search", "toc-item", "assess"]
+
+
+class _MeasuredPool(ThreadPoolExecutor):
+    """A thread pool that publishes how long each walk waited for a thread and how many run.
+
+    ``pool.wait_seconds`` and ``pool.held``, under the pool's kind.
+    """
+
+    def __init__(self, kind: _PoolKind, width: int) -> None:
+        super().__init__(max_workers=width, thread_name_prefix=f"policy-atlas-{kind}")
+        self._kind = kind
+        self._running = 0
+        self._running_lock = threading.Lock()
+
+    def submit[T](self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> Future[T]:
+        """Submit ``fn`` as :meth:`ThreadPoolExecutor.submit` does, measured."""
+        submitted_at = time.monotonic()
+
+        def measured() -> T:
+            metrics.timing("pool.wait_seconds", time.monotonic() - submitted_at, step=self._kind)
+            with self._running_lock:
+                self._running += 1
+                metrics.gauge("pool.held", self._running, step=self._kind)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                with self._running_lock:
+                    self._running -= 1
+
+        return super().submit(measured)
+
+
 _pools: dict[tuple[_PoolKind, int], ThreadPoolExecutor] = {}
 _pools_lock = threading.Lock()
 
@@ -43,9 +77,7 @@ def _pool(kind: _PoolKind, width: int) -> ThreadPoolExecutor:
     with _pools_lock:
         pool = _pools.get((kind, width))
         if pool is None:
-            pool = _pools[(kind, width)] = ThreadPoolExecutor(
-                max_workers=width, thread_name_prefix=f"policy-atlas-{kind}"
-            )
+            pool = _pools[(kind, width)] = _MeasuredPool(kind, width)
         return pool
 
 

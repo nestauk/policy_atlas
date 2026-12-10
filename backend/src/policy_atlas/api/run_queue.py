@@ -27,6 +27,7 @@ from policy_atlas.runtime.continuation_state import ContinuationState
 from policy_atlas.runtime.runner import WalkEnd
 from policy_atlas.runtime.worker import (
     QUEUE_PAYLOAD_VERSION,
+    RESUME_KEY,
     Claim,
     Worker,
     wake_local_workers,
@@ -185,6 +186,7 @@ def queue_run(
         event_type="run.queued",
         payload={"capability_run_id": str(run_id), "status": "queued"},
     )
+    events.on_commit(conn, functools.partial(metrics.count, "RunsStarted", capability=capability))
     log.info(
         "run.queued",
         capability_run_id=str(run_id),
@@ -217,13 +219,15 @@ def run_end_facts(row: Mapping[str, Any] | RowMapping) -> dict[str, Any]:
     return {"stop_requested": status == "running" and cancelled, "end_reason": end_reason}
 
 
-#: The queue's load now: parentless runs waiting, waiting or running, and the
-#: live processes that take runs.
+#: The queue's load now: parentless runs waiting, running, waiting or running,
+#: and the live processes that take runs.
 _LOAD = text(
     """
     SELECT
       (SELECT count(*) FROM capability_run
         WHERE parent_capability_run_id IS NULL AND status = 'queued') AS waiting,
+      (SELECT count(*) FROM capability_run
+        WHERE parent_capability_run_id IS NULL AND status = 'running') AS running,
       (SELECT count(*) FROM capability_run
         WHERE parent_capability_run_id IS NULL AND status IN ('queued', 'running')) AS active,
       (SELECT count(*) FROM worker
@@ -233,7 +237,7 @@ _LOAD = text(
 
 
 def publish_load(engine: Engine, *, lease_s: float) -> None:
-    """Publish ``RunsWaiting`` and ``RunsPerLiveWorker`` for the whole deployment.
+    """Publish ``RunsWaiting``, ``RunsRunning`` and ``RunsPerLiveWorker`` for the whole deployment.
 
     Every process calls this on its timer, and each publishes the same
     deployment-wide figures from one query, never its own share. The alarms
@@ -250,6 +254,7 @@ def publish_load(engine: Engine, *, lease_s: float) -> None:
     with engine.connect() as conn:
         load = conn.execute(_LOAD, {"lease": lease_s}).one()
     metrics.gauge("RunsWaiting", load.waiting)
+    metrics.gauge("RunsRunning", load.running)
     # With no live worker the runs that wait still count, as if for one.
     metrics.gauge("RunsPerLiveWorker", load.active / max(load.walkers, 1))
 
@@ -496,11 +501,6 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
     wake()
 
 
-#: ``queue_payload`` key: the run was handed back by a deploy and goes on from
-#: its last finished step when it is claimed again.
-RESUME_KEY = "resume"
-
-
 def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> None:
     """Hand back a run a deploy stopped at a step end; the one place that decides its fate.
 
@@ -704,6 +704,7 @@ def _resume_from_state(engine: Engine, claim: Claim, *, backends: Any, has_state
         ),
         name="run.resumed",
     )
+    metrics.count("RunsResumed", capability=claim.capability)
     log.info(
         "run.resumed",
         task_id=str(claim.task_id),

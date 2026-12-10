@@ -120,7 +120,6 @@ def test_a_queued_stub_run_publishes_every_run_metric(
                 started_by="user-1",
                 start_surface="start",
             )
-        capsys.readouterr()
         run_queued(walker, task_id)
         publish_load(engine, lease_s=60.0)
 
@@ -132,7 +131,9 @@ def test_a_queued_stub_run_publishes_every_run_metric(
             published["TimeToFirstEventSeconds"]["TimeToFirstEventSeconds"]
             >= published["QueueWaitSeconds"]["QueueWaitSeconds"]
         )
+        assert published["RunsStarted"]["Capability"] == "evidence_search"
         assert published["RunsWaiting"]["RunsWaiting"] == 0
+        assert published["RunsRunning"]["RunsRunning"] == 0
         assert published["RunsPerLiveWorker"]["RunsPerLiveWorker"] == 0
         assert [line["Outcome"] for line in lines if "RunsFinished" in line] == ["succeeded"]
     finally:
@@ -171,3 +172,66 @@ def test_a_run_end_rolled_back_is_not_counted_and_a_committed_one_is(
     finally:
         with engine.begin() as conn:
             delete_task_data(conn, task_id)
+
+
+@pytest.mark.usefixtures("emf_on")
+@pytest.mark.parametrize("fails", [False, True])
+def test_each_model_request_publishes_its_time_by_step_and_outcome(
+    capsys: pytest.CaptureFixture[str], fails: bool
+) -> None:
+    from policy_atlas.core import tracing
+
+    def call() -> str:
+        if fails:
+            raise ValueError("not worth another try")
+        return "an answer"
+
+    try:
+        tracing.traced_attempts(None, name="screen:call", step="screen_abstract", call=call)
+    except ValueError:
+        assert fails
+
+    (line,) = [line for line in _lines(capsys.readouterr().out) if "provider.call_seconds" in line]
+    assert (line["Provider"], line["Step"], line["Outcome"]) == (
+        "model",
+        "screen_abstract",
+        "error" if fails else "ok",
+    )
+    assert line["provider.call_seconds"] >= 0
+
+
+@pytest.mark.usefixtures("emf_on")
+def test_a_slot_publishes_its_wait_and_the_places_held_under_its_kind(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from policy_atlas.core import limits
+
+    with limits.slots("classify"):
+        pass
+
+    published = {
+        next(iter(_directive(line)["Metrics"]))["Name"]: line
+        for line in _lines(capsys.readouterr().out)
+    }
+    assert published["pool.wait_seconds"]["Step"] == "classify"
+    assert published["pool.wait_seconds"]["pool.wait_seconds"] >= 0
+    assert (published["pool.held"]["Step"], published["pool.held"]["pool.held"]) == (
+        "classify",
+        1,
+    )
+
+
+@pytest.mark.usefixtures("emf_on")
+def test_a_walk_pool_publishes_each_walks_wait_and_the_walks_running(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from policy_atlas.runtime import walk_pool
+
+    assert walk_pool.assess_pool().submit(lambda: "done").result() == "done"
+
+    published = {
+        next(iter(_directive(line)["Metrics"]))["Name"]: line
+        for line in _lines(capsys.readouterr().out)
+    }
+    assert published["pool.wait_seconds"]["Step"] == "assess"
+    assert (published["pool.held"]["Step"], published["pool.held"]["pool.held"]) == ("assess", 1)

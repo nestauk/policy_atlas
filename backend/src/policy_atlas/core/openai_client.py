@@ -110,6 +110,15 @@ class ModelRefusal(RuntimeError):
         self.usage = usage
 
 
+def _counted_usage(response: Any) -> TokenUsage | None:
+    """The answer's token counts, also counted in ``WeightedTokens`` by tier."""
+    from policy_atlas.core import tracing  # tracing imports this module
+
+    usage = token_usage_from_provider(getattr(response, "usage", None))
+    tracing.note_usage(model=str(getattr(response, "model", "") or ""), usage=usage)
+    return usage
+
+
 def _check_finished(response: Any, *, label: str, usage: TokenUsage | None) -> None:
     """Raise the named error for a refused or unfinished answer; do nothing otherwise.
 
@@ -128,6 +137,12 @@ def _check_finished(response: Any, *, label: str, usage: TokenUsage | None) -> N
         return
     reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
     if reason == "max_output_tokens":
+        from policy_atlas.core import tracing  # tracing imports this module
+
+        tracing.note_answer_at_cap(
+            model=str(getattr(response, "model", "") or ""),
+            cap=getattr(response, "max_output_tokens", None),
+        )
         raise AnswerCutOff(label, usage)
     raise ModelRefusal(label, usage, why=f"stopped by the provider ({reason or 'no reason given'})")
 
@@ -414,7 +429,7 @@ def parse_structured[T: BaseModel](
             raise RuntimeError(f"OpenAI {label} response was not parsed.")
         return text_format.model_validate_json(text), usage
     response = _create(client, **request)
-    usage = token_usage_from_provider(getattr(response, "usage", None))
+    usage = _counted_usage(response)
     log_usage(usage_event, usage)
     _check_finished(response, label=label, usage=usage)
     if not getattr(response, "output", None):
@@ -874,11 +889,11 @@ class TextStream:
                 refused = True
             elif kind in ("response.completed", "response.incomplete"):
                 final = event.response
-                self.usage = token_usage_from_provider(getattr(final, "usage", None))
+                self.usage = _counted_usage(final)
                 ended = True
             elif kind == "response.failed":
                 error = getattr(event.response, "error", None)
-                self.usage = token_usage_from_provider(getattr(event.response, "usage", None))
+                self.usage = _counted_usage(event.response)
                 raise _provider_error(
                     subject, getattr(error, "message", None), error, self._request()
                 )
@@ -937,7 +952,7 @@ def send_turn(client: Any, *, label: str, **request: Any) -> ModelTurn:
         RuntimeError: If the response holds no output at all.
     """
     response = _create(client, **_provider_request(**request))
-    usage = token_usage_from_provider(getattr(response, "usage", None))
+    usage = _counted_usage(response)
     output = getattr(response, "output", None) or ()
     turn = ModelTurn(
         text=_output_text(response),

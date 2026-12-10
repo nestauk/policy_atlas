@@ -304,10 +304,13 @@ class TaskSlots(FairLimiter):
     """A :class:`FairLimiter` used as ``with slots:``, counted against the current task.
 
     The task is the one bound for the thread's work (``liveness.task_liveness``).
+    Each entry publishes its wait (``pool.wait_seconds``) and the places held
+    (``pool.held``) under the slots' kind.
     """
 
-    def __init__(self, places: int) -> None:
+    def __init__(self, places: int, *, kind: SlotKind | None = None) -> None:
         super().__init__(places)
+        self._kind = kind
         self._entered = threading.local()
 
     @property
@@ -321,7 +324,10 @@ class TaskSlots(FairLimiter):
         from policy_atlas.core import liveness
 
         held = self.slot(liveness.current_task_id())
+        asked_at = time.monotonic()
         held.__enter__()
+        metrics.timing("pool.wait_seconds", time.monotonic() - asked_at, step=self._kind)
+        metrics.gauge("pool.held", self.in_flight, step=self._kind)
         stack = getattr(self._entered, "stack", None)
         if stack is None:
             stack = self._entered.stack = []
@@ -382,5 +388,5 @@ def slots(kind: SlotKind) -> TaskSlots:
     with _slots_lock:
         shared = _slots.get((kind, size))
         if shared is None:
-            shared = _slots[(kind, size)] = TaskSlots(size)
+            shared = _slots[(kind, size)] = TaskSlots(size, kind=kind)
         return shared

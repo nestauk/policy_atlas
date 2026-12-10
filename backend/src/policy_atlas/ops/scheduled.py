@@ -32,11 +32,10 @@ from sqlalchemy.pool import NullPool
 
 from policy_atlas.core import metrics
 from policy_atlas.core.logging import configure_logging
+from policy_atlas.core.token_day import TOKEN_WEIGHTS
 
 log = structlog.get_logger()
 
-#: The account's token metrics and the weight of each in the daily cap.
-TOKEN_WEIGHTS = {"InputTokenCount": 1, "CacheWriteInputTokenCount": 1, "OutputTokenCount": 10}
 TOKEN_NAMESPACE = "AWS/Bedrock"
 DAY_S = 86_400
 

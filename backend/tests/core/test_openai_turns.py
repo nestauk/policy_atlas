@@ -276,7 +276,7 @@ def test_parse_structured_cut_off_raises_answer_cut_off_and_logs_usage() -> None
     with capture_logs() as logs, pytest.raises(AnswerCutOff) as caught:
         _parse(client)
     assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
-    assert [entry["event"] for entry in logs] == ["test.usage"]
+    assert [entry["event"] for entry in logs] == ["test.usage", "model_call.at_cap"]
     assert tracing.failure_kind(caught.value) is None
 
 
@@ -342,7 +342,7 @@ def test_a_streamed_structured_call_cut_off_raises_answer_cut_off_and_logs_usage
     with capture_logs() as logs, pytest.raises(AnswerCutOff) as caught:
         _parse_streamed(client)
     assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
-    assert [entry["event"] for entry in logs] == ["test.usage"]
+    assert sorted(entry["event"] for entry in logs) == ["model_call.at_cap", "test.usage"]
     assert tracing.failure_kind(caught.value) is None
 
 
@@ -470,3 +470,78 @@ def test_a_tool_that_does_not_state_strict_raises_type_error() -> None:
     with pytest.raises(TypeError, match="strict"):
         send_turn(client, label="test", model="gpt-test", input=[], tools=[tool])
     assert sent == []
+
+
+def _metric_names(out: str) -> list[str]:
+    return [
+        json.loads(line)["_aws"]["CloudWatchMetrics"][0]["Metrics"][0]["Name"]
+        for line in out.splitlines()
+        if line.startswith('{"_aws"')
+    ]
+
+
+def _screen_call(body: dict[str, Any]) -> Any:
+    client, _sent = _client(lambda: httpx.Response(200, json=body))
+    return tracing.traced_attempts(
+        None, name="screen:call", step="screen_abstract", call=lambda: _parse(client)
+    )
+
+
+def test_an_answer_that_ends_at_its_cap_fails_as_a_cut_answer_logged_and_counted_once(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from policy_atlas.core.model_routes import route
+
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    body = {**cut_off_response('{"text": "h', usage=_USAGE).to_dict(), "max_output_tokens": 200}
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff):
+        _screen_call(body)
+
+    at_cap = [entry for entry in logs if entry["event"] == "model_call.at_cap"]
+    assert at_cap == [
+        {
+            "event": "model_call.at_cap",
+            "log_level": "warning",
+            "step": "screen_abstract",
+            "tier": route().tier_for("screen_abstract"),
+            "cap": 200,
+        }
+    ]
+    assert at_cap[0]["tier"] is not None
+    names = _metric_names(capsys.readouterr().out)
+    assert names.count("model.calls_at_cap") == 1
+
+
+def test_an_answer_that_ends_normally_is_neither_logged_nor_counted_at_its_cap(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    body = structured_response(_Answer(text="hi")).to_dict()
+
+    with capture_logs() as logs:
+        _screen_call(body)
+
+    assert "model_call.at_cap" not in [entry["event"] for entry in logs]
+    assert "model.calls_at_cap" not in _metric_names(capsys.readouterr().out)
+
+
+def test_each_answer_counts_its_weighted_tokens_by_tier(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from policy_atlas.core.model_routes import route
+
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    body = structured_response(_Answer(text="hi"), usage=_USAGE).to_dict()
+
+    _screen_call(body)
+
+    (line,) = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if '"WeightedTokens"' in line
+    ]
+    # 11 prompt tokens: 4 read from the cache (not counted), 2 written to it, 5 plain;
+    # 7 output tokens at a weight of 10.
+    assert line["WeightedTokens"] == 5 + 2 + 70
+    assert line["Tier"] == route().tier_for("screen_abstract")
