@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from httpx import Response
 from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     capability_run,
@@ -518,3 +520,36 @@ def test_a_task_list_page_reads_in_the_same_number_of_statements_whatever_its_si
 
         assert page_cost(5) == page_cost(20)
 
+
+def test_archive_waits_for_a_start_holding_the_task_then_refuses_its_run(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Archive takes the task row first, as every start does, so it queues behind one.
+
+    A start locks the task row and stores its run in one transaction. An
+    archive sent meanwhile must wait for that row rather than take any other
+    lock first, then see the stored run and refuse.
+    """
+    with api_client(tmp_path) as (client, owner, _other):
+        task_id = uuid.UUID(create_task(client, owner))
+        outcome: list[Response] = []
+        finished = threading.Event()
+
+        def archive() -> None:
+            try:
+                outcome.append(client.post(f"/api/v1/tasks/{task_id}/archive", headers=owner))
+            finally:
+                finished.set()
+
+        with engine.begin() as conn:
+            task_lock(conn, task_id)
+            seed_walk(conn, task_id, capability="evidence_search", status="paused")
+            racer = threading.Thread(target=archive)
+            racer.start()
+            assert not finished.wait(1.0)
+
+        racer.join(timeout=30.0)
+        assert finished.is_set()
+        assert outcome[0].status_code == 409, outcome[0].text
+        assert outcome[0].json()["error"]["code"] == "run_active"
+        end_walks(engine, task_id)
