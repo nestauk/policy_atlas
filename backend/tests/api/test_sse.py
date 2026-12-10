@@ -38,10 +38,10 @@ from policy_atlas.api.contract.sse import (
 )
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.routers import access, sse
-from policy_atlas.api.routers.sse import _encode_ephemeral, _summary, _tail
+from policy_atlas.api.routers.sse import _encode_ephemeral, _read, _summary
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import stage_for_payload
-from policy_atlas.core import events
+from policy_atlas.core import events, tick_store
 from policy_atlas.core.liveness import Tick, tick_hub
 from policy_atlas.core.schema import (
     app_user,
@@ -62,7 +62,7 @@ from tests.api.org_support import (
     seeded,
     unique_email,
 )
-from tests.helpers import continue_answered, delete_task_data
+from tests.helpers import continue_answered, delete_task_data, seed_walk
 from tests.runtime.test_runner import _base_plan, _runner_backends, _seed_task
 from tests.runtime.test_steering import _insert_plan_row
 
@@ -428,6 +428,27 @@ def _finished(item: _SseItem) -> bool:
     }
 
 
+def _live_run(engine: Engine, task_id: uuid.UUID) -> uuid.UUID:
+    """Give the task a running walk and begin the hub's memory for it, as the runner does.
+
+    Live progress is stored under the task's current run, so a tick needs one.
+    """
+    with engine.begin() as conn:
+        walk = seed_walk(conn, task_id, capability="evidence_search", status="running")
+    tick_hub.begin_run(task_id, walk.walk_id)
+    return walk.walk_id
+
+
+def _written() -> None:
+    """Write the hub's changes to the tick store now, as the tick writer does every 0.5 s."""
+    tick_store.flush()
+
+
+async def _caught_up(stream: _SseStream) -> None:
+    """Wait for the end of the stream's backlog (the ``: replay.done`` comment)."""
+    await stream.collect_until(lambda item: item.comment == "replay.done")
+
+
 def test_stage_completed_summary_flattens_nested_round_index() -> None:
     """Search-loop round_index is nested; the public summary must surface it."""
     summary = _summary(
@@ -722,6 +743,7 @@ def test_sse_idle_stream_emits_a_heartbeat(engine: Engine, tmp_path: Path) -> No
             async with _api_session(tmp_path, heartbeat_seconds=0.05) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
                 stream = await api.open_stream(task_id)
+                await _caught_up(stream)
                 item = await stream.next(timeout=1.0)
                 await stream.aclose()
                 assert item.comment == "keep-alive"
@@ -759,15 +781,17 @@ def test_sse_tick_is_ephemeral_and_has_no_cursor_id(engine: Engine, tmp_path: Pa
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 with engine.connect() as conn:
                     before = conn.execute(
                         select(event_log.c.event_id).where(event_log.c.task_id == task_id)
                     ).all()
                 stream = await api.open_stream(task_id)
-                await asyncio.sleep(0.02)
+                await _caught_up(stream)
                 tick_hub.publish_tick(
                     task_id, stage="acquire", activity="Test tick"
                 )
+                _written()
                 item = await stream.next(timeout=1.0)
                 await stream.aclose()
                 with engine.connect() as conn:
@@ -782,21 +806,6 @@ def test_sse_tick_is_ephemeral_and_has_no_cursor_id(engine: Engine, tmp_path: Pa
             _cleanup(engine, task_id)
 
     asyncio.run(exercise())
-
-
-async def _subscribed(task_id: uuid.UUID) -> None:
-    """Wait until an open stream's body has subscribed to the hub.
-
-    The response opens before its body runs, so a message published straight
-    after ``open_stream`` could reach the hub before any queue exists. Writer
-    messages that the hub does not remember (revising marks) would then be
-    lost and the test would flake.
-    """
-    for _ in range(200):
-        if tick_hub._subscribers.get(task_id):
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError("the stream never subscribed to the hub")
 
 
 def test_sse_snapshot_sends_last_ticks_then_the_draft_after_the_replay(
@@ -817,6 +826,7 @@ def test_sse_snapshot_sends_last_ticks_then_the_draft_after_the_replay(
                         event_type="task.renamed",
                         payload={"name_to": "Replay before snapshot"},
                     )
+                _live_run(engine, task_id)
                 tick_hub.publish_tick(
                     task_id, stage="acquire", activity="Searching"
                 )
@@ -827,6 +837,7 @@ def test_sse_snapshot_sends_last_ticks_then_the_draft_after_the_replay(
                     task_id, index=2, text="Draft", mode="replace"
                 )
                 tick_hub.publish_delta(task_id, index=2, text=" continues")
+                _written()
 
                 stream = await api.open_stream(task_id)
                 items = await stream.collect_until(
@@ -870,12 +881,14 @@ def test_sse_delta_and_revising_frames_have_no_id_line(
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stream = await api.open_stream(task_id)
-                await _subscribed(task_id)
+                await _caught_up(stream)
                 tick_hub.publish_delta(
                     task_id, index=1, text="A draft sentence.", mode="replace"
                 )
                 tick_hub.publish_revising(task_id, index=1, spans=[(2, 7), (9, 12)])
+                _written()
                 items = await stream.collect_until(
                     lambda item: item.event == "artefact.section_revising"
                 )
@@ -911,8 +924,9 @@ def test_sse_sources_and_claim_frames_have_no_id_line(
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stream = await api.open_stream(task_id)
-                await _subscribed(task_id)
+                await _caught_up(stream)
                 tick_hub.publish_sources(
                     task_id, index=1, sources=[("tss-1", "Smith 2023"), ("tss-2", "DfE 2022")]
                 )
@@ -922,22 +936,24 @@ def test_sse_sources_and_claim_frames_have_no_id_line(
                 tick_hub.publish_claim(
                     task_id, index=1, start=2, end=17, sources=[("tss-2", "DfE 2022")]
                 )
+                _written()
                 items = await stream.collect_until(
                     lambda item: item.event == "artefact.section_claim"
                 )
                 await stream.aclose()
 
+                # One write of the draft: its text first, then what is bound to it.
                 frames = _frames(items)
                 assert [item.event for item in frames] == [
-                    "artefact.section_sources",
                     "artefact.section_delta",
+                    "artefact.section_sources",
                     "artefact.section_claim",
                 ]
                 assert all(item.sequence is None for item in frames)
                 adapter: TypeAdapter[SseFrame] = TypeAdapter(SseFrame)
                 validated = [adapter.validate_python(item.data) for item in frames]
-                assert isinstance(validated[0], ArtefactSectionSourcesFrame)
-                assert [(s.source_id, s.title) for s in validated[0].sources] == [
+                assert isinstance(validated[1], ArtefactSectionSourcesFrame)
+                assert [(s.source_id, s.title) for s in validated[1].sources] == [
                     ("tss-1", "Smith 2023"),
                     ("tss-2", "DfE 2022"),
                 ]
@@ -960,11 +976,13 @@ def test_sse_snapshot_sends_the_sources_and_claims_after_the_draft(
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 tick_hub.publish_sources(task_id, index=2, sources=[("tss-1", "Smith 2023")])
                 tick_hub.publish_delta(task_id, index=2, text="Draft text.", mode="replace")
                 tick_hub.publish_claim(
                     task_id, index=2, start=0, end=5, sources=[("tss-1", "Smith 2023")]
                 )
+                _written()
 
                 stream = await api.open_stream(task_id)
                 items = await stream.collect_until(
@@ -1022,17 +1040,20 @@ def test_sse_card_frames_have_no_id_line_and_a_snapshot_sends_them_after_the_dra
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stream = await api.open_stream(task_id)
-                await _subscribed(task_id)
+                await _caught_up(stream)
                 tick_hub.publish_card(task_id, index=1, title="Leeds", prose="Breakfast.")
                 tick_hub.publish_card(task_id, index=1, title="Bristol", prose="Walking buses.")
+                _written()
                 items = await stream.collect_until(
                     lambda item: item.event == "artefact.section_card"
                     and item.data is not None
                     and item.data.get("title") == "Bristol"
                 )
                 await stream.aclose()
-                frames = _frames(items)
+                # The draft's first sight is its (empty) text, then its cards.
+                frames = [item for item in _frames(items) if item.event == "artefact.section_card"]
                 assert [item.event for item in frames] == [
                     "artefact.section_card",
                     "artefact.section_card",
@@ -1088,81 +1109,75 @@ def test_encode_ephemeral_names_the_card_frame() -> None:
     assert '"index":1,"title":"Leeds","prose":"Breakfast."' in encoded
 
 
-def test_sse_drains_every_queued_message_in_one_poll(
-    engine: Engine, tmp_path: Path
-) -> None:
-    """One authorised poll emits every message already waiting in the hub queue."""
+def test_sse_sends_every_tick_one_read_finds(engine: Engine, tmp_path: Path) -> None:
+    """One authorised read sends every live row it finds, then the next read ends the stream."""
 
     async def exercise() -> None:
         task_id: uuid.UUID | None = None
         try:
             async with _api_session(tmp_path, poll_seconds=1.0) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
-                real_tail = sse._tail
-                tail_calls = 0
+                _live_run(engine, task_id)
+                real_read = sse._read
+                reads = 0
 
-                def allow_one_poll(*args: Any, **kwargs: Any) -> Any:
-                    nonlocal tail_calls
-                    tail_calls += 1
-                    if tail_calls == 1:
-                        return real_tail(*args, **kwargs)
+                def allow_one_read(*args: Any, **kwargs: Any) -> Any:
+                    nonlocal reads
+                    reads += 1
+                    if reads == 1:
+                        return real_read(*args, **kwargs)
                     return None
 
-                with patch.object(sse, "_tail", side_effect=allow_one_poll):
+                stages = ("acquire", "screen", "classify", "appraise", "ingest")
+                for stage in stages:
+                    tick_hub.publish_tick(task_id, stage=stage, activity=f"Tick {stage}")
+                _written()
+                with patch.object(sse, "_read", side_effect=allow_one_read):
                     stream = await api.open_stream(task_id)
-                    await _subscribed(task_id)
-                    for index in range(5):
-                        tick_hub.publish_revising(
-                            task_id, index=index, spans=[(index, index + 1)]
-                        )
                     closed, items = await stream.drain_until_closed(timeout=3.0)
                     await stream.aclose()
 
                 assert closed
                 frames = _frames(items)
-                assert [item.data["index"] for item in frames if item.data is not None] == list(
-                    range(5)
+                assert [item.data["stage"] for item in frames if item.data is not None] == list(
+                    stages
                 )
-                assert tail_calls == 2
+                assert reads == 2
         finally:
             _cleanup(engine, task_id)
 
     asyncio.run(exercise())
 
 
-def test_sse_snapshot_race_loses_nothing(engine: Engine, tmp_path: Path) -> None:
-    """A publisher racing atomic subscription appears once in snapshot or live state."""
+def test_sse_ticks_written_while_the_stream_connects_are_each_sent_once(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Ticks written during the connect appear once each, in the first read or a later one."""
 
     async def exercise() -> None:
         task_id: uuid.UUID | None = None
         try:
             async with _api_session(tmp_path, heartbeat_seconds=0.05) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stages = ("acquire", "screen", "classify", "appraise", "ingest")
                 activities = [f"Race tick {index}" for index in range(len(stages))]
-                subscribe_started = threading.Event()
-                original = type(tick_hub).subscribe_with_snapshot
+                connecting = threading.Event()
+                original = sse._snapshot
 
-                async def racing_subscribe(
-                    hub: Any, racing_task_id: uuid.UUID
-                ) -> tuple[asyncio.Queue[Any], list[Any]]:
-                    subscribe_started.set()
-                    return await original(hub, racing_task_id)
+                def racing_snapshot(*args: Any, **kwargs: Any) -> Any:
+                    connecting.set()
+                    return original(*args, **kwargs)
 
-                def publish_during_subscribe() -> None:
-                    assert subscribe_started.wait(timeout=2.0)
+                def publish_during_connect() -> None:
+                    assert connecting.wait(timeout=2.0)
                     for stage, activity in zip(stages, activities, strict=True):
-                        tick_hub.publish_tick(
-                            task_id, stage=stage, activity=activity
-                        )
+                        tick_hub.publish_tick(task_id, stage=stage, activity=activity)
+                        _written()
 
-                publisher = threading.Thread(target=publish_during_subscribe)
+                publisher = threading.Thread(target=publish_during_connect)
                 publisher.start()
-                with patch.object(
-                    type(tick_hub),
-                    "subscribe_with_snapshot",
-                    racing_subscribe,
-                ):
+                with patch.object(sse, "_snapshot", racing_snapshot):
                     stream = await api.open_stream(task_id)
                     await asyncio.to_thread(publisher.join, 2.0)
                     assert not publisher.is_alive()
@@ -1257,7 +1272,10 @@ async def _live(stream: _SseStream) -> None:
     Asserting only that the response opened would let a stream that never
     reached its loop pass the "closed after revocation" cases vacuously.
     """
-    assert (await stream.next(timeout=2.0)).comment == "keep-alive"
+    item = await stream.next(timeout=2.0)
+    if item.comment == "replay.done":
+        item = await stream.next(timeout=2.0)
+    assert item.comment == "keep-alive"
 
 
 def _frames(items: list[_SseItem]) -> list[_SseItem]:
@@ -1273,6 +1291,7 @@ def _frames(items: list[_SseItem]) -> list[_SseItem]:
 
 async def _colleague_stream_closes_when(
     api: _ApiSession,
+    engine: Engine,
     task_id: uuid.UUID,
     revoke: Callable[[], Awaitable[None]],
 ) -> None:
@@ -1290,12 +1309,12 @@ async def _colleague_stream_closes_when(
     more frame about the task on their way out. Draining and discarding, as
     these cases did before, cannot see that: the stream still closes.
 
-    The tick is the deterministic probe for it. Ticks are queued per
-    subscriber and delivered on the next pass of the loop, so a tick published
-    after the revocation is guaranteed to reach the iteration that also
-    discovers the revocation — it escapes on every run against the old order
-    and on none against the new one.
+    The tick is the deterministic probe for it. Ticks are written to the tick
+    store and read on the stream's next pass, so a tick written after the
+    revocation reaches the read that also discovers the revocation, which
+    asks the grade before anything is read.
     """
+    _live_run(engine, task_id)
     stream = await api.open_stream(task_id, headers=api.other_headers)
     try:
         await _live(stream)
@@ -1309,6 +1328,7 @@ async def _colleague_stream_closes_when(
             task_id, index=0, text="Draft after the revocation", mode="replace"
         )
         tick_hub.publish_revising(task_id, index=0, spans=[(0, 5)])
+        _written()
         closed, drained = await stream.drain_until_closed(timeout=5.0)
         assert closed
         assert _frames(drained) == []
@@ -1328,7 +1348,7 @@ async def _colleague_stream_closes_on(
         with seeded(engine) as conn:
             revoke(conn)
 
-    await _colleague_stream_closes_when(api, task_id, apply)
+    await _colleague_stream_closes_when(api, engine, task_id, apply)
 
 
 def test_sse_stream_closes_when_the_colleague_is_de_enrolled(
@@ -1396,7 +1416,7 @@ def test_sse_stream_closes_when_the_real_ops_cli_de_enrols_the_colleague(
                     result = ops_commands.de_enrol_user(conn, email=email)
                 assert result.user_id == api.other_id
 
-            await _colleague_stream_closes_when(api, task_id, de_enrol)
+            await _colleague_stream_closes_when(api, engine, task_id, de_enrol)
 
     asyncio.run(exercise())
 
@@ -1508,7 +1528,7 @@ def test_sse_stream_closes_when_the_real_project_cascade_runs(
                 assert response.status_code == 200, response.text
                 assert response.json()["visibility"] == "private"
 
-            await _colleague_stream_closes_when(api, task_id, cascade)
+            await _colleague_stream_closes_when(api, engine, task_id, cascade)
 
     asyncio.run(exercise())
 
@@ -1518,7 +1538,7 @@ def test_a_batch_read_after_the_grade_check_discloses_nothing_once_access_is_gon
 ) -> None:
     """The tail's batch select carries the grade, not just the check before it.
 
-    `_tail` asks `may_read_task` in one statement and reads the event batch
+    `_read` asks `may_read_task` in one statement and reads the event batch
     in another, so a revocation committing *between* the two was still worth
     one batch of frames: the check had already answered "yes". The window is
     small and unhittable on purpose in a test, so it is simulated exactly —
@@ -1543,9 +1563,20 @@ def test_a_batch_read_after_the_grade_check_discloses_nothing_once_access_is_gon
             payload={"name_to": "A name the colleague may still read"},
         )
 
-    readable = _tail(engine, task_id=task_id, user_id=colleague_id, after=0)
+    def read() -> Any:
+        return _read(
+            engine,
+            task_id=task_id,
+            user_id=colleague_id,
+            access=True,
+            events_after=0,
+            ticks_since=None,
+            ticks=True,
+        )
+
+    readable = read()
     assert readable is not None
-    assert [frame["type"] for frame in readable[1]] == ["task.updated"]
+    assert [frame["type"] for frame in readable.frames] == ["task.updated"]
 
     monkeypatch.setattr(
         sse,
@@ -1559,9 +1590,9 @@ def test_a_batch_read_after_the_grade_check_discloses_nothing_once_access_is_gon
             .values(visibility="private")
         )
 
-    revoked = _tail(engine, task_id=task_id, user_id=colleague_id, after=0)
+    revoked = read()
     assert revoked is not None
-    assert revoked[1] == []
+    assert revoked.frames == []
 
 
 def test_sse_owner_stream_survives_every_revocation_event(
@@ -1844,6 +1875,7 @@ def test_sse_stream_closes_when_the_administrators_flag_is_revoked(
             task_id = _admin_seed(
                 engine, owner_id=api.owner_id, admin_id=api.other_id
             )
+            _live_run(engine, task_id)
             owner_stream = await api.open_stream(task_id)
             admin_stream = await api.open_stream(task_id, headers=api.other_headers)
             try:
@@ -1854,6 +1886,7 @@ def test_sse_stream_closes_when_the_administrators_flag_is_revoked(
                 tick_hub.publish_tick(
                     task_id, stage="acquire", activity="After the revocation"
                 )
+                _written()
                 closed, drained = await admin_stream.drain_until_closed(timeout=5.0)
                 assert closed
                 assert _frames(drained) == []
@@ -2031,10 +2064,12 @@ def test_sse_source_notes_stream_and_a_reconnect_gets_them(
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stream = await api.open_stream(task_id)
-                await _subscribed(task_id)
+                await _caught_up(stream)
                 tick_hub.publish_source_note(task_id, source_id="s1", title="A", note="One.")
                 tick_hub.publish_source_note(task_id, source_id="s2", title="B", note="Two.")
+                _written()
                 items = await stream.collect_until(
                     lambda item: item.event == "artefact.source_note"
                     and item.data is not None
@@ -2131,14 +2166,27 @@ def test_sse_search_queries_and_themes_stream_and_a_reconnect_gets_them(
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stream = await api.open_stream(task_id)
-                await _subscribed(task_id)
+                await _caught_up(stream)
+                items: list[_SseItem] = []
+                # Each state is written before the next, as two writer passes do.
                 for results in (None, 12):
                     tick_hub.publish_search_query(
                         task_id, backend="openalex", query="q1", kind="topic", results=results
                     )
+                    _written()
+                    def came(item: _SseItem, results: int | None = results) -> bool:
+                        return (
+                            item.event == "search.query"
+                            and item.data is not None
+                            and item.data["results"] == results
+                        )
+
+                    items += await stream.collect_until(came)
                 tick_hub.publish_themes(task_id, themes=[("Attendance", None)])
-                items = await stream.collect_until(
+                _written()
+                items += await stream.collect_until(
                     lambda item: item.event == "characterise.themes"
                 )
                 await stream.aclose()
@@ -2191,10 +2239,12 @@ def test_sse_skips_an_ephemeral_message_that_cannot_be_encoded_and_keeps_streami
         try:
             async with _api_session(tmp_path) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stream = await api.open_stream(task_id)
-                await _subscribed(task_id)
+                await _caught_up(stream)
                 tick_hub.publish_tick(task_id, stage="acquire", activity="Skipped")
                 tick_hub.publish_tick(task_id, stage="screen", activity="Arrives")
+                _written()
                 items = await stream.collect_until(lambda item: item.event == "tick")
                 await stream.aclose()
                 ticks = [item.data for item in items if item.event == "tick"]
@@ -2217,8 +2267,9 @@ def test_sse_writes_a_polls_durable_rows_before_its_live_messages(
         try:
             async with _api_session(tmp_path, poll_seconds=1.0) as api:
                 task_id, _ = _owned_seed(engine, api.owner_id)
+                _live_run(engine, task_id)
                 stream = await api.open_stream(task_id)
-                await _subscribed(task_id)
+                await _caught_up(stream)
                 with engine.begin() as conn:
                     events.append(
                         conn,
@@ -2228,6 +2279,7 @@ def test_sse_writes_a_polls_durable_rows_before_its_live_messages(
                         payload={"name_to": "Durable first"},
                     )
                 tick_hub.publish_tick(task_id, stage="acquire", activity="Live second")
+                _written()
                 items = await stream.collect_until(lambda item: item.event == "tick")
                 await stream.aclose()
                 frames = _frames(items)

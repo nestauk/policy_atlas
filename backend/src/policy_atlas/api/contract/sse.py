@@ -52,6 +52,45 @@ class RunStatusFrame(_PersistedFrameBase):
     status: RunStatus
 
 
+class RunResumedFrame(_PersistedFrameBase):
+    """A run whose worker was lost goes on from its last finished step on another worker."""
+
+    type: Literal["run.resumed"]
+    capability_run_id: uuid.UUID
+    stage: StageKey | None = None
+
+
+class StageRestartedFrame(_PersistedFrameBase):
+    """A step that was cut runs again: drop that stage's partial output."""
+
+    type: Literal["stage.restarted"]
+    stage: StageKey
+    capability_run_id: uuid.UUID | None = None
+
+
+class UserRunStatusFrame(BaseModel):
+    """The user stream's frame: one run of a task the user owns changed status.
+
+    Sent on ``GET /me/events``: on connect for each run that is queued,
+    running or paused, then for each change. Carries ids, the capability and
+    the status only; no ``sequence`` (the user stream has no cursor).
+
+    Args:
+        task_id: The task.
+        capability_run_id: The run (a parentless walk).
+        capability: Which capability the run is.
+        status: Its status now.
+        occurred_at: When the change was recorded (on connect: when it was read).
+    """
+
+    type: Literal["run.status"]
+    task_id: uuid.UUID
+    capability_run_id: uuid.UUID
+    capability: str
+    status: RunStatus
+    occurred_at: datetime
+
+
 class _StageFrameBase(_PersistedFrameBase):
     """Common fields for the three stage frames.
 
@@ -313,6 +352,10 @@ class ArtefactSectionDeltaFrame(BaseModel):
         mode: `append` adds `text` to the client's draft; `replace` resets
             the draft to `text` (a reconnect mid-section, or the streamed
             turn's fallback resetting an abandoned draft with empty text).
+        attempt: The draft's restart counter: it rises each time the section
+            is written again, so text of an earlier try can be dropped.
+        start: The character offset in that attempt's draft where `text`
+            begins (`0` for a `replace`).
     """
 
     type: Literal["artefact.section_delta"]
@@ -321,6 +364,8 @@ class ArtefactSectionDeltaFrame(BaseModel):
     text: str
     mode: Literal["append", "replace"]
     occurred_at: datetime
+    attempt: int | None = None
+    start: int | None = None
 
 
 class SectionSpan(BaseModel):
@@ -547,6 +592,8 @@ class TocSketchFrame(BaseModel):
 #: Discriminated union of every SSE frame type, keyed on `type`.
 SseFrame = Annotated[
     RunStatusFrame
+    | RunResumedFrame
+    | StageRestartedFrame
     | StageStartedFrame
     | StageCompletedFrame
     | StageFailedFrame

@@ -180,6 +180,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream User Events
+         * @description Stream the status of the runs of every task the user owns.
+         *
+         *     On connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for each
+         *     run (a parentless walk) that is queued, running or paused, and the comment
+         *     line ``: replay.done``; then one frame for each change. No cursor. The
+         *     stream reads when a run status notice names the user, and on the slow
+         *     timer (the short timer with notices off). Access to each task is checked before each frame: the verdict is kept and asked
+         *     again on an access notice for the user or the task, and on each timer read.
+         *
+         *     Raises:
+         *         StreamLimit: The caller already holds the most streams allowed on this
+         *             process (answered 429 with ``Retry-After``).
+         */
+        get: operations["stream_user_events_api_v1_me_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -848,12 +879,23 @@ export interface paths {
         };
         /**
          * Stream Events
-         * @description Stream a read-graded durable replay followed by a re-authorising live tail.
+         * @description Stream a read-graded durable replay, then the task's events and live progress.
          *
-         *     The replay is authorised once by ``_snapshot``; the tail re-authorises on
-         *     every batch through the same read legs and ends the response the moment the
-         *     caller's access is gone (contract § 5). **Re-authorisation precedes every
-         *     frame of its iteration, ephemeral ticks included** — see the loop.
+         *     The replay is authorised once by ``_snapshot`` and ends with the comment
+         *     line ``: replay.done``. After it the stream reads the database only when
+         *     there is something to read: a notice names the task (a new event, live
+         *     progress, or a change of access), or the slow timer
+         *     (``stream_slow_seconds``) passes, the net for a lost notice. With notices
+         *     off it reads on the short timer (``sse_poll_interval_seconds``), as before.
+         *     The stream keeps its last access verdict and asks the database again on
+         *     an access notice and on each timer read; every frame, ticks included, is
+         *     sent only while that verdict allows it, and each read is also gated by the
+         *     access predicate in the same statement. The response ends normally when
+         *     access is gone (contract § 5) or the process is stopping.
+         *
+         *     Raises:
+         *         StreamLimit: The caller already holds the most streams allowed on this
+         *             process (answered 429 with ``Retry-After``).
          */
         get: operations["stream_events_api_v1_tasks__task_id__events_get"];
         put?: never;
@@ -2345,8 +2387,17 @@ export interface components {
          *         mode: `append` adds `text` to the client's draft; `replace` resets
          *             the draft to `text` (a reconnect mid-section, or the streamed
          *             turn's fallback resetting an abandoned draft with empty text).
+         *         attempt: The draft's restart counter: it rises each time the section
+         *             is written again, so text of an earlier try can be dropped.
+         *         start: The character offset in that attempt's draft where `text`
+         *             begins (`0` for a `replace`).
          */
         ArtefactSectionDeltaFrame: {
+            /**
+             * Attempt
+             * @default null
+             */
+            attempt: number | null;
             /**
              * Ephemeral
              * @default true
@@ -2365,6 +2416,11 @@ export interface components {
              * Format: date-time
              */
             occurred_at: string;
+            /**
+             * Start
+             * @default null
+             */
+            start: number | null;
             /** Text */
             text: string;
             /**
@@ -6649,6 +6705,34 @@ export interface components {
             waiting_reason?: ("no_worker" | "ceiling" | "token_limit" | "deploy") | null;
         };
         /**
+         * RunResumedFrame
+         * @description A run whose worker was lost goes on from its last finished step on another worker.
+         */
+        RunResumedFrame: {
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * Stage
+             * @default null
+             */
+            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "run.resumed";
+        };
+        /**
          * RunStageOut
          * @description One step of a walk, as its stage frames told it (task 058, round 11).
          *
@@ -7539,7 +7623,7 @@ export interface components {
             /** Tag Type */
             tag_type: string;
         };
-        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
+        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
         /**
          * StageCompletedFrame
          * @description A component reached its terminal (successful) outcome.
@@ -7629,6 +7713,34 @@ export interface components {
              * @enum {string}
              */
             type: "stage.failed";
+        };
+        /**
+         * StageRestartedFrame
+         * @description A step that was cut runs again: drop that stage's partial output.
+         */
+        StageRestartedFrame: {
+            /**
+             * Capability Run Id
+             * @default null
+             */
+            capability_run_id: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "stage.restarted";
         };
         /**
          * StageStartedFrame
@@ -9733,6 +9845,50 @@ export interface components {
             /** Plan Version */
             plan_version: number;
         };
+        /**
+         * UserRunStatusFrame
+         * @description The user stream's frame: one run of a task the user owns changed status.
+         *
+         *     Sent on ``GET /me/events``: on connect for each run that is queued,
+         *     running or paused, then for each change. Carries ids, the capability and
+         *     the status only; no ``sequence`` (the user stream has no cursor).
+         *
+         *     Args:
+         *         task_id: The task.
+         *         capability_run_id: The run (a parentless walk).
+         *         capability: Which capability the run is.
+         *         status: Its status now.
+         *         occurred_at: When the change was recorded (on connect: when it was read).
+         */
+        UserRunStatusFrame: {
+            /** Capability */
+            capability: string;
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "run.status";
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -10115,6 +10271,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeOut"];
+                };
+            };
+        };
+    };
+    stream_user_events_api_v1_me_events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

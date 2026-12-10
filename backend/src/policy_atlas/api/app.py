@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import contextvars
 import os
 import re
 import uuid
@@ -21,11 +22,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from posthog import Posthog
 from posthog import contexts as posthog_contexts
 from posthog.integrations.asgi import PosthogASGIMiddleware
-from sqlalchemy import create_engine
+from psycopg.errors import LockNotAvailable
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as SqlPoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -34,6 +38,7 @@ from policy_atlas.api.body_limit import BodyLimitMiddleware
 from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
 from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import Settings, load_settings
+from policy_atlas.api.streams import StreamLimit, StreamRegistry, chain_stop_signal, listen
 from policy_atlas.core import tracing
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
@@ -117,6 +122,45 @@ _CONFLICT_CODES = {
 }
 
 _CAPACITY_CODES = {"chat_capacity", "resend_cooldown"}
+
+#: Seconds a browser over the stream limit waits before it opens a stream again.
+STREAM_RETRY_AFTER_SECONDS = 60
+#: Seconds a browser told "busy" waits before it tries again.
+BUSY_RETRY_AFTER_SECONDS = 5
+#: Seconds a request may wait for a lock (a task's row or its event log) before it
+#: answers "busy".
+REQUEST_LOCK_WAIT_SECONDS = 5.0
+#: Set while a request runs: the lock wait its database sessions get, in milliseconds.
+_request_lock_wait_ms: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "policy_atlas_request_lock_wait", default=0
+)
+
+
+def limit_request_lock_waits(engine: Engine) -> None:
+    """Make a connection taken for a request wait at most a few seconds for a lock.
+
+    A walk's open transaction can hold a task's row and its next event number;
+    a request must not wait on it for long. When a connection leaves the pool
+    for a request, its session gets ``lock_timeout`` (0, no limit, for any other
+    use); past the limit the database refuses the wait and the request answers
+    503 ``busy``. The value is set only when it changes for that connection.
+
+    Args:
+        engine: The process's engine.
+    """
+
+    @event.listens_for(engine, "checkout")
+    def set_lock_wait(dbapi_connection: Any, record: Any, _proxy: Any) -> None:
+        wanted = _request_lock_wait_ms.get()
+        if record.info.get("lock_timeout_ms", 0) == wanted:
+            return
+        # Outside any transaction, so a rollback cannot undo it.
+        dbapi_connection.autocommit = True
+        try:
+            dbapi_connection.execute(f"SET lock_timeout = {int(wanted)}")
+        finally:
+            dbapi_connection.autocommit = False
+        record.info["lock_timeout_ms"] = wanted
 
 #: A readable task that is not a theory of change.
 _NOT_FOUND_CODES = {"toc_not_found"}
@@ -381,7 +425,14 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         # x-aws-waf-token: the waitlist form's CAPTCHA token;
         # read by the firewall, never by the API.
         allow_headers=["Authorization", "Content-Type", "x-aws-waf-token"],
+        # The browser may read when to try again, and which release answered.
+        expose_headers=["Retry-After", "X-Release"],
+        # The browser keeps the permission answer for 2 hours (its own cap may be lower).
+        max_age=7200,
     )
+    # JSON answers are compressed; the event streams (text/event-stream) are not:
+    # Starlette leaves that content type alone.
+    app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
     _install_exception_handlers(app)
 
     @app.middleware("http")
@@ -424,8 +475,13 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
             # A person is waiting for whatever this request asks a model:
             # such calls get the short throttle budget. Walks run on their own
             # threads and do not inherit it.
-            with tracing.person_waiting():
-                return await call_next(request)
+            # A request waits at most a few seconds for a lock.
+            wait = _request_lock_wait_ms.set(int(REQUEST_LOCK_WAIT_SECONDS * 1000))
+            try:
+                with tracing.person_waiting():
+                    return await call_next(request)
+            finally:
+                _request_lock_wait_ms.reset(wait)
         finally:
             structlog.contextvars.clear_contextvars()
 
@@ -434,6 +490,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         """Defense-in-depth response headers on the JSON API and the ops pages."""
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        # The browser reloads a tab that sees a newer release than its own code.
+        response.headers.setdefault("X-Release", str(app_settings.release))
         if app_settings.service_role == "ops":
             # The ops pages are never embedded; refuse framing (clickjacking).
             response.headers.setdefault("X-Frame-Options", "DENY")
@@ -501,6 +559,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     from policy_atlas.api.routers.read_models import router as read_models_router
     from policy_atlas.api.routers.runs import router as runs_router
     from policy_atlas.api.routers.sse import router as sse_router
+    from policy_atlas.api.routers.sse import user_router as user_events_router
     from policy_atlas.api.routers.task_agent import router as task_agent_router
     from policy_atlas.api.routers.tasks import (
         public_read_router as tasks_public_read_router,
@@ -520,6 +579,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         check_ins_router,
         conversations_router,
         sse_router,
+        user_events_router,
         read_models_router,
         longlist_router,
         baseline_router,
@@ -607,6 +667,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
 
         runtime = build_runtime(settings)
         engine = runtime.engine
+        limit_request_lock_waits(engine)
         # In ``in_process`` mode this process runs the worker loop; in
         # ``service`` mode it only keeps a heartbeat row and starts no walk.
         # A process that starts marks no run interrupted: the leases cover it.
@@ -630,6 +691,17 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.run_executor = executor
         app.state.http_client = http_client
         app.state.authenticator = JwtAuthenticator(settings, http_client)
+        streams = app.state.streams = StreamRegistry()
+        # On the stop signal every stream ends at once, before the server waits
+        # for open responses (it would wait for ever on a stream).
+        put_back_signals = chain_stop_signal(streams.stop)
+        listener: asyncio.Task[None] | None = None
+        if settings.events_notify:
+            from policy_atlas.api import run_queue
+
+            listener = asyncio.create_task(
+                listen(streams, settings.database_url, on_run_status=run_queue.wake)
+            )
         try:
             from policy_atlas.api.deps import warn_on_partial_live_keys
 
@@ -638,6 +710,12 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             yield
         finally:
             log_api_stopping()
+            streams.stop()
+            put_back_signals()
+            if listener is not None:
+                listener.cancel()
+                with suppress(asyncio.CancelledError):
+                    await listener
             worker.stop()
             http_client.close()
             executor.shutdown(wait=True)
@@ -804,6 +882,31 @@ def _install_exception_handlers(app: FastAPI) -> None:
     async def api_capacity_handler(_: Request, exc: ApiCapacity) -> JSONResponse:
         return _error_response(429, exc.code, exc.message)
 
+    @app.exception_handler(SqlPoolTimeout)
+    async def pool_timeout_handler(_: Request, exc: SqlPoolTimeout) -> JSONResponse:
+        # No database connection came free in time: the server is busy, not broken.
+        log.warning("api.busy", reason="pool_timeout")
+        return _busy()
+
+    @app.exception_handler(OperationalError)
+    async def operational_error_handler(_: Request, exc: OperationalError) -> JSONResponse:
+        if isinstance(exc.orig, LockNotAvailable):
+            # A walk holds the task's event log longer than a request may wait.
+            log.warning("api.busy", reason="lock_timeout")
+            return _busy()
+        log.exception("api.unhandled_exception", exception_type=type(exc).__name__)
+        return _error_response(500, "internal", "internal server error")
+
+    @app.exception_handler(StreamLimit)
+    async def stream_limit_handler(_: Request, exc: StreamLimit) -> JSONResponse:
+        # The browser falls back to a slow timer and tries a stream again later.
+        return _error_response(
+            429,
+            "stream_limit",
+            "too many open event streams",
+            headers={"Retry-After": str(STREAM_RETRY_AFTER_SECONDS)},
+        )
+
     @app.exception_handler(EditRefused)
     async def edit_refused_handler(_: Request, exc: EditRefused) -> JSONResponse:
         # A theory-of-change edit that cannot apply.
@@ -856,6 +959,16 @@ def _install_exception_handlers(app: FastAPI) -> None:
     async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONResponse:
         log.exception("api.unhandled_exception", exception_type=type(exc).__name__)
         return _error_response(500, "internal", "internal server error")
+
+
+def _busy() -> JSONResponse:
+    """The 503 "busy, try again" answer, with ``Retry-After``."""
+    return _error_response(
+        503,
+        "busy",
+        "the service is busy; try again shortly",
+        headers={"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
+    )
 
 
 def _error_response(
