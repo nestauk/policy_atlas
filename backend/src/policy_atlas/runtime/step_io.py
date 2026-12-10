@@ -35,7 +35,7 @@ import contextlib
 import functools
 import sys
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -47,7 +47,10 @@ from policy_atlas.core.schema import capability_run, event_log, runs
 from policy_atlas.runtime import fencing
 
 #: The layout of ``capability_run.run_state`` this code writes and reads:
-#: ``{"v": 1, "slots": {step: n}, "retries": {step: n}}``.
+#: ``{"v": 1, "slots": {step: n}, "retries": {step: n}}`` beside the walk's
+#: own state, which the runner writes (see ``runner._walk_state``): its step
+#: outcomes, flags, finished steps, follow-on, watch agent and unattended
+#: switches, current plan, joins, and the step whose boundary is still to run.
 RUN_STATE_VERSION = 1
 
 
@@ -203,6 +206,7 @@ def store_step_end(
     component: str,
     slot: int | None,
     closes_slot: bool,
+    walk: Mapping[str, Any] | None = None,
 ) -> None:
     """Record a step's end in the walk's stored state, inside the step's end transaction.
 
@@ -216,6 +220,8 @@ def store_step_end(
         component: The step.
         slot: The attempt's slot; ``None`` (outside a walk) records nothing.
         closes_slot: Whether the slot ends here.
+        walk: The walk's own state as it stands once this step's end is
+            counted (the runner's outcomes, flags and the rest), stored with it.
     """
     if slot is None:
         return
@@ -226,10 +232,45 @@ def store_step_end(
         retries.pop(component, None)
     else:
         retries[component] = int(retries.get(component, 0)) + 1
+    _write_run_state(
+        conn, capability_run_id, {**state, **(walk or {}), "slots": slots, "retries": retries}
+    )
+
+
+def store_walk_state(
+    conn: Connection, *, capability_run_id: uuid.UUID, walk: Mapping[str, Any]
+) -> None:
+    """Store the walk's own state, keeping its slot and retry counts, in the caller's transaction.
+
+    For the changes that happen between step ends: a join, a skipped step, a
+    boundary's decision, a pause.
+
+    Args:
+        conn: A connection inside the caller's (fenced) write transaction.
+        capability_run_id: The walk.
+        walk: The keys to store (see :data:`RUN_STATE_VERSION`).
+    """
+    _write_run_state(conn, capability_run_id, {**_run_state(conn, capability_run_id), **walk})
+
+
+def stored_run_state(conn: Connection, capability_run_id: uuid.UUID) -> dict[str, Any]:
+    """The walk's stored state as it stands (empty counts when none is stored).
+
+    Args:
+        conn: Open connection.
+        capability_run_id: The walk.
+
+    Returns:
+        The ``run_state`` dict; ``slots`` and ``retries`` are always present.
+    """
+    return _run_state(conn, capability_run_id)
+
+
+def _write_run_state(conn: Connection, capability_run_id: uuid.UUID, state: dict[str, Any]) -> None:
     conn.execute(
         capability_run.update()
         .where(capability_run.c.capability_run_id == capability_run_id)
-        .values(run_state={**state, "v": RUN_STATE_VERSION, "slots": slots, "retries": retries})
+        .values(run_state={**state, "v": RUN_STATE_VERSION})
     )
 
 

@@ -557,7 +557,9 @@ def execute_continuation(
         backends=backends,
         io=io,
         discretion_hook=discretion_hook,
-        agent=agent,
+        # The walk's own stored switch, not the caller's default: a walk
+        # started without the watch agent goes on without it.
+        agent=None if state.agent_on is False else agent,
         resume_from=state,
         resume_decision=resume,
     )
@@ -627,6 +629,7 @@ def end_walk_tree(
     root_id: uuid.UUID,
     status: str,
     children: bool = True,
+    reason: str | None = None,
 ) -> list[uuid.UUID]:
     """End a run and every walk under it that has not ended, in the caller's transaction.
 
@@ -641,6 +644,8 @@ def end_walk_tree(
         root_id: The run.
         status: ``interrupted`` or ``aborted``.
         children: End the walks under the run too; ``False`` ends the run alone.
+        reason: Why the run ended, on the run's own event (``resume_limit``:
+            its worker was lost too many times), or ``None``.
 
     Returns:
         The walks this call ended.
@@ -661,6 +666,8 @@ def end_walk_tree(
         payload: dict[str, Any] = {"capability_run_id": str(walk_id)}
         if status != "interrupted":
             payload["status"] = status
+        if reason is not None and walk_id == root_id:
+            payload["reason"] = reason
         events.append(
             conn,
             task_id=task_id,
