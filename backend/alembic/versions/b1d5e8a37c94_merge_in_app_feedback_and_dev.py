@@ -21,6 +21,10 @@ down_revision = ("f6c9d3a51b28", "d4e7a2c9f1b6")
 branch_labels = None
 depends_on = None
 
+#: Can the release before this one run on this schema? The deploy script takes
+#: the rolling path only when every new revision says True.
+compatible_with_previous = True
+
 
 def upgrade() -> None:
     """Do nothing: this revision only joins two heads."""
