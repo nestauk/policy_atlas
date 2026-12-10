@@ -14,7 +14,7 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.contract import (
@@ -1611,55 +1611,65 @@ def findings_page(
     `profile`, `facet`+`group` (or `group_id`), and `source_id` filter the
     collection before pagination, so `total_items` reflects the filtered
     collection (collection-true counts), never the unfiltered total.
+
+    The database filters, orders (newest first, equal times by id) and cuts
+    the page; only the page's own findings are then read in full.
     """
-
-    def where_clauses(finding: Any) -> list[Any]:
-        clauses: list[Any] = [finding.c.task_id == task_id]
-        if source_id is not None:
-            clauses.append(source_extraction_record.c.task_source_snapshot_id == source_id)
-        return clauses
-
-    iof_rows = (
-        conn.execute(
-            select(
-                intervention_outcome_finding,
-                source_extraction_record.c.task_source_snapshot_id,
-                source_snapshot.c.metadata,
-                source_snapshot.c.source_locator,
-            )
-            .select_from(_finding_source_join(intervention_outcome_finding))
-            .where(*where_clauses(intervention_outcome_finding))
-        )
-        .mappings()
-        .all()
-        if profile in (None, "iof")
-        else []
-    )
-    icf_rows = (
-        conn.execute(
-            select(
-                implementation_context_finding,
-                source_extraction_record.c.task_source_snapshot_id,
-                source_snapshot.c.metadata,
-                source_snapshot.c.source_locator,
-            )
-            .select_from(_finding_source_join(implementation_context_finding))
-            .where(*where_clauses(implementation_context_finding))
-        )
-        .mappings()
-        .all()
-        if profile in (None, "icf")
-        else []
-    )
-    rows = [("iof", row) for row in iof_rows] + [("icf", row) for row in icf_rows]
-    rows.sort(key=lambda item: (item[1]["created_at"], item[1]["finding_id"]), reverse=True)
     group_filter_ids = _finding_ids_for_group(
         conn, task_id, facet=facet, group=group, group_id=group_id
     )
-    if group_filter_ids is not None:
-        rows = [item for item in rows if item[1]["finding_id"] in group_filter_ids]
-    total = len(rows)
-    rows = rows[(page - 1) * page_size : page * page_size]
+    tables = {"iof": intervention_outcome_finding, "icf": implementation_context_finding}
+    keys: list[Any] = []
+    for name, finding in tables.items():
+        if profile not in (None, name):
+            continue
+        # Every finding reaches a source through required foreign keys, so the
+        # key query reads the finding table alone.
+        key = select(
+            literal(name).label("profile"),
+            finding.c.finding_id.label("finding_id"),
+            finding.c.created_at.label("created_at"),
+        ).where(finding.c.task_id == task_id)
+        if source_id is not None:
+            key = key.where(
+                finding.c.extraction_record_id.in_(
+                    select(source_extraction_record.c.extraction_record_id).where(
+                        source_extraction_record.c.task_source_snapshot_id == source_id
+                    )
+                )
+            )
+        if group_filter_ids is not None:
+            key = key.where(finding.c.finding_id.in_(group_filter_ids))
+        keys.append(key)
+    collection = (keys[0] if len(keys) == 1 else union_all(*keys)).subquery()
+    total = conn.execute(select(func.count()).select_from(collection)).scalar_one()
+    page_keys = conn.execute(
+        select(collection.c.profile, collection.c.finding_id)
+        .order_by(collection.c.created_at.desc(), collection.c.finding_id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    full_rows: dict[uuid.UUID, Any] = {}
+    for name, finding in tables.items():
+        wanted = [key.finding_id for key in page_keys if key.profile == name]
+        if not wanted:
+            continue
+        for full in (
+            conn.execute(
+                select(
+                    finding,
+                    source_extraction_record.c.task_source_snapshot_id,
+                    source_snapshot.c.metadata,
+                    source_snapshot.c.source_locator,
+                )
+                .select_from(_finding_source_join(finding))
+                .where(finding.c.finding_id.in_(wanted))
+            )
+            .mappings()
+            .all()
+        ):
+            full_rows[full["finding_id"]] = full
+    rows = [(key.profile, full_rows[key.finding_id]) for key in page_keys]
     relevance = _latest_relevance(conn, task_id)
     groups = _finding_groups(conn, task_id)
     items: list[FindingOut] = []

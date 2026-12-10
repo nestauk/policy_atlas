@@ -2116,6 +2116,98 @@ def test_findings_group_filters_and_validation(tmp_path: Path, engine: Engine) -
                 delete_task_data(conn, task_id)
 
 
+def test_findings_pages_walk_the_filtered_collection_newest_first_with_ties_by_id(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """Every page is the matching slice of one newest-first order; equal times sort by id."""
+    with api_client(tmp_path) as (client, owner, _other):
+        task_id = uuid.UUID(create_task(client, owner))
+        source1_tss, _source2_tss, _iof1, _iof2, _icf1 = _seed_findings_filter_fixture(
+            engine, task_id
+        )
+        try:
+            with engine.begin() as conn:
+                record_id = conn.execute(
+                    select(source_extraction_record.c.extraction_record_id).where(
+                        source_extraction_record.c.task_source_snapshot_id == source1_tss
+                    )
+                ).scalar_one()
+                tied, later = now(), now()
+                for created_at in (tied, tied, tied, later, later):
+                    conn.execute(
+                        insert(intervention_outcome_finding).values(
+                            finding_id=uuid.uuid4(),
+                            task_id=task_id,
+                            extraction_record_id=record_id,
+                            intervention="Mentoring",
+                            outcome="Retention",
+                            effect_direction="increase",
+                            stratum_qualifiers=[],
+                            statistics={},
+                            field_coverage={},
+                            grounding=[],
+                            created_at=created_at,
+                        )
+                    )
+                for created_at in (tied, tied, later):
+                    conn.execute(
+                        insert(implementation_context_finding).values(
+                            finding_id=uuid.uuid4(),
+                            task_id=task_id,
+                            extraction_record_id=record_id,
+                            context_type="enabler",
+                            claim="Leaders backed the change.",
+                            intervention="Mentoring",
+                            outcome="Retention",
+                            unit="School staff",
+                            setting="Schools",
+                            study_geography="GB",
+                            study_design="Process evaluation",
+                            field_coverage={},
+                            grounding=[],
+                            created_at=created_at,
+                        )
+                    )
+                stored = [
+                    (profile, row.created_at, row.finding_id, row.extraction_record_id)
+                    for profile, table in (
+                        ("iof", intervention_outcome_finding),
+                        ("icf", implementation_context_finding),
+                    )
+                    for row in conn.execute(
+                        select(
+                            table.c.finding_id, table.c.created_at, table.c.extraction_record_id
+                        ).where(table.c.task_id == task_id)
+                    ).all()
+                ]
+            newest_first = sorted(stored, key=lambda row: (row[1], row[2]), reverse=True)
+            cases = {
+                "": [str(row[2]) for row in newest_first],
+                "profile=iof&": [str(row[2]) for row in newest_first if row[0] == "iof"],
+                "profile=icf&": [str(row[2]) for row in newest_first if row[0] == "icf"],
+                f"source_id={source1_tss}&": [
+                    str(row[2]) for row in newest_first if row[3] == record_id
+                ],
+            }
+            for filters, expected in cases.items():
+                whole = client.get(
+                    f"/api/v1/tasks/{task_id}/findings?{filters}page_size=100", headers=owner
+                ).json()
+                assert [row["finding_id"] for row in whole["data"]] == expected, filters
+                pages: list[dict[str, Any]] = []
+                for page in range(1, len(expected) // 3 + 2):
+                    body = client.get(
+                        f"/api/v1/tasks/{task_id}/findings?{filters}page={page}&page_size=3",
+                        headers=owner,
+                    ).json()
+                    assert body["pagination"]["total_items"] == len(expected), filters
+                    pages.extend(body["data"])
+                assert pages == whole["data"], filters
+        finally:
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
+
+
 def test_evidence_facet_filters_reasons_and_read_depth(tmp_path: Path, engine: Engine) -> None:
     """origin/evidence_type/strength filter collection-true; event reasons + read depth surface."""
     with api_client(tmp_path) as (client, owner, _other):

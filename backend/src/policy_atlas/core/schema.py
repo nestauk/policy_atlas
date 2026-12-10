@@ -1403,6 +1403,7 @@ intervention_outcome_finding = Table(
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_iof_grounding_array"),
     Index("ix_iof_record", "extraction_record_id"),
     Index("ix_iof_task_record", "task_id", "extraction_record_id"),
+    Index("ix_iof_task_created", "task_id", "created_at", "finding_id"),
 )
 
 implementation_context_finding = Table(
@@ -1456,6 +1457,7 @@ implementation_context_finding = Table(
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_icf_grounding_array"),
     Index("ix_icf_record", "extraction_record_id"),
     Index("ix_icf_task_record", "task_id", "extraction_record_id"),
+    Index("ix_icf_task_created", "task_id", "created_at", "finding_id"),
 )
 
 # --- The options-scoping intervention profile (ADR 0039 decision 6) ---

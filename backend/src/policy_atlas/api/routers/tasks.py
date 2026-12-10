@@ -42,6 +42,7 @@ from policy_atlas.api.routers.common import (
     links_for_tasks,
     memberships_for_tasks,
     task_out,
+    task_outs,
     tasks_created_since,
 )
 from policy_atlas.api.settings import Settings
@@ -157,22 +158,18 @@ def list_tasks(
         total_items=int(total),
     )
     page_task_ids = [row["task_id"] for row in rows]
-    memberships = memberships_for_tasks(conn, page_task_ids)
-    links = links_for_tasks(conn, page_task_ids, user_id=user.user_id)
     return Page(
-        data=[
-            task_out(
-                conn,
-                row,
-                user_id=user.user_id,
-                owner_display=owner_display_for(
-                    row["owner_user_id"], row["owner_display_name"]
-                ),
-                project_ids=memberships[row["task_id"]],
-                links=links[row["task_id"]],
-            )
-            for row in rows
-        ],
+        data=task_outs(
+            conn,
+            rows,
+            user_id=user.user_id,
+            owner_displays={
+                row["task_id"]: owner_display_for(row["owner_user_id"], row["owner_display_name"])
+                for row in rows
+            },
+            project_ids=memberships_for_tasks(conn, page_task_ids),
+            links=links_for_tasks(conn, page_task_ids, user_id=user.user_id),
+        ),
         pagination=PageMeta(page=page, page_size=page_size, total_items=int(total)),
     )
 
