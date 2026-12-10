@@ -8,13 +8,13 @@ from __future__ import annotations
 import csv
 import hashlib
 import html as html_lib
+import os
 import re
 import unicodedata
 from pathlib import Path
 from typing import Any
 
 from openai import OpenAI
-from policy_atlas.core.openai_client import resolve_openai_client
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     THIN_TEXT_MIN_CHARS,
     parse_and_segment,
@@ -213,8 +213,18 @@ def norm_title(title: str | None) -> str:
 
 
 def openai_client() -> OpenAI:
-    """An OpenAI client on the selected route; each call sends ``TIMEOUT_S`` itself."""
-    return resolve_openai_client(None, backend_name="synthesis eval")
+    """An OpenAI client for the eval's own model calls (extraction and judge).
+
+    ``MODEL`` is an OpenAI model name, so these calls go to OpenAI directly
+    (``OPENAI_API_KEY``) whichever route the pipeline under test uses; on the
+    Bedrock route the name would be rejected. Each call sends ``TIMEOUT_S`` itself,
+    and ``traced_parse`` makes the retries.
+    """
+    return OpenAI(
+        api_key=os.environ["OPENAI_API_KEY"],
+        base_url="https://api.openai.com/v1",
+        max_retries=0,
+    )
 
 
 def prompt(name: str) -> tuple[str, str]:
