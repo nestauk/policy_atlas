@@ -309,10 +309,6 @@ function useRunStreamConnection(
         setTaskStreamConnected(taskId, false);
         setState((previous) => ({ ...previous, connectionStatus: "reconnecting" }));
       },
-      onPendingFrame: (frame) => {
-        if (closed) return;
-        note(staleKeysOf(frame, false));
-      },
       onFrame: (frame) => {
         if (closed) return;
         // A stored frame this connection already folded is a replay: the

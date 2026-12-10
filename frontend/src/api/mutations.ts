@@ -218,13 +218,19 @@ export function useUpdateProject(projectId: string) {
 type Frame<T extends SseFrame["type"]> = Extract<SseFrame, { type: T }>;
 type AgentTurnFrame = Frame<"agent_turn.delta" | "agent_turn.completed" | "agent_turn.failed">;
 
+/** Throw a failure frame's code, with the server's message when it sent one. */
+function raiseFailed(frame: { code: string; message: string | null }): never {
+  raise({ error: { code: frame.code, message: frame.message ?? undefined } });
+}
+
 /** `POST .../task-agent-turns` — one real task_agent turn. The route answers
  *  202 at once; the reply arrives on the task's stream as `agent_turn.delta`
- *  (the whole text so far), then one `agent_turn.completed` (the stored turn)
- *  or `agent_turn.failed`. `clientTurnId` is minted by the caller per logical
- *  turn (one per submitted message, not per send attempt) so that retrying
- *  the same submission reuses the id rather than minting a fresh one the
- *  server would treat as a new turn. A refusal before admission (a fence, a
+ *  (the step's label first, with no text; then the whole text so far), then
+ *  one `agent_turn.completed` (the stored turn) or `agent_turn.failed`.
+ *  `clientTurnId` is minted by the caller per logical turn (one per
+ *  submitted message, not per send attempt) so that retrying the same
+ *  submission reuses the id rather than minting a fresh one the server
+ *  would treat as a new turn. A refusal before admission (a fence, a
  *  turn already running) throws the server's envelope; a failed turn throws
  *  its code; no word of the turn for `STREAM_RESULT_GIVE_UP_MS` throws `lost`. */
 export function useTaskAgentTurn(taskId: string) {
@@ -236,6 +242,7 @@ export function useTaskAgentTurn(taskId: string) {
       message: string;
       clientTurnId: string;
       onText?: (text: string) => void;
+      onLabel?: (label: string) => void;
     }): Promise<components["schemas"]["TaskAgentTurnOut"]> => {
       const watch = watchFrames(frames);
       try {
@@ -251,7 +258,8 @@ export function useTaskAgentTurn(taskId: string) {
           const frame = await watch.next(ours);
           if (frame === null) raise({ error: { code: "lost" } });
           if (frame.type === "agent_turn.completed") return frame.turn;
-          if (frame.type === "agent_turn.failed") raise({ error: { code: frame.code } });
+          if (frame.type === "agent_turn.failed") raiseFailed(frame);
+          if (frame.label !== null) input.onLabel?.(frame.label);
           input.onText?.(frame.text);
         }
       } finally {
@@ -282,14 +290,12 @@ export function usePatchPlan(taskId: string) {
         if (data === undefined) raise(error, response.status);
         if (!("job_id" in data)) return;
         const { job_id } = data;
-        // shortcut: `plan.updated` names no job, so the first one after the
-        // answer is taken as this edit's; upgrade when the frame carries `job_id`.
         const outcome = await watch.next(
           (frame): frame is Frame<"plan.updated" | "plan.patch_failed"> =>
-            frame.type === "plan.updated" || (frame.type === "plan.patch_failed" && frame.job_id === job_id),
+            (frame.type === "plan.updated" || frame.type === "plan.patch_failed") && frame.job_id === job_id,
         );
         if (outcome === null) raise({ error: { code: "lost" } });
-        if (outcome.type === "plan.patch_failed") raise({ error: { code: outcome.code } });
+        if (outcome.type === "plan.patch_failed") raiseFailed(outcome);
       } finally {
         watch.stop();
       }
@@ -429,18 +435,40 @@ export function useStartAssessments(taskId: string) {
 
 /** `POST .../options` — add an option by hand (the button's path, same
  *  handler as the chat verb *add*): mints it *added by you* and opens its
- *  option search. */
+ *  option search. The route answers 202 with the job; the option is designed
+ *  after it, and the add is done when `option.designed` arrives on the
+ *  stream (then the card is read) or fails (`option.design_failed`). The
+ *  search it opens arrives as the usual run frames. No word of the job for
+ *  `STREAM_RESULT_GIVE_UP_MS` throws `lost`. */
 export function useAddOption(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: components["schemas"]["OptionAddIn"]) => {
-      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/options", {
-        params: { path: { task_id: taskId } },
-        body,
-      });
-      if (data === undefined) raise(error, response.status);
-      return data;
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/options", {
+          params: { path: { task_id: taskId } },
+          body,
+        });
+        if (data === undefined) raise(error, response.status);
+        const { job_id } = data;
+        const outcome = await watch.next(
+          (frame): frame is Frame<"option.designed" | "option.design_failed"> =>
+            (frame.type === "option.designed" || frame.type === "option.design_failed") && frame.job_id === job_id,
+        );
+        if (outcome === null) raise({ error: { code: "lost" } });
+        if (outcome.type === "option.design_failed") raiseFailed(outcome);
+        const card = await client.GET("/api/v1/tasks/{task_id}/options/{option_id}", {
+          params: { path: { task_id: taskId, option_id: outcome.option_id } },
+        });
+        if (card.data === undefined) raise(card.error, card.response.status);
+        queryClient.setQueryData([...queryKeys.taskRoot(taskId), "options", outcome.option_id], card.data);
+        return card.data;
+      } finally {
+        watch.stop();
+      }
     },
     onSuccess: () => invalidateLonglist(queryClient, taskId),
   });
@@ -544,7 +572,7 @@ export function useAnswerCheckIn(taskId: string) {
             (frame): frame is Frame<"checkin.compiled" | "checkin.compile_failed"> =>
               (frame.type === "checkin.compiled" || frame.type === "checkin.compile_failed") && frame.job_id === job_id,
           );
-          if (outcome?.type === "checkin.compile_failed") raise({ error: { code: outcome.code } });
+          if (outcome?.type === "checkin.compile_failed") raiseFailed(outcome);
           const read = await client.GET("/api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}", {
             params: { path: { ...path, job_id } },
           });
@@ -601,10 +629,14 @@ export const tocUploadKey = (taskId: string) => ["toc-upload", taskId] as const;
  * stored, then read by the model (about half a minute).
  * Upload the user's diagram, then send the message that starts the planner.
  * Both happen in one job, so they finish even if the chat closes meanwhile
- * (the user switches tab while the diagram is read).
+ * (the user switches tab while the diagram is read). The route answers 202;
+ * the read arrives on the stream as `toc.upload_read` (or
+ * `toc.upload_failed`), and no word of it for `STREAM_RESULT_GIVE_UP_MS`
+ * throws `lost`.
  */
 export function useTocUpload(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: tocUploadKey(taskId),
@@ -614,19 +646,34 @@ export function useTocUpload(taskId: string) {
         throw new Error("Upload a PNG, JPEG or PDF file.");
       }
       if (file.size > 10 * 1024 * 1024) throw new Error("The file must be under 10 MB.");
-      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/toc/uploads", {
-        params: { path: { task_id: taskId } },
-        body: { file_name: file.name, content_type: type, data_base64: await base64Of(file), message: uploadMessage(file.name, note) },
-      });
-      if (data === undefined) raise(error, response.status);
+      const data_base64 = await base64Of(file);
+      const watch = watchFrames(frames);
+      let read: Frame<"toc.upload_read">;
+      try {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/toc/uploads", {
+          params: { path: { task_id: taskId } },
+          body: { file_name: file.name, content_type: type, data_base64, message: uploadMessage(file.name, note) },
+        });
+        if (data === undefined) raise(error, response.status);
+        const { job_id } = data;
+        const outcome = await watch.next(
+          (frame): frame is Frame<"toc.upload_read" | "toc.upload_failed"> =>
+            (frame.type === "toc.upload_read" || frame.type === "toc.upload_failed") && frame.job_id === job_id,
+        );
+        if (outcome === null) raise({ error: { code: "lost" } });
+        if (outcome.type === "toc.upload_failed") raiseFailed(outcome);
+        read = outcome;
+      } finally {
+        watch.stop();
+      }
       // After the draft, the upload itself answers in the chat (its suggestions); before, the planner reads it.
-      if (data.answered === true) return data;
+      if (read.answered) return read;
       const turn = await client.POST("/api/v1/tasks/{task_id}/task-agent-turns", {
         params: { path: { task_id: taskId } },
-        body: { message: uploadMessage(data.file_name, note), client_turn_id: crypto.randomUUID() },
+        body: { message: uploadMessage(file.name, note), client_turn_id: crypto.randomUUID() },
       });
       if (turn.data === undefined) raise(turn.error, turn.response.status);
-      return data;
+      return read;
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });

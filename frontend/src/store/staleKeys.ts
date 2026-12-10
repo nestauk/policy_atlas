@@ -1,5 +1,4 @@
 import type { SseFrame } from "../api/sseFrame";
-import type { PendingFrame } from "../api/streamFrames";
 
 /**
  * A query key under `["tasks", taskId]`, without that prefix. It matches
@@ -109,7 +108,7 @@ const ENDED = new Set(["succeeded", "degraded", "failed", "aborted", "interrupte
  * Returns:
  *   The keys to read again; empty when the frame changes nothing read.
  */
-export function staleKeysOf(frame: SseFrame | PendingFrame, fromChild: boolean): TaskKey[] {
+export function staleKeysOf(frame: SseFrame, fromChild: boolean): TaskKey[] {
   switch (frame.type) {
     case "stage.completed":
       if (fromChild) return OPTIONS;

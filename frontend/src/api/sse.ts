@@ -1,6 +1,6 @@
 import { retryAfterMs } from "../lib/errors";
 import { narrowSseFrame, type SseFrame } from "./sseFrame";
-import { isPendingFrame, REPLAY_DONE_COMMENT, type PendingFrame } from "./streamFrames";
+import { REPLAY_DONE_COMMENT } from "./streamFrames";
 
 /** Default API base: same-origin — the events path below already carries
  * the full /api/v1 prefix (matches the REST client convention). */
@@ -53,8 +53,6 @@ interface ConnectEventStreamOptions {
   getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
   /** Called for every parsed frame, in arrival order. */
   onFrame: (frame: SseFrame) => void;
-  /** Called for a frame the generated contract does not have yet. */
-  onPendingFrame?: (frame: PendingFrame) => void;
   /** Called each time the cursor moves, so a caller can reopen at its place. */
   onCursor?: (cursor: number) => void;
   /** Called once per connection when the server says its backlog is sent. */
@@ -129,7 +127,6 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
     cursor: initialCursor = 0,
     getAccessToken,
     onFrame,
-    onPendingFrame,
     onReplayDone,
     onCursor,
     onBlocked,
@@ -206,7 +203,6 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
           cursor = next;
           onCursor?.(next);
         },
-        onPendingFrame,
         onReplayDone,
       });
       return "stream-ended";
@@ -273,9 +269,8 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
  *     ticks or keep-alive comments) arrive for this long. The caller then
  *     reconnects at that cursor as for any ended stream.
  *   hooks: `onCursor` hears each new cursor as it moves, so a caller keeps
- *     its place when a read throws; `onPendingFrame` gets the frames the
- *     generated contract does not have yet; `onReplayDone` hears the
- *     server's end-of-backlog comment.
+ *     its place when a read throws; `onReplayDone` hears the server's
+ *     end-of-backlog comment.
  *
  * Returns:
  *   The last frame `id:` seen, or `startCursor`.
@@ -288,7 +283,6 @@ export async function consumeEventStream(
   readInactivityMs?: number,
   hooks: {
     onCursor?: (cursor: number) => void;
-    onPendingFrame?: (frame: PendingFrame) => void;
     onReplayDone?: () => void;
   } = {},
 ): Promise<number> {
@@ -317,18 +311,16 @@ export async function consumeEventStream(
       return; // malformed payload — drop rather than crash the stream
     }
     const frame = narrowSseFrame(payload);
-    const pending = frame === null && isRecord(payload) && isPendingFrame(payload as { type: string });
-    if (frame === null && !pending) return;
+    if (frame === null) return;
     // Ephemeral frames carry no `id:`; a stored one moves the cursor.
-    if ((frame === null || !EPHEMERAL_FRAME_TYPES.has(frame.type)) && pendingId !== undefined) {
+    if (!EPHEMERAL_FRAME_TYPES.has(frame.type) && pendingId !== undefined) {
       const parsed = Number(pendingId);
       if (Number.isFinite(parsed)) {
         cursor = parsed;
         hooks.onCursor?.(cursor);
       }
     }
-    if (frame !== null) onFrame(frame);
-    else hooks.onPendingFrame?.(payload as PendingFrame);
+    onFrame(frame);
   }
 
   // Resolves when reading should stop without more bytes: the watchdog ran
@@ -443,8 +435,4 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
       { once: true },
     );
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }

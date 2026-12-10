@@ -8,11 +8,14 @@ import type { AuthApi } from "../auth/types";
 import { FrameBusContext, STREAM_RESULT_GIVE_UP_MS, type SubscribeFrames } from "./frameBus";
 import {
   taskNameFromQuestion,
+  uploadMessage,
+  useAddOption,
   useAnswerCheckIn,
   useArchiveProject,
   useCreateTask,
   usePatchPlan,
   useTaskAgentTurn,
+  useTocUpload,
   useUpdateProject,
   useUpdateTask,
 } from "./mutations";
@@ -405,22 +408,28 @@ describe("requests whose result arrives on the task stream", () => {
     vi.useRealTimers();
   });
 
-  it("a Task Agent turn's text grows by replacement and the turn ends with the stored turn", async () => {
+  it("a Task Agent turn's label comes first, its text grows by replacement, and the turn ends with the stored turn", async () => {
     vi.stubGlobal("fetch", answers({ "/task-agent-turns": { status: 202, body: { job_id: "j1", client_turn_id: "c1" } } }));
     const queryClient = new QueryClient();
     const { result } = renderHook(() => useTaskAgentTurn("t1"), { wrapper: streamWrapper(queryClient) });
-    const texts: string[] = [];
-    const turn = result.current.mutateAsync({ message: "Add Wales", clientTurnId: "c1", onText: (text) => texts.push(text) });
+    const heard: string[] = [];
+    const turn = result.current.mutateAsync({
+      message: "Add Wales",
+      clientTurnId: "c1",
+      onLabel: (label) => heard.push(`label:${label}`),
+      onText: (text) => heard.push(text),
+    });
     await listening();
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
     act(() => {
-      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", text: "I can" });
-      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "other", text: "Not this turn" });
-      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", text: "I can search for this." });
+      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", label: "Drafting the plan", text: "" });
+      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", label: null, text: "I can" });
+      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "other", label: null, text: "Not this turn" });
+      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", label: null, text: "I can search for this." });
       send({ type: "agent_turn.completed", client_turn_id: "c1", turn_index: 3, turn: { reply: "I can search for this." }, ...stored });
     });
     await expect(turn).resolves.toMatchObject({ reply: "I can search for this." });
-    expect(texts).toEqual(["I can", "I can search for this."]);
+    expect(heard).toEqual(["label:Drafting the plan", "", "I can", "I can search for this."]);
   });
 
   it("a failed turn throws its code, and a turn with no word for the give-up time throws lost", async () => {
@@ -430,8 +439,10 @@ describe("requests whose result arrives on the task stream", () => {
     const failed = result.current.mutateAsync({ message: "Add Wales", clientTurnId: "c1" });
     await listening();
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-    act(() => send({ type: "agent_turn.failed", client_turn_id: "c1", turn_index: 3, code: "run_active", ...stored }));
-    await expect(failed).rejects.toMatchObject({ code: "run_active" });
+    act(() =>
+      send({ type: "agent_turn.failed", client_turn_id: "c1", turn_index: 3, code: "model_failed", message: "The model did not answer.", ...stored }),
+    );
+    await expect(failed).rejects.toMatchObject({ code: "model_failed", message: "The model did not answer." });
 
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const lost = result.current.mutateAsync({ message: "Add Wales", clientTurnId: "c2" });
@@ -464,22 +475,133 @@ describe("requests whose result arrives on the task stream", () => {
     });
   });
 
-  it("a plan edit answered 202 ends with the new plan, or fails with the job's code", async () => {
+  it("a plan edit answered 202 ends with its own job's new plan, not another job's", async () => {
+    vi.stubGlobal("fetch", answers({ "/tasks/t1/plan": { status: 202, body: { job_id: "j5" } } }));
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => usePatchPlan("t1"), { wrapper: streamWrapper(queryClient) });
+    const body = { scoping: { your_options: [{ text: "Free school meals" }] } };
+    let settled = false;
+
+    const patched = result.current.mutateAsync(body).finally(() => {
+      settled = true;
+    });
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+    act(() => send({ type: "plan.updated", job_id: "another-job", version: 3, plan: null, scoping: null, toc: null, ...stored }));
+    act(() => send({ type: "plan.updated", job_id: null, version: 3, plan: null, scoping: null, toc: null, ...stored }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+    act(() => send({ type: "plan.updated", job_id: "j5", version: 4, plan: null, scoping: null, toc: null, ...stored }));
+    await expect(patched).resolves.toBeUndefined();
+  });
+
+  it("a plan edit that fails carries the job's code and the server's message, or the generic words when it has none", async () => {
     vi.stubGlobal("fetch", answers({ "/tasks/t1/plan": { status: 202, body: { job_id: "j5" } } }));
     const queryClient = new QueryClient();
     const { result } = renderHook(() => usePatchPlan("t1"), { wrapper: streamWrapper(queryClient) });
     const body = { scoping: { your_options: [{ text: "Free school meals" }] } };
 
-    const patched = result.current.mutateAsync(body);
-    await listening();
-    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
-    act(() => send({ type: "plan.updated", version: 4, plan: null, scoping: null, toc: null, ...stored }));
-    await expect(patched).resolves.toBeUndefined();
-
     const refused = result.current.mutateAsync(body);
     await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+    act(() =>
+      send({ type: "plan.patch_failed", job_id: "j5", code: "option_design_failed", message: "No design came back for one option.", ...stored }),
+    );
+    await expect(refused).rejects.toMatchObject({ code: "option_design_failed", message: "No design came back for one option." });
+
+    const lost = result.current.mutateAsync(body);
+    await listening();
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
-    act(() => send({ type: "plan.patch_failed", job_id: "j5", code: "option_design_failed", ...stored }));
-    await expect(refused).rejects.toMatchObject({ code: "option_design_failed" });
+    act(() => send({ type: "plan.patch_failed", job_id: "j5", code: "lost", message: null, ...stored }));
+    await expect(lost).rejects.toMatchObject({ code: "lost", message: "Something went wrong" });
+  });
+
+  it("an added option ends with its new card once its design arrives", async () => {
+    const card = { option_id: "o9", name: "Warm homes grant" };
+    const fetchMock = answers({
+      "/tasks/t1/options": { status: 202, body: { job_id: "j2" } },
+      "/tasks/t1/options/o9": { status: 200, body: card },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useAddOption("t1"), { wrapper: streamWrapper(queryClient) });
+    const added = result.current.mutateAsync({ text: "Warm homes grant" });
+    await listening();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    act(() => {
+      send({ type: "option.designed", job_id: "another-job", option_id: "o1", ...stored });
+      send({ type: "option.designed", job_id: "j2", option_id: "o9", ...stored });
+    });
+    await expect(added).resolves.toEqual(card);
+    expect(queryClient.getQueryData(["tasks", "t1", "options", "o9"])).toEqual(card);
+  });
+
+  it("an added option that could not be designed fails with the job's code", async () => {
+    vi.stubGlobal("fetch", answers({ "/tasks/t1/options": { status: 202, body: { job_id: "j2" } } }));
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useAddOption("t1"), { wrapper: streamWrapper(queryClient) });
+    const added = result.current.mutateAsync({ text: "Warm homes grant" });
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+    act(() => send({ type: "option.design_failed", job_id: "j2", code: "run_active", message: null, ...stored }));
+    await expect(added).rejects.toMatchObject({ code: "run_active" });
+  });
+
+  describe("a theory of change upload", () => {
+    const file = new File(["png"], "mine.png", { type: "image/png" });
+    const turnBodies = async (fetchMock: ReturnType<typeof answers>) =>
+      Promise.all(
+        fetchMock.mock.calls
+          .map(([input]) => input as Request)
+          .filter((request) => request.url.endsWith("/task-agent-turns"))
+          .map(async (request) => (await request.clone().json()) as { message: string }),
+      );
+    const upload = async (answered: boolean) => {
+      const fetchMock = answers({
+        "/toc/uploads": { status: 202, body: { job_id: "j3", upload_id: "u1" } },
+        "/task-agent-turns": { status: 202, body: { job_id: "j4", client_turn_id: "c1" } },
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const { result } = renderHook(() => useTocUpload("t1"), { wrapper: streamWrapper(new QueryClient()) });
+      const done = result.current.mutateAsync({ file, note: "For councils" });
+      await listening();
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      // Nothing more is sent until the read arrives.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      act(() => {
+        send({ type: "toc.upload_read", job_id: "another-job", upload_id: "u0", answered: false, counts: {}, ...stored });
+        send({ type: "toc.upload_read", job_id: "j3", upload_id: "u1", answered, counts: { boxes: 6 }, ...stored });
+      });
+      await done;
+      return turnBodies(fetchMock);
+    };
+
+    it("waits for its read, then sends the planner turn named for the local file", async () => {
+      expect(await upload(false)).toEqual([expect.objectContaining({ message: uploadMessage("mine.png", "For councils") })]);
+    });
+
+    it("sends no planner turn when the read says the chat already has its answer", async () => {
+      expect(await upload(true)).toEqual([]);
+    });
+
+    it("fails with the server's message when the file is not a theory of change", async () => {
+      vi.stubGlobal("fetch", answers({ "/toc/uploads": { status: 202, body: { job_id: "j3", upload_id: "u1" } } }));
+      const { result } = renderHook(() => useTocUpload("t1"), { wrapper: streamWrapper(new QueryClient()) });
+      const done = result.current.mutateAsync({ file, note: "" });
+      await listening();
+      await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+      act(() =>
+        send({
+          type: "toc.upload_failed",
+          job_id: "j3",
+          upload_id: "u1",
+          code: "upload_not_theory",
+          message: "That file does not look like a theory of change.",
+          ...stored,
+        }),
+      );
+      await expect(done).rejects.toMatchObject({ code: "upload_not_theory", message: "That file does not look like a theory of change." });
+    });
   });
 });

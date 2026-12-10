@@ -100,6 +100,7 @@ function sampleFrames(): SseFrame[] {
     },
     {
       type: "plan.updated",
+      job_id: null,
       scoping: null,
       toc: null,
       plan: planDraft(),
@@ -201,6 +202,7 @@ describe("reduceRunStreamFrame — equal-sequence distinct-type frames", () => {
       },
       {
         type: "plan.updated",
+        job_id: null,
       scoping: null,
       toc: null,
         plan: planDraft(),

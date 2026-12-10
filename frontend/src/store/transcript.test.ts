@@ -83,11 +83,18 @@ describe("optimistic task_agent transcript", () => {
     expect(retryInputForOptimisticTurn(retried, optimisticTurn.clientTurnId)).toBeNull();
   });
 
-  it("fills the pending turn from the stream: each text replaces the one before", () => {
+  it("fills the pending turn from the stream: the step label, then each text replacing the one before", () => {
     let state = reduceOptimisticTranscript(initialOptimisticTranscriptState, { type: "submitted", turn: optimisticTurn });
+    state = reduceOptimisticTranscript(state, { type: "progress", clientTurnId: optimisticTurn.clientTurnId, label: "Drafting the plan" });
+    expect(state.turns[0]).toMatchObject({ status: "pending", progressLabel: "Drafting the plan" });
+    expect(state.turns[0].reply).toBeUndefined();
     state = reduceOptimisticTranscript(state, { type: "delta", clientTurnId: optimisticTurn.clientTurnId, text: "I will focus" });
     state = reduceOptimisticTranscript(state, { type: "delta", clientTurnId: optimisticTurn.clientTurnId, text: "I will focus on attendance." });
-    expect(state.turns[0]).toMatchObject({ status: "pending", reply: "I will focus on attendance." });
+    expect(state.turns[0]).toMatchObject({
+      status: "pending",
+      progressLabel: "Drafting the plan",
+      reply: "I will focus on attendance.",
+    });
   });
 
   it("keeps what arrived while the turn waits, and is not a retryable failure", () => {

@@ -136,7 +136,7 @@ describe("RunStreamProvider / useRunStream", () => {
       sequence: 4,
     };
     act(() => {
-      sseState.onFrame?.({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", text: "Do" });
+      sseState.onFrame?.({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", label: null, text: "Do" });
       sseState.onFrame?.(completed);
       sseState.onFrame?.(completed);
     });

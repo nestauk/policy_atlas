@@ -1,6 +1,6 @@
 import { tocEvidenceFixture, tocGraphFixture } from "../views/toc/fixture";
 import type { SseFrame } from "../api/sseFrame";
-import { REPLAY_DONE_COMMENT, type PendingFrame, type UserRunStatusFrame } from "../api/streamFrames";
+import { REPLAY_DONE_COMMENT, type UserRunStatusFrame } from "../api/streamFrames";
 import type { AuthApi } from "../auth/types";
 import type { components } from "../api/gen/types";
 import { PROJECT, TASK } from "../lib/vocabulary";
@@ -101,7 +101,7 @@ type ConversationListItemOut = components["schemas"]["ConversationListItemOut"];
 type ChatTurnOut = components["schemas"]["ChatTurnOut"];
 type StageKey = components["schemas"]["StageStartedFrame"]["stage"];
 type TaskAgentTurnOut = components["schemas"]["TaskAgentTurnOut"];
-type MockFrame = SseFrame | PendingFrame;
+type MockFrame = SseFrame;
 
 // --- The shapes the server is gaining: the user stream, cancel, model jobs
 // that answer 202 and report on the stream, and the busy and blocked errors.
@@ -565,6 +565,24 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/toc/evidence`)) {
     return json(tocEvidenceFixture());
   }
+  // An upload answers 202; the model's read arrives on the stream. Before the
+  // draft the chat sends the planner turn itself (`answered: false`).
+  if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/toc/uploads`)) {
+    const jobId = crypto.randomUUID();
+    const uploadId = crypto.randomUUID();
+    void pace(MOCK_TICK_MS).then(() =>
+      broadcastTask((nextSequence) => ({
+        type: "toc.upload_read",
+        job_id: jobId,
+        upload_id: uploadId,
+        answered: false,
+        counts: { boxes: 0, drawn: 0, inferred: 0, groups: 0, unconnected: 0 },
+        occurred_at: frameTime(),
+        sequence: nextSequence(),
+      })),
+    );
+    return json({ job_id: jobId, upload_id: uploadId }, 202);
+  }
 
   // Create is ONE request carrying the kind of work, the
   // projects and the tasks it starts from. The mock stores the capability so
@@ -709,7 +727,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       baselineGateDecision === null;
     if (atGate && taskAgentTurns.every((turn) => turn.client_turn_id !== clientTurnId)) {
       const answerReply = mockScopingAnswerTurn(clientTurnId, message, nextTurnIndex, new Date().toISOString()).reply ?? "";
-      return answerTaskAgentTurn(clientTurnId, answerReply, () => {
+      return answerTaskAgentTurn(clientTurnId, answerReply, null, () => {
         const answerTurn = mockScopingAnswerTurn(clientTurnId, message, nextTurnIndex, new Date().toISOString());
         taskAgentTurns.push(answerTurn);
         nextTurnIndex += 1;
@@ -728,7 +746,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       plannerScripted && mockTask.capability !== "options_scoping"
         ? mockPlannerTurn(existing?.turn_index ?? nextTurnIndex)
         : { reply: "Noted — I'll keep that in mind for the analysis.", question: null, suggestions: [], part: null };
-    return answerTaskAgentTurn(clientTurnId, scripted.reply, () => {
+    return answerTaskAgentTurn(clientTurnId, scripted.reply, STEP_DRAFTING_THE_PLAN, () => {
       const now = new Date().toISOString();
       if (existing !== undefined) {
         // Retry-in-place: the same client_turn_id re-runs, never a
@@ -837,9 +855,11 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       if (Array.isArray(edits.your_options)) {
         // New or reworded options are designed by a model: a job, then the plan's frame.
         const version = mockScopingPlanVersion;
+        const jobId = crypto.randomUUID();
         void pace(MOCK_TICK_MS).then(() =>
           broadcastTask((nextSequence) => ({
             type: "plan.updated",
+            job_id: jobId,
             plan: null,
             scoping: currentScopingPlan,
             toc: null,
@@ -848,7 +868,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
             sequence: nextSequence(),
           })),
         );
-        return json({ job_id: crypto.randomUUID() }, 202);
+        return json({ job_id: jobId }, 202);
       }
       return json(scopingPlanOut(mockScopingPlanVersion));
     }
@@ -1445,21 +1465,21 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     const body = await requestBody(request, init);
     const text = isRecord(body) && typeof body.text === "string" ? body.text : "";
     // As the server: the added option holds an "added by you" place at once; no pick moves.
-    const option = { ...buildMockAddedOption(text), shortlist: { state: "added_by_you" as const, reason: null } };
-    mockLonglistOptionCards[option.option_id] = option;
-    mockLonglistExtraOptionIds.push(option.option_id);
-    return json(
-      {
-        option,
-        opened_run: {
-          capability_run_id: crypto.randomUUID(),
-          started_at: new Date().toISOString(),
-          ended_at: null,
-          status: "running",
-        },
-      },
-      201,
-    );
+    // The route answers 202; the design is written after, then its frame.
+    const jobId = crypto.randomUUID();
+    void pace(MOCK_TICK_MS).then(() => {
+      const option = { ...buildMockAddedOption(text), shortlist: { state: "added_by_you" as const, reason: null } };
+      mockLonglistOptionCards[option.option_id] = option;
+      mockLonglistExtraOptionIds.push(option.option_id);
+      broadcastTask((nextSequence) => ({
+        type: "option.designed",
+        job_id: jobId,
+        option_id: option.option_id,
+        occurred_at: frameTime(),
+        sequence: nextSequence(),
+      }));
+    });
+    return json({ job_id: jobId }, 202);
   }
   const optionCardMatch = new RegExp(`^/api/v1/tasks/${MOCK_TASK_ID}/options/([^/]+)$`).exec(path);
   if (method === "GET" && optionCardMatch) {
@@ -1540,22 +1560,29 @@ function chunkWords(text: string): string[] {
   return chunks;
 }
 
+/** The planner's progress line, the server's `STEP_VERBS["task_agent_turn"]`. */
+const STEP_DRAFTING_THE_PLAN = "Drafting the plan";
+
 /** A Task Agent turn's answer, as the server: 202 with the job, then the
- *  reply's text so far (whole, each frame replacing the last) and the stored
- *  turn as task-stream frames. `finish` stores the turn and returns what the
+ *  step's label (with no text; a gate answer has none), the reply's text so
+ *  far (whole, each frame replacing the last) and the stored turn as
+ *  task-stream frames. `finish` stores the turn and returns what the
  *  completed frame carries. */
 function answerTaskAgentTurn(
   clientTurnId: string,
   reply: string,
+  label: string | null,
   finish: () => Partial<TaskAgentTurnOut> & { reply: string },
 ): Response {
   void (async () => {
+    broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, label, text: "" }));
+    await pace(200);
     let text = "";
     for (const chunk of chunkWords(reply)) {
       await pace(100);
       text += chunk;
       const sent = text;
-      broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, text: sent }));
+      broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, label: null, text: sent }));
     }
     const turn: TaskAgentTurnOut = {
       action: null,
@@ -1754,7 +1781,7 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       emit(runStatus("queued", nextSequence()));
       emit(runStatus("running", nextSequence()));
       // The approved plan's steps give the card its rows to come.
-      emit({ type: "plan.updated", plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
+      emit({ type: "plan.updated", job_id: null, plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
       // The search: the queries are written, then each goes out
       // and comes back with its count, the line naming the query out; then
       // one citations pass, described in words.

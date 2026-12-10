@@ -780,10 +780,27 @@ describe("mock API", () => {
       expect(filled.shortlist).toEqual({ state: "proposed", reason: "Mock reason: names a fact on the card." });
     });
 
-    const addOption = async (text: string) =>
-      (await (
-        await mockFetch(`${base}/options`, { method: "POST", body: JSON.stringify({ text }) })
-      ).json()) as { option: { option_id: string; shortlist: { state: string; reason: string | null } | null } };
+    /** Add an option as the page does: 202 with the job, then its frame, then its card. */
+    const addOption = async (text: string) => {
+      const frames: SseFrame[] = [];
+      const stop = new AbortController();
+      void consumeEventStream((await mockFetch(`${base}/events`)).body!, 0, (frame) => frames.push(frame), stop.signal);
+      const answer = await mockFetch(`${base}/options`, { method: "POST", body: JSON.stringify({ text }) });
+      expect(answer.status).toBe(202);
+      const { job_id: jobId } = (await answer.json()) as { job_id: string };
+      let optionId = "";
+      await vi.waitFor(() => {
+        const designed = frames.find((frame) => frame.type === "option.designed" && frame.job_id === jobId);
+        expect(designed).toBeDefined();
+        optionId = (designed as Extract<SseFrame, { type: "option.designed" }>).option_id;
+      });
+      stop.abort();
+      const option = (await (await mockFetch(`${base}/options/${optionId}`)).json()) as {
+        option_id: string;
+        shortlist: { state: string; reason: string | null } | null;
+      };
+      return { option };
+    };
 
     it("an added option holds an added-by-you place at once and no place moves", async () => {
       resetMockScenario();
@@ -1260,6 +1277,8 @@ describe("mock API", () => {
       expect(first.filter((frame) => frame.type === "agent_turn.completed")).toHaveLength(1);
       const deltas = first.filter((frame) => frame.type === "agent_turn.delta");
       expect(deltas.length).toBeGreaterThan(2);
+      // The step's label comes first, before any text.
+      expect(deltas[0]).toMatchObject({ label: "Drafting the plan", text: "" });
       const turn = (first.at(-1) as Frame<"agent_turn.completed">).turn as unknown as { reply: string; question: string; suggestions: string[]; part: { id: string; options: { id: string; primary: boolean; reason: string | null }[] } };
       // Each text is the reply so far, whole: it grows, and the last is the reply.
       deltas.slice(1).forEach((frame, index) => expect(frame.text.startsWith(deltas[index].text)).toBe(true));

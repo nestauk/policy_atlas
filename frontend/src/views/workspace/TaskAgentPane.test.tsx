@@ -849,11 +849,47 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     );
   }
 
-  it("fills the pending turn as its text grows, then the card follows", async () => {
+  it("shows the step's label under the turn before any of its text arrives", async () => {
+    mockQueries([plannerTurn()]);
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn((input: { onLabel?: (label: string) => void; onText?: (text: string) => void }) => {
+        input.onLabel?.("Drafting the plan");
+        input.onText?.("");
+        return new Promise(() => undefined);
+      }),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText("Message the Task Agent"), "Narrow it to England");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Drafting the plan")).toHaveAttribute("role", "status");
+  });
+
+  it("shows no step line for a turn whose stream carries no label", async () => {
+    mockQueries([plannerTurn()]);
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn((input: { onText?: (text: string) => void }) => {
+        input.onText?.("The baseline says");
+        return new Promise(() => undefined);
+      }),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText("Message the Task Agent"), "What does the baseline say?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(document.body.textContent).toContain("The baseline says"));
+    expect(screen.queryByText("Drafting the plan")).toBeNull();
+  });
+
+  it("fills the pending turn as its text grows under the step line, then the card follows", async () => {
     mockQueries([plannerTurn()]);
     let finish: (value: unknown) => void = () => undefined;
     const mutateAsync = vi.fn(
-      (input: { onText?: (text: string) => void }) => {
+      (input: { onLabel?: (label: string) => void; onText?: (text: string) => void }) => {
+        input.onLabel?.("Drafting the plan");
+        input.onText?.("");
         input.onText?.("Here is the scope");
         input.onText?.("Here is the scope I would use.");
         return new Promise((resolve) => {
@@ -882,6 +918,7 @@ describe("TaskAgentPane — the streaming planner turn", () => {
 
     // The reply comes at a steady pace (round 9), its words fading in batches.
     await waitFor(() => expect(document.body.textContent).toContain("Here is the scope I would use."));
+    expect(screen.getByText("Drafting the plan")).toHaveAttribute("role", "status");
     // Start is disabled while the turn streams (N9).
     expect(screen.getByRole("button", { name: "Start the search" })).toBeDisabled();
 
@@ -912,6 +949,7 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
     await act(async () => finish({ reply: "Here is the scope I would use." }));
 
+    expect(screen.queryByText("Drafting the plan")).toBeNull();
     expect(screen.getByTestId("part-card")).toBeInTheDocument();
     expect(screen.getByTestId("plan-stepper")).toHaveTextContent("Plan · decision 2 of 3 · Scope");
     expect(screen.getByRole("button", { name: "Start the search" })).not.toBeDisabled();

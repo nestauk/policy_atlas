@@ -528,6 +528,10 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
     case "checkin.compile_failed":
     case "plan.patch_failed":
     case "toc.review_changed":
+    case "option.designed":
+    case "option.design_failed":
+    case "toc.upload_read":
+    case "toc.upload_failed":
       return base;
 
     default:

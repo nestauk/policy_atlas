@@ -17,6 +17,8 @@ export interface OptimisticTaskAgentTurn {
   status: "pending" | "failed";
   /** The reply so far, as the stream last sent it whole. */
   reply?: string;
+  /** The step the Task Agent is on ("Drafting the plan"), from the stream. */
+  progressLabel?: string;
   errorMessage?: string;
   /** The API's machine-readable conflict code, when the failure carried one. */
   errorCode?: string;
@@ -28,6 +30,7 @@ interface OptimisticTranscriptState {
 
 type OptimisticTranscriptAction =
   | { type: "submitted"; turn: OptimisticTaskAgentTurn }
+  | { type: "progress"; clientTurnId: string; label: string }
   | { type: "delta"; clientTurnId: string; text: string }
   | { type: "reconciled"; clientTurnId: string }
   | { type: "failed"; clientTurnId: string; errorMessage: string; errorCode?: string }
@@ -60,6 +63,8 @@ export function reduceOptimisticTranscript(
             )
           : [...state.turns, action.turn],
       };
+    case "progress":
+      return updateTurn(state, action.clientTurnId, (turn) => ({ ...turn, progressLabel: action.label }));
     case "delta":
       // Each frame carries the whole text so far: it replaces the last.
       return updateTurn(state, action.clientTurnId, (turn) => ({ ...turn, reply: action.text }));
@@ -173,6 +178,7 @@ export function useTaskAgentTranscript(
         // durable turn replaces the streamed one with no gap between them.
         const result = await taskAgentTurn.mutateAsync({
           ...input,
+          onLabel: (label) => dispatch({ type: "progress", clientTurnId: input.clientTurnId, label }),
           onText: (text) => dispatch({ type: "delta", clientTurnId: input.clientTurnId, text }),
         });
         dispatch({ type: "reconciled", clientTurnId: input.clientTurnId });

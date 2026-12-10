@@ -456,23 +456,21 @@ describe("connectEventStream — keeping its place and its wait", () => {
     expect(onAccessEnded).not.toHaveBeenCalled();
   });
 
-  it("tells the caller when the backlog is done, and passes on frames the contract does not have yet", async () => {
+  it("tells the caller when the backlog is done, and passes on a job's result frames", async () => {
     const stream = openStream();
     const fetchMock = vi.fn<typeof fetch>();
     fetchMock.mockResolvedValueOnce(stream.response);
     fetchMock.mockImplementation(async () => openStream().response);
     const onReplayDone = vi.fn();
-    const onPendingFrame = vi.fn();
     const onFrame = vi.fn();
-    const { connection } = start(fetchMock, { onReplayDone, onPendingFrame, onFrame });
+    const { connection } = start(fetchMock, { onReplayDone, onFrame });
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     stream.push(FRAME_7 + ": replay.done\n\n");
     stream.push('id:8\nevent:toc.review_changed\ndata:{"type":"toc.review_changed","reviewing":true,"occurred_at":"2026-11-05T10:00:00Z","sequence":8}\n\n');
-    stream.push('id:9\nevent:option.designed\ndata:{"type":"option.designed","option_id":"o1","occurred_at":"2026-11-05T10:00:00Z","sequence":9}\n\n');
-    await vi.waitFor(() => expect(onPendingFrame).toHaveBeenCalledTimes(1));
+    stream.push('id:9\nevent:option.designed\ndata:{"type":"option.designed","job_id":"j1","option_id":"o1","occurred_at":"2026-11-05T10:00:00Z","sequence":9}\n\n');
+    await vi.waitFor(() => expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ type: "option.designed", option_id: "o1" })));
     expect(onReplayDone).toHaveBeenCalledTimes(1);
     expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ type: "toc.review_changed", reviewing: true }));
-    expect(onPendingFrame.mock.calls[0][0]).toMatchObject({ type: "option.designed", option_id: "o1" });
     connection.close();
   });
 });

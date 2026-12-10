@@ -578,6 +578,18 @@ describe("LonglistView", () => {
     expect(addMutate).toHaveBeenCalledWith({ text: "A new option" }, expect.anything());
   });
 
+  it("says why an added option was not added", async () => {
+    addMutate.mockImplementationOnce((_input: unknown, handlers: { onError?: (error: unknown) => void }) =>
+      handlers.onError?.(Object.assign(new Error("No design came back."), { code: "model_failed" })),
+    );
+    const user = userEvent.setup();
+    renderLonglist();
+    await user.type(screen.getByLabelText("Add an option"), "A new option");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("The option couldn't be added. Try again.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Add an option")).toHaveValue("A new option");
+  });
+
   it("disables Add an option while a walk is active", () => {
     renderLonglist({ active_run: { capability_run_id: "run-1", status: "running", started_at: "now" } });
     expect(screen.getByLabelText("Add an option")).toBeDisabled();

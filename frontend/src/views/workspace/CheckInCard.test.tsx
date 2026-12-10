@@ -255,6 +255,18 @@ describe("CheckInCard — a steer in your own words", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("That couldn't be applied. The check-in is still waiting.");
     expect(screen.queryByRole("heading", { name: "Confirm your steer" })).toBeNull();
   });
+
+  it.each([
+    ["already_answered", "This check-in has already been answered. Refresh to see the recorded decision."],
+    ["confirm_expired", "This confirmation has expired. Review the latest check-in and confirm again."],
+  ])("says what a compile refused with %s means", async (code, sentence) => {
+    mutate.mockReset();
+    mutate.mockImplementationOnce((_input: unknown, handlers: Handlers) =>
+      handlers.onError?.(Object.assign(new Error("The server's own words"), { code })),
+    );
+    await compile("Family support first");
+    expect(screen.getByRole("alert")).toHaveTextContent(sentence);
+  });
 });
 
 describe("CheckInCard — deterministic completion render", () => {
