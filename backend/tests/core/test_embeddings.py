@@ -13,11 +13,21 @@ from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 import boto3
+import httpx
+import openai
 import pytest
 import sqlalchemy as sa
-from botocore.exceptions import ClientError
+from botocore.exceptions import (
+    ClientError,
+    ConnectionClosedError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    ReadTimeoutError,
+)
 from botocore.response import StreamingBody
 from botocore.stub import ANY, Stubber
+from posthog import Posthog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +35,7 @@ from structlog.testing import capture_logs
 
 from policy_atlas.api import deps
 from policy_atlas.core import embeddings as embeddings_module
+from policy_atlas.core import posthog_ai
 from policy_atlas.core.embeddings import (
     API_BATCH_SIZE,
     EMBEDDING_DIMENSIONS,
@@ -35,6 +46,7 @@ from policy_atlas.core.embeddings import (
     AdaptivePool,
     CohereEmbeddingBackend,
     OpenAIEmbeddingBackend,
+    ProviderProtocolError,
     StubEmbeddingBackend,
     Throttled,
     derive_units,
@@ -131,7 +143,13 @@ def test_table_count(conn: Connection) -> None:
     # `intervention_profile_record`; no evidence-search table changed. 49 -> 50:
     # task 054 iteration 3 adds `toc_figure` (C37); 50 -> 51: increment 2 adds
     # `toc_proposal` (C45); 51 -> 52: increment 5 adds `task_upload` (C8).
-    assert len(metadata.tables) == 56  # task 065 adds four ops and cohort tables
+    # The ops and cohort tables, the three announcement tables, the five
+    # options-scoping read and baseline tables, then the option assessment
+    # and the scoping report, then the feature settings and defaults,
+    # then the two invite-link tables.
+    # In-app feedback adds `feedback_event`, `follow_up_shown`,
+    # `missing_paper_resolution` and `user_profile`.
+    assert len(metadata.tables) == 74
 
 
 def test_uq_chunk_embedding_unit_rejects_duplicate(conn: Connection) -> None:
@@ -352,6 +370,142 @@ def test_embed_unit_split_isolates_one_poisoned_unit_in_128() -> None:
     assert len(successes) == 127
     assert [unit.chunk_id for unit, _exc in failures] == [poison_chunk_id]
     assert embedder.call_sizes == [128, 64, 32, 16, 8, 4, 2, 1, 1, 2, 4, 8, 16, 32, 64]
+
+
+class _ScriptedEmbedder:
+    """Raises the scripted error for each call in turn; ``None`` means the call works."""
+
+    mode = "stub"
+
+    def __init__(self, outcomes: list[Exception | None]) -> None:
+        self._outcomes = outcomes
+        self.call_sizes: list[int] = []
+
+    def embed_texts(
+        self, texts: list[str], *, kind: Literal["document", "query"] = "document"
+    ) -> list[list[float]]:
+        outcome = self._outcomes[len(self.call_sizes)]
+        self.call_sizes.append(len(texts))
+        if outcome is not None:
+            raise outcome
+        return [[0.0] * EMBEDDING_DIMENSIONS for _text in texts]
+
+
+def _units(count: int) -> list[Any]:
+    return [
+        embeddings_module._UnitWork(
+            chunk_id=uuid.uuid4(), unit_index=0, start=0, end=1, text=f"unit {i}"
+        )
+        for i in range(count)
+    ]
+
+
+_OPENAI_REQUEST = httpx.Request("POST", "https://api.openai.com/v1/embeddings")
+_BEDROCK_URL = "https://bedrock-runtime.eu-west-2.amazonaws.com"
+
+
+def _bedrock_error(code: str, status: int) -> ClientError:
+    response = {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}}
+    return ClientError(cast(Any, response), "InvokeModel")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        openai.APITimeoutError(request=_OPENAI_REQUEST),
+        openai.APIConnectionError(request=_OPENAI_REQUEST),
+        openai.APIStatusError(
+            "unavailable", response=httpx.Response(503, request=_OPENAI_REQUEST), body=None
+        ),
+        ReadTimeoutError(endpoint_url=_BEDROCK_URL),
+        ConnectTimeoutError(endpoint_url=_BEDROCK_URL),
+        EndpointConnectionError(endpoint_url=_BEDROCK_URL),
+        ConnectionClosedError(endpoint_url=_BEDROCK_URL),
+        _bedrock_error("ServiceUnavailableException", 503),
+        _bedrock_error("ModelTimeoutException", 408),
+        _bedrock_error("InternalServerException", 400),
+        _bedrock_error("ModelNotReadyException", 429),
+        _bedrock_error("UnknownError", 500),
+        ProviderProtocolError("Cohere embeddings response body was invalid."),
+    ],
+    ids=[
+        "openai-timeout",
+        "openai-connection",
+        "openai-server-error",
+        "bedrock-read-timeout",
+        "bedrock-connect-timeout",
+        "bedrock-endpoint-connection",
+        "bedrock-connection-closed",
+        "bedrock-service-unavailable",
+        "bedrock-model-timeout",
+        "bedrock-internal-server",
+        "bedrock-model-not-ready",
+        "bedrock-server-error",
+        "malformed-reply",
+    ],
+)
+def test_embed_unit_split_stops_after_three_calls_in_an_outage(error: Exception) -> None:
+    units = _units(96)
+    embedder = _ScriptedEmbedder([error, error, error])
+
+    successes, failures = embeddings_module._embed_units_with_isolation(embedder, units)
+
+    assert successes == []
+    assert [unit for unit, _exc in failures] == units
+    assert all(exc is error for _unit, exc in failures)
+    assert embedder.call_sizes == [96, 48, 48]
+
+
+class _WrongSizeEmbedder:
+    mode = "stub"
+
+    def __init__(self) -> None:
+        self.call_sizes: list[int] = []
+
+    def embed_texts(
+        self, texts: list[str], *, kind: Literal["document", "query"] = "document"
+    ) -> list[list[float]]:
+        self.call_sizes.append(len(texts))
+        return [[0.0] * (EMBEDDING_DIMENSIONS - 1) for _text in texts]
+
+
+def test_embed_unit_split_treats_vectors_of_the_wrong_size_as_an_outage() -> None:
+    units = _units(96)
+    embedder = _WrongSizeEmbedder()
+
+    successes, failures = embeddings_module._embed_units_with_isolation(embedder, units)
+
+    assert successes == []
+    assert [unit for unit, _exc in failures] == units
+    assert embedder.call_sizes == [96, 48, 48]
+
+
+def test_embed_unit_split_keeps_the_half_that_works_after_an_outage() -> None:
+    units = _units(96)
+    outage = openai.APITimeoutError(request=_OPENAI_REQUEST)
+    embedder = _ScriptedEmbedder([outage, None, outage, outage, outage])
+
+    successes, failures = embeddings_module._embed_units_with_isolation(embedder, units)
+
+    assert [unit for unit, _vector in successes] == units[:48]
+    assert [unit for unit, _exc in failures] == units[48:]
+    assert embedder.call_sizes == [96, 48, 48, 24, 24]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [_bedrock_error("ValidationException", 400), NoCredentialsError()],
+    ids=["bedrock-validation", "missing-credentials"],
+)
+def test_embed_unit_split_continues_for_errors_that_are_not_an_outage(error: Exception) -> None:
+    units = _units(4)
+    embedder = _ScriptedEmbedder([error] * 7)
+
+    successes, failures = embeddings_module._embed_units_with_isolation(embedder, units)
+
+    assert successes == []
+    assert [unit for unit, _exc in failures] == units
+    assert embedder.call_sizes == [4, 2, 1, 1, 2, 1, 1]
 
 
 # --- Budget guard ---
@@ -575,6 +729,40 @@ def test_embed_with_retry_gives_up_after_the_last_attempt(
 
     assert sleeps == [2.0, 4.0, 8.0]
     assert len(fake_client.embeddings.calls) == EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS
+
+
+def test_openai_embedding_backend_keeps_posthog_arguments_from_the_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With PostHog configured, its arguments reach PostHog and stop before the provider.
+
+    The backend and the PostHog wrapper are the real ones; only the provider's own
+    ``embeddings.create`` under the wrapper is replaced. The provider rejects an
+    argument it does not know, so a ``posthog_*`` key that reached it would fail
+    every embedding request.
+    """
+    posthog_client = Posthog("phc_test", host="http://127.0.0.1", disabled=True)
+    events: list[dict[str, Any]] = []
+    monkeypatch.setattr(posthog_client, "capture", lambda *_args, **kwargs: events.append(kwargs))
+    monkeypatch.setattr(posthog_ai, "_client", posthog_client)
+    sent: list[dict[str, Any]] = []
+
+    def provider_create(_self: Any, **kwargs: Any) -> Any:
+        sent.append(kwargs)
+        return _embedding_response([0.25] * EMBEDDING_DIMENSIONS)
+
+    monkeypatch.setattr(openai.resources.Embeddings, "create", provider_create)
+    backend = OpenAIEmbeddingBackend(api_key="test-key")
+
+    with posthog_ai.context(session_id="session-1", user_id="person-1"):
+        vectors = backend.embed_texts(["hello"])
+
+    assert vectors == [[0.25] * EMBEDDING_DIMENSIONS]
+    (request,) = sent
+    assert [key for key in request if key.startswith("posthog_")] == []
+    (event,) = events
+    assert event["distinct_id"] == "person-1"
+    assert event["properties"]["$ai_session_id"] == "session-1"
 
 
 # --- Cohere Bedrock embedding backend ---

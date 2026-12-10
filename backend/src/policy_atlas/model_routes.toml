@@ -36,6 +36,12 @@
 # that sets nothing keeps them. Streamed chat is the exception to the retry:
 # its timeout bounds the wait between chunks, and it is never tried twice.
 #
+# stream = true (optional) sends a step's one-shot structured call as a stream and
+# gathers the answer. A long answer then keeps the connection busy while it is
+# written, and timeout_s bounds the wait between two pieces of the answer instead
+# of the whole call, so a request that goes silent is given up early and tried
+# again. The answer is parsed and checked exactly as the ordinary call's is.
+#
 # first_content_s (optional, streamed steps only) is how many seconds a streamed
 # call may wait for the first words of its answer before the app gives up on the
 # stream and makes the step's ordinary call instead. A route's step table may
@@ -119,6 +125,34 @@ option_profile_ambition = { tier = "standard", reasoning_effort = "low", timeout
 option_profile_setting = { tier = "standard", reasoning_effort = "high", timeout_s = 60 }   # was frontier/low; owner read the replay 2026-11-02 (task 056 P5 1b)
 option_profile_fold = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
 option_profile_place_sentences = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }
+first_read = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }   # one document's notes, outline and card
+longlist_status = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }   # every option against the stored measures
+# The baseline chain. Starting timeouts, to be set from staging timings:
+# the analyst's 480 s is for one turn request of its tool loop, not the whole loop.
+baseline_search_plan = { tier = "standard", reasoning_effort = "medium", timeout_s = 300 }
+measures_ledger_part = { tier = "standard", reasoning_effort = "medium", timeout_s = 240 }
+measures_ledger_merge = { tier = "standard", reasoning_effort = "medium", timeout_s = 900 }
+baseline_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }   # tool turns: p99 13 s; the paper turn (16,000 output tokens at about 100 a second) needs about 170 s
+baseline_write = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed: timeout_s is the longest wait between pieces; probes saw one pause of about 225 s mid-answer
+baseline_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
+# One option's assessment. Starting timeouts, to be set from staging timings:
+# the analyst's 900 s is for one turn request of its tool loop, not the whole loop.
+option_search_plan = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+option_screen = { tier = "fast", reasoning_effort = "low", timeout_s = 120 }
+scheme_ledger = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+option_map = { tier = "standard", reasoning_effort = "medium", timeout_s = 600 }
+option_analyst = { tier = "standard", reasoning_effort = "high", timeout_s = 480 }
+option_chain_repair = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+option_placement = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+page_write = { tier = "standard", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
+page_write_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
+page_write_summary_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # as the sentence repair
+option_preferences = { tier = "standard", reasoning_effort = "low", timeout_s = 300 }
+# The report over the assessed options: one call on the top model (a starting timeout).
+scoping_report = { tier = "frontier", reasoning_effort = "medium", timeout_s = 600, stream = true }   # streamed, like baseline_write: timeout_s is the longest wait between pieces
+scoping_report_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # one call measured 18 to 24 s; a hung call must not hold the write for ten minutes
+scoping_report_summary_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # as the sentence repair
+baseline_write_summary_repair = { tier = "standard", reasoning_effort = "medium", timeout_s = 180 }   # as the sentence repair
 # --- Theory of change (task 054) ---------------------------------------------
 # Tiers as on the task branch (owner, 2026-11-04: the planner and the draft on the middle
 # tier). Effort as the branch sent it: "none" on Terra (the judge was measured at it;
@@ -163,7 +197,7 @@ api_key_env = "OPENAI_API_KEY"                  # which variable holds this rout
 [routes.openai-direct.text]
 fast = "gpt-6-luna"
 standard = "gpt-6.1-terra"
-frontier = "gpt-6.1-sol"
+frontier = "gpt-6.2-sol"
 
 [routes.openai-direct.embeddings]
 backend = "openai"
@@ -192,7 +226,7 @@ api_key_env = "AWS_BEARER_TOKEN_BEDROCK"       # the Bedrock key; boto3 reads th
 [routes.bedrock.text]
 fast = "global.openai.gpt-6-luna"
 standard = "global.openai.gpt-6.1-terra"
-frontier = "global.openai.gpt-6.1-sol"
+frontier = "global.openai.gpt-6.2-sol"
 
 [routes.bedrock.embeddings]
 backend = "cohere"
@@ -250,7 +284,7 @@ api_key_env = "AWS_BEARER_TOKEN_BEDROCK"
 [routes.bedrock-claude.text]
 fast = "global.openai.gpt-6-luna"
 standard = "global.openai.gpt-6.1-terra"
-frontier = "global.openai.gpt-6.1-sol"
+frontier = "global.openai.gpt-6.2-sol"
 
 [routes.bedrock-claude.embeddings]
 backend = "cohere"

@@ -13,13 +13,14 @@ import { VERDICT_COLOUR, VerdictMark } from "../../ui/brand/verdictTones";
 import { Tooltip } from "../../ui/radix/Tooltip";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
 import { CITATION_MARKER_CLASS, LiveDraft, LiveSubhead, PlaceholderLines, ReferencesSection } from "../ArtefactView";
+import { ReferencesMissingPaper } from "../feedback/MissingPaper";
 import { FullReportExpandAllButton, FullReportExpandProvider, SectionDisclosure, type OutlineSection } from "../ArtefactOutline";
 import type { SidebarEntry } from "../ArtefactOutline";
 import { ContentsBeside } from "../reportPage";
 import type { Selection } from "./DetailPanel";
 import { CitationMarker, type TocCitation } from "./Documents";
 import { isListPart, partText, pendingCitations, type TocPartKey } from "./liveReport";
-import { CriticalIcon } from "./ReadingGuide";
+import { CriticalIcon } from "../../ui/brand/theoryOfChange";
 import { VERDICT_LABEL } from "./tocModel";
 import type { TocGraph, TocLink, TocPathway, Verdict } from "./types";
 
@@ -514,6 +515,8 @@ export function ReportBody({
             authorships: (source.authors ?? []).map((name) => ({ name })),
           }))}
           onOpenReference={onOpenReference}
+          // In-app feedback, element B: under the open reference list.
+          foot={<ReferencesMissingPaper taskId={taskId} />}
         />
       )}
       <p className={GREY}>

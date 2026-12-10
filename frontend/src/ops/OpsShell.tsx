@@ -31,7 +31,7 @@ function Frame({ sections, account, children }: { sections?: ReactNode; account?
           <Chip className="border-orange/50 bg-orange/10 text-orange">OPS</Chip>
         </div>
         {sections !== undefined && (
-          <div className={cn("flex items-center gap-5 md:ml-auto max-md:order-last max-md:w-full", account !== undefined && "md:mr-5")}>
+          <div className={cn("flex flex-wrap items-center gap-x-5 gap-y-1 md:ml-auto max-md:order-last max-md:w-full", account !== undefined && "md:mr-5")}>
             {sections}
           </div>
         )}
@@ -103,6 +103,7 @@ function AccountMenu({ me }: { me: Person | undefined }) {
         <div
           ref={menuRef}
           role="menu"
+          tabIndex={-1}
           aria-label="Account"
           className={cn("py-1", me !== undefined && "border-t border-line")}
           onKeyDown={(event) => moveMenuFocus(event, menuRef.current)}
@@ -149,9 +150,14 @@ function SignedInShell() {
   const me = people.data?.find((person) => person.user_id === auth.user?.sub);
   const sections = (
     <>
-      <NavItem to="/people">People</NavItem>
+      {/* Invite links is reached from People, so it keeps People as the current section. */}
+      <NavItem to="/people" match={(pathname) => /^\/(people|invite-links)(\/|$)/.test(pathname)}>
+        People
+      </NavItem>
       <NavItem to="/organisations">Organisations</NavItem>
       <NavItem to="/cohorts">Cohorts</NavItem>
+      <NavItem to="/features">Features</NavItem>
+      <NavItem to="/announcements">Emails</NavItem>
       <NavItem to="/waitlist">
         Waitlist
         {waiting > 0 && (

@@ -4,6 +4,196 @@
  */
 
 export interface paths {
+    "/api/v1/ops/announcement-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Drafts
+         * @description Every draft, most recently saved first, with who saved it last.
+         */
+        get: operations["list_drafts_api_v1_ops_announcement_drafts_get"];
+        put?: never;
+        /**
+         * Create Draft
+         * @description Store a new draft at version 1.
+         */
+        post: operations["create_draft_api_v1_ops_announcement_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcement-drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Draft
+         * @description One whole draft.
+         */
+        get: operations["get_draft_api_v1_ops_announcement_drafts__draft_id__get"];
+        /**
+         * Save Draft
+         * @description Save over the draft when ``version`` is still the stored one, and bump the version.
+         *
+         *     When someone else saved since, answer 409 ``draft_changed`` with who saved
+         *     last, when, and the version now stored; nothing changes. No audit row (an
+         *     autosave would flood the table); one trace line with ids only.
+         */
+        put: operations["save_draft_api_v1_ops_announcement_drafts__draft_id__put"];
+        post?: never;
+        /**
+         * Delete Draft
+         * @description Delete a draft at ``version``; 409 ``draft_changed`` when someone saved it since.
+         */
+        delete: operations["delete_draft_api_v1_ops_announcement_drafts__draft_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcement-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Image
+         * @description Store a PNG or JPEG of at most 1 MB under a random name; return its public address.
+         */
+        post: operations["add_image_api_v1_ops_announcement_images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Announcements
+         * @description Every announcement, newest first, with its counts by status, and the sender.
+         */
+        get: operations["list_announcements_api_v1_ops_announcements_get"];
+        put?: never;
+        /**
+         * Send Announcement
+         * @description Record the announcement and its recipients; the sender starts after the commit.
+         *
+         *     With a ``draft_id`` the draft is deleted in the same transaction, only at
+         *     ``draft_version``. When someone saved it since, the answer is 409
+         *     ``draft_changed``; when it is already gone (another operator sent or
+         *     deleted it), 409 ``draft_gone``. Nothing is recorded in either case.
+         */
+        post: operations["send_announcement_api_v1_ops_announcements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcements/recipients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Recipients
+         * @description Who the announcement would go to, and who is left out and why. Writes nothing.
+         */
+        post: operations["preview_recipients_api_v1_ops_announcements_recipients_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcements/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Test
+         * @description Send one test email to the operator's own address, subject prefixed ``[Test] ``.
+         */
+        post: operations["send_test_api_v1_ops_announcements_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcements/{announcement_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Announcement
+         * @description One announcement and each person's result.
+         *
+         *     A ``sent`` row whose address joined the suppression list after the send
+         *     shows ``bounced`` or ``marked_as_spam`` as its overlay; nothing is stored.
+         *     Without a mailer, or when the list cannot be read, no row has an overlay
+         *     and ``suppression_unreadable`` is true.
+         */
+        get: operations["get_announcement_api_v1_ops_announcements__announcement_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/announcements/{announcement_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Announcement
+         * @description Put the failed rows back to pending and start the sender after the commit.
+         */
+        post: operations["retry_announcement_api_v1_ops_announcements__announcement_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ops/cohorts": {
         parameters: {
             query?: never;
@@ -52,6 +242,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops/cohorts/{cohort_id}/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Cohort Features
+         * @description Set or clear a cohort's feature settings.
+         */
+        post: operations["set_cohort_features_api_v1_ops_cohorts__cohort_id__features_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ops/cohorts/{cohort_id}/quota": {
         parameters: {
             query?: never;
@@ -66,6 +276,130 @@ export interface paths {
          * @description Set or clear a cohort's quota overrides.
          */
         post: operations["set_cohort_quota_api_v1_ops_cohorts__cohort_id__quota_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Features
+         * @description List the features with their defaults and counts, and every subject with a setting.
+         */
+        get: operations["list_features_api_v1_ops_features_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/features/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Feature Order
+         * @description Save the order of the features on the product's New page, the same for everyone.
+         */
+        post: operations["set_feature_order_api_v1_ops_features_order_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/features/{feature}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Feature Default
+         * @description Turn a feature on or off by default for everyone without a setting.
+         */
+        post: operations["set_feature_default_api_v1_ops_features__feature__default_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/invite-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invite Links
+         * @description List every invite link with its organisation, cohorts, uses, state and address.
+         */
+        get: operations["list_invite_links_api_v1_ops_invite_links_get"];
+        put?: never;
+        /**
+         * Create Invite Link
+         * @description Make an invite link; the server makes its code.
+         */
+        post: operations["create_invite_link_api_v1_ops_invite_links_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/invite-links/{invite_link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update Invite Link
+         * @description Change a link's label, use limit or end; a value left out stays as stored.
+         */
+        post: operations["update_invite_link_api_v1_ops_invite_links__invite_link_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/invite-links/{invite_link_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Invite Link
+         * @description Stop a link for good; the accounts it already made stay.
+         */
+        post: operations["revoke_invite_link_api_v1_ops_invite_links__invite_link_id__revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -111,6 +445,26 @@ export interface paths {
          * @description Delete an organisation nothing points at; otherwise say what is still in it.
          */
         delete: operations["delete_organisation_api_v1_ops_organisations__org_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/organisations/{org_id}/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Organisation Features
+         * @description Set or clear an organisation's feature settings.
+         */
+        post: operations["set_organisation_features_api_v1_ops_organisations__org_id__features_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -254,6 +608,46 @@ export interface paths {
          * @description Move each selected person to the destination organisation.
          */
         post: operations["enrol_people_api_v1_ops_people_enrol_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/people/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set People Features
+         * @description Set the same feature settings for every selected person, one audit row each.
+         */
+        post: operations["set_people_features_api_v1_ops_people_features_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/people/import-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check People Import
+         * @description Check a people file before the page creates its people; writes nothing.
+         */
+        post: operations["check_people_import_api_v1_ops_people_import_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -469,15 +863,543 @@ export interface components {
             user_id: string;
         };
         /**
+         * AnnouncementCounts
+         * @description How many recipient rows are in each status.
+         */
+        AnnouncementCounts: {
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Left Out
+             * @default 0
+             */
+            left_out: number;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending: number;
+            /**
+             * Sending
+             * @default 0
+             */
+            sending: number;
+            /**
+             * Sent
+             * @default 0
+             */
+            sent: number;
+        };
+        /**
+         * AnnouncementCreatedOut
+         * @description Answer to a send: the new announcement's id.
+         */
+        AnnouncementCreatedOut: {
+            /**
+             * Announcement Id
+             * Format: uuid
+             */
+            announcement_id: string;
+        };
+        /**
+         * AnnouncementDetailOut
+         * @description Answer to ``GET /api/v1/ops/announcements/{announcement_id}``.
+         *
+         *     Args:
+         *         body: The message text.
+         *         button_label: The button's words, or ``None``.
+         *         button_url: The button's link, or ``None``.
+         *         image_url: The picture's address, or ``None``.
+         *         image_alt: The picture's description, or ``None``.
+         *         recipients: Each person's result, by name.
+         *         suppression_unreadable: True when the suppression list could not be
+         *             read, so no row carries an overlay.
+         */
+        AnnouncementDetailOut: {
+            /**
+             * Announcement Id
+             * Format: uuid
+             */
+            announcement_id: string;
+            /** Audience Summary */
+            audience_summary: string;
+            /** Body */
+            body: string;
+            /** Button Label */
+            button_label: string | null;
+            /** Button Url */
+            button_url: string | null;
+            counts: components["schemas"]["AnnouncementCounts"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Image Alt */
+            image_alt: string | null;
+            /** Image Url */
+            image_url: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Recipients */
+            recipients: components["schemas"]["AnnouncementResultOut"][];
+            /** Sent By Name */
+            sent_by_name: string | null;
+            /** Subject */
+            subject: string;
+            /** Suppression Unreadable */
+            suppression_unreadable: boolean;
+        };
+        /**
+         * AnnouncementDraftIn
+         * @description Body of ``POST /api/v1/ops/announcement-drafts``: the fields, any of them unfinished.
+         *
+         *     Only sizes are checked (the same caps as a send); the message rules wait
+         *     for the send. Unset text is an empty string.
+         */
+        AnnouncementDraftIn: {
+            audience?: components["schemas"]["DraftAudience"];
+            /**
+             * Body
+             * @default
+             */
+            body: string;
+            /**
+             * Button Label
+             * @default
+             */
+            button_label: string;
+            /**
+             * Button Url
+             * @default
+             */
+            button_url: string;
+            /**
+             * Image Alt
+             * @default
+             */
+            image_alt: string;
+            /**
+             * Image Url
+             * @default
+             */
+            image_url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
+        };
+        /**
+         * AnnouncementDraftOut
+         * @description A whole draft, as the create, open and save routes answer.
+         *
+         *     Args:
+         *         body: The message text so far.
+         *         button_label: The button's words, or an empty string.
+         *         button_url: The button's link, or an empty string.
+         *         image_url: The picture's address, or an empty string.
+         *         image_alt: The picture's description, or an empty string.
+         *         audience: Who it would go to, as chosen so far.
+         *         version: Goes up by one on every save; send it back with the next save.
+         */
+        AnnouncementDraftOut: {
+            audience: components["schemas"]["DraftAudience"];
+            /** Body */
+            body: string;
+            /** Button Label */
+            button_label: string;
+            /** Button Url */
+            button_url: string;
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /** Image Alt */
+            image_alt: string;
+            /** Image Url */
+            image_url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Subject */
+            subject: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By Name */
+            updated_by_name: string | null;
+            /** Version */
+            version: number;
+        };
+        /**
+         * AnnouncementDraftSaveIn
+         * @description Body of ``PUT /api/v1/ops/announcement-drafts/{draft_id}``.
+         *
+         *     Args:
+         *         version: The draft's version the operator last saw; a save against an
+         *             older one is refused (409 ``draft_changed``).
+         */
+        AnnouncementDraftSaveIn: {
+            audience?: components["schemas"]["DraftAudience"];
+            /**
+             * Body
+             * @default
+             */
+            body: string;
+            /**
+             * Button Label
+             * @default
+             */
+            button_label: string;
+            /**
+             * Button Url
+             * @default
+             */
+            button_url: string;
+            /**
+             * Image Alt
+             * @default
+             */
+            image_alt: string;
+            /**
+             * Image Url
+             * @default
+             */
+            image_url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * AnnouncementDraftSummaryOut
+         * @description One draft on the list.
+         *
+         *     Args:
+         *         draft_id: The draft.
+         *         subject: Its subject so far (may be empty).
+         *         kind: Product update or service notice.
+         *         updated_by_name: The display name of who saved it last, or ``None`` if unknown.
+         *         updated_at: When it was last saved.
+         */
+        AnnouncementDraftSummaryOut: {
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Subject */
+            subject: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By Name */
+            updated_by_name: string | null;
+        };
+        /**
+         * AnnouncementImageIn
+         * @description Body of ``POST /api/v1/ops/announcement-images``: a PNG or JPEG, base64, at most 1 MB.
+         */
+        AnnouncementImageIn: {
+            /**
+             * Content Type
+             * @enum {string}
+             */
+            content_type: "image/png" | "image/jpeg";
+            /** Data Base64 */
+            data_base64: string;
+        };
+        /**
+         * AnnouncementImageOut
+         * @description The stored picture's public address, for ``image_url``.
+         */
+        AnnouncementImageOut: {
+            /** Url */
+            url: string;
+        };
+        /**
+         * AnnouncementRecipientOut
+         * @description One person on the preview.
+         *
+         *     Args:
+         *         user_id: The account.
+         *         name: The display name.
+         *         email: The address, or ``None`` when the account has none.
+         *         organisation: The organisation's name, or ``None``.
+         *         status: ``pending`` (gets the email) or ``left_out``.
+         *         reason: Why they are left out, or ``None``.
+         */
+        AnnouncementRecipientOut: {
+            /** Email */
+            email: string | null;
+            /** Name */
+            name: string;
+            /** Organisation */
+            organisation: string | null;
+            /** Reason */
+            reason: ("deactivated" | "no_email" | "suppressed_bounce" | "suppressed_complaint" | "not_signed_in" | "unsubscribed") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "left_out";
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * AnnouncementRecipientsIn
+         * @description Body of ``POST /api/v1/ops/announcements/recipients``.
+         */
+        AnnouncementRecipientsIn: {
+            audience: components["schemas"]["AudienceIn"];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+        };
+        /**
+         * AnnouncementRecipientsOut
+         * @description The preview: counts, each person, and the list's fingerprint.
+         *
+         *     Also the ``details`` of the 409 ``recipients_changed`` answer to a send.
+         *
+         *     Args:
+         *         chosen: How many people the audience gives.
+         *         will_get: How many of them get the email.
+         *         left_out: How many are left out, by reason (only reasons that occur).
+         *         recipients: Each person once, sorted by ``user_id``.
+         *         fingerprint: A hash of the list; the send must carry it back.
+         */
+        AnnouncementRecipientsOut: {
+            /** Chosen */
+            chosen: number;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Left Out */
+            left_out: {
+                [key: string]: number;
+            };
+            /** Recipients */
+            recipients: components["schemas"]["AnnouncementRecipientOut"][];
+            /** Will Get */
+            will_get: number;
+        };
+        /**
+         * AnnouncementResultOut
+         * @description One person's result on an announcement.
+         *
+         *     Args:
+         *         user_id: The account.
+         *         name: The display name now.
+         *         email: The address the email went to (as it was at the send).
+         *         organisation: The organisation's name now, or ``None``.
+         *         status: ``pending``, ``sending`` (the page says "Not confirmed" once
+         *             the send has stopped), ``sent``, ``failed`` or ``left_out``.
+         *         reason: The left-out reason, a short failure code, or ``None``.
+         *         overlay: For a ``sent`` row whose address joined the suppression list
+         *             after the send: ``bounced`` or ``marked_as_spam``. Not stored.
+         */
+        AnnouncementResultOut: {
+            /** Email */
+            email: string | null;
+            /** Name */
+            name: string;
+            /** Organisation */
+            organisation: string | null;
+            /** Overlay */
+            overlay: ("bounced" | "marked_as_spam") | null;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "sending" | "sent" | "failed" | "left_out";
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * AnnouncementSendIn
+         * @description Body of ``POST /api/v1/ops/announcements``.
+         *
+         *     Args:
+         *         fingerprint: The ``fingerprint`` of the preview the operator confirmed.
+         *         draft_id: The draft this send comes from, or ``None``. The draft is
+         *             deleted with the send; when it is already gone the send is refused
+         *             (409 ``draft_gone``) so one draft is never sent twice.
+         *         draft_version: The draft's version the operator last saw; needed with
+         *             ``draft_id``. When someone saved the draft since, the send is
+         *             refused (409 ``draft_changed``).
+         */
+        AnnouncementSendIn: {
+            audience: components["schemas"]["AudienceIn"];
+            /** Body */
+            body: string;
+            /** Button Label */
+            button_label?: string | null;
+            /** Button Url */
+            button_url?: string | null;
+            /** Draft Id */
+            draft_id?: string | null;
+            /** Draft Version */
+            draft_version?: number | null;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Image Alt */
+            image_alt?: string | null;
+            /** Image Url */
+            image_url?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Subject */
+            subject: string;
+        };
+        /**
+         * AnnouncementSummaryOut
+         * @description One announcement on the list.
+         *
+         *     Args:
+         *         announcement_id: The announcement.
+         *         subject: Its subject line.
+         *         kind: Product update or service notice.
+         *         audience_summary: The audience in words ("Everyone", or the names).
+         *         sent_by_name: The operator's display name, or ``None`` if unknown.
+         *         created_at: When it was sent.
+         *         counts: Recipient rows by status.
+         */
+        AnnouncementSummaryOut: {
+            /**
+             * Announcement Id
+             * Format: uuid
+             */
+            announcement_id: string;
+            /** Audience Summary */
+            audience_summary: string;
+            counts: components["schemas"]["AnnouncementCounts"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Sent By Name */
+            sent_by_name: string | null;
+            /** Subject */
+            subject: string;
+        };
+        /**
+         * AnnouncementTestIn
+         * @description Body of ``POST /api/v1/ops/announcements/test``.
+         */
+        AnnouncementTestIn: {
+            /** Body */
+            body: string;
+            /** Button Label */
+            button_label?: string | null;
+            /** Button Url */
+            button_url?: string | null;
+            /** Image Alt */
+            image_alt?: string | null;
+            /** Image Url */
+            image_url?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "product_update" | "service_notice";
+            /** Subject */
+            subject: string;
+        };
+        /**
+         * AnnouncementsOut
+         * @description Answer to ``GET /api/v1/ops/announcements``: newest first.
+         *
+         *     Args:
+         *         items: Every announcement, newest first.
+         *         from_address: The sender every announcement goes out from, for example
+         *             ``Policy Atlas <updates@example.org>``, or ``None`` when this
+         *             service has no sender settings (it then sends no email).
+         */
+        AnnouncementsOut: {
+            /** From Address */
+            from_address?: string | null;
+            /** Items */
+            items: components["schemas"]["AnnouncementSummaryOut"][];
+        };
+        /**
          * ApproveRequest
          * @description Body of ``POST /api/v1/ops/requests/{entry_id}/approve``.
+         *
+         *     The person joins each cohort in ``cohort_ids``.
          */
         ApproveRequest: {
+            /** Cohort Ids */
+            cohort_ids?: string[];
             /**
              * Org Id
              * Format: uuid
              */
             org_id: string;
+        };
+        /**
+         * AudienceIn
+         * @description Who an announcement goes to: everyone, or any mix of cohorts, organisations and people.
+         *
+         *     With ``everyone`` true the three lists must be empty; with it false at least
+         *     one id is needed.
+         */
+        AudienceIn: {
+            /** Cohort Ids */
+            cohort_ids?: string[];
+            /**
+             * Everyone
+             * @default false
+             */
+            everyone: boolean;
+            /** Org Ids */
+            org_ids?: string[];
+            /** User Ids */
+            user_ids?: string[];
         };
         /**
          * BulkCohort
@@ -502,6 +1424,20 @@ export interface components {
              * Format: uuid
              */
             org_id: string;
+            /** User Ids */
+            user_ids: string[];
+        };
+        /**
+         * BulkFeatures
+         * @description Body of ``POST /api/v1/ops/people/features``: the same settings for every subject.
+         */
+        BulkFeatures: {
+            /** Evidence Search */
+            evidence_search: boolean | null;
+            /** Options Scoping */
+            options_scoping: boolean | null;
+            /** Theory Of Change */
+            theory_of_change: boolean | null;
             /** User Ids */
             user_ids: string[];
         };
@@ -548,6 +1484,7 @@ export interface components {
          *         people: How many people are in it.
          *         task_quota_per_year: Its task-quota override, or ``None`` (inherit).
          *         runs_per_user: Its run-cap override, or ``None`` (inherit).
+         *         features: Its own feature settings.
          */
         CohortOut: {
             /**
@@ -564,6 +1501,7 @@ export interface components {
             description?: string | null;
             /** Ends On */
             ends_on?: string | null;
+            features: components["schemas"]["FeatureSettings"];
             /** Links */
             links: string[];
             /** Name */
@@ -609,10 +1547,306 @@ export interface components {
             /** Starts On */
             starts_on?: string | null;
         };
+        /**
+         * DraftAudience
+         * @description A draft's audience: the same fields as :class:`AudienceIn`, with no rule yet.
+         *
+         *     A draft is unfinished, so it may name no one, or both everyone and some ids;
+         *     the send checks the choice.
+         */
+        DraftAudience: {
+            /** Cohort Ids */
+            cohort_ids?: string[];
+            /**
+             * Everyone
+             * @default false
+             */
+            everyone: boolean;
+            /** Org Ids */
+            org_ids?: string[];
+            /** User Ids */
+            user_ids?: string[];
+        };
+        /**
+         * FeatureAccessOut
+         * @description Whether one feature is on for one person, and where that answer came from.
+         *
+         *     Args:
+         *         key: The feature key.
+         *         enabled: Whether the person has the feature.
+         *         source: The setting that decided it: the person's own, a named cohort's,
+         *             a named organisation's, or the default.
+         */
+        FeatureAccessOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Key */
+            key: string;
+            source: components["schemas"]["LimitSourceOut"];
+        };
+        /**
+         * FeatureDefaultOut
+         * @description One feature's row in the Defaults section of the Features page.
+         *
+         *     Args:
+         *         key: The feature key.
+         *         enabled: The default: the stored one, else the starting default.
+         *         people_with_access: People who have the feature after every setting,
+         *             deactivated people not counted.
+         *         people: Every person who is not deactivated.
+         */
+        FeatureDefaultOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Key */
+            key: string;
+            /** People */
+            people: number;
+            /** People With Access */
+            people_with_access: number;
+        };
+        /**
+         * FeatureDefaultSet
+         * @description Body of ``POST /api/v1/ops/features/{feature}/default``: on or off, never inherit.
+         */
+        FeatureDefaultSet: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * FeatureOrderSet
+         * @description Body of ``POST /api/v1/ops/features/order``: every feature key once, in the new order.
+         */
+        FeatureOrderSet: {
+            /** Features */
+            features: string[];
+        };
+        /**
+         * FeatureSettings
+         * @description One subject's own setting for every feature (ADR 0052).
+         *
+         *     ``True`` is on, ``False`` is off, ``None`` is no setting: the subject
+         *     inherits. In a request every feature is sent, so a body that leaves one out
+         *     is refused rather than clearing it by accident. In an answer it is what the
+         *     person, cohort or organisation has stored.
+         */
+        FeatureSettings: {
+            /** Evidence Search */
+            evidence_search: boolean | null;
+            /** Options Scoping */
+            options_scoping: boolean | null;
+            /** Theory Of Change */
+            theory_of_change: boolean | null;
+        };
+        /**
+         * FeatureSubjectOut
+         * @description A person, cohort or organisation with at least one setting of its own.
+         *
+         *     Args:
+         *         kind: ``person``, ``cohort`` or ``organisation``.
+         *         id: The person's user id, or the cohort's or organisation's id.
+         *         name: The display name.
+         *         email: The person's stored address; ``None`` for the other kinds.
+         *         people: The cohort's or organisation's member count; ``None`` for a person.
+         *         features: Its own settings.
+         */
+        FeatureSubjectOut: {
+            /** Email */
+            email?: string | null;
+            features: components["schemas"]["FeatureSettings"];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "cohort" | "organisation";
+            /** Name */
+            name: string;
+            /** People */
+            people?: number | null;
+        };
+        /**
+         * FeaturesOut
+         * @description Answer to ``GET /api/v1/ops/features`` and to the default and order writes.
+         *
+         *     Args:
+         *         features: Every feature in its order on the New page, with its default
+         *             and counts.
+         *         subjects: Every subject with a setting: organisations, then cohorts,
+         *             then people, each by name.
+         */
+        FeaturesOut: {
+            /** Features */
+            features: components["schemas"]["FeatureDefaultOut"][];
+            /** Subjects */
+            subjects: components["schemas"]["FeatureSubjectOut"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * ImportCheck
+         * @description Body of ``POST /api/v1/ops/people/import-check``: the text of a people file.
+         *
+         *     The size rule (:data:`IMPORT_CHARACTERS_MAX`) answers as a file error; the
+         *     field bound here only stops a body far beyond it.
+         */
+        ImportCheck: {
+            /** Csv */
+            csv: string;
+        };
+        /**
+         * ImportCheckOut
+         * @description Answer to the file check: the good lines and the faults, in file order.
+         */
+        ImportCheckOut: {
+            /** Errors */
+            errors: components["schemas"]["ImportProblem"][];
+            /** Rows */
+            rows: components["schemas"]["ImportRow"][];
+        };
+        /**
+         * ImportProblem
+         * @description One fault in a people file.
+         *
+         *     Args:
+         *         line: The file line where the faulty record starts, or ``None`` for a
+         *             fault of the whole file.
+         *         message: A sentence for the operator.
+         */
+        ImportProblem: {
+            /** Line */
+            line?: number | null;
+            /** Message */
+            message: string;
+        };
+        /**
+         * ImportRow
+         * @description One good line of a people file.
+         *
+         *     Args:
+         *         line: The file line where the record starts; the header is line 1.
+         *         email: The address, lower-cased.
+         *         display_name: The name.
+         */
+        ImportRow: {
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string;
+            /** Line */
+            line: number;
+        };
+        /**
+         * InviteLinkCreate
+         * @description Body of ``POST /api/v1/ops/invite-links``.
+         *
+         *     Args:
+         *         label: The operator's name for the link.
+         *         max_uses: How many requests the link may redeem.
+         *         expires_at: When it stops working, with its time zone.
+         *         org_id: The organisation a redeemed request joins.
+         *         allowed_domains: The email domains the link accepts, one each; the
+         *             command lower-cases them and refuses none, more than ten or a repeat.
+         */
+        InviteLinkCreate: {
+            /** Allowed Domains */
+            allowed_domains: string[];
+            /** Cohort Ids */
+            cohort_ids?: string[];
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Label */
+            label: string;
+            /** Max Uses */
+            max_uses: number;
+            /**
+             * Org Id
+             * Format: uuid
+             */
+            org_id: string;
+        };
+        /**
+         * InviteLinkOut
+         * @description One invite link as the Invite links page lists it.
+         *
+         *     Args:
+         *         invite_link_id: The link's identity.
+         *         label: The operator's name for it.
+         *         organisation: The organisation a redeemed request joins.
+         *         cohorts: The cohorts a redeemed person joins.
+         *         allowed_domains: The email domains it accepts.
+         *         max_uses: How many requests it may redeem.
+         *         uses: How many it has redeemed.
+         *         expires_at: When it stops working.
+         *         revoked_at: When an operator revoked it, or ``None``.
+         *         created_at: When it was made.
+         *         state: See :data:`InviteLinkStateOut`.
+         *         url: The full web address with the code in its fragment. Ops pages only.
+         */
+        InviteLinkOut: {
+            /** Allowed Domains */
+            allowed_domains: string[];
+            /** Cohorts */
+            cohorts: components["schemas"]["CohortRef"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Invite Link Id
+             * Format: uuid
+             */
+            invite_link_id: string;
+            /** Label */
+            label: string;
+            /** Max Uses */
+            max_uses: number;
+            organisation: components["schemas"]["OrganisationRef"];
+            /** Revoked At */
+            revoked_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "expired" | "full" | "revoked";
+            /** Url */
+            url: string;
+            /** Uses */
+            uses: number;
+        };
+        /**
+         * InviteLinkUpdate
+         * @description Body of ``POST /api/v1/ops/invite-links/{invite_link_id}``: the fields that may change.
+         *
+         *     Send only the values to change; a value left out keeps the stored one, and
+         *     a body with none is refused. The command checks a sent use limit or end
+         *     against the link rules, so a refusal reads as the pages word it.
+         *
+         *     Args:
+         *         label: The operator's name for the link.
+         *         max_uses: How many requests the link may redeem.
+         *         expires_at: When it stops working, with its time zone.
+         */
+        InviteLinkUpdate: {
+            /** Expires At */
+            expires_at?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Max Uses */
+            max_uses?: number | null;
         };
         /**
          * LimitSourceOut
@@ -672,6 +1906,7 @@ export interface components {
          *         runs_per_user: Its run-cap override, or ``None`` (inherit).
          *         domains: Email domains that join it by self-signup (contract C1).
          *             Read-only on the ops pages; the CLI edits the table.
+         *         features: Its own feature settings.
          */
         OrganisationOut: {
             /**
@@ -681,6 +1916,7 @@ export interface components {
             created_at: string;
             /** Domains */
             domains: string[];
+            features: components["schemas"]["FeatureSettings"];
             /** Name */
             name: string;
             /**
@@ -719,9 +1955,14 @@ export interface components {
          *     The organisation is required (contract B4): a browser-created account is
          *     never unenrolled. The route calls the ensure-account command, so an
          *     address that already has an unenrolled account is enrolled without a
-         *     second invitation.
+         *     second invitation. The person joins each cohort in ``cohort_ids``. The
+         *     address and name follow :func:`validate_person_fields`. With
+         *     ``reactivate`` false (a people-file run) a deactivated person is refused
+         *     with the ``deactivated`` code, not turned back on.
          */
         PersonCreate: {
+            /** Cohort Ids */
+            cohort_ids?: string[];
             /** Display Name */
             display_name: string;
             /** Email */
@@ -731,6 +1972,11 @@ export interface components {
              * Format: uuid
              */
             org_id: string;
+            /**
+             * Reactivate
+             * @default true
+             */
+            reactivate: boolean;
         };
         /**
          * PersonCreatedOut
@@ -776,6 +2022,9 @@ export interface components {
          *         last_task_at: When they created their latest task, or ``None``.
          *         limits: The limits that apply after resolution.
          *         cohorts: The cohorts they are in, by name.
+         *         features: Their own feature settings.
+         *         feature_access: Each feature after every setting, with its source, in
+         *             the order of the New page.
          */
         PersonOut: {
             /** Cohorts */
@@ -791,6 +2040,9 @@ export interface components {
             display_name: string;
             /** Email */
             email?: string | null;
+            /** Feature Access */
+            feature_access: components["schemas"]["FeatureAccessOut"][];
+            features: components["schemas"]["FeatureSettings"];
             /** First Signed In At */
             first_signed_in_at?: string | null;
             /** Invited At */
@@ -826,6 +2078,33 @@ export interface components {
             task_quota_per_year: number | null;
         };
         /**
+         * RequestInvite
+         * @description Why a waiting request that arrived through an invite link has no account yet.
+         *
+         *     Args:
+         *         label: The link's label; ``None`` when no link has the request's code.
+         *         reason: ``unknown_code``, ``wrong_domain``, ``expired``, ``full``,
+         *             ``revoked``, ``next_run`` (the sweep takes it at its next run) or
+         *             ``retry_wait`` (the last try failed; the sweep tries again in a few
+         *             minutes).
+         *         org_id: The organisation the link puts a person in; ``None`` when no
+         *             link has the code. The approve dialog starts from it.
+         *         cohort_ids: The cohorts the link adds a person to.
+         */
+        RequestInvite: {
+            /** Cohort Ids */
+            cohort_ids?: string[];
+            /** Label */
+            label?: string | null;
+            /** Org Id */
+            org_id?: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "unknown_code" | "wrong_domain" | "expired" | "full" | "revoked" | "next_run" | "retry_wait";
+        };
+        /**
          * RequestOut
          * @description One waitlist row as the Requests page shows it.
          *
@@ -841,6 +2120,9 @@ export interface components {
          *         account_created_at: When the row was stamped.
          *         note: For ``check``, which organisation the address already belongs
          *             to; otherwise ``None``.
+         *         invite: For a waiting request that carries an invite code, the link's
+         *             label and why it has no account yet; otherwise ``None``. The code
+         *             itself is never in the answer.
          */
         RequestOut: {
             /** Account Created At */
@@ -859,6 +2141,7 @@ export interface components {
              * Format: uuid
              */
             entry_id: string;
+            invite?: components["schemas"]["RequestInvite"] | null;
             /** Name */
             name: string;
             /** Note */
@@ -926,6 +2209,368 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_drafts_api_v1_ops_announcement_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftSummaryOut"][];
+                };
+            };
+        };
+    };
+    create_draft_api_v1_ops_announcement_drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementDraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_ops_announcement_drafts__draft_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_draft_api_v1_ops_announcement_drafts__draft_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementDraftSaveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_draft_api_v1_ops_announcement_drafts__draft_id__delete: {
+        parameters: {
+            query: {
+                version: number;
+            };
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_image_api_v1_ops_announcement_images_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementImageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_announcements_api_v1_ops_announcements_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementsOut"];
+                };
+            };
+        };
+    };
+    send_announcement_api_v1_ops_announcements_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementSendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementCreatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_recipients_api_v1_ops_announcements_recipients_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementRecipientsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementRecipientsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_test_api_v1_ops_announcements_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementTestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_announcement_api_v1_ops_announcements__announcement_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                announcement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_announcement_api_v1_ops_announcements__announcement_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                announcement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_cohorts_api_v1_ops_cohorts_get: {
         parameters: {
             query?: never;
@@ -1043,6 +2688,41 @@ export interface operations {
             };
         };
     };
+    set_cohort_features_api_v1_ops_cohorts__cohort_id__features_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_cohort_quota_api_v1_ops_cohorts__cohort_id__quota_post: {
         parameters: {
             query?: never;
@@ -1065,6 +2745,213 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CohortOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_features_api_v1_ops_features_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturesOut"];
+                };
+            };
+        };
+    };
+    set_feature_order_api_v1_ops_features_order_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureOrderSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_feature_default_api_v1_ops_features__feature__default_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feature: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureDefaultSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_invite_links_api_v1_ops_invite_links_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteLinkOut"][];
+                };
+            };
+        };
+    };
+    create_invite_link_api_v1_ops_invite_links_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteLinkCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteLinkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_invite_link_api_v1_ops_invite_links__invite_link_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteLinkUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteLinkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_invite_link_api_v1_ops_invite_links__invite_link_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteLinkOut"];
                 };
             };
             /** @description Validation Error */
@@ -1148,6 +3035,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_organisation_features_api_v1_ops_organisations__org_id__features_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeatureSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -1411,6 +3333,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BulkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_people_features_api_v1_ops_people_features_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkFeatures"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_people_import_api_v1_ops_people_import_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportCheck"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportCheckOut"];
                 };
             };
             /** @description Validation Error */

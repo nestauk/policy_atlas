@@ -21,7 +21,7 @@ from policy_atlas.core.model_routes import ROUTE_FILE, Route, load_route
 # before (the provider default, probed 2026-11-02); "none" where the route knob gave
 # it to Terra; "high" where a module hard-coded it (classify and the two finding vetters
 # moved to "medium" in Phase 5 on replay evidence); "low" on the two steps still on the
-# frontier tier (longlist_shortlist, longlist_discover) because gpt-6.1-sol refuses
+# frontier tier (longlist_shortlist, longlist_discover) because gpt-6.2-sol refuses
 # "none" (owner, 2026-11-01); the other eleven former frontier steps carry the tier and
 # effort the owner chose from the frontier replay on 2026-11-02 (Phase 5 step 1b).
 # Changing a value here is a deliberate behaviour change, never a side effect.
@@ -52,6 +52,29 @@ STEP_TIER_AND_EFFORT: dict[str, tuple[str, str]] = {
     "longlist_assign": ("fast", "medium"),
     "option_profile_fold": ("fast", "medium"),
     "option_profile_place_sentences": ("fast", "medium"),
+    "first_read": ("fast", "low"),
+    "longlist_status": ("standard", "medium"),
+    "baseline_search_plan": ("standard", "medium"),
+    "measures_ledger_part": ("standard", "medium"),
+    "measures_ledger_merge": ("standard", "medium"),
+    "baseline_analyst": ("standard", "high"),
+    "baseline_write": ("frontier", "medium"),
+    "baseline_write_repair": ("standard", "medium"),
+    "option_search_plan": ("standard", "low"),
+    "option_screen": ("fast", "low"),
+    "scheme_ledger": ("standard", "medium"),
+    "option_map": ("standard", "medium"),
+    "option_analyst": ("standard", "high"),
+    "option_chain_repair": ("standard", "low"),
+    "option_placement": ("standard", "low"),
+    "page_write": ("standard", "medium"),
+    "page_write_repair": ("standard", "medium"),
+    "page_write_summary_repair": ("standard", "medium"),
+    "option_preferences": ("standard", "low"),
+    "scoping_report": ("frontier", "medium"),
+    "scoping_report_repair": ("standard", "medium"),
+    "scoping_report_summary_repair": ("standard", "medium"),
+    "baseline_write_summary_repair": ("standard", "medium"),
     "classify_document": ("fast", "medium"),
     "extract_vet_iof_findings": ("fast", "medium"),
     "extract_vet_icf_findings": ("fast", "medium"),
@@ -108,12 +131,12 @@ TIER_MODELS = {
     "openai-direct": {
         "fast": "gpt-6-luna",
         "standard": "gpt-6.1-terra",
-        "frontier": "gpt-6.1-sol",
+        "frontier": "gpt-6.2-sol",
     },
     "bedrock": {
         "fast": "global.openai.gpt-6-luna",
         "standard": "global.openai.gpt-6.1-terra",
-        "frontier": "global.openai.gpt-6.1-sol",
+        "frontier": "global.openai.gpt-6.2-sol",
     },
 }
 TIER_MODELS["bedrock-claude"] = TIER_MODELS["bedrock"]
@@ -167,6 +190,29 @@ STEP_TIMEOUT_S: dict[str, float] = {
     "task_agent_toc": 180.0,
     "task_title": 20.0,
     "shortlist_note": 30.0,
+    "first_read": 120.0,
+    "longlist_status": 300.0,
+    "baseline_search_plan": 300.0,
+    "measures_ledger_part": 240.0,
+    "measures_ledger_merge": 900.0,
+    "baseline_analyst": 480.0,
+    "baseline_write": 600.0,
+    "baseline_write_repair": 180.0,
+    "option_search_plan": 300.0,
+    "option_screen": 120.0,
+    "scheme_ledger": 600.0,
+    "option_map": 600.0,
+    "option_analyst": 480.0,
+    "option_chain_repair": 300.0,
+    "option_placement": 300.0,
+    "page_write": 600.0,
+    "page_write_repair": 180.0,
+    "page_write_summary_repair": 180.0,
+    "option_preferences": 300.0,
+    "scoping_report": 600.0,
+    "scoping_report_repair": 180.0,
+    "scoping_report_summary_repair": 180.0,
+    "baseline_write_summary_repair": 180.0,
     "chat_title": 20.0,
 }
 
@@ -186,7 +232,7 @@ def test_every_step_resolves_todays_model_and_effort_on_every_route(name: str) -
     route = load_route(ROUTE_FILE, name, {})
     assert set(route.steps) == set(STEP_TIER_AND_EFFORT)
     # task 058 adds synthesise_section_emit, task_title, chat_title and shortlist_note
-    assert len(route.steps) == 74
+    assert len(route.steps) == 97
     for step, (tier, effort) in STEP_TIER_AND_EFFORT.items():
         assert route.model_for(step) == TIER_MODELS[name][tier], step
         if name == "bedrock" and step == "judge_grounding":
@@ -244,7 +290,7 @@ def test_bedrock_names_bedrock_models_and_cohere() -> None:
     assert route.model_for("synthesise_section_turn") == "global.openai.gpt-6.1-terra"
     assert route.model_for("task_agent_turn") == "global.openai.gpt-6.1-terra"
     assert route.model_for("task_agent_scoping_turn") == "global.openai.gpt-6.1-terra"
-    assert route.model_for("longlist_shortlist") == "global.openai.gpt-6.1-sol"
+    assert route.model_for("longlist_shortlist") == "global.openai.gpt-6.2-sol"
     assert route.model_for("longlist_assign") == "global.openai.gpt-6-luna"
     assert route.model_for("agent_decide") == "global.openai.gpt-6.1-terra"
     assert route.embeddings.backend == "cohere"
@@ -620,7 +666,7 @@ def test_every_module_constant_equals_the_default_route() -> None:
     from policy_atlas.options_scoping import scoping_backend
     from policy_atlas.runtime import agent_backend, chat_prompt, task_agent, task_agent_scoping
 
-    luna, terra, sol = "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol"
+    luna, terra, sol = "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"
     expected = {
         (classify_prompt, "CLASSIFY_MODEL"): luna,
         (screen_prompt, "SCREEN_MODEL"): luna,
@@ -708,4 +754,20 @@ def test_first_content_s_is_optional_and_a_route_may_override_it(tmp_path: Path)
     assert sorted(step for step in committed.steps if committed.first_content_for(step)) == [
         "toc_draft",
         "toc_report",
+    ]
+
+
+def test_stream_is_optional_true_or_false_and_set_on_the_three_long_writers(tmp_path: Path) -> None:
+    streamed = MINIMAL.replace("timeout_s = 120 }", "timeout_s = 120, stream = true }")
+    route = load_route(_write(tmp_path, "r.toml", streamed), "r", {})
+    assert route.streams("synthesis") is True
+    assert route.streams("screen") is False
+    bad = streamed.replace("stream = true", 'stream = "yes"')
+    with pytest.raises(RuntimeError, match="'stream' must be true or false"):
+        load_route(_write(tmp_path, "bad.toml", bad), "r", {})
+    committed = load_route(ROUTE_FILE, "bedrock", {})
+    assert [step for step in committed.steps if committed.streams(step)] == [
+        "baseline_write",
+        "page_write",
+        "scoping_report",
     ]

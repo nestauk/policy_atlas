@@ -88,7 +88,78 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
     OpenAIGroundingJudgeBackend,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
+from policy_atlas.options_scoping.assess.analyst_prompt import (
+    HappenedPaperWire,
+    build_option_analyst_brief,
+)
+from policy_atlas.options_scoping.assess.chain_repair_prompt import (
+    OptionChainRepairWire,
+    build_option_chain_repair_messages,
+)
+from policy_atlas.options_scoping.assess.map_prompt import (
+    OptionMapWire,
+    build_option_map_messages,
+)
+from policy_atlas.options_scoping.assess.page_prompt import (
+    OptionPageWire,
+    build_option_page_messages,
+)
+from policy_atlas.options_scoping.assess.placement_prompt import (
+    OptionPlacementWire,
+    build_option_placement_messages,
+)
+from policy_atlas.options_scoping.assess.preferences_prompt import (
+    OptionPreferencesWire,
+    build_option_preferences_messages,
+)
+from policy_atlas.options_scoping.assess.report_prompt import (
+    ScopingReportWire,
+    build_scoping_report_messages,
+)
+from policy_atlas.options_scoping.assess.scheme_ledger_prompt import (
+    SchemeLedgerWire,
+    build_scheme_ledger_messages,
+)
+from policy_atlas.options_scoping.assess.screen_prompt import (
+    OptionScreenWire,
+    build_option_screen_messages,
+)
+from policy_atlas.options_scoping.assess.search_plan_prompt import (
+    OptionSearchPlanWire,
+    build_option_search_plan_messages,
+)
+from policy_atlas.options_scoping.baseline.analyst_prompt import InPlacePaperWire
+from policy_atlas.options_scoping.baseline.ledger_prompt import (
+    MeasuresLedgerWire,
+    MeasuresMergeWire,
+    build_ledger_merge_messages,
+    build_ledger_part_messages,
+)
+from policy_atlas.options_scoping.baseline.search_plan_prompt import (
+    BaselineSearchPlanWire,
+    build_baseline_search_plan_messages,
+)
+from policy_atlas.options_scoping.baseline.write_prompt import (
+    BaselineWire,
+    build_baseline_write_messages,
+)
+from policy_atlas.options_scoping.reads.analyst_prompt import (
+    AnalystBrief,
+    build_analyst_messages,
+)
+from policy_atlas.options_scoping.reads.first_read_prompt import build_first_read_messages
+from policy_atlas.options_scoping.reads.reads_backend import OpenAIReadsBackend
+from policy_atlas.options_scoping.reads.repair_prompt import (
+    SummaryRepairWire,
+    WrittenRepairWire,
+    build_summary_repair_messages,
+    build_written_repair_messages,
+)
 from policy_atlas.options_scoping.scoping_backend import OpenAILonglistBackend
+from policy_atlas.options_scoping.status.longlist_status_prompt import (
+    LonglistStatusWire,
+    build_longlist_status_messages,
+)
 from policy_atlas.options_scoping.suggest.suggest_prompt import SuggestPlanContext
 from policy_atlas.runtime.agent_backend import OpenAIAgentBackend
 from policy_atlas.runtime.chat_backend_openai import OpenAIChatBackend
@@ -276,7 +347,9 @@ _PLAN: dict[str, object] = {
     "target_unit": "Local authorities",
     "outcomes": ["Rough sleeping counts"],
 }
-_BASELINE = [("What the evidence says", "Housing First reduces homelessness.")]
+_BASELINE = (
+    '<section title="What the evidence says">\nHousing First reduces homelessness.\n</section>'
+)
 _OPTIONS: list[dict[str, object]] = [
     {"id": "opt-1", "name": "Housing First", "description": "Permanent housing first."}
 ]
@@ -405,6 +478,10 @@ def _task_agent() -> OpenAITaskAgentBackend:
 
 def _longlist() -> OpenAILonglistBackend:
     return OpenAILonglistBackend(API_KEY)
+
+
+def _reads() -> OpenAIReadsBackend:
+    return OpenAIReadsBackend(API_KEY)
 
 
 def _toc() -> OpenAITocBackend:
@@ -602,7 +679,7 @@ ENTRIES: tuple[Entry, ...] = (
         "A rent guarantee", question="Q?", target_unit="Councils", outcomes=["Fewer evictions"]
     )),
     Entry("agent_suggest", "", lambda: _agent().suggest_options(
-        plan=_SUGGEST_PLAN, baseline_sections=_BASELINE, linked_reports=[]
+        plan=_SUGGEST_PLAN, baseline=_BASELINE, linked_reports=[]
     )),
     Entry("task_agent_turn", "", lambda: _task_agent().turn(
         EVIDENCE_SEARCH_TASK_AGENT, _TURNS, None
@@ -624,7 +701,7 @@ ENTRIES: tuple[Entry, ...] = (
     )),
     # Options scoping
     Entry("longlist_discover", "", lambda: _longlist().discover(
-        plan=_PLAN, baseline_sections=_BASELINE, seeds=[], digest=_RECORDS, target_size=10,
+        plan=_PLAN, baseline=_BASELINE, seeds=[], digest=_RECORDS, target_size=10,
         max_new=5,
     )),
     Entry("longlist_assign", "", lambda: _longlist().assign(options=_OPTIONS, records=_RECORDS)),
@@ -635,11 +712,11 @@ ENTRIES: tuple[Entry, ...] = (
         themes=[{"label": "Housing", "description": "Housing."}], records=_RECORDS
     )),
     Entry("longlist_type", "", lambda: _longlist().type_options(
-        options=_OPTIONS, plan=_PLAN, baseline_sections=_BASELINE
+        options=_OPTIONS, plan=_PLAN, baseline=_BASELINE
     )),
     Entry("longlist_constrain", "", lambda: _longlist().constrain(
         plan=_PLAN,
-        baseline_sections=_BASELINE,
+        baseline=_BASELINE,
         requirements=[{"id": "r1", "text": "Within budget"}],
         preferences=[],
         options=_OPTIONS,
@@ -661,13 +738,13 @@ ENTRIES: tuple[Entry, ...] = (
         changes=[],
     )),
     Entry("option_profile_line", "", lambda: _longlist().profile_line(
-        line_key="cost", plan=_PLAN, where=None, baseline_sections=_BASELINE, options=_OPTIONS
+        line_key="cost", plan=_PLAN, where=None, baseline=_BASELINE, options=_OPTIONS
     )),
     Entry("option_profile_potential_impact", "", lambda: _longlist().profile_potential_impact(
-        plan=_PLAN, baseline_sections=_BASELINE, options=_OPTIONS
+        plan=_PLAN, baseline=_BASELINE, options=_OPTIONS
     )),
     Entry("option_profile_ambition", "", lambda: _longlist().profile_ambition(
-        plan=_PLAN, baseline_sections=_BASELINE, options=_OPTIONS
+        plan=_PLAN, baseline=_BASELINE, options=_OPTIONS
     )),
     Entry("option_profile_setting", "", lambda: _longlist().profile_setting(
         plan=_PLAN, options=_OPTIONS
@@ -680,6 +757,203 @@ ENTRIES: tuple[Entry, ...] = (
         plan=_PLAN,
         vocabulary={"measures": ["Rough sleeping"], "tried_on": ["Adults"]},
         places=[{"place": "Finland", "records": []}],
+    )),
+    Entry("first_read", "", lambda: _reads().first_read(build_first_read_messages(
+        question="What reduces rough sleeping?",
+        where="England",
+        focus="the current situation",
+        title="Housing First evaluation",
+        year="2023",
+        publisher="publisher not known",
+        text_kind="abstract only",
+        numbered_text="1| Housing First evaluation\n2| An RCT.",
+    ))),
+    # The options-scoping baseline chain
+    Entry("baseline_search_plan", "", lambda: _reads().structured(
+        step="baseline_search_plan",
+        messages=build_baseline_search_plan_messages(
+            question="What reduces rough sleeping?", where="England",
+            outcomes=["Fewer people sleeping rough"], today="2026-11-30",
+        ),
+        wire=BaselineSearchPlanWire, max_output_tokens=6_000, prompt_version="v1",
+    )),
+    Entry("measures_ledger_part", "", lambda: _reads().structured(
+        step="measures_ledger_part",
+        messages=build_ledger_part_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            notes_json="[]",
+        ),
+        wire=MeasuresLedgerWire, max_output_tokens=16_000, prompt_version="v1",
+    )),
+    Entry("measures_ledger_merge", "", lambda: _reads().structured(
+        step="measures_ledger_merge",
+        messages=build_ledger_merge_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            rows_json="[]",
+        ),
+        wire=MeasuresMergeWire, max_output_tokens=16_000, prompt_version="v1",
+    )),
+    Entry("baseline_analyst", "", lambda: _reads().analyst_turn(
+        step="baseline_analyst",
+        opening=build_analyst_messages(
+            brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: What is in place?")
+        ),
+        transcript=[],
+        wire=InPlacePaperWire,
+        final_message=None,
+        prompt_version="v1",
+    )),
+    Entry("baseline_analyst", "final", lambda: _reads().analyst_turn(
+        step="baseline_analyst",
+        opening=build_analyst_messages(
+            brief=AnalystBrief(shared="TODAY: 2026-11-30", own="YOUR QUESTION: What is in place?")
+        ),
+        transcript=[
+            {"tool": "catalogue", "arguments": {}, "result": {"documents": []}},
+        ],
+        wire=InPlacePaperWire,
+        final_message="No more tool calls are available.",
+        prompt_version="v1",
+    )),
+    Entry("baseline_write", "", lambda: _reads().structured(
+        step="baseline_write",
+        messages=build_baseline_write_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            papers="QUESTION: Now?\n\nA paper.", drivers_json="[]", ledger_json="[]",
+        ),
+        wire=BaselineWire, max_output_tokens=32_000, prompt_version="v1",
+    )),
+    Entry("baseline_write_repair", "", lambda: _reads().structured(
+        step="baseline_write_repair",
+        messages=build_written_repair_messages(sentences_json="[]"),
+        wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("baseline_write_summary_repair", "", lambda: _reads().structured(
+        step="baseline_write_summary_repair",
+        messages=build_summary_repair_messages(summaries_json="[]"),
+        wire=SummaryRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("longlist_status", "", lambda: _reads().structured(
+        step="longlist_status",
+        messages=build_longlist_status_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            powers_json="[]", measures_json="[]",
+            options_json='[{"id": "O001", "name": "Housing First", "description": "Housing."}]',
+        ),
+        wire=LonglistStatusWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    # One option's assessment
+    Entry("option_search_plan", "", lambda: _reads().structured(
+        step="option_search_plan",
+        messages=build_option_search_plan_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            option="Housing First. Homes first, then support.", status="Not yet checked.",
+            longlist_findings="## Housing First", baseline="No baseline sections.",
+        ),
+        wire=OptionSearchPlanWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("option_screen", "", lambda: _reads().structured(
+        step="option_screen",
+        messages=build_option_screen_messages(
+            question="What reduces rough sleeping?", where="England",
+            option="Housing First.", mechanism="Homes first.", relatives_json="[]",
+            documents_json='[{"id": "D00000001", "title": "Housing First evaluation"}]',
+        ),
+        wire=OptionScreenWire, max_output_tokens=6_000, prompt_version="v1",
+    )),
+    Entry("scheme_ledger", "", lambda: _reads().structured(
+        step="scheme_ledger",
+        messages=build_scheme_ledger_messages(
+            option="Housing First.", mechanism="Homes first.", relatives_json="[]",
+            records_json="[]",
+        ),
+        wire=SchemeLedgerWire, max_output_tokens=16_000, prompt_version="v1",
+    )),
+    Entry("option_map", "", lambda: _reads().structured(
+        step="option_map",
+        messages=build_option_map_messages(
+            question="What reduces rough sleeping?", where="England",
+            option="Housing First.", catalogue_json="[]",
+        ),
+        wire=OptionMapWire, max_output_tokens=12_000, prompt_version="v1",
+    )),
+    Entry("option_analyst", "", lambda: _reads().analyst_turn(
+        step="option_analyst",
+        opening=build_analyst_messages(brief=build_option_analyst_brief(
+            kind="happened", question="What reduces rough sleeping?", where="England",
+            today="2026-11-30", option="Housing First.", mechanism="Homes first.",
+            status="Not yet checked.", baseline="No baseline sections.",
+            counts="0 documents held.", ledger_json="{}", map_json="{}",
+        )),
+        transcript=[],
+        wire=HappenedPaperWire,
+        final_message=None,
+        prompt_version="v1",
+    )),
+    Entry("option_chain_repair", "", lambda: _reads().structured(
+        step="option_chain_repair",
+        messages=build_option_chain_repair_messages(
+            option="Housing First.", chain_json='{"boxes": [], "links": [], "leap": "s1"}',
+            problems_json='["there is no success pathway"]',
+        ),
+        wire=OptionChainRepairWire, max_output_tokens=4_000, prompt_version="v1",
+    )),
+    Entry("option_placement", "", lambda: _reads().structured(
+        step="option_placement",
+        messages=build_option_placement_messages(
+            option="Housing First.", step='{"id": "s1", "sentence": "If homes, then tenancies."}',
+            documents_json='[{"id": "D00000001", "card": "An evaluation.", "notes": []}]',
+        ),
+        wire=OptionPlacementWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("page_write", "", lambda: _reads().structured(
+        step="page_write",
+        messages=build_option_page_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            option="Housing First.", status="Not yet checked.", baseline="No baseline sections.",
+            ledger_json="{}", chain_json="{}", papers="QUESTION: What is it?\n\nA paper.",
+            flagged=[],
+        ),
+        wire=OptionPageWire, max_output_tokens=32_000, prompt_version="v1",
+    )),
+    Entry("page_write_repair", "", lambda: _reads().structured(
+        step="page_write_repair",
+        messages=build_written_repair_messages(sentences_json="[]"),
+        wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("page_write_summary_repair", "", lambda: _reads().structured(
+        step="page_write_summary_repair",
+        messages=build_summary_repair_messages(summaries_json="[]"),
+        wire=SummaryRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("option_preferences", "", lambda: _reads().structured(
+        step="option_preferences",
+        messages=build_option_preferences_messages(
+            where="England", option="Housing First.",
+            preferences_json='[{"id": "pref-1", "preference": "Low cost."}]',
+            findings="A paper.",
+        ),
+        wire=OptionPreferencesWire, max_output_tokens=3_000, prompt_version="v1",
+    )),
+    Entry("scoping_report", "", lambda: _reads().structured(
+        step="scoping_report",
+        messages=build_scoping_report_messages(
+            question="What reduces rough sleeping?", where="England", today="2026-11-30",
+            outcomes_json='["Fewer people sleep rough."]', baseline_full="No baseline sections.",
+            options='<option id="O1" name="Housing First">A page.</option>',
+            failed_json="[]", flagged=[],
+        ),
+        wire=ScopingReportWire, max_output_tokens=32_000, prompt_version="v1",
+    )),
+    Entry("scoping_report_repair", "", lambda: _reads().structured(
+        step="scoping_report_repair",
+        messages=build_written_repair_messages(sentences_json="[]"),
+        wire=WrittenRepairWire, max_output_tokens=8_000, prompt_version="v1",
+    )),
+    Entry("scoping_report_summary_repair", "", lambda: _reads().structured(
+        step="scoping_report_summary_repair",
+        messages=build_summary_repair_messages(summaries_json="[]"),
+        wire=SummaryRepairWire, max_output_tokens=8_000, prompt_version="v1",
     )),
     # Theory of change
     Entry("toc_draft", "", lambda: _toc().draft(plan=_PLAN, existing_theory=None)),

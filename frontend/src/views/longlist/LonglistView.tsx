@@ -7,6 +7,7 @@ import { useLonglist, useOptions, usePlan, useTask } from "../../api/queries";
 import { actionFailedNotice } from "../../lib/errors";
 import { Figures } from "../../lib/figures";
 import { scrub } from "../../lib/scrub";
+import { useDocumentTitle } from "../../lib/title";
 import { countOf } from "../../lib/vocabulary";
 import { Button } from "../../ui/brand/Button";
 import { StatusMark } from "../../ui/brand/Card";
@@ -21,6 +22,9 @@ import { OutlineSwitch } from "../../ui/brand/OutlineSwitch";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
 import { GroupCount, GroupName } from "./GroupHeading";
+import { OptionStatusLines } from "./OptionStatusLines";
+import { AssessmentLine } from "./assessmentParts";
+import { ALREADY_IN_PLACE } from "../../ui/brand/measures";
 import { useOpenAtTop } from "../../lib/openAtTop";
 import { InfoHint } from "../../ui/brand/InfoHint";
 import { usePublicView } from "../publicView";
@@ -317,6 +321,8 @@ function OptionRow({
           {row.description !== "" && (
             <p className={cn("max-w-[44em] text-body", excluded ? "text-grey" : "text-ink")}>{scrub(row.description)}</p>
           )}
+          {summary !== null && <OptionStatusLines option={summary} muted={excluded} className="mt-1" />}
+          {summary !== null && <AssessmentLine taskId={taskId} optionId={row.id} assessment={summary.assessment} className="mt-1" />}
           {fields.length > 0 && (
             <p className={cn("mt-0.5 max-w-[44em] text-meta text-grey", (lands("meta") || lands("lever")) && "anim-swap-in")}>
               {fields.map((field, index) => (
@@ -433,6 +439,7 @@ type GroupAction = { label: string; include: boolean; tooltip?: string; disabled
 export function Longlist({ taskId, longlist: finished }: { taskId: string; longlist?: LonglistOut }) {
   const building = finished === undefined;
   const task = useTask(taskId);
+  useDocumentTitle(task.data?.name, "Longlist");
   // The public link reads the list; it adds nothing. The plan is
   // an owner-only read: asking for it without a sign-in sends the reader to
   // sign in, so the public link never asks.
@@ -531,9 +538,14 @@ export function Longlist({ taskId, longlist: finished }: { taskId: string; longl
     for (const id of theme.option_ids ?? []) themeOfOption.set(id, theme.name);
   }
 
+  // The finished list's options already in place here sit in their own
+  // group at its foot, out of their themes and levers.
+  const inPlace = (row: BuildingRow) => !building && row.summary?.status === "in_place";
+  const includedRows = layout.groups.flatMap((group) => group.rows);
+  const inPlaceRows = shortlistedFirst(includedRows.filter(inPlace), (row) => row.shortlisted);
+  const groupedRows = includedRows.filter((row) => !inPlace(row));
   // By lever type (the finished list only): the taxonomy's own one-line
   // definition under each heading; the meta adds how many themes it spans.
-  const includedRows = layout.groups.flatMap((group) => group.rows);
   const leverDefinitions = new Map(
     (longlist?.lever_type_definitions ?? []).map((lever) => [lever.key, definitionSentence(lever.definition)]),
   );
@@ -541,7 +553,7 @@ export function Longlist({ taskId, longlist: finished }: { taskId: string; longl
   const byLever: Section[] = [
     ...leverTypes.map((lever) => {
       const rows = shortlistedFirst(
-        includedRows.filter((row) => row.summary?.primary_lever_type === lever).sort(byName),
+        groupedRows.filter((row) => row.summary?.primary_lever_type === lever).sort(byName),
         (row) => row.shortlisted,
       );
       return {
@@ -561,14 +573,15 @@ export function Longlist({ taskId, longlist: finished }: { taskId: string; longl
       title: OTHER_LEVER,
       description: "Options that no lever type on the list names; each says what it does instead.",
       rows: shortlistedFirst(
-        includedRows.filter((row) => row.summary?.primary_lever_type == null).sort(byName),
+        groupedRows.filter((row) => row.summary?.primary_lever_type == null).sort(byName),
         (row) => row.shortlisted,
       ),
     },
   ];
   // A theme the theming step has named shows its heading before any option
   // is in it.
-  const sections = (groupBy === "theme" ? layout.groups : byLever)
+  const byTheme = layout.groups.map((group) => ({ ...group, rows: group.rows.filter((row) => !inPlace(row)) }));
+  const sections = (groupBy === "theme" ? byTheme : byLever)
     .filter((group) => group.rows.length > 0 || group.named === true)
     .map((group, index) => ({ ...group, id: group.title === null ? "options" : sectionAnchor(group.title, index) }));
   const titled = sections.some((section) => section.title !== null);
@@ -620,13 +633,13 @@ export function Longlist({ taskId, longlist: finished }: { taskId: string; longl
   // is the included row's, the grouping saying what it says for both.
   const rowTheme = (row: BuildingRow) => (groupBy === "theme" ? null : (themeOfOption.get(row.id) ?? null));
 
-  const renderRow = (row: BuildingRow, flat: boolean, phrase = true) => (
+  const renderRow = (row: BuildingRow, flat: boolean, phrase = true, theme = rowTheme(row)) => (
     <OptionRow
       phrase={phrase}
       key={row.key}
       taskId={taskId}
       row={row}
-      theme={rowTheme(row)}
+      theme={theme}
       showLever={groupBy !== "lever"}
       controls={controls}
       rises={flat && arrives(`row:${row.key}`)}
@@ -669,7 +682,7 @@ export function Longlist({ taskId, longlist: finished }: { taskId: string; longl
       {/* The first screen is the title, the question, one count line and the
           options. */}
       <header className="mb-4">
-        <h1 ref={titleRef} tabIndex={-1} className={cn(REPORT_TITLE_CLASS, "outline-none")}>
+        <h1 ref={titleRef} tabIndex={-1} className={cn(REPORT_TITLE_CLASS, "outline-hidden")}>
           Longlist
         </h1>
         {question !== "Longlist" && (
@@ -803,6 +816,23 @@ export function Longlist({ taskId, longlist: finished }: { taskId: string; longl
             </GroupSection>
           ),
         )
+      )}
+      {/* Options already in place here: closed at first, still
+          shortlistable, each naming its theme as a lever heading does. */}
+      {mode === "list" && inPlaceRows.length > 0 && (
+        <GroupSection
+          key={sectionKey("already-in-place")}
+          id="already-in-place"
+          title={ALREADY_IN_PLACE}
+          count={groupCountWords(inPlaceRows.length, inPlaceRows.filter((row) => row.shortlisted).length)}
+          description=""
+          defaultOpen={allOpen.open}
+          onOpenChange={reportOpen("already-in-place")}
+        >
+          <ul role="list" className="mt-4 space-y-4">
+            {inPlaceRows.map((row) => renderRow(row, false, true, themeOfOption.get(row.id) ?? null))}
+          </ul>
+        </GroupSection>
       )}
       {/* The lever types no option uses, the last lever heading. */}
       {mode === "list" && groupBy === "lever" && uncoveredGroup}

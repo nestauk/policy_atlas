@@ -97,6 +97,8 @@ env -u VITE_WAF_CAPTCHA_SCRIPT_URL -u VITE_WAF_CAPTCHA_API_KEY \
 aws() {
   if [[ "$1 $2" == "wafv2 list-api-keys" ]]; then
     printf '%s\n' "$STUB_KEYS_JSON"
+  elif [[ "$1 $2" == "secretsmanager get-secret-value" ]]; then
+    printf '%s\n' "$STUB_SECRET_JSON"
   else
     echo "unexpected aws call: $*" >&2
     return 1
@@ -141,6 +143,46 @@ off_output="$(env -u AWS_REGION -u AWS_DEFAULT_REGION \
 if [[ "$off_output" != *"VITE_WAF_CAPTCHA_SCRIPT_URL="$'\n'* || "$off_output" == *"stale"* ]]; then
   echo "ERROR: CAPTCHA off did not unset inherited CAPTCHA values" >&2
   printf '%s\n' "$off_output" >&2
+  exit 1
+fi
+
+# PostHog on: the build gets the configured host and the token from the app secret.
+posthog_on_output="$(env -u AWS_REGION -u AWS_DEFAULT_REGION \
+  STUB_SECRET_JSON='{"POSTHOG_PROJECT_TOKEN":"phc_guard_test"}' \
+  PA_DEPLOY_POSTHOG_ONLY=1 PA_DEPLOY_GUARD_POSTHOG_HOST=https://eu.i.posthog.com \
+  bash "$deploy_script" update)"
+if [[ "$posthog_on_output" != *"VITE_POSTHOG_HOST=https://eu.i.posthog.com"$'\n'* || \
+      "$posthog_on_output" != *"VITE_POSTHOG_PROJECT_TOKEN=phc_guard_test"* ]]; then
+  echo "ERROR: PostHog on did not give the build the host and the token" >&2
+  printf '%s\n' "$posthog_on_output" >&2
+  exit 1
+fi
+
+# PostHog on, but the secret has no token: the deploy stops and names the field.
+stderr_file="$(mktemp "${TMPDIR:-/tmp}/policy-atlas-deploy-guard.XXXXXX")"
+set +e
+env -u AWS_REGION -u AWS_DEFAULT_REGION \
+  STUB_SECRET_JSON='{"OPENAI_API_KEY":"x"}' \
+  PA_DEPLOY_POSTHOG_ONLY=1 PA_DEPLOY_GUARD_POSTHOG_HOST=https://eu.i.posthog.com \
+  bash "$deploy_script" update >/dev/null 2>"$stderr_file"
+status=$?
+set -e
+if [[ $status -eq 0 ]] || ! grep -Fq "needs the field POSTHOG_PROJECT_TOKEN" "$stderr_file"; then
+  echo "ERROR: a missing PostHog token did not stop the deploy" >&2
+  sed 's/^/[deploy.sh] /' "$stderr_file" >&2
+  rm -f "$stderr_file"
+  exit 1
+fi
+rm -f "$stderr_file"
+
+# PostHog off: values inherited from the caller's shell must not reach the build.
+posthog_off_output="$(env -u AWS_REGION -u AWS_DEFAULT_REGION \
+  VITE_POSTHOG_HOST=https://stale.invalid VITE_POSTHOG_PROJECT_TOKEN=stale-token \
+  PA_DEPLOY_POSTHOG_ONLY=1 PA_DEPLOY_GUARD_POSTHOG_HOST=- \
+  bash "$deploy_script" update)"
+if [[ "$posthog_off_output" != *"VITE_POSTHOG_HOST="$'\n'* || "$posthog_off_output" == *"stale"* ]]; then
+  echo "ERROR: PostHog off did not unset inherited PostHog values" >&2
+  printf '%s\n' "$posthog_off_output" >&2
   exit 1
 fi
 
@@ -198,7 +240,7 @@ fi
 case "$1 $2" in
   "secretsmanager describe-secret") exit 0 ;;
   "secretsmanager get-secret-value")
-    printf '%s\n' '{"username":"pa_ops","password":"test","db_connection_string":"postgresql://pa_ops:test@db/test"}'
+    printf '%s\n' '{"username":"pa_ops","password":"test","db_connection_string":"postgresql://pa_ops:test@db/test","POSTHOG_PROJECT_TOKEN":"phc_guard_test"}'
     exit 0
     ;;
   "ecs describe-services")
@@ -214,6 +256,7 @@ case "$1 $2" in
   "ecs update-service"|"ecs wait"|"cloudfront wait") exit 0 ;;
   "s3 sync")
     if [[ "$*" == *"frontend/public/fonts/"* ]]; then
+      echo "fonts sync" >>"$PA_STUB_CALLS"
       mkdir -p frontend/public/fonts
       touch frontend/public/fonts/guard-font.woff2
     fi
@@ -240,6 +283,7 @@ chmod +x "$stub_dir/npx"
 cat >"$stub_dir/pnpm" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == "build:ops" ]]; then
+  echo "build ops" >>"$PA_STUB_CALLS"
   mkdir -p ../backend/ops-ui
   touch ../backend/ops-ui/index.html
 fi
@@ -254,8 +298,16 @@ EOF
 chmod +x "$stub_dir/curl"
 
 order_output="$work_dir/order.out"
-PATH="$stub_dir:$PATH" PA_DEPLOY_ORDER_ONLY=1 \
+PATH="$stub_dir:$PATH" PA_DEPLOY_ORDER_ONLY=1 PA_STUB_CALLS="$work_dir/calls.log" \
   bash "$deploy_script" update >"$order_output"
+
+# The ops pages are built from the same public folder as the app, so the fonts
+# must be there before that build.
+if [[ "$(head -n 1 "$work_dir/calls.log")" != "fonts sync" ]] || ! grep -qx "build ops" "$work_dir/calls.log"; then
+  echo "ERROR: the ops pages were built before the fonts were fetched" >&2
+  cat "$work_dir/calls.log" >&2
+  exit 1
+fi
 
 expected_order=$'check ops allowlist\nbuild ops pages\ncdk deploy\ncheck ops secret\ncheck ops service\nstop api\nstop ops\nmigrate\nstart api\npublish frontend\nstart ops'
 actual_order="$(grep -E '^(check ops allowlist|build ops pages|cdk deploy|check ops secret|check ops service|stop api|stop ops|migrate|start api|start ops|publish frontend)$' "$order_output")"

@@ -1198,6 +1198,10 @@ def create_task_agent_turn(
                             chat_backend=chat_backend,
                             embedding_backend=embedding_backend,
                             runner_backends=runner_backends,
+                            executor=executor,
+                            user_cap=_task_owner_run_limit(
+                                engine, task_id=task_id, settings=settings
+                            ),
                         )
                     )
                 )
@@ -1321,7 +1325,7 @@ def _planner_turn(
     # The Task Agent's own session scope nests under this user scope (ADR
     # 0038). Opened inside the worker thread: context variables do not cross
     # a thread start.
-    with tracing.trace_scope(user_id=user_id):
+    with tracing.trace_scope(session_id=task_id, user_id=user_id):
         turn = task_agent.turn(
             profile,
             turns,

@@ -183,7 +183,13 @@ def test_acquire_table_count(conn: Connection) -> None:
     # Link between two tasks); 38 -> 43: task 045 adds `option`,
     # `option_membership`, `option_relation`, `longlist_result` and
     # `intervention_profile_record`; no evidence-search table changed.
-    assert len(metadata.tables) == 56  # task 065 adds four ops and cohort tables
+    # The ops and cohort tables, the three announcement tables, the five
+    # options-scoping read and baseline tables, then the option assessment
+    # and the scoping report, then the feature settings and defaults,
+    # then the two invite-link tables.
+    # In-app feedback adds `feedback_event`, `follow_up_shown`,
+    # `missing_paper_resolution` and `user_profile`.
+    assert len(metadata.tables) == 74
 
 
 def seed_coverage_row(
@@ -1175,7 +1181,10 @@ def test_acquire_module_has_no_http_client() -> None:
         r"^\s*(import|from)\s+(urllib(?!\.parse\b)|requests|httpx|aiohttp|http\.client|socket)\b",
         re.MULTILINE,
     )
-    api_http_homes = (src_dir / "api" / "auth.py", src_dir / "api" / "app.py")
+    api_http_homes = (
+        src_dir / "api" / "auth.py",
+        src_dir / "api" / "app.py",
+    )
     # task 057 review (security 1): ingest_full_text.py names ``socket`` only to
     # replace ``socket.socket`` with a refuser inside the parse worker; its own
     # guard (test_ingest_module_has_no_http_client) forbids constructing one.

@@ -79,10 +79,27 @@ PlanStageKey = Literal[
     "option_searches",
     "extract_interventions",
     "longlist",
+    "longlist_status",
     "option_profile",
     "constrain",
     "theme",
     "shortlist",
+    "baseline_search_plan",
+    "first_read",
+    "measures_ledger",
+    "baseline_analysts",
+    "baseline_write",
+    "option_assessments",
+    "assess_options",
+    "scoping_report",
+    "option_search_plan",
+    "option_screen",
+    "scheme_ledger",
+    "option_map",
+    "option_analysts",
+    "option_claims",
+    "page_write",
+    "option_preferences",
     "toc_draft",
     "toc_read",
     "toc_item_searches",
@@ -112,7 +129,7 @@ CountryGroupAuthorship = Literal["pinned-table", "planner-proposed", "user-amend
 TaskAgentTurnKind = Literal["reply", "answer", "decision", "action"]
 
 #: The longlist verbs a confirmed turn applies.
-LonglistVerb = Literal["add", "exclude", "include_again"]
+LonglistVerb = Literal["add", "exclude", "include_again", "assess"]
 
 
 class CountryGroupDraft(BaseModel):
@@ -254,9 +271,6 @@ ConsiderationAspect = Literal[
 
 #: When a constraint bites. Mirrors `scoping_plan.CheckedAt`.
 CheckedAt = Literal["longlist", "assessment", "retrieval"]
-
-#: Scoping depth. Mirrors `scoping_plan.ScopingPlan.depth`.
-ScopingDepth = Literal["rapid", "standard"]
 
 #: How far the shortlist may reach beyond options tried elsewhere.
 #: Mirrors `scoping_plan.RiskAppetite`.
@@ -466,7 +480,6 @@ class ScopingPlanDraft(BaseModel):
         target_unit: Who or what should change.
         where: The jurisdiction the policy would apply to.
         outcomes: The outcomes evidence is read against.
-        depth: The scoping depth the user chose.
         constraints: Typed constraints and preferences, including the default
             transferability preference (marked by `default`).
         your_context: The user's own situation, verbatim.
@@ -491,7 +504,6 @@ class ScopingPlanDraft(BaseModel):
     target_unit: TaggedOut | None = None
     where: TaggedOut | None = None
     outcomes: list[TaggedOut] | None = None
-    depth: ScopingDepth | None = None
     constraints: list[ScopingConstraintOut] | None = None
     your_context: list[YourContextOut] | None = None
     your_options: list[YourOptionOut] | None = None
@@ -553,7 +565,6 @@ class ScopingPlanPatch(BaseModel):
         target_unit: Replacement target unit.
         where: Replacement jurisdiction.
         outcomes: Replacement outcome list.
-        depth: Replacement depth.
         constraints: Replacement constraint list. Omitting the default
             transferability preference removes it for good.
         your_context: Replacement Your context list.
@@ -572,7 +583,6 @@ class ScopingPlanPatch(BaseModel):
     target_unit: TaggedOut | None = None
     where: TaggedOut | None = None
     outcomes: list[TaggedOut] | None = None
-    depth: ScopingDepth | None = None
     constraints: list[ScopingConstraintOut] | None = None
     your_context: list[YourContextOut] | None = None
     your_options: list[YourOptionIn] | None = None
@@ -692,15 +702,17 @@ class TurnActionOut(BaseModel):
     """The longlist verb a Task Agent turn applied, once the user confirmed it.
 
     Args:
-        verb: ``add``, ``exclude`` or ``include_again``.
-        option_id: The option the verb applied to (the new option, for ``add``).
-        label: That option's name.
-        capability_run_id: The option search ``add`` opened (a walk with no
-            parent), so the thread can follow it. Absent for the other verbs.
+        verb: ``add``, ``exclude``, ``include_again`` or ``assess``.
+        option_id: The option the verb applied to (the new option, for
+            ``add``); absent for ``assess``, which covers the shortlist.
+        label: That option's name; for ``assess``, the action's title.
+        capability_run_id: The walk the verb opened, so the thread can follow
+            it: ``add``'s option search (a walk with no parent), or
+            ``assess``'s assessment. Absent for the other verbs.
     """
 
     verb: LonglistVerb
-    option_id: uuid.UUID
+    option_id: uuid.UUID | None = None
     label: str
     capability_run_id: uuid.UUID | None = None
 

@@ -81,9 +81,13 @@ cross-org and — where the route excludes them — archived rows are the same
 404). Visible-but-not-writable → **403 `forbidden`**.
 
 `GET /api/v1/me` → `{user_id, display_name, email, organisation:
-{org_id, name} | null, is_admin, task_quota: {used, limit} | null}` (the
+{org_id, name} | null, is_admin, task_quota: {used, limit} | null,
+features: [{key, enabled}]}` (the
 quota object is `null` for an administrator, who has no quota — task 064a
-Q8) — provisions the caller's `app_user` row
+Q8; `features` lists every feature in the order an operator set, with
+whether it is on for the caller — ADR 0052; `POST /api/v1/tasks` answers
+422 `capability_not_enabled` for a capability whose feature is off, and the
+web app offers only Evidence search when the answer has no `features`) — provisions the caller's `app_user` row
 just-in-time with `ON CONFLICT DO NOTHING` (a once-per-user insert that
 never clobbers ops-set fields; ops enrolment is the deliberate
 `DO UPDATE`). The first call also stamps `app_user.first_signed_in_at`
@@ -121,7 +125,13 @@ image with `POLICY_ATLAS_SERVICE_ROLE=ops`, serves only health,
 lets in only allowlisted addresses. Every ops route needs `app_user.is_ops`,
 which only the CLI grants; no HTTP route sets `is_admin` or `is_ops`.
 `/api/v1/me` is not mounted there. The ops routes have their own OpenAPI
-document (`frontend/openapi-ops.json`). Email addresses are visible to
+document (`frontend/openapi-ops.json`). Feature access (ADR 0052) is set
+there and nowhere else: `GET /api/v1/ops/features` (defaults, counts and
+every subject with a setting), `POST /api/v1/ops/features/{feature}/default`,
+`POST /api/v1/ops/features/order`, and `POST /api/v1/ops/people/features`,
+`/cohorts/{cohort_id}/features` and `/organisations/{org_id}/features`; the
+people, cohort and organisation read routes carry each subject's own
+settings. Each write leaves one `ops_action` row. Email addresses are visible to
 ops-role holders on that host and nowhere else.
 
 ## Error envelope
@@ -166,26 +176,43 @@ artefact, groups) are whole-object.
 Splash-page **Request access** intake. Public — no bearer token.
 
 - `POST /api/v1/waitlist` `{email, name, organisation?, role_or_reason,
-  website?}` → 201 `{entry_id, email, created_at}`. Email is lower-cased and
-  unique: a duplicate email gets the same 201 and writes nothing (so the
-  endpoint cannot reveal who is registered). Organisation is optional;
+  website?, invite_code?}` → 201 `{entry_id, email, created_at}`. Email is
+  lower-cased and unique: a duplicate email gets the same 201 (so the
+  endpoint cannot reveal who is registered) and changes nothing, with one
+  exception for `invite_code` below. Organisation is optional;
   blank becomes null. Response omits organisation and role/reason. `website`
   is a honeypot (hidden on the form): any non-empty value gets a fake 201
   and stores nothing. The ops host lists the rows and approves one into an
   organisation (task 065, `GET /api/v1/ops/requests`, `POST
   /api/v1/ops/requests/{entry_id}/approve`); the public API still has no list
   or export. Enrolment into Cognito is the ops CLI, the ops pages, or the
-  self-signup sweep below for listed domains only. Behind the firewall (task
+  self-signup sweep below, for listed domains and invite links only. Behind the firewall (task
   064b) the form sends a CAPTCHA token in the `x-aws-waf-token` request header,
   which CORS allows; the firewall checks it and the API never reads it.
+- `invite_code` is the code of an **invite link** (ADR 0046, the invite-link
+  amendment): optional text of at most 64 characters, with no pattern. A
+  longer value gets the ordinary 422. The route makes the value upper case and
+  removes hyphens and spaces; if the result is not 12 characters of the code
+  alphabet, the request is stored with no code. A waiting request (no account,
+  not rejected) for the same email takes a new well-formed code, which replaces
+  an older one; nothing else on it changes. The route never reads the link
+  table and never calls Cognito, so the answer has the same status, fields and
+  headers for a good code, an unknown code, a malformed code and no code. The
+  public page takes the code from the address fragment
+  (`/#invite=XXXX-XXXX-XXXX`), which a browser never sends to a server. The
+  ops service's sweep redeems the code later: an account in the link's
+  organisation and cohorts, only for an address in one of the link's email
+  domains, while the link is not revoked, not expired and not full.
 
 With the self-signup flag on (task 065), the ops service's sweep turns rows
 whose address domain is in `organisation_domain` into accounts within about a
 minute, and stamps `account_user_id` and `account_created_at` on the row. The
 public route and its response are unchanged, and the honeypot stays. The
 sweep skips a row an operator has rejected (`rejected_at` set). The abuse
-ceiling: one invitation per address, `max_per_hour` invitations (sent or failed attempts) per hour, listed
-domains only, and a one-hour resend cooldown. Production turns the flag on only
+ceiling: one invitation per address, `max_per_hour` invitations (sent or failed attempts) per hour, only to
+addresses in a listed domain or in one of the domains of a valid invite link (at most
+`max_uses` accounts for each link), and a one-hour resend cooldown. A request whose last
+sweep attempt failed waits 15 minutes before the next try. Production turns the flag on only
 after the WAF (web application firewall) rate rule from task 064b is live.
 
 ### Tasks
@@ -638,7 +665,7 @@ archived conversations are the same 404.
   (recompile to proceed).
   Check-in kind `baseline_confirm` (task 044; Options scoping only — the
   gate after the baseline, on the scoping lattice only): the render quotes
-  the baseline's key assumption and the plan's Settings; `options[]` are
+  the plan's Settings; `options[]` are
   `confirm_plan` ("Confirm plan and build longlist" → the walk finishes
   `succeeded`; the decision payload records `plan_version` and the baseline
   `artefact_id`; since task 045 (D1) the decision also opens the **longlist

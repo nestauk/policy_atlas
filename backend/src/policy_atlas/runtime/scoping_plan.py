@@ -14,8 +14,9 @@ a fine plan; a guess shown as a fact is not).
 The chain it compiles to is chosen by the intent record's ``purpose`` (task
 045, ADR 0039 decision 2) and is otherwise fixed:
 
-- ``baseline`` (or no purpose): ``acquire → screen_abstract → classify →
-  appraise → ingest_full_text → synthesise``, with synthesise in baseline mode;
+- ``baseline`` (or no purpose): :data:`BASELINE_CHAIN`, from the search plan
+  through the first read of every document, the measures ledger and the five
+  working papers to the one writer;
 - ``longlist``: ``inherit → suggest → acquire → screen_abstract → classify →
   appraise → extract_interventions → longlist → option_profile → constrain →
   theme`` — the
@@ -57,23 +58,20 @@ from pydantic import (
 
 from policy_atlas.api.contract.task_agent import PlanStep
 from policy_atlas.core import tracing
+from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
 from policy_atlas.evidence_search.assess.screen import (
     ScreenDirectiveError,
     _compose_screen_intent,
 )
 from policy_atlas.evidence_search.sourcing.country_filters import TIER1_GROUPS
-from policy_atlas.evidence_search.synthesis.baseline_prompt import (
-    BASELINE_PROPOSED_SECTIONS_MAX,
-    BASELINE_SECTIONS,
-    BASELINE_TEMPLATE_KEY,
-    SOURCES_SECTION_NAV_LABEL,
-    SOURCES_SECTION_TITLE,
-)
+from policy_atlas.options_scoping.assess.limits import OPTION_SOURCE_CAP
+from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, REPORT_ONLY_KEY
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.longlist_intent import (
     compile_longlist_intent,
     longlist_screening_criteria,
 )
+from policy_atlas.options_scoping.reads.limits import BASELINE_ACQUIRE_PER_SOURCE
 from policy_atlas.options_scoping.suggest.suggest_prompt import (
     SUGGEST_BOUND as _PROMPT_SUGGEST_BOUND,
 )
@@ -163,17 +161,14 @@ SCOPING_STEER_POINTS: frozenset[str] = frozenset({"baseline_confirm"})
 #: The one steer point this slice's chain carries.
 BASELINE_CONFIRM = "baseline_confirm"
 
-#: The baseline's per-backend acquisition target by depth (execution-bearing,
-#: not a plan field). A narrow question about the status quo, not a broad
-#: search. One target of 25 measured baselines of 4.3 to 7.5 minutes, so the
-#: target is keyed on depth.
-BASELINE_ACQUISITION_TARGETS: dict[str, int] = {"standard": 20, "rapid": 10}
+#: The baseline step the check-in pauses after: the writer.
+BASELINE_GATE_STEP = "baseline_write"
 
-#: The broad search's per-backend acquisition target by depth (a compile
-#: constant). The numbers were chosen after measurement.
-LONGLIST_ACQUISITION_TARGETS: dict[str, int] = {"standard": 50, "rapid": 25}
+#: The broad search's per-backend acquisition target (a compile constant).
+#: The number was chosen after measurement.
+LONGLIST_ACQUISITION_TARGET = 50
 
-#: One option search's per-backend acquisition target, at either depth.
+#: One option search's per-backend acquisition target.
 OPTION_SEARCH_TARGET = 10
 
 #: At most this many option searches per longlist walk: the user's own
@@ -215,6 +210,22 @@ def default_transferability_text(where_text: str) -> str:
     """
     return f"Transferable to {where_text}"
 
+def scoping_scope_context(context: Mapping[str, Any]) -> dict[str, Any]:
+    """Return an options-scoping intent record's context, with embedding off.
+
+    No scope of an options-scoping task writes a vector: its documents are
+    read as numbered lines by the analysts and by chat, never by passage
+    search. Every scope the capability opens takes its context from here.
+
+    Args:
+        context: The record's own context keys.
+
+    Returns:
+        The context with ``no_embedding`` set.
+    """
+    return {**context, NO_EMBEDDING_KEY: True}
+
+
 #: The intent-record purposes that select a chain. ``variant`` (admitted by
 #: ``ck_scope_purpose``) is task 3's and composes nothing yet.
 BASELINE_PURPOSE = "baseline"
@@ -223,15 +234,24 @@ TARGETED_PURPOSE = "targeted"
 #: A shortlist walk: the one ``shortlist`` step, opened by a risk-appetite
 #: change or by Suggest more.
 SHORTLIST_PURPOSE = "shortlist"
+#: An assessment run and each of its option walks: the parent's record lists
+#: its assessment rows, an option walk's names its one row.
+ASSESSMENT_PURPOSE = "assessment"
 
-#: The six components a scoping baseline walk runs.
-SCOPING_SPINE: tuple[str, ...] = (
+#: The baseline walk's chain. Every step is spine: a failure fails the walk.
+#: The search runs the planned queries; ``first_read`` reads every document that
+#: passed the screen, up to ``BASELINE_READ_LIMIT``.
+BASELINE_CHAIN: tuple[str, ...] = (
+    "baseline_search_plan",
     "acquire",
     "screen_abstract",
     "classify",
     "appraise",
     "ingest_full_text",
-    "synthesise",
+    "first_read",
+    "measures_ledger",
+    "baseline_analysts",
+    "baseline_write",
 )
 
 #: The longlist walk's chain, with each step's spine flag. ``inherit``,
@@ -253,6 +273,7 @@ LONGLIST_CHAIN: tuple[tuple[str, bool], ...] = (
     ("appraise", True),
     ("extract_interventions", True),
     ("longlist", True),
+    ("longlist_status", False),
     ("option_profile", True),
     ("constrain", True),
     ("theme", False),
@@ -262,6 +283,37 @@ LONGLIST_CHAIN: tuple[tuple[str, bool], ...] = (
 #: The shortlist walk's chain: one non-spine step, so a failed
 #: proposal ends the walk ``degraded`` and leaves the previous places.
 SHORTLIST_CHAIN: tuple[tuple[str, bool], ...] = (("shortlist", False),)
+
+#: An assessment run's chain: every option walk (started and waited for by the
+#: runner just before ``assess_options``), then the report. ``assess_options``
+#: is spine; the report is not, so a failed report degrades the run and the
+#: pages stand.
+ASSESS_CHAIN: tuple[tuple[str, bool], ...] = (("assess_options", True), ("scoping_report", False))
+
+#: A report rewrite: the report step alone, over the options already
+#: assessed (no search, screen, read, analyst or page call).
+REPORT_CHAIN: tuple[tuple[str, bool], ...] = (("scoping_report", False),)
+
+#: One option's walk. Every step is spine: a failure fails the walk and the
+#: option's assessment, never the other options. ``classify`` and ``appraise``
+#: are the built steps: the balance of each claim reads each document's stored
+#: appraisal. ``acquire``, ``ingest_full_text`` and ``first_read`` run on the
+#: option's own intent record, with no embedding.
+ASSESS_OPTION_CHAIN: tuple[str, ...] = (
+    "option_search_plan",
+    "acquire",
+    "option_screen",
+    "classify",
+    "appraise",
+    "ingest_full_text",
+    "first_read",
+    "scheme_ledger",
+    "option_map",
+    "option_analysts",
+    "option_claims",
+    "page_write",
+    "option_preferences",
+)
 
 #: The verb *add*'s option search (a targeted walk with no parent). Every step
 #: is spine for that walk. Its intent is the option's design.
@@ -296,7 +348,7 @@ SCOPING_STEPS: tuple[PlanStep, ...] = (
             "contested, from Overton and OpenAlex. The run pauses for you to "
             "question it and confirm the plan."
         ),
-        stage="synthesise",
+        stage="baseline_write",
     ),
     PlanStep(
         label="Longlist",
@@ -598,10 +650,6 @@ class ScopingPlan(BaseModel):
         target_unit: Who or what should change.
         where: The jurisdiction the policy would apply to.
         outcomes: The outcomes evidence is read against; at least one.
-        depth: ``rapid`` or ``standard`` (D6). Depth sets the baseline's
-            acquisition target and whether proposed sections are allowed (D7
-            as revised 2026-09-17); the seven sections are the same at both.
-            Tasks 2 and 3 read it too.
         constraints: Typed constraints and preferences, including the default
             transferability preference unless the user removed it (D22).
         your_context: The user's own situation, verbatim.
@@ -636,7 +684,6 @@ class ScopingPlan(BaseModel):
         default_factory=lambda: Tagged(text=DEFAULT_WHERE_TEXT, origin="assumed")
     )
     outcomes: list[Tagged] = Field(min_length=1)
-    depth: Literal["rapid", "standard"]
     constraints: list[ScopingConstraint] = Field(default_factory=list)
     your_context: list[YourContextEntry] = Field(default_factory=list)
     your_options: list[YourOption] = Field(default_factory=list)
@@ -667,6 +714,19 @@ class ScopingPlan(BaseModel):
         A step whose stage the code does not know is left as it is.
         """
         return with_current_steps(data)
+
+    @model_validator(mode="before")
+    @classmethod
+    def stored_depth_is_ignored(cls, data: Any) -> Any:
+        """Drop the ``depth`` a plan stored before the plan had none.
+
+        The one tolerance for an older payload: the value is ignored, not
+        converted.
+        """
+        if isinstance(data, dict) and "depth" in data:
+            return {key: value for key, value in data.items() if key != "depth"}
+        return data
+
     time_band: str = BASELINE_TIME_BAND
     source_turn_index: int | None = None
     baseline_confirmed: BaselineConfirmed | None = None
@@ -740,7 +800,6 @@ LONGLIST_INPUT_FIELDS: frozenset[str] = frozenset(
         "target_unit",
         "where",
         "outcomes",
-        "depth",
         "constraints",
         "your_options",
         "your_context",
@@ -858,7 +917,6 @@ BASELINE_INPUT_NAMES: dict[str, str] = {
     "where": "Where",
     "outcomes": "the outcomes",
     "evidence_restrictions": "an evidence restriction",
-    "depth": "the depth",
 }
 
 
@@ -893,7 +951,6 @@ def baseline_inputs_changed(previous: ScopingPlan, current: ScopingPlan) -> list
         "where": (previous.where.text, current.where.text),
         "outcomes": ([o.text for o in previous.outcomes], [o.text for o in current.outcomes]),
         "evidence_restrictions": (restrictions(previous), restrictions(current)),
-        "depth": (previous.depth, current.depth),
     }
     return [BASELINE_INPUT_NAMES[k] for k, (a, b) in probes.items() if a != b]
 
@@ -941,7 +998,6 @@ def wire_draft_from_plan(plan: ScopingPlan) -> dict[str, Any]:
             "target_unit": True,
             "where": True,
             "outcomes": True,
-            "depth": True,
             "constraints": {every: set(_WIRE_CONSTRAINT_FIELDS) | {"default"}},
             "your_context": {every: {"text", "type", "test_as_condition"}},
             "your_options": {every: {"text"}},
@@ -1284,13 +1340,12 @@ def build_scoping_plan(
     Raises:
         ValueError: If a wire enum string is not a known value.
         ValidationError: If the draft is not a complete scoping plan (no
-            depth, no target unit, no outcomes, an unattended plan without its
+            target unit, no outcomes, an unattended plan without its
             standing default, …).
     """
     data: dict[str, Any] = {
         "title": draft.title or (draft.question or "").strip()[:80] or "Options scoping",
         "question": draft.question,
-        "depth": draft.depth,
         "steps": [step.model_dump() for step in SCOPING_STEPS],
         "time_band": BASELINE_TIME_BAND,
         "linked_task_ids": list(linked_task_ids or []),
@@ -1388,34 +1443,6 @@ def scope_constraints_for(plan: ScopingPlan) -> ScopeConstraints:
     return ScopeConstraints.model_validate(values)
 
 
-def _baseline_section_directives() -> list[dict[str, Any]]:
-    """Return the supplied baseline section specs, in the ruled order.
-
-    Returns:
-        One ``{title, focus, nav_label, turn_cap}`` object per model-written
-        section, with the code-rendered Sources section last. The per-section
-        turn cap travels with the section rather than being inferred at
-        execution: the plan's directive is the whole of what synthesise runs.
-    """
-    sections: list[dict[str, Any]] = [
-        {
-            "title": s.title,
-            "focus": s.focus,
-            "nav_label": s.nav_label,
-            "turn_cap": s.turn_cap,
-        }
-        for s in BASELINE_SECTIONS
-    ]
-    sections.append(
-        {
-            "title": SOURCES_SECTION_TITLE,
-            "focus": "rendered by code",
-            "nav_label": SOURCES_SECTION_NAV_LABEL,
-        }
-    )
-    return sections
-
-
 def _screening_criteria(plan: ScopingPlan) -> list[str]:
     """Compose the baseline's visible screening criteria.
 
@@ -1445,19 +1472,28 @@ def _screening_criteria(plan: ScopingPlan) -> list[str]:
 
 def _scoping_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any]:
     if component == "acquire":
-        return {"search": _search_directive(plan, BASELINE_ACQUISITION_TARGETS[plan.depth])}
+        # The queries are the ones the search plan step stored on the scope.
+        return {
+            "search": {
+                **_search_directive(plan, BASELINE_ACQUIRE_PER_SOURCE),
+                "planned_queries": True,
+            }
+        }
     if component == "screen_abstract":
         return {"screening": {"criteria": _screening_criteria(plan)}}
-    if component == "synthesise":
-        synthesis: dict[str, Any] = {
-            "template": BASELINE_TEMPLATE_KEY,
-            "sections": _baseline_section_directives(),
+    return {}
+
+
+def _option_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any]:
+    """Return one option-walk step's directive delta.
+
+    The acquire runs the queries the option's search plan stored on its intent
+    record, each source asked for :data:`OPTION_SOURCE_CAP` documents.
+    """
+    if component == "acquire":
+        return {
+            "search": {**_search_directive(plan, OPTION_SOURCE_CAP), "planned_queries": True}
         }
-        # Proposed sections are a standard-depth allowance; a rapid directive
-        # carries no budget and synthesise makes no proposal call.
-        if plan.depth == "standard":
-            synthesis["section_budget"] = BASELINE_PROPOSED_SECTIONS_MAX
-        return {"synthesis": synthesis}
     return {}
 
 
@@ -1505,8 +1541,8 @@ def compose_longlist_screen_intent(plan: ScopingPlan) -> str:
 def _walk_directive_delta(component: str, plan: ScopingPlan, record_cap: int) -> dict[str, Any]:
     """Return one longlist-chain or option-search step's directive delta.
 
-    The acquire carries ``record_cap`` (the broad search's depth target, or
-    the option search target at either depth) and the evidence restrictions;
+    The acquire carries ``record_cap`` (the broad search target, or
+    the option search target) and the evidence restrictions;
     the screen carries the longlist screening criteria (the wide target unit
     and the outcomes; no setting, no place — task 046, S7, AM1). The intents
     themselves (:func:`compile_longlist_intent`, an entrant's
@@ -1534,7 +1570,9 @@ def compose_scoping(
         purpose: The intent record's ``purpose``. ``None`` or ``"baseline"``
             compose the baseline; ``"longlist"`` and ``"targeted"`` compose
             the longlist walk's chain and one option search's chain;
-            ``"shortlist"`` composes the shortlist walk's one step.
+            ``"shortlist"`` composes the shortlist walk's one step;
+            ``"assessment"`` composes an assessment run's chain, or one
+            option's walk when the context names its assessment row.
         context: The intent record's ``context``. A ``targeted`` record whose
             context carries ``acquire_only: true`` (a longlist walk's option
             search, task 046, AM4) composes :data:`ACQUIRE_ONLY_CHAIN`; without
@@ -1542,13 +1580,9 @@ def compose_scoping(
             every other purpose.
 
     Returns:
-        The composed chain. The baseline is the six-step chain ``acquire →
-        screen_abstract → classify → appraise → ingest_full_text →
-        synthesise``, unchanged, with no spine flags (the Evidence search
-        spine set applies). The longlist and targeted chains set ``spine`` on
-        every step. There are no discretionary components. Depth changes the
-        acquire targets and the proposed-section allowance inside the
-        directives, never a chain.
+        The composed chain. The baseline is :data:`BASELINE_CHAIN`, every step
+        spine. The longlist and targeted chains set ``spine`` on every step.
+        There are no discretionary components.
 
     Raises:
         ValueError: If the purpose names no chain this build composes.
@@ -1559,11 +1593,9 @@ def compose_scoping(
                 ComponentStep(
                     component=component,
                     directive_delta=_scoping_directive_delta(component, plan),
-                    reference_rule=(
-                        "deepest_successful_reference" if component == "synthesise" else None
-                    ),
+                    spine=True,
                 )
-                for component in SCOPING_SPINE
+                for component in BASELINE_CHAIN
             ]
         )
     if purpose == LONGLIST_PURPOSE:
@@ -1572,7 +1604,7 @@ def compose_scoping(
                 ComponentStep(
                     component=component,
                     directive_delta=_walk_directive_delta(
-                        component, plan, LONGLIST_ACQUISITION_TARGETS[plan.depth]
+                        component, plan, LONGLIST_ACQUISITION_TARGET
                     ),
                     spine=spine,
                 )
@@ -1584,6 +1616,25 @@ def compose_scoping(
             steps=[
                 ComponentStep(component=component, directive_delta={}, spine=spine)
                 for component, spine in SHORTLIST_CHAIN
+            ]
+        )
+    if purpose == ASSESSMENT_PURPOSE:
+        if context is not None and OPTION_ASSESSMENT_KEY in context:
+            return ComposedChain(
+                steps=[
+                    ComponentStep(
+                        component=component,
+                        directive_delta=_option_directive_delta(component, plan),
+                        spine=True,
+                    )
+                    for component in ASSESS_OPTION_CHAIN
+                ]
+            )
+        report_only = bool(context is not None and context.get(REPORT_ONLY_KEY) is True)
+        return ComposedChain(
+            steps=[
+                ComponentStep(component=component, directive_delta={}, spine=spine)
+                for component, spine in (REPORT_CHAIN if report_only else ASSESS_CHAIN)
             ]
         )
     if purpose == TARGETED_PURPOSE:

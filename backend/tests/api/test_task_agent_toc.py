@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,10 +40,6 @@ def _overrides() -> dict[Callable[..., object], Callable[..., object]]:
 
 
 def _toc_task(client: TestClient, owner: dict[str, str]) -> str:
-    client.app.state.settings = replace(  # type: ignore[attr-defined]
-        client.app.state.settings,  # type: ignore[attr-defined]
-        theory_of_change_enabled=True,
-    )
     return create_task(
         client, owner, name="Theory", question=QUESTION, capability="theory_of_change"
     )

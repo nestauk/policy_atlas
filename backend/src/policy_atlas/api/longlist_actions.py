@@ -58,6 +58,8 @@ from policy_atlas.api.routers.runs import (
 from policy_atlas.core import events
 from policy_atlas.core.schema import event_log, option
 from policy_atlas.options_scoping.design import OptionDesign
+from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
+from policy_atlas.options_scoping.status.status import mark_status
 from policy_atlas.runtime.agent_backend import AgentBackend
 from policy_atlas.runtime.capability_registry import (
     OPTIONS_SCOPING,
@@ -506,6 +508,29 @@ def _release_when_search_settles(task_id: uuid.UUID, child_id: uuid.UUID) -> Non
     future.add_done_callback(lambda _done: _release_search_reservation(task_id))
 
 
+def _mark_added_status(
+    engine: Engine,
+    *,
+    task_id: uuid.UUID,
+    option_id: uuid.UUID,
+    plan_row: dict[str, Any],
+    backends: RunnerBackends,
+) -> None:
+    """Mark an added option against the baseline's measures; a failure leaves it unmarked."""
+    try:
+        plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, plan_row["payload"]))
+        with engine.begin() as conn:
+            mark_status(
+                conn,
+                task_id=task_id,
+                plan=plan,
+                backend=backends.reads or StubReadsBackend(),
+                option_ids=[option_id],
+            )
+    except Exception:  # noqa: BLE001 - the option stands without a status
+        log.warning("option.status_failed", task_id=str(task_id), option_id=str(option_id))
+
+
 def add_option(
     engine: Engine,
     *,
@@ -521,7 +546,8 @@ def add_option(
     Called outside any transaction. Under the dispatch lock (the order
     ``create_run`` and the longlist opener take: the lock, then the task row),
     one transaction admits the action, mints the option row
-    (``created_by_run_id = None``) and its History event and takes the
+    (``created_by_run_id = None``; ``shortlist_state = "added_by_you"``, so it
+    holds a place at once and no pick moves) and its History event and takes the
     dispatch reservation; then :func:`run_option_search` opens the child walk
     with ``parent_capability_run_id = None`` under the current approved plan,
     and the call waits for the walk's row before releasing the reservation —
@@ -570,6 +596,8 @@ def add_option(
                     outcomes=list(design.outcomes_served),
                     origin="added_by_you",
                     state="included",
+                    # A user's added option holds its place at once; no pick moves.
+                    shortlist_state="added_by_you",
                     secondary_lever_types=[],
                     created_by_run_id=None,
                     created_at=now,
@@ -622,6 +650,9 @@ def add_option(
         # Once the walk's row exists the database's `running` row is the fence.
         _release_search_reservation(task_id)
         run_open = True
+    _mark_added_status(
+        engine, task_id=task_id, option_id=option_id, plan_row=plan_row, backends=backends
+    )
     log.info(
         "option.added",
         task_id=str(task_id),

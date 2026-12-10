@@ -23,6 +23,7 @@ import html
 import json
 import math
 import re
+import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
@@ -49,6 +50,7 @@ from policy_atlas.core.embeddings import (
 from policy_atlas.core.liveness import ACTIVITY_QUERY_MAX as ACTIVITY_QUERY_MAX
 from policy_atlas.core.liveness import normalise_query as normalise_query
 from policy_atlas.core.openai_client import CarriedTurn
+from policy_atlas.core.posthog_ai import capture_tool_span
 from policy_atlas.core.schema import (
     CONTEXT_TYPES,
     EFFECT_DIRECTIONS,
@@ -139,13 +141,6 @@ SEARCH_QUERY_MAX_LENGTH = 1000
 LOOKUP_ROW_CAP = 100
 # Bounds shared with the directive grammar.
 DIRECTIVE_SECTION_TEXT_MAX = 200
-# A template's section instructions are code, not model output: the baseline's
-# eight foci (``baseline_prompt.BASELINE_SECTIONS``) are lead-authored, versioned
-# with the template and 250-450 characters each. The 200-character bound above
-# exists to fence *untrusted* directive text — a steering delta, a proposal —
-# so it still governs every title, every nav label and every focus outside
-# template mode.
-DIRECTIVE_TEMPLATE_FOCUS_MAX = 600
 DIRECTIVE_LIST_MAX = 200
 
 # The closed lookup query vocabulary v1. Unknown kind → tool-level
@@ -397,8 +392,7 @@ class SynthesisDirective:
 
     sections: list[dict[str, Any]] | None = None  # validated section specs
     section_budget: int | None = None
-    #: Output kind. ``None`` is the Evidence search report. ``"baseline"`` is the
-    #: options-scoping baseline template (baseline mode in ``synthesise``).
+    #: Output kind. ``None`` is the Evidence search report.
     template: str | None = None
     column_boosts: dict[str, dict[str, float]] = field(default_factory=dict)
     tag_boosts: dict[str, float] = field(default_factory=dict)
@@ -603,16 +597,14 @@ _DIRECTIVE_KEYS = {"sections", "retrieval_boosts", "section_budget", "template"}
 #: The output kinds ``template`` may name. Fail-closed: an unrecognised
 #: template would otherwise silently fall back to the Evidence search report
 #: while the plan row claims a baseline was written.
-TEMPLATE_KEYS = frozenset({"baseline"})
+TEMPLATE_KEYS: frozenset[str] = frozenset()
 
 _SECTION_KEYS_REQUIRED = {"title", "focus"}
 _SECTION_KEYS_WITH_GROUPS = {"title", "focus", "group_ids"}
 #: ``nav_label`` is an optional extra on any section spec, read by
 #: ``SectionSpec`` and ``_sections_from_directive``.
-#: ``turn_cap`` is one too: a template's sections carry their own
-#: generation-loop bound (the baseline's is
-#: ``baseline_prompt.BASELINE_SECTION_TURN_CAP``), and a supplied section that
-#: omits it falls back to the template default / ``SECTION_TURN_CAP``.
+#: ``turn_cap`` is one too: a supplied section that omits it falls back to
+#: ``SECTION_TURN_CAP``.
 _SECTION_KEYS_OPTIONAL: set[str] = {"nav_label", "turn_cap"}
 _SECTION_KEYS_ALLOWED: set[str] = _SECTION_KEYS_WITH_GROUPS | _SECTION_KEYS_OPTIONAL
 _BOOST_KEYS = {"columns", "tags", "appraisal_tier", "screen_confidence"}
@@ -932,7 +924,6 @@ def _parse_sections(
     grouping_group_ids: set[str] | None,
     section_budget: int | None = None,
     defer_group_membership: bool = False,
-    focus_max: int = DIRECTIVE_SECTION_TEXT_MAX,
 ) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         _directive_fail("synthesis directive sections must be a list")
@@ -956,7 +947,7 @@ def _parse_sections(
         section: dict[str, Any] = {
             "title": title,
             "focus": _bounded_string(
-                item["focus"], field=f"sections[{index}].focus", max_length=focus_max
+                item["focus"], field=f"sections[{index}].focus"
             ),
         }
         if "nav_label" in item:
@@ -1109,24 +1100,12 @@ def parse_synthesis_directive(
         if "section_budget" in raw
         else None
     )
-    # In template mode ``section_budget`` means "proposals allowed on top of
-    # the supplied list", not "ceiling on the whole
-    # report" — the baseline supplies eight required sections and allows two
-    # proposals, so capping the supplied list at two would refuse the very
-    # directive the template exists to carry. Outside template mode the
-    # Evidence search meaning is untouched.
-    supplied_cap = None if template is not None else section_budget
     sections = (
         _parse_sections(
             raw["sections"],
             grouping_group_ids=grouping_group_ids,
-            section_budget=supplied_cap,
+            section_budget=section_budget,
             defer_group_membership=defer_group_membership,
-            focus_max=(
-                DIRECTIVE_TEMPLATE_FOCUS_MAX
-                if template is not None
-                else DIRECTIVE_SECTION_TEXT_MAX
-            ),
         )
         if "sections" in raw
         else None
@@ -3522,6 +3501,7 @@ def run_tool_loop(
     on_tool_start: Callable[[str, dict[str, Any]], None] | None = None,
     langfuse_client: Any | None = None,
     on_tool_result: Callable[[str, dict[str, Any]], None] | None = None,
+    calls_per_turn: int = READ_CALLS_PER_TURN_CAP,
 ) -> ToolLoopResult:
     """Run the shared bounded read-tool loop with an adapter-owned terminal emission.
 
@@ -3536,6 +3516,8 @@ def run_tool_loop(
             traces as a ``tool:{name}`` observation beside the turn's generation.
         on_tool_result: Optional hook invoked with the tool's name and result
             after a tool call has run and been added to the transcript.
+        calls_per_turn: Tool calls run from one turn; the rest come back to
+            the model as errors to re-request.
 
     Returns:
         Terminal emission, transcript, and bounded-loop accounting.
@@ -3602,13 +3584,13 @@ def run_tool_loop(
                 tool_name = "invalid"
             if not isinstance(arguments, dict):
                 arguments = {}
-            if executed_this_turn >= READ_CALLS_PER_TURN_CAP:
+            if executed_this_turn >= calls_per_turn:
                 transcript.append({
                     "tool": tool_name,
                     "arguments": cast("dict[str, Any]", arguments),
                     "result": {
                         "error": (
-                            f"read batch limit ({READ_CALLS_PER_TURN_CAP} per turn) "
+                            f"read batch limit ({calls_per_turn} per turn) "
                             "exceeded; call not executed — re-request next turn"
                         )
                     },
@@ -3626,12 +3608,14 @@ def run_tool_loop(
             try:
                 if on_tool_start is not None:
                     on_tool_start(tool_name, cast("dict[str, Any]", arguments))
+                started_at = time.monotonic()
                 tool_result = _execute_traced_tool(
                     langfuse_client,
                     name=tool_name,
                     tool=tools[tool_name],
                     arguments=cast("dict[str, Any]", arguments),
                 )
+                capture_tool_span(tool_name, time.monotonic() - started_at)
             except ToolValidationError as exc:
                 transcript.append({
                     "tool": tool_name,

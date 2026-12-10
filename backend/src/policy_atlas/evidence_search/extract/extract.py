@@ -846,6 +846,7 @@ def _run_windows(
     docs: list[_Doc],
     *,
     profile: ExtractionProfileBundle,
+    max_concurrent: int = MAX_CONCURRENT_EXTRACT,
 ) -> tuple[
     dict[int, dict[int, list[Any]]],
     dict[int, Exception],
@@ -906,7 +907,7 @@ def _run_windows(
     if baseline:
         publish_done(None)
 
-    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_EXTRACT) as executor:
+    with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
         submitted: list[tuple[tuple[int, int], Future[Any]]] = []
         for key in tasks:
             if not budget.reserve():  # unreachable by construction; fail closed
@@ -1187,13 +1188,14 @@ def _apply_finding_vetter_verdicts(
 
 
 def _run_finding_vetters(
-    docs: list[_Doc], profile: ExtractionProfileBundle
+    docs: list[_Doc], profile: ExtractionProfileBundle, max_concurrent: int
 ) -> dict[str, int]:
     """Run finding-vetter calls in parallel and apply verdicts deterministically.
 
     Args:
         docs: Documents after extraction post-processing.
         profile: The extraction profile bundle carrying the judge seam.
+        max_concurrent: Vetter calls in flight at once.
 
     Returns:
         Aggregated vetter token usage. Usage accumulation stays on the
@@ -1211,7 +1213,7 @@ def _run_finding_vetters(
 
     judgments: dict[int, _FindingVetterJudgment] = {}
     errors: dict[int, Exception] = {}
-    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_EXTRACT) as executor:
+    with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
         submitted: list[tuple[int, Future[Any]]] = [
             (
                 doc_index,
@@ -2018,6 +2020,7 @@ def _run_profile(
     selected_count: int,
     profile: ExtractionProfileBundle,
     created_at: datetime,
+    max_concurrent: int,
     refresh: str | None = None,
 ) -> _ProfileRun:
     finding_vetter_active = profile.vetter_backend is not None
@@ -2041,7 +2044,7 @@ def _run_profile(
     )
 
     per_doc, doc_errors, baseline, budget, retry_count, window_usage_totals = _run_windows(
-        docs, profile=profile
+        docs, profile=profile, max_concurrent=max_concurrent
     )
     usage_accumulator = UsageAccumulator()
     usage_accumulator.add_payload(window_usage_totals)
@@ -2062,7 +2065,7 @@ def _run_profile(
             continue
         _process_doc(doc, per_doc.get(doc_index, {}), profile=profile)
     if profile.vetter_backend is not None:
-        usage_accumulator.add_payload(_run_finding_vetters(docs, profile))
+        usage_accumulator.add_payload(_run_finding_vetters(docs, profile, max_concurrent))
     usage_totals = usage_accumulator.payload()
 
     _assert_invariants(docs, selected_count=selected_count)
@@ -2258,6 +2261,7 @@ def extract_scope(
     refresh: str | None = None,
     interventions_backend: InterventionsBackend | None = None,
     interventions_context: TaggingContext | None = None,
+    max_concurrent: int | None = None,
 ) -> dict[str, Any]:
     """Extract findings for one evidence scope's selection.
 
@@ -2298,6 +2302,9 @@ def extract_scope(
             fingerprint (``context_hash``) and reaches its backend; the IOF
             and ICF profiles never receive it. ``None`` leaves the fingerprint
             and the backend call as they were before tagging contexts existed.
+        max_concurrent: Extraction and vetter calls in flight at once, or
+            ``None`` for :data:`MAX_CONCURRENT_EXTRACT`. Options scoping's
+            intervention profile runs wider; Evidence search passes nothing.
 
     Returns:
         The extraction summary payload for ``component.completed``.
@@ -2375,6 +2382,7 @@ def extract_scope(
             selected_count=len(selected) - title_only,
             profile=profile,
             created_at=created_at,
+            max_concurrent=max_concurrent or MAX_CONCURRENT_EXTRACT,
             refresh=refresh,
         )
         for profile in profile_bundles

@@ -1,7 +1,13 @@
 import type { PlanDraft, RunStatus, StageEntry, StageLiveness, TaskAgentThreadRun } from "../../store";
 import { isScoping } from "../scopingActivity";
 import { formatCount } from "../../lib/format";
-import { READY_WORDS, taskStatusWord, type WalkKind } from "../../ui/brand/taskStatus";
+import {
+  READY_WORDS,
+  SHORTLIST_REVIEW_GUIDANCE,
+  type StatusContext,
+  taskStatusWord,
+  type WalkKind,
+} from "../../ui/brand/taskStatus";
 
 /** How a step row reads: done, in progress, still to come, or ended badly. */
 export type RowState = "done" | "progress" | "upcoming" | "failed" | "skipped";
@@ -34,6 +40,9 @@ const LONGLIST_STAGES = new Set([
   "constrain",
   "theme",
 ]);
+
+/** The steps of an assessment walk: the parent's, and a report rewrite's one. */
+const ASSESSMENT_STAGES = new Set(["assess_options", "scoping_report"]);
 
 /** A theory of change's walk kinds as the run read names them
  *  (`RunOut.toc_walk`, S3). */
@@ -70,7 +79,8 @@ export function walkKind(
   }
   if (!isScoping({ capability })) return "evidence_search";
   if (purpose === "targeted") return "option_search";
-  if (purpose === "longlist" || purpose === "baseline" || purpose === "shortlist") return purpose;
+  if (purpose === "longlist" || purpose === "baseline" || purpose === "shortlist" || purpose === "assessment") return purpose;
+  if (stages.some((entry) => ASSESSMENT_STAGES.has(entry.stage))) return "assessment";
   // The longlist walk ends in a shortlist step; a walk with only that step
   // is the standalone shortlist walk.
   if (stages.some((entry) => LONGLIST_STAGES.has(entry.stage))) return "longlist";
@@ -82,6 +92,7 @@ export function resultHref(taskId: string, kind: WalkKind): string {
   if (kind === "longlist" || kind === "option_search") return `/tasks/${taskId}/result?view=longlist`;
   if (kind === "shortlist") return `/tasks/${taskId}/result?view=shortlist`;
   if (kind === "baseline") return `/tasks/${taskId}/result?view=baseline`;
+  if (kind === "assessment") return `/tasks/${taskId}/result?view=report`;
   return `/tasks/${taskId}/result`;
 }
 
@@ -334,7 +345,7 @@ export function rowLink(
   const classified = has("classify") || has("appraise");
   if (kind === "longlist" || kind === "shortlist") {
     if (row.state !== "progress" && row.state !== "done") return null;
-    const longlist = { href: `/tasks/${taskId}/result`, label: "Longlist" };
+    const longlist = { href: `/tasks/${taskId}/result?view=longlist`, label: "Longlist" };
     if (row.state === "done" && has("shortlist")) {
       return { href: `/tasks/${taskId}/result?view=shortlist`, label: "Shortlist" };
     }
@@ -356,11 +367,12 @@ export function rowLink(
     kind === "baseline"
       ? { href: `/tasks/${taskId}/result?view=baseline`, label: "Baseline" }
       : { href: `/tasks/${taskId}/result`, label: "Report" };
+  const writer = kind === "baseline" ? "baseline_write" : "synthesise";
   if (row.state === "progress") {
     if (searched) return { href: `/tasks/${taskId}/sources/all`, label: "Sources" };
     if (classified) return { href: `/tasks/${taskId}/sources/landscape`, label: "Landscape" };
     if (has("characterise")) return { href: `/tasks/${taskId}/sources`, label: "Themes" };
-    if (has("synthesise")) return written;
+    if (has(writer)) return written;
     return null;
   }
   if (row.state !== "done") return null;
@@ -369,7 +381,7 @@ export function rowLink(
   if (has("characterise")) return { href: `/tasks/${taskId}/sources`, label: "Themes" };
   if (classified) return { href: `/tasks/${taskId}/sources/landscape`, label: "Landscape" };
   if (has("extract") && hasFindings) return { href: `/tasks/${taskId}/sources/findings`, label: "Findings" };
-  if (has("synthesise")) return written;
+  if (has(writer)) return written;
   return null;
 }
 
@@ -445,14 +457,31 @@ export function stepCount(count: number): string {
  * How a run that has ended reads, folded to one line:
  * the finish words per walk kind with the Result tab as its one link, or
  * the status word ("Stopped", "Failed") with no link. A degraded shortlist walk ended with
- * no shortlist, so it says so in the existing sentence.
+ * no shortlist, so it says so in the existing sentence. A finished longlist
+ * or shortlist walk whose shortlist waits for the owner's review reads as a
+ * paused task does, with the guidance under it.
  * Null while the run has not ended.
+ *
+ * Args:
+ *   status: The run's status.
+ *   kind: The walk kind.
+ *   review: Who the task belongs to while its shortlist waits for review
+ *     (`TaskOut.awaiting_shortlist_review`), or null when it does not.
  */
 export function endedLine(
   status: RunStatus | undefined,
   kind: WalkKind,
-): { words: string; tone: "complete" | "failed"; link: boolean } | null {
+  review: StatusContext | null = null,
+): { words: string; tone: "complete" | "failed" | "paused"; link: boolean; guidance?: string } | null {
   if (kind === "shortlist" && status === "degraded") return { words: NO_SHORTLIST, tone: "failed", link: false };
+  if (isFinished(status) && review !== null && (kind === "longlist" || kind === "shortlist")) {
+    return {
+      words: taskStatusWord("paused", review),
+      tone: "paused",
+      link: true,
+      guidance: SHORTLIST_REVIEW_GUIDANCE,
+    };
+  }
   if (isFinished(status)) return { words: READY_WORDS[kind], tone: "complete", link: true };
   if (status === "failed" || status === "aborted" || status === "interrupted") {
     return { words: taskStatusWord(status), tone: "failed", link: false };

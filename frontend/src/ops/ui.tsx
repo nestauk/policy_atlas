@@ -1,9 +1,11 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "../ui/brand/Button";
 import { cn } from "../ui/brand/cn";
 import { InfoHint } from "../ui/brand/InfoHint";
+import { MultiSelect } from "../ui/brand/MultiSelect";
+import { ListFootRow, ShowMore } from "../ui/brand/list/ListFoot";
 import { SortArrow, type SortOrder } from "../ui/brand/SortableColumnHeader";
 import { ChevronIcon, MoreIcon, SearchIcon, iconButtonClass, ICON_ROW } from "../ui/brand/icons";
 import { CAPTION_LABEL_CLASS, PANE_LABEL_CLASS } from "../ui/brand/label";
@@ -13,7 +15,7 @@ import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
 import { SHEET_SCRIM_CLASS } from "../ui/radix/Sheet";
 import { useToast } from "../ui/radix/Toast";
 import { portalContainer } from "../ui/radix/portal";
-import { OpsApiError, unwrap, useOpsAction, type Organisation } from "./api";
+import { OpsApiError, unwrap, useCohorts, useOpsAction, type Organisation } from "./api";
 
 /* The ops pages' own pieces, built from the shared design system. */
 
@@ -46,7 +48,7 @@ export function useRecordedToast() {
 
 /** A field's control: Paper, a Line 2 hairline, square, 40 px, Body words. */
 export const INPUT_CLASS =
-  "h-10 w-full min-w-0 border border-line-2 bg-paper px-3 text-body text-ink placeholder:text-grey " +
+  "h-10 w-full min-w-0 border border-navy bg-paper px-3 text-body text-ink placeholder:text-grey " +
   "aria-[invalid=true]:border-red";
 
 /** The filters row's search: filters the loaded list as you type. */
@@ -145,6 +147,7 @@ export function SearchSelect({
   invalid,
   className,
   create,
+  disabled,
 }: {
   id?: string;
   label: string;
@@ -158,6 +161,7 @@ export function SearchSelect({
   invalid?: boolean;
   className?: string;
   create?: { noun: string; pending: boolean; error: string | null; run: (name: string, close: () => void) => void; clearError: () => void };
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -215,10 +219,11 @@ export function SearchSelect({
           aria-label={label}
           aria-describedby={describedBy}
           aria-invalid={invalid || undefined}
+          disabled={disabled}
           className={cn(
             "relative inline-flex h-10 w-full min-w-0 cursor-pointer items-center border bg-paper pr-9 pl-3 text-left text-body text-ink",
-            "transition-colors duration-150",
-            open ? "border-navy" : invalid ? "border-red" : "border-line-2",
+            "transition-colors duration-150 disabled:cursor-default disabled:bg-ground disabled:text-grey",
+            invalid && !open ? "border-red" : "border-navy",
             className,
           )}
         >
@@ -248,7 +253,7 @@ export function SearchSelect({
             create?.clearError();
           }}
           onKeyDown={onFilterKeyDown}
-          className="mb-1 h-10 w-full border border-line-2 bg-paper px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-blue"
+          className="mb-1 h-10 w-full border border-navy bg-paper px-3 text-body text-ink placeholder:text-grey focus-visible:outline-2 focus-visible:outline-blue"
         />
         <ul
           ref={listRef}
@@ -320,6 +325,7 @@ export function OrganisationSelect({
   onChange,
   describedBy,
   invalid,
+  disabled,
 }: {
   id: string;
   label: string;
@@ -328,6 +334,7 @@ export function OrganisationSelect({
   onChange: (orgId: string) => void;
   describedBy?: string;
   invalid?: boolean;
+  disabled?: boolean;
 }) {
   const toast = useRecordedToast();
   const [error, setError] = useState<string | null>(null);
@@ -352,6 +359,7 @@ export function OrganisationSelect({
       empty="No organisations yet. Type a name to create one."
       describedBy={describedBy}
       invalid={invalid}
+      disabled={disabled}
       create={{
         noun: "organisation",
         pending: create.isPending,
@@ -375,6 +383,53 @@ export function OrganisationSelect({
       }}
     />
   );
+}
+
+/**
+ * "Cohorts (optional)": the shared multi-select over the cohorts, each
+ * chosen one a removable chip under it.
+ */
+export function CohortsField({
+  id,
+  values,
+  onChange,
+  help,
+  disabled,
+}: {
+  id: string;
+  values: readonly string[];
+  onChange: (values: string[]) => void;
+  help?: string;
+  disabled?: boolean;
+}) {
+  const cohorts = useCohorts();
+  return (
+    <Field id={id} label="Cohorts (optional)" help={help}>
+      <MultiSelect
+        id={id}
+        label="Cohorts"
+        options={(cohorts.data ?? []).map((cohort) => ({ value: cohort.cohort_id, label: cohort.name }))}
+        values={values}
+        onChange={onChange}
+        placeholder="Add a cohort"
+        filterLabel="Find a cohort"
+        empty="No cohorts yet."
+        disabled={disabled}
+      />
+    </Field>
+  );
+}
+
+/** The chosen cohorts' names, in the order chosen. */
+export function useCohortNames() {
+  const cohorts = useCohorts();
+  return (ids: readonly string[]) =>
+    ids.flatMap((id) => cohorts.data?.find((cohort) => cohort.cohort_id === id)?.name ?? []);
+}
+
+/** A toast's second sentence when cohorts were chosen: "<summary>. Added to A, B." */
+export function withCohorts(summary: string, names: readonly string[]): string {
+  return names.length === 0 ? summary : `${summary}. Added to ${names.join(", ")}.`;
 }
 
 /** A value a column sorts by; empty values always sort last. */
@@ -483,6 +538,70 @@ export const TD_CLASS = "border-t border-line px-3 py-3 align-top text-meta text
  *  only its digits take tabular figures (they widen the spaces too). */
 export const FIGURE_CLASS = "whitespace-nowrap text-right";
 
+/** How many rows a long ops list shows at first, and how many more each "Show more" adds. */
+export const SHOW_MORE_STEP = 50;
+
+const FOCUSABLE = "a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex='-1'])";
+
+/**
+ * The rows a long ops list shows: the first 50, then 50 more each "Show
+ * more". The server still sends every row, so search, filters and sort run on
+ * the full list before this takes its slice.
+ *
+ * Args:
+ *   rows: The rows after search, filters and sort.
+ *   resetKey: Changes when the search, a filter or the sort changes; the
+ *     list then goes back to its first 50.
+ *   keep: A row that must stay in sight (a ticked one). The list grows to
+ *     reach the last such row, and stays that long until `resetKey` changes.
+ *
+ * Returns:
+ *   `shown`, the rows to draw; `hasMore`; `showMore` and `showAll`; and
+ *   `setList`, the ref for the element whose children are the rows. After "Show
+ *   more", focus moves to the first row that arrived, as on the Tasks list.
+ */
+export function useShowMore<T>(rows: readonly T[], resetKey: string, keep?: (row: T) => boolean) {
+  const [limit, setLimit] = useState(SHOW_MORE_STEP);
+  const [key, setKey] = useState(resetKey);
+  if (key !== resetKey) {
+    setKey(resetKey);
+    setLimit(SHOW_MORE_STEP);
+  }
+  const count = Math.max(Math.min(limit, rows.length), keep === undefined ? 0 : rows.findLastIndex(keep) + 1);
+  if (count > limit) setLimit(count);
+
+  // The list's element, and the row "Show more" asked to focus (a new object per click).
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ from: number } | null>(null);
+  useEffect(() => {
+    const row = focusRequest === null ? undefined : container?.children[focusRequest.from];
+    if (!(row instanceof HTMLElement)) return;
+    let target = row.querySelector<HTMLElement>(FOCUSABLE);
+    if (target === null) {
+      // A row with nothing to press takes focus itself, so reading goes on from there.
+      row.setAttribute("tabindex", "-1");
+      target = row;
+    }
+    target.focus();
+  }, [focusRequest, container]);
+
+  return {
+    shown: rows.slice(0, count),
+    hasMore: count < rows.length,
+    showMore: () => {
+      setFocusRequest({ from: count });
+      setLimit(count + SHOW_MORE_STEP);
+    },
+    showAll: () => setLimit(Number.POSITIVE_INFINITY),
+    setList: setContainer,
+  };
+}
+
+/** "Show more" under a long ops list, on the main app's list foot; nothing once every row shows. */
+export function ShowMoreFoot({ more }: { more: { hasMore: boolean; showMore: () => void } }) {
+  return more.hasMore ? <ListFootRow start={<ShowMore loading={false} onShowMore={more.showMore} />} /> : null;
+}
+
 /**
  * A list with no rows: the label inside the table's frame, under its
  * headers (DESIGN.md § Lists, States).
@@ -505,10 +624,13 @@ export function FormHeader({ back, title, line }: { back: ReactNode; title: stri
     <header>
       <div className="mb-2 flex h-6 items-center">{back}</div>
       <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
-      {line !== undefined && <p className="mt-2 text-body text-grey">{line}</p>}
+      {line !== undefined && <p className="mt-2 max-w-[44em] text-body text-grey">{line}</p>}
     </header>
   );
 }
+
+/** A form page's card: Paper on the ground, a Line 2 hairline, the paper weight. */
+export const FORM_CARD_CLASS = "flex flex-col gap-6 border border-line-2 bg-paper p-6 shadow-paper max-md:p-4";
 
 /** A ruled panel beside or below a page's content, under a pane heading. */
 export function Panel({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
@@ -536,8 +658,11 @@ export const DANGER_CLASS = "bg-red hover:bg-red/90";
  *     anything in the dialog.
  *   describedBy: Instead, the id of a line inside the dialog that says the
  *     consequence (a field's help that sits under its control).
- *   returnFocus: Where focus goes when it closes, when its opener is gone
- *     (a menu item, a row's button); null leaves Radix's return to the opener.
+ *   returnFocus: Where focus goes when it closes: the control that opened
+ *     it, or what stands in for an opener that is gone (a menu item). These
+ *     dialogs have no Radix trigger, so with null focus falls to the page.
+ *   clampTitle: Cut a title that carries a typed name at two lines; the
+ *     whole title stays the dialog's accessible name.
  */
 export function Dialog({
   open,
@@ -546,6 +671,7 @@ export function Dialog({
   description,
   describedBy,
   returnFocus,
+  clampTitle = false,
   children,
   footer,
 }: {
@@ -555,6 +681,7 @@ export function Dialog({
   description?: ReactNode;
   describedBy?: string;
   returnFocus?: () => HTMLElement | null;
+  clampTitle?: boolean;
   children?: ReactNode;
   footer: ReactNode;
 }) {
@@ -572,10 +699,12 @@ export function Dialog({
           }}
           className={cn(
             "anim-centre-in fixed left-1/2 top-[12vh] z-50 flex max-h-[76vh] w-[min(34rem,calc(100vw-32px))] -translate-x-1/2 flex-col",
-            "border border-line-2 bg-paper shadow-overlay focus-visible:outline-none",
+            "border border-line-2 bg-paper shadow-overlay focus-visible:outline-hidden",
           )}
         >
-          <DialogPrimitive.Title className="px-6 pt-5 font-sans text-lead font-bold text-navy">
+          <DialogPrimitive.Title
+            className={cn("px-6 pt-5 font-sans text-lead font-bold text-navy", clampTitle && "line-clamp-2 break-words")}
+          >
             {title}
           </DialogPrimitive.Title>
           <div className="min-h-0 overflow-y-auto px-6 pb-2 pt-3">
@@ -591,14 +720,27 @@ export function Dialog({
   );
 }
 
-/** An action that failed, as a dialog, so a long table cannot hide it. */
-export function FailedDialog({ message, onRetry, onClose }: { message: string; onRetry: () => void; onClose: () => void }) {
+/**
+ * An action that failed, as a dialog, so a long table cannot hide it. The
+ * description defaults to the bulk actions' sentence.
+ */
+export function FailedDialog({
+  message,
+  description = "Some or all of it did not go through. Try again, or close and check the list.",
+  onRetry,
+  onClose,
+}: {
+  message: string;
+  description?: string;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
   return (
     <Dialog
       open
       onOpenChange={(open) => !open && onClose()}
       title={message}
-      description="Some or all of it did not go through. Try again, or close and check the list."
+      description={description}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -665,6 +807,7 @@ export function RowMenu({ id, label, items }: { id?: string; label: string; item
         <div
           ref={menuRef}
           role="menu"
+          tabIndex={-1}
           aria-label={label}
           className="py-1"
           onKeyDown={(event) => moveMenuFocus(event, menuRef.current)}

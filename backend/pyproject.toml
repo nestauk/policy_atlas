@@ -70,6 +70,12 @@ dependencies = [
     # group because the image leaves the `ops` group out (review finding 2); Linux
     # only, the platform the image is built for (it has no macOS build to install).
     "awslambdaric>=3,<4; sys_platform == 'linux'",
+    # PostHog's ASGI middleware requires 7.69.0+; stay on the documented 7.x SDK line.
+    "posthog[otel]>=7.69,<8",
+    "opentelemetry-api",
+    "opentelemetry-exporter-otlp",
+    "opentelemetry-instrumentation-botocore",
+    "opentelemetry-sdk",
 ]
 
 [build-system]
@@ -110,12 +116,9 @@ dev = [
     "types-psycopg2",
     "pytest-socket>=0.8.0",
     "ipykernel>=7.3.0",
-    # Eval notebooks/plots under scripts/evals: charts
-    "matplotlib",
-    "plotly",
-    "kaleido",  # plotly static PNG export (plot_coverage.py)
-    "requests",  # determine_which_refs_are_in_overton.py; already a transitive of langsmith
     "pytest-xdist>=3.6",
+    "plotly>=7.2.0",
+    "nbformat>=5.11.1",
 ]
 
 # Task 033 (approved dependency gate, contract rev 3.0 § 10): the operator CLI's
@@ -135,7 +138,8 @@ ops = [
     # boto3 itself moved to the main dependencies in task 053 (Bedrock); the
     # stubs stay here because they are type-check only. `bedrock-runtime` added
     # for the Cohere and Claude backends (task 053, approved dependency gate).
-    "boto3-stubs[cognito-idp,bedrock-runtime]>=1.44.6,<2",
+    # `sesv2` added for the announcement mailer.
+    "boto3-stubs[cognito-idp,bedrock-runtime,sesv2]>=1.44.6,<2",
 ]
 
 [tool.uv]

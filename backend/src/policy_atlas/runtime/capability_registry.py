@@ -33,6 +33,7 @@ from sqlalchemy.engine import Connection, Engine, RowMapping
 from policy_atlas.core.schema import capability_run, evidence_scope, task, task_plan
 from policy_atlas.runtime.scoping_plan import (
     BASELINE_CONFIRM,
+    BASELINE_GATE_STEP,
     ScopingPlan,
     compose_scoping,
 )
@@ -158,12 +159,17 @@ class CapabilitySpec:
             registry (and the Evidence search one imports ``runtime.agent``,
             which imports it too), and a plan reader should not pull in every
             prompt.
+        floor_triggers_pause: Whether an attended walk pauses when a
+            non-lattice floor trigger fires or the watch promotes a boundary.
+            When False the trigger is only flagged (ADR 0053), and only a
+            Frequent walk keeps its generic pause at the boundary.
     """
 
     plan_model: type[AnyPlan]
     compose: Callable[[Any, str | None, Mapping[str, Any] | None], ComposedChain]
     lattice: dict[str, PausePoint]
     load_task_agent: Callable[[], TaskAgentProfile]
+    floor_triggers_pause: bool = True
 
     @property
     def task_agent(self) -> TaskAgentProfile:
@@ -204,8 +210,9 @@ CAPABILITIES: dict[str, CapabilitySpec] = {
         # scoping chain and nowhere else, so an Evidence search walk can
         # never resolve it. Its options, card, unattended recording and
         # end-walk disposition live in the runner.
-        lattice={BASELINE_CONFIRM: PausePoint("after_component", "synthesise")},
+        lattice={BASELINE_CONFIRM: PausePoint("after_component", BASELINE_GATE_STEP)},
         load_task_agent=_options_scoping_task_agent,
+        floor_triggers_pause=False,
     ),
     THEORY_OF_CHANGE: CapabilitySpec(
         plan_model=TocPlan,

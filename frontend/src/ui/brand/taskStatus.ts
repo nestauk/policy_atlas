@@ -6,8 +6,9 @@
  *
  * One separator, " · ", across the words. A paused run names who
  * it waits on: the reader ("waiting on you"), or the owner by first name, or
- * no one when it has no owner. An archived task
- * reads "Archived", whatever its last run.
+ * no one when it has no owner. A shortlist that waits for its owner's review
+ * reads as a paused task does. An archived task reads "Archived", whatever
+ * its last run.
  */
 
 import type { components } from "../../api/gen/types";
@@ -39,6 +40,21 @@ export const RUNNING_WORD = "Running";
 /** The first word of a display name ("Grace Hopper" → "Grace"). */
 function firstName(name: string | null | undefined): string {
   return name?.trim().split(/\s+/)[0] ?? "";
+}
+
+/**
+ * The status a task shows: a shortlist that waits for its owner's review
+ * (`TaskOut.awaiting_shortlist_review`) shows as paused.
+ *
+ * Args:
+ *   status: The latest run's status, or none.
+ *   awaitingShortlistReview: Whether the shortlist waits for the owner.
+ *
+ * Returns:
+ *   The status to pass to `taskStatusWord` and `taskStatusTone`.
+ */
+export function shownStatus(status: RunStatusLike, awaitingShortlistReview: boolean): RunStatusLike {
+  return awaitingShortlistReview ? "paused" : status;
 }
 
 /**
@@ -134,8 +150,9 @@ export function isStale(latestRun: LatestRun, now: Date = new Date()): boolean {
 }
 
 /** What kind of walk a run is: an Evidence search, a scoping
- *  task's baseline walk, its longlist walk, an added option's own search, or
- *  the shortlist walk; and a theory of change's walks: the draft,
+ *  task's baseline walk, its longlist walk, an added option's own search,
+ *  the shortlist walk, or the assessment of the shortlisted options (its
+ *  option walks and the report it writes; a report rewrite too); and a theory of change's walks: the draft,
  *  an uploaded theory's read, the evidence check and "Update the report".
  *  A finished run's words follow it ("the evidence base is ready" is wrong
  *  for a longlist). */
@@ -145,6 +162,7 @@ export type WalkKind =
   | "longlist"
   | "option_search"
   | "shortlist"
+  | "assessment"
   | "toc_draft"
   | "toc_read"
   | "toc_check"
@@ -160,8 +178,13 @@ export const READY_WORDS: Record<WalkKind, string> = {
   longlist: "The longlist is ready",
   option_search: "The option's search is done",
   shortlist: "The shortlist is proposed",
+  assessment: "The options are assessed",
   toc_draft: "Theory drafted",
   toc_read: "Theory drafted",
   toc_check: "Evidence checked",
   toc_report_update: "Report ready",
 };
+
+/** The run trace's second line while a finished longlist or shortlist waits
+ *  for the owner's review (`TaskOut.awaiting_shortlist_review`). */
+export const SHORTLIST_REVIEW_GUIDANCE = "Check the shortlist and change it if you need to. Then click Assess.";

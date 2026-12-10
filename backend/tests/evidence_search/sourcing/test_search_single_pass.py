@@ -811,6 +811,32 @@ def test_seed_calls_run_concurrently_and_are_recorded_in_plan_order(conn: Connec
     assert [p["result_count"] for p in payloads[:15]] == [1, 0, 0] * 5
 
 
+def test_overton_searches_run_together_and_are_recorded_in_plan_order(
+    conn: Connection,
+) -> None:
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    texts = ["Test intent", *PARAPHRASES]
+    overton = _InFlightCounter(
+        name="overton",
+        keyed={"search": {text: [ov_record(f"r{i}")] for i, text in enumerate(texts)}},
+    )
+
+    run_search(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=_context(scope_id),
+        backends=[overton],
+        generation_backend=_generation(),
+    )
+
+    assert overton.max_in_flight > 1, "the Overton searches did not overlap"
+    payloads = [p for p in _payloads(conn, task_id) if p["verb"] == "search"]
+    assert [p["query"] for p in payloads] == texts
+    assert [p["result_count"] for p in payloads] == [1, 1, 1]
+
+
 def test_budget_under_concurrency_admits_the_first_planned_calls(
     conn: Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -923,7 +949,8 @@ def test_fanout_events_failed_variant_isolated(conn: Connection) -> None:
         generation_backend=_generation(),
     )
 
-    assert [call.query for call in overton.calls] == [intent, *PARAPHRASES]
+    # The Overton searches run side by side: sent in any order, recorded in plan order.
+    assert sorted(call.query for call in overton.calls) == sorted([intent, *PARAPHRASES])
     payloads = _payloads(conn, task_id)
     errored = [payload for payload in payloads if payload["status"] == "error"]
     assert len(errored) == 1
@@ -1347,3 +1374,115 @@ def test_a_long_query_is_cut_on_a_word_for_the_line() -> None:
     assert cut == "school breakfast provision and attainment in primary schools…"
     assert len(cut) <= search_loop_module.QUERY_LINE_CHARS + 1
     assert search_loop_module._short_query("short query") == "short query"
+
+
+def test_a_stored_search_plan_runs_its_queries_as_written_with_their_own_limits(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(search_loop_module, "SEARCH_CONCURRENCY", 1)
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    openalex = ScriptedBackend(name="openalex")
+    overton = ScriptedBackend(name="overton")
+    generation = _generation()
+    plan = {
+        "groups": [
+            {
+                "covers": "Lead department: transport",
+                "need": "policy",
+                "queries": [
+                    {
+                        "source": "overton",
+                        "query": "bus fare cap evaluation",
+                        "government_sources_only": True,
+                        "from_year": 2020,
+                    },
+                    {
+                        "source": "openalex",
+                        "query": "bus fares",
+                        "government_sources_only": False,
+                        "from_year": None,
+                    },
+                ],
+            }
+        ]
+    }
+
+    counts = run_search(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=AcquireContext(
+            scope_id=scope_id,
+            intent="Test intent",
+            context={"search": {"planned_queries": True}, "search_plan": plan},
+        ),
+        backends=[openalex, overton],
+        generation_backend=generation,
+    )
+
+    assert generation.query_payloads == []
+    assert [call.query for call in openalex.calls if call.verb == "search"][:1] == ["bus fares"]
+    overton_searches = [call for call in overton.calls if call.verb == "search"]
+    assert [call.query for call in overton_searches] == ["bus fare cap evaluation"]
+    assert overton_searches[0].wire_params == {
+        "published_after": "2020-01-01",
+        "source_type": "government",
+    }
+    assert counts["search"]["generation_calls"] == 0
+    assert counts["search"]["planned_queries"] == 2
+
+
+def test_a_stored_search_plan_runs_every_planned_query_and_nothing_else(
+    conn: Connection,
+) -> None:
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    openalex = _openalex_with_graph()
+    overton = _overton_with_landmarks()
+    overton_queries = [f"policy query {index}" for index in range(31)]
+    plan = {
+        "groups": [
+            {
+                "covers": "Lead department: transport",
+                "need": "policy",
+                "queries": [
+                    *(
+                        {
+                            "source": "overton",
+                            "query": query,
+                            "government_sources_only": True,
+                            "from_year": None,
+                        }
+                        for query in overton_queries
+                    ),
+                    {
+                        "source": "openalex",
+                        "query": "bus fares",
+                        "government_sources_only": False,
+                        "from_year": None,
+                    },
+                ],
+            }
+        ]
+    }
+
+    counts = run_search(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=AcquireContext(
+            scope_id=scope_id,
+            intent="Test intent",
+            context={"search": {"planned_queries": True}, "search_plan": plan},
+        ),
+        backends=[openalex, overton],
+        generation_backend=_generation(),
+    )
+
+    assert sorted(call.query for call in overton.calls) == sorted(overton_queries)
+    assert {call.verb for call in overton.calls} == {"search"}
+    assert [(call.verb, call.query) for call in openalex.calls] == [("search", "bus fares")]
+    assert counts["search"]["planned_queries_dropped"] == {"openalex": 0, "overton": 0}
+    # Only three Overton queries are scripted to find anything.
+    assert counts["search"]["queries_zero_result"]["overton"] == 28

@@ -1,6 +1,6 @@
 import type { components } from "../../api/gen/types";
 import type { LiveTheme, RunStreamState } from "../../store";
-import { countOf } from "../../lib/vocabulary";
+import { countOf, joinAnd } from "../../lib/vocabulary";
 import { evidenceTypeLabel } from "../../ui/brand/evidence";
 import { PROFILE_LINE_LABELS } from "../workspace/planVocabulary";
 import { formatCount } from "../../lib/format";
@@ -172,12 +172,6 @@ export function exclusionPhrase(exclusion: Pick<ExclusionOut, "by" | "constraint
   if (!byYou) return "Excluded by a constraint";
   const group = /^with the (theme|lever) ([^:]+)/.exec((exclusion.reason ?? "").trim());
   return group === null ? `Excluded by ${who}` : `Excluded with the ${group[1]} ${group[2].trim()}`;
-}
-
-/** "a, b and c" */
-export function joinAnd(parts: readonly string[]): string {
-  if (parts.length <= 1) return parts[0] ?? "";
-  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
 /** The note on the documents line about how they were read. */
@@ -779,6 +773,7 @@ const COUNTRIES_WITH_THE: readonly string[] = [
   "dominican republic",
   "democratic republic of the congo",
   "republic of the congo",
+  "european union",
 ];
 
 /** A country's name as it reads in a sentence: "the United Kingdom", "Denmark". */
@@ -973,7 +968,7 @@ const MATURITY_RECENT_YEARS = 5;
 /** The maturity rung's word. */
 export const MATURITY_WORDS: Record<MaturityOut["rung"], string> = {
   proposal_only: "Proposed, not yet implemented",
-  described: "Implemented, not yet evaluated",
+  described: "Described, not yet evaluated",
   evaluated: "Evaluated",
   reviewed: "Evaluated, including a review",
 };

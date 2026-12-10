@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import os
 import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
@@ -17,20 +19,34 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from posthog import Posthog
+from posthog import contexts as posthog_contexts
+from posthog.integrations.asgi import PosthogASGIMiddleware
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from policy_atlas.api import continuation
 from policy_atlas.api.auth import JwtAuthenticator
+from policy_atlas.api.body_limit import BodyLimitMiddleware
 from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
 from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import IngestMode, Settings, load_settings
 from policy_atlas.core import tracing
 from policy_atlas.core.logging import configure_logging
+from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
+from policy_atlas.core.posthog_logs import (
+    configure_posthog_log_exporter,
+    flush_posthog_logs,
+    log_api_ready,
+    log_api_stopping,
+)
+from policy_atlas.core.uploads import DIR_ENV, LocalUploadStore, S3UploadStore, UploadStore
+from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
 
 log = structlog.get_logger()
@@ -78,6 +94,25 @@ _CONFLICT_CODES = {
     # Ops-host command refusals.
     "ops_refused",
     "enrolled_elsewhere",
+    # A change to the baseline's measures once its check-in is answered (or before it opens).
+    "check_in_not_open",
+    # Assess: the shortlist holds more than the run takes, or every
+    # shortlisted option is already assessed at its current design.
+    "too_many_options",
+    "nothing_to_assess",
+    # Rewrite the report: fewer than two shortlisted options, or one still
+    # needs assessing (Assess is the action then).
+    "nothing_to_rewrite",
+    "options_not_assessed",
+    # The list of people an announcement goes to changed after the preview;
+    # the details carry the new list.
+    "recipients_changed",
+    # A draft was saved by someone else since the caller read it (the details
+    # name who and when), or was already sent or deleted.
+    "draft_changed",
+    "draft_gone",
+    # A people-file run met a deactivated person and may not turn them back on.
+    "deactivated",
 }
 
 _CAPACITY_CODES = {"chat_capacity", "resend_cooldown"}
@@ -93,6 +128,8 @@ _UNPROCESSABLE_CODES = {
     "upload_type",
     "upload_size",
     "upload_not_theory",
+    # An announcement field broke a rule; the details name the field.
+    "invalid_message",
 }
 
 
@@ -102,14 +139,16 @@ class ApiConflict(Exception):
     Args:
         code: One of the contract-defined 409 codes.
         message: Human-readable explanation for the caller.
+        details: Optional structured detail sent in the envelope's ``details``.
     """
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, details: Any | None = None) -> None:
         """Validate and retain the public conflict information.
 
         Args:
             code: Contract-defined conflict code.
             message: Human-readable response text.
+            details: Optional structured detail for the caller.
 
         Raises:
             ValueError: If the code is not a declared 409 contract code.
@@ -119,6 +158,7 @@ class ApiConflict(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.details = details
 
 
 class ApiUnprocessable(Exception):
@@ -127,14 +167,16 @@ class ApiUnprocessable(Exception):
     Args:
         code: One of the contract-defined 422 codes.
         message: Human-readable explanation for the caller.
+        details: Optional structured detail sent in the envelope's ``details``.
     """
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, details: Any | None = None) -> None:
         if code not in _UNPROCESSABLE_CODES:
             raise ValueError(f"unsupported API unprocessable code: {code}")
         super().__init__(message)
         self.code = code
         self.message = message
+        self.details = details
 
 
 class ApiNotFound(Exception):
@@ -172,6 +214,131 @@ class ApiCapacity(Exception):
         self.message = message
 
 
+_REMOVED_EXCEPTION_MESSAGE = "[message removed]"
+
+
+def _remove_exception_messages(event: dict[str, Any]) -> dict[str, Any]:
+    """Replace the message of each exception in a PostHog ``$exception`` event.
+
+    A message can quote what a person typed (a rejected value, the parameters of a
+    failed database write), and the privacy notice says no content of a person's
+    work goes to PostHog. The exception type and the stack trace stay.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with each exception message replaced.
+    """
+    if event.get("event") == "$exception":
+        for exception in event["properties"].get("$exception_list", []):
+            exception["value"] = _REMOVED_EXCEPTION_MESSAGE
+    return event
+
+
+def _before_send(event: dict[str, Any]) -> dict[str, Any]:
+    """Take out of one PostHog event what the privacy notice says PostHog does not get.
+
+    The request middleware adds the person's IP address to each API event as
+    ``$ip``, and the notice says PostHog does not store it. Without the property,
+    PostHog sees only the address of our own server.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with no ``$ip`` and no exception message.
+    """
+    event.get("properties", {}).pop("$ip", None)
+    return _remove_exception_messages(event)
+
+
+class _NoClientIpMiddleware:
+    """Take the caller's IP address out of what PostHog knows about a request.
+
+    PostHog's request middleware keeps the caller's address with each request, as
+    the tag ``$ip``. ``_before_send`` removes it from an event. A model-call span
+    (``core/posthog_ai.py``) also copies the tags of the request, and it goes to
+    PostHog by a different route that ``_before_send`` does not see. This class
+    empties the tag for the whole request, and a span leaves out an empty tag.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Empty the ``$ip`` tag, then pass the request on unchanged."""
+        posthog_contexts.tag("$ip", "")
+        await self.app(scope, receive, send)
+
+
+def _add_posthog_middleware(app: FastAPI, client: Posthog) -> None:
+    """Give each request a PostHog context that does not hold the caller's IP address.
+
+    Args:
+        app: The application to add the two middlewares to.
+        client: The PostHog client that receives the events of a request.
+    """
+    # Starlette puts a later middleware outside an earlier one. So PostHog's
+    # middleware runs first and tags the request, and then ours empties ``$ip``.
+    app.add_middleware(_NoClientIpMiddleware)
+    app.add_middleware(PosthogASGIMiddleware, client=client)
+
+
+def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
+    """Create and expose the process-scoped PostHog client when configured.
+
+    Args:
+        app: The application. ``app.state.posthog`` gets the client, or ``None``.
+        settings: The application settings (the PostHog token and host).
+
+    Returns:
+        The client, or ``None`` when the token or the host is not set.
+    """
+    app.state.posthog = None
+    project_token = settings.posthog_project_token
+    host = settings.posthog_host
+    missing = tuple(
+        name
+        for name, value in (
+            ("POSTHOG_PROJECT_TOKEN", project_token),
+            ("POSTHOG_HOST", host),
+        )
+        if value is None
+    )
+    if missing:
+        if os.environ.get("ENVIRONMENT", "development") != "production":
+            for name in missing:
+                log.warning(
+                    "posthog.configuration_missing",
+                    message=(
+                        f"{name} variable required by PostHog is missing or un-configured, "
+                        f"this causes events to be silently missed. This error stops appearing "
+                        f"once {name} is configured"
+                    ),
+                )
+        return None
+
+    assert project_token is not None
+    assert host is not None
+    client = Posthog(
+        project_token,
+        host=host,
+        enable_exception_autocapture=True,
+        # privacy_mode covers model calls only, so exception messages and the
+        # person's IP address need their own hook.
+        before_send=_before_send,
+        # The privacy notice says no content of a person's work goes to PostHog:
+        # model calls send their usage figures, not their prompts and answers.
+        privacy_mode=True,
+    )
+    app.state.posthog = client
+    configure_posthog_client(client)
+    configure_posthog_log_exporter(project_token, host)
+    atexit.register(client.shutdown)
+    return client
+
+
 def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter] = ()) -> FastAPI:
     """Create the Policy Atlas HTTP application.
 
@@ -206,11 +373,18 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         dependencies=[Depends(bind_route_template)],
     )
     app.state.settings = app_settings
+    # Added first, so it runs inside every middleware added after it (Starlette puts
+    # a later middleware outside an earlier one): its 413 then carries the CORS and
+    # security headers, and a browser can read it. Both service roles get it.
+    app.add_middleware(BodyLimitMiddleware)
+    posthog_client = _configure_posthog(app, app_settings)
+    if posthog_client is not None:
+        _add_posthog_middleware(app, posthog_client)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[app_settings.app_origin],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         # x-aws-waf-token: the waitlist form's CAPTCHA token;
         # read by the firewall, never by the API.
         allow_headers=["Authorization", "Content-Type", "x-aws-waf-token"],
@@ -302,20 +476,32 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
 
     if app_settings.service_role == "ops":
         from policy_atlas.api.routers.ops import router as ops_router
+        from policy_atlas.api.routers.ops_announcements import (
+            router as ops_announcements_router,
+        )
+        from policy_atlas.api.routers.ops_features import router as ops_features_router
 
         app.include_router(ops_router)
+        app.include_router(ops_announcements_router)
+        app.include_router(ops_features_router)
         _mount_ops_ui(app, app_settings.ops_ui_dir)
         return app
 
     # Imported here so resource routers can use ApiConflict without an import
     # cycle during module initialisation.
+    from policy_atlas.api.routers.baseline import router as baseline_router
     from policy_atlas.api.routers.check_ins import router as check_ins_router
     from policy_atlas.api.routers.conversations import router as conversations_router
     from policy_atlas.api.routers.conversations import (
         task_router as task_conversations_router,
     )
+    from policy_atlas.api.routers.email_preferences import (
+        router as email_preferences_router,
+    )
+    from policy_atlas.api.routers.feedback import router as feedback_router
     from policy_atlas.api.routers.longlist import router as longlist_router
     from policy_atlas.api.routers.me import router as me_router
+    from policy_atlas.api.routers.profile import router as profile_router
     from policy_atlas.api.routers.projects import router as projects_router
     from policy_atlas.api.routers.read_models import router as read_models_router
     from policy_atlas.api.routers.runs import router as runs_router
@@ -330,6 +516,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
 
     for router in (
         me_router,
+        profile_router,
+        feedback_router,
         tasks_router,
         tasks_public_read_router,
         projects_router,
@@ -341,8 +529,10 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         sse_router,
         read_models_router,
         longlist_router,
+        baseline_router,
         toc_router,
         waitlist_router,
+        email_preferences_router,
         *routers,
     ):
         app.include_router(router)
@@ -440,6 +630,18 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.run_executor = executor
         app.state.http_client = http_client
         app.state.authenticator = JwtAuthenticator(settings, http_client)
+        # The problem report email (ADR 0051, amendment of 2026-12-03). Without
+        # the four sender settings there is no mailer, and a report is stored
+        # and not emailed.
+        app.state.mail_settings = mail_settings = mail_settings_from(settings)
+        app.state.mailer = None
+        if mail_settings is not None:
+            from policy_atlas.ops.mail import SesMailer, ses_client
+
+            # Credentials come from the task role; the region is the pool's.
+            app.state.mailer = SesMailer(
+                ses_client(identity_from_issuer(settings.oidc_issuer).region), mail_settings
+            )
         try:
             from policy_atlas.api.deps import warn_on_partial_live_keys
 
@@ -467,8 +669,10 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                     ingest_mode=settings.ingest_mode,
                     ingest_queue_url=settings.ingest_queue_url,
                 )
+            log_api_ready(ingest_mode=settings.ingest_mode)
             yield
         finally:
+            log_api_stopping()
             http_client.close()
             executor.shutdown(wait=True)
             if langfuse_client is not None:
@@ -476,6 +680,14 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                 # ponytail: a detached chat thread mid-turn at shutdown can
                 # still lose its tail spans; accepted.
                 langfuse_client.shutdown()
+            posthog_client = getattr(app.state, "posthog", None)
+            if posthog_client is not None:
+                try:
+                    posthog_client.flush()
+                except Exception:
+                    log.warning("posthog.flush_failed")
+            flush_bedrock_observability()
+            flush_posthog_logs()
             engine.dispose()
 
     return lifespan
@@ -508,6 +720,29 @@ def _ops_lifespan(
         app.state.authenticator = JwtAuthenticator(settings, http_client)
         identity = identity_from_issuer(settings.oidc_issuer)
         app.state.identity = identity
+        app.state.mail_settings = mail_settings = mail_settings_from(settings)
+        app.state.mailer = None
+        # Announcement pictures: the bucket when one is set, a local folder in
+        # local development (no Cognito client), else none (the route answers 503).
+        image_store: UploadStore | None = None
+        if settings.announcement_image_bucket:
+            image_store = S3UploadStore(settings.announcement_image_bucket)
+        elif identity.cognito is None:
+            image_store = LocalUploadStore(Path(os.environ.get(DIR_ENV, ".uploads")))
+        app.state.announcement_image_store = image_store
+        if mail_settings is not None:
+            from policy_atlas.ops.announcements import resume_all
+            from policy_atlas.ops.mail import SesMailer, ses_client
+
+            # Credentials come from the task role; the region is the pool's (or
+            # the default when there is none).
+            mailer = SesMailer(
+                ses_client(identity.region), mail_settings,
+                reader=ses_client(identity.region, retry=True),
+            )
+            app.state.mailer = mailer
+            # Finish any send a stop cut short.
+            resume_all(engine, mailer, mail_settings)
         if settings.ops_ui_dir is None or not settings.ops_ui_dir.is_dir():
             log.info("ops.ui_absent", ops_ui_dir=str(settings.ops_ui_dir))
         task: asyncio.Task[None] | None = None
@@ -525,6 +760,27 @@ def _ops_lifespan(
             engine.dispose()
 
     return lifespan
+
+
+def mail_settings_from(settings: Settings) -> MailSettings | None:
+    """Build the announcement email settings when all four are configured.
+
+    Args:
+        settings: The application settings.
+
+    Returns:
+        The sender, the reply address and the two public addresses, or ``None``
+        when any is missing (then the operations service sends no email).
+    """
+    from_address = settings.announcement_from_address
+    reply_to = settings.announcement_reply_to
+    site_url = settings.public_site_url
+    api_url = settings.public_api_url
+    if from_address is None or reply_to is None or site_url is None or api_url is None:
+        return None
+    return MailSettings(
+        from_address=from_address, reply_to=reply_to, site_url=site_url, api_url=api_url
+    )
 
 
 def identity_from_issuer(issuer: str) -> Identity:
@@ -618,11 +874,11 @@ def _install_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ApiConflict)
     async def api_conflict_handler(_: Request, exc: ApiConflict) -> JSONResponse:
-        return _error_response(409, exc.code, exc.message)
+        return _error_response(409, exc.code, exc.message, exc.details)
 
     @app.exception_handler(ApiUnprocessable)
     async def api_unprocessable_handler(_: Request, exc: ApiUnprocessable) -> JSONResponse:
-        return _error_response(422, exc.code, exc.message)
+        return _error_response(422, exc.code, exc.message, exc.details)
 
     @app.exception_handler(ApiNotFound)
     async def api_not_found_handler(_: Request, exc: ApiNotFound) -> JSONResponse:
@@ -673,6 +929,9 @@ def _install_exception_handlers(app: FastAPI) -> None:
             return _error_response(403, "forbidden", detail or "action is not permitted")
         if exc.status_code == 422:
             return _error_response(422, "validation_error", detail or "request validation failed")
+        if exc.status_code == 502:
+            # A service this one calls (the email service) refused or failed.
+            return _error_response(502, "upstream_failed", detail or "an outside service failed")
         if exc.status_code == 503:
             return _error_response(503, "unavailable", detail or "service unavailable")
         return _error_response(exc.status_code, "internal", "internal server error")

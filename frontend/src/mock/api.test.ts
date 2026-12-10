@@ -774,17 +774,31 @@ describe("mock API", () => {
       expect(filled.shortlist).toEqual({ state: "proposed", reason: "Mock reason: names a fact on the card." });
     });
 
+    const addOption = async (text: string) =>
+      (await (
+        await mockFetch(`${base}/options`, { method: "POST", body: JSON.stringify({ text }) })
+      ).json()) as { option: { option_id: string; shortlist: { state: string; reason: string | null } | null } };
+
+    it("an added option holds an added-by-you place at once and no place moves", async () => {
+      resetMockScenario();
+      const before = await longlist();
+      const { option } = await addOption("Option A");
+      expect(option.shortlist).toEqual({ state: "added_by_you", reason: null });
+      const after = await longlist();
+      expect(after.options.find((entry) => entry.option_id === option.option_id)!.shortlist?.state).toBe("added_by_you");
+      for (const earlier of before.options) {
+        expect(after.options.find((entry) => entry.option_id === earlier.option_id)!.shortlist).toEqual(earlier.shortlist);
+      }
+      resetMockScenario();
+    });
+
     it("suggest still adds one place when five or more places are held", async () => {
       resetMockScenario();
       const added: string[] = [];
-      for (const text of ["Option A", "Option B", "Option C", "Option D"]) {
-        const body = (await (
-          await mockFetch(`${base}/options`, { method: "POST", body: JSON.stringify({ text }) })
-        ).json()) as { option: { option_id: string } };
-        added.push(body.option.option_id);
-      }
-      // Two places in the fixture plus three added by you: five held, one open.
-      for (const id of added.slice(0, 3)) await post(`/options/${id}/shortlist`);
+      for (const text of ["Option A", "Option B", "Option C", "Option D"]) added.push((await addOption(text)).option.option_id);
+      // Two places in the fixture plus four added by you; taking the last one
+      // off leaves five held and that one open.
+      await post(`/options/${added[3]}/unshortlist`);
       const response = await post("/shortlist/suggest");
       expect(response.status).toBe(202);
       const after = await longlist();
@@ -1318,7 +1332,7 @@ describe("mock API", () => {
         // pooled sources are screened and classified (round 11, as the server).
         expect(parentStages.map((frame) => frame.stage)).toEqual([
           "inherit", "suggest", "option_searches", "acquire", "screen", "classify", "appraise",
-          "extract_interventions", "longlist", "option_profile", "constrain", "theme", "shortlist",
+          "extract_interventions", "longlist", "longlist_status", "option_profile", "constrain", "theme", "shortlist",
         ]);
         // Each walk tick names the walk, and none only repeats its row's label
         // (round 11).
@@ -1499,5 +1513,32 @@ describe("mock API", () => {
       expect(deltas.map((entry) => entry.text).join("")).toBe(draft);
       expect(frames.at(-1)).toMatchObject({ type: "run.status", status: "succeeded" });
     });
+  });
+});
+
+describe("the baseline's measures", () => {
+  const base = `http://localhost/api/v1/tasks/${MOCK_TASK_ID}/baseline`;
+
+  it("adds, corrects and removes a measure as the user's", async () => {
+    resetMockScenario();
+    const added = await mockFetch(`${base}/measures`, {
+      method: "POST",
+      body: JSON.stringify({ name: "Youth hubs", state: "in_force" }),
+    });
+    expect(added.status).toBe(201);
+    const { measure_id: addedId, origin } = await added.json();
+    expect(origin).toBe("user");
+
+    const read = await (await mockFetch(base)).json();
+    const modelId = read.measures[0].measure_id;
+    const patched = await (
+      await mockFetch(`${base}/measures/${modelId}`, { method: "PATCH", body: JSON.stringify({ state: "ended" }) })
+    ).json();
+    expect(patched.state).toBe("ended");
+    expect(patched.changed_from.state).toBe("in_force");
+
+    expect((await mockFetch(`${base}/measures/${addedId}`, { method: "DELETE" })).status).toBe(204);
+    const after = await (await mockFetch(base)).json();
+    expect(after.measures.find((m: { measure_id: string }) => m.measure_id === addedId).removed).toBe(true);
   });
 });

@@ -144,6 +144,203 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Feedback
+         * @description List the caller's active records of one kind on one task.
+         *
+         *     The frontend reads this to show a flag again after a reload.
+         *
+         *     Args:
+         *         task_id: The task.
+         *         kind: The feedback kind.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (feature flags).
+         *
+         *     Returns:
+         *         The caller's records that are not retracted, newest first.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the kind's element is off, or the task is
+         *             absent or not readable by the caller.
+         */
+        get: operations["list_feedback_api_v1_feedback_get"];
+        put?: never;
+        /**
+         * Submit Feedback
+         * @description Store one feedback record, then mirror it as a Langfuse score.
+         *
+         *     For a toggle kind, a second submit for the same target replaces the first:
+         *     the earlier record is retracted and its score is deleted.
+         *
+         *     A missing-paper report is resolved on a worker thread. The request waits
+         *     for the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has
+         *     a pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer
+         *     when the resolver is done.
+         *
+         *     Args:
+         *         body: The validated record of one kind.
+         *         request: The request, whose PostHog context names the caller.
+         *         user: The authenticated caller.
+         *         engine: The process engine. The route owns its transaction, so that
+         *             the mirror runs after the commit.
+         *         settings: The application settings (feature flags, version).
+         *         langfuse: The Langfuse client, or ``None`` when tracing is off.
+         *         lookup: The OpenAlex lookups for a missing paper, or ``None``.
+         *         mailer: The mailer, or ``None`` when the sender settings are unset.
+         *         mail_settings: The sender settings; the reply address is the team inbox.
+         *         background: Runs the problem report emails after the response.
+         *
+         *     Returns:
+         *         The stored record.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the element is off, or when the task, the
+         *             report or the document is absent or not readable by the caller.
+         *             404 for a follow-up answer that is not due or not the owner's.
+         *             422 for an override of a document that was not screened out, and
+         *             for a strength flag on a document that has no strength.
+         */
+        post: operations["submit_feedback_api_v1_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Follow Ups
+         * @description List the follow-up questions that are due for the caller.
+         *
+         *     The tasks list reads it with no ``task_id``. An output page reads it with
+         *     its ``task_id``.
+         *
+         *     Args:
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (the flag, and when a follow-up is due).
+         *         task_id: Read one task only. Its follow-up is then returned while it
+         *             is due, answered or not, with the id of the stored answer.
+         *
+         *     Returns:
+         *         The due follow-ups of tasks that the caller owns, newest output first.
+         *         Empty for a task that the caller does not own.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the follow-up is off.
+         */
+        get: operations["list_follow_ups_api_v1_feedback_follow_ups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/follow-ups/shown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Follow Ups Shown
+         * @description Store that the browser showed follow-up questions to the caller.
+         *
+         *     Only the first show of each output is kept. A target that is not a due
+         *     follow-up of the caller is ignored, so the caller cannot mark an output of
+         *     another person.
+         *
+         *     Args:
+         *         body: The outputs whose question was shown.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (the flag, and when a follow-up is due).
+         *
+         *     Returns:
+         *         An empty 204 response.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the follow-up is off.
+         */
+        post: operations["mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/{feedback_event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Feedback
+         * @description Return one of the caller's records.
+         *
+         *     The frontend polls this while a missing paper's resolution is pending.
+         *
+         *     Args:
+         *         feedback_event_id: The record.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (feature flags).
+         *
+         *     Returns:
+         *         The record, with its resolution for a missing paper.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the element of the record's kind is off, or
+         *             when the caller has no record with this id.
+         */
+        get: operations["get_feedback_api_v1_feedback__feedback_event_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Retract
+         * @description Retract one of the caller's records. The row is kept; its score is deleted.
+         *
+         *     Args:
+         *         feedback_event_id: The record.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (feature flags).
+         *         langfuse: The Langfuse client, or ``None`` when tracing is off.
+         *
+         *     Returns:
+         *         An empty 204 response.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the element of the record's kind is off, or
+         *             when the caller has no active record with this id.
+         */
+        delete: operations["retract_api_v1_feedback__feedback_event_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -164,15 +361,95 @@ export interface paths {
          *     Args:
          *         user: The authenticated caller.
          *         conn: Open database connection.
-         *         settings: Application settings (the yearly task quota).
+         *         settings: Application settings (the yearly task quota, the starting features).
          *
          *     Returns:
          *         The caller's identity, with their organisation resolved by name, and
-         *         their task quota unless they are exempt (task 064a, Q8).
+         *         their task quota unless they are exempt, and their
+         *         features in the New page's order.
          */
         get: operations["get_me_api_v1_me_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Profile
+         * @description Return the caller's onboarding profile.
+         *
+         *     Args:
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *
+         *     Returns:
+         *         The profile. ``completed_at`` is null until the form is completed.
+         */
+        get: operations["get_profile_api_v1_me_profile_get"];
+        /**
+         * Save Profile
+         * @description Complete the caller's profile, or edit a completed one.
+         *
+         *     ``completed_at`` keeps the time of the first completion. A later edit
+         *     replaces the answers and leaves that time unchanged.
+         *
+         *     The profile is mirrored to PostHog person properties: ``jobs`` and
+         *     ``source``. Each holds codes. The workplace (``department``) and the
+         *     ``role`` hold typed text and are not sent.
+         *
+         *     Args:
+         *         payload: The validated answers.
+         *         request: The request, whose PostHog context names the caller.
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *
+         *     Returns:
+         *         The stored profile.
+         */
+        put: operations["save_profile_api_v1_me_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/profile/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip Profile
+         * @description Record the caller's one "Skip for now".
+         *
+         *     Only the first skip is recorded: a second call changes nothing, so
+         *     ``skipped_once_at`` always holds the time of the first skip. The frontend
+         *     offers no skip when this time is set (``frontend/src/lib/profileGate.ts``).
+         *
+         *     Args:
+         *         request: The request, whose PostHog context names the caller.
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *
+         *     Returns:
+         *         The stored profile.
+         */
+        post: operations["skip_profile_api_v1_me_profile_skip_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -355,6 +632,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resubscribe
+         * @description Start product-update emails again for the person who holds this token.
+         *
+         *     Args:
+         *         conn: Open database connection.
+         *         token: The person's unsubscribe token from the email link.
+         *
+         *     Returns:
+         *         An empty 204 answer.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the token is missing, badly formed or unknown.
+         */
+        post: operations["resubscribe_api_v1_resubscribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks": {
         parameters: {
             query?: never;
@@ -411,16 +718,17 @@ export interface paths {
          *     the thing it was created for. So any refusal below rolls the task row back
          *     with it.
          *
-         *     A theory of change is refused unless the server setting is on (task 054,
-         *     C15), before anything is written. So is a create past the caller's
-         *     yearly quota (task 064a, Q8; ADR 0045): administrators are exempt, which
+         *     A capability whose feature is off for the caller is refused before
+         *     anything is written, by the same rule that ``/me`` reports (ADR 0052).
+         *     The capability key is the feature key. So is a create past the caller's
+         *     yearly quota (ADR 0045): administrators are exempt, which
          *     makes this route the fifth named reader of the administrator flag.
          *
          *     Raises:
          *         HTTPException: 404 when a named source task is not readable by the
          *             caller.
-         *         ApiUnprocessable: 422 ``capability_not_enabled`` for a theory of
-         *             change while ``POLICY_ATLAS_THEORY_OF_CHANGE`` is off.
+         *         ApiUnprocessable: 422 ``capability_not_enabled`` when the feature for
+         *             the capability is off for the caller.
          *         ApiConflict: 409 ``task_quota``, ``visibility_conflict``,
          *             ``link_source_capability``, ``link_project_mismatch`` or
          *             ``link_source_unfinished``.
@@ -528,6 +836,97 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/assessments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Assessments
+         * @description Assess the shortlisted options not yet assessed at their current design.
+         *
+         *     One run: one walk for each option, a few at a time, then the report. The
+         *     access check runs in its own short transaction, then the opener takes the
+         *     dispatch lock and the task row. Refused with 409 ``run_active`` (another
+         *     walk runs on the task), ``too_many_options`` (the shortlist holds more
+         *     than the run takes), ``nothing_to_assess``, ``capacity`` or
+         *     ``user_capacity``.
+         */
+        post: operations["post_assessments_api_v1_tasks__task_id__assessments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/baseline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Baseline
+         * @description Return the baseline's measures (removed ones marked), drivers and powers, or 404.
+         */
+        get: operations["get_baseline_api_v1_tasks__task_id__baseline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/baseline/measures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Measure
+         * @description Add a measure as the user's, while the baseline check-in is open.
+         */
+        post: operations["post_measure_api_v1_tasks__task_id__baseline_measures_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/baseline/measures/{measure_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Measure
+         * @description Remove a measure: it is marked removed and kept, and leaves every later step's input.
+         */
+        delete: operations["delete_measure_api_v1_tasks__task_id__baseline_measures__measure_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Measure
+         * @description Correct a measure; the value before the first change is kept in `changed_from`.
+         */
+        patch: operations["patch_measure_api_v1_tasks__task_id__baseline_measures__measure_id__patch"];
         trace?: never;
     };
     "/api/v1/tasks/{task_id}/check-ins": {
@@ -916,6 +1315,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/options/{option_id}/assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Option Assessment
+         * @description Return an option's latest assessment: of its current design version, else of any.
+         *
+         *     Readable as the longlist is. Answers for an option taken off the
+         *     shortlist too: its assessment is kept. 404 when the option has none.
+         */
+        get: operations["get_option_assessment_api_v1_tasks__task_id__options__option_id__assessment_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/options/{option_id}/exclude": {
         parameters: {
             query?: never;
@@ -1072,6 +1494,58 @@ export interface paths {
          *     longlist walk too, whose fan-out searches only entrants without a search.
          */
         post: operations["confirm_baseline_api_v1_tasks__task_id__plan_confirm_baseline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report
+         * @description Return the latest report over the assessed options, or why there is none.
+         *
+         *     Readable as the longlist is. Always 200: with no report, ``report`` is
+         *     ``null`` and ``reason`` says why (``none_assessed``, ``one_assessed`` with
+         *     that option, or ``not_written``). ``out_of_date`` is read against the
+         *     shortlisted options assessed now.
+         */
+        get: operations["get_report_api_v1_tasks__task_id__report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/report/rewrite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Report Rewrite
+         * @description Write the report again over the shortlisted options, with no new assessment.
+         *
+         *     One walk with the report step only (no search, screen, read, analyst or
+         *     page call), through the same admission as Assess. Refused with 409
+         *     ``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted
+         *     options), ``options_not_assessed`` (a shortlisted option still needs
+         *     assessing: Assess is the action then), ``too_many_options``,
+         *     ``capacity`` or ``user_capacity``.
+         */
+        post: operations["post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1811,6 +2285,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unsubscribe
+         * @description Stop product-update emails for the person who holds this token.
+         *
+         *     Safe to repeat: a second call keeps the first time. A deactivated
+         *     account's token still works, because the person's choice stands.
+         *
+         *     Args:
+         *         conn: Open database connection.
+         *         token: The person's unsubscribe token from the email link.
+         *
+         *     Returns:
+         *         An empty 204 answer.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the token is missing, badly formed or unknown.
+         */
+        post: operations["unsubscribe_api_v1_unsubscribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/waitlist": {
         parameters: {
             query?: never;
@@ -1961,6 +2468,7 @@ export interface components {
          *             client never derives it (task 044, C18).
          *         depth_label: How deep the pass behind this artefact went, in the
          *             words the roll-up recorded (`"scoping pass"` for a baseline).
+         *         created_at: When the artefact was written.
          */
         ArtefactOut: {
             /**
@@ -1969,6 +2477,11 @@ export interface components {
              */
             artefact_id: string;
             coverage_snapshot: components["schemas"]["CoverageSnapshotOut"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
             /** Depth Label */
             depth_label?: string | null;
             /** Full Report Intro */
@@ -2300,6 +2813,102 @@ export interface components {
             type: "artefact.source_note";
         };
         /**
+         * AssessmentBasisOut
+         * @description What a page rests on.
+         *
+         *     Args:
+         *         searches_planned: Searches the plan named.
+         *         searches_run: Searches run.
+         *         documents_found: Documents the searches found.
+         *         held: Documents kept after the screen.
+         *         read_in_full: Kept documents read in full.
+         *         abstract_only: Kept documents read as abstract only.
+         *         lanes: The search plan, lane by lane.
+         */
+        AssessmentBasisOut: {
+            /**
+             * Abstract Only
+             * @default 0
+             */
+            abstract_only: number;
+            /**
+             * Documents Found
+             * @default 0
+             */
+            documents_found: number;
+            /**
+             * Held
+             * @default 0
+             */
+            held: number;
+            /** Lanes */
+            lanes?: components["schemas"]["AssessmentLaneOut"][];
+            /**
+             * Read In Full
+             * @default 0
+             */
+            read_in_full: number;
+            /**
+             * Searches Planned
+             * @default 0
+             */
+            searches_planned: number;
+            /**
+             * Searches Run
+             * @default 0
+             */
+            searches_run: number;
+        };
+        /**
+         * AssessmentLaneOut
+         * @description One lane of an assessment's search plan ("What we searched for").
+         *
+         *     Args:
+         *         lane: ``effects``, ``schemes``, ``here``, ``delivery``, ``against`` or ``relatives``.
+         *         searches: The lane's searches.
+         */
+        AssessmentLaneOut: {
+            /** Lane */
+            lane: string;
+            /** Searches */
+            searches: components["schemas"]["AssessmentSearchOut"][];
+        };
+        /**
+         * AssessmentSearchOut
+         * @description One planned search of an assessment.
+         *
+         *     Args:
+         *         source: The source searched (``openalex`` or ``overton``).
+         *         query: The query as run.
+         *         why: Why it was planned.
+         */
+        AssessmentSearchOut: {
+            /** Query */
+            query: string;
+            /** Source */
+            source: string;
+            /** Why */
+            why?: string | null;
+        };
+        /**
+         * AssessmentsStartedOut
+         * @description An assessment run just opened.
+         *
+         *     Args:
+         *         capability_run_id: The run's walk.
+         *         option_assessment_ids: The assessments it makes, one for each option,
+         *             in shortlist order.
+         */
+        AssessmentsStartedOut: {
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+            /** Option Assessment Ids */
+            option_assessment_ids: string[];
+        };
+        /**
          * AuthorityOut
          * @description Who can act on the option (task 046, R43): a label, not a verdict.
          *
@@ -2335,6 +2944,23 @@ export interface components {
             name: string;
         };
         /**
+         * BaselineBasisOut
+         * @description What the baseline rests on: the documents given a first read.
+         *
+         *     Args:
+         *         documents_read: Documents read for the baseline.
+         *         in_full: Of those, read from their full text.
+         *         abstract_only: Of those, read from the abstract only.
+         */
+        BaselineBasisOut: {
+            /** Abstract Only */
+            abstract_only: number;
+            /** Documents Read */
+            documents_read: number;
+            /** In Full */
+            in_full: number;
+        };
+        /**
          * BaselineConfirmedOut
          * @description The record that a plan version was confirmed against a baseline.
          *
@@ -2350,6 +2976,164 @@ export interface components {
             artefact_id: string;
             /** Plan Version */
             plan_version: number;
+        };
+        /**
+         * BaselineDriverOut
+         * @description One driver of the problem.
+         *
+         *     Args:
+         *         driver_id: The driver.
+         *         name: Its name.
+         *         evidence: Its evidence.
+         *         size: Its size, or `null` when no document gives one.
+         *         measure_ids: The measures that act on it.
+         *         sources: The task's documents behind it.
+         */
+        BaselineDriverOut: {
+            /**
+             * Driver Id
+             * Format: uuid
+             */
+            driver_id: string;
+            /** Evidence */
+            evidence: string;
+            /** Measure Ids */
+            measure_ids?: string[];
+            /** Name */
+            name: string;
+            /** Size */
+            size?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["ThemeSourceOut"][];
+        };
+        /**
+         * BaselineMeasureOut
+         * @description One measure of the baseline's ledger.
+         *
+         *     Args:
+         *         measure_id: The measure.
+         *         name: Its usual name.
+         *         what_it_does: One sentence: what it does, to whom.
+         *         responsible_body: The body it belongs to.
+         *         applies_in: Where it applies.
+         *         tier: The level of government.
+         *         state: Its state.
+         *         events: Its dated events.
+         *         newest_support: The date of the newest document that supports it.
+         *         sources: The task's documents behind it.
+         *         origin: `model` (from the documents) or `user` (added by the user).
+         *         removed: Removed by the user; the row is kept.
+         *         changed_from: The values before the user's first change; `null` when
+         *             the user has not changed a model row.
+         */
+        BaselineMeasureOut: {
+            /** Applies In */
+            applies_in?: string | null;
+            /** Changed From */
+            changed_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Events */
+            events?: components["schemas"]["MeasureEventIO"][];
+            /**
+             * Measure Id
+             * Format: uuid
+             */
+            measure_id: string;
+            /** Name */
+            name: string;
+            /** Newest Support */
+            newest_support?: string | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "model" | "user";
+            /**
+             * Removed
+             * @default false
+             */
+            removed: boolean;
+            /** Responsible Body */
+            responsible_body?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["ThemeSourceOut"][];
+            /** State */
+            state?: ("in_force" | "announced" | "consulted_on" | "paused_or_delayed" | "ended" | "not_clear") | null;
+            /** Tier */
+            tier?: string | null;
+            /** What It Does */
+            what_it_does?: string | null;
+        };
+        /**
+         * BaselineOut
+         * @description The baseline's stored measures (removed ones included), drivers and powers.
+         *
+         *     Args:
+         *         correctable: Whether the baseline check-in is open, so the measures
+         *             can be corrected now.
+         *         measures: Every measure, in the ledger's order.
+         *         drivers: The drivers, in order.
+         *         powers: The powers, in order.
+         *         basis: What the baseline rests on.
+         *         search_plan: The searches planned for it, group by group; `null`
+         *             when no plan is stored.
+         */
+        BaselineOut: {
+            basis: components["schemas"]["BaselineBasisOut"];
+            /** Correctable */
+            correctable: boolean;
+            /** Drivers */
+            drivers: components["schemas"]["BaselineDriverOut"][];
+            /** Measures */
+            measures: components["schemas"]["BaselineMeasureOut"][];
+            /** Powers */
+            powers: components["schemas"]["BaselinePowerOut"][];
+            /** Search Plan */
+            search_plan?: components["schemas"]["BaselineSearchGroupOut"][] | null;
+        };
+        /**
+         * BaselinePowerOut
+         * @description Who holds a power, by level.
+         *
+         *     Args:
+         *         power_id: The row.
+         *         level: The level of government.
+         *         body: The body.
+         *         powers: What it can do.
+         *         sources: The task's documents behind it.
+         */
+        BaselinePowerOut: {
+            /** Body */
+            body: string;
+            /** Level */
+            level: string;
+            /**
+             * Power Id
+             * Format: uuid
+             */
+            power_id: string;
+            /** Powers */
+            powers: string;
+            /** Sources */
+            sources?: components["schemas"]["ThemeSourceOut"][];
+        };
+        /**
+         * BaselineSearchGroupOut
+         * @description One group of the baseline's search plan ("What we searched for").
+         *
+         *     Args:
+         *         covers: The department, policy area, nation or tier it covers.
+         *         need: ``figures``, ``drivers``, ``policy`` or ``tried``.
+         *         searches: Its searches, as an assessment lane's are (no ``why``).
+         */
+        BaselineSearchGroupOut: {
+            /** Covers */
+            covers: string;
+            /** Need */
+            need: string;
+            /** Searches */
+            searches: components["schemas"]["AssessmentSearchOut"][];
         };
         /**
          * BlockOut
@@ -2434,6 +3218,62 @@ export interface components {
             strength?: string | null;
             /** Title */
             title: string;
+        };
+        /**
+         * ChainBoxOut
+         * @description One box of an option's chain, in a Theory of change layer.
+         *
+         *     Args:
+         *         key: The box's key in the chain.
+         *         layer: ``input``, ``output``, ``outcome_short``, ``outcome_long`` or ``impact``.
+         *         text: What happens there.
+         */
+        ChainBoxOut: {
+            /** Key */
+            key: string;
+            /** Layer */
+            layer: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * ChainStepOut
+         * @description One step of an option's chain: a claim, its documents and its balance.
+         *
+         *     Args:
+         *         key: The step's id, as the page's paragraphs name it.
+         *         source: The box it leaves.
+         *         target: The box it leads to.
+         *         sentence: The claim.
+         *         known: What is known about it, in plain words.
+         *         conditions: At most two conditions it depends on.
+         *         critical: Whether it is the leap (the critical link).
+         *         verdict: Its balance.
+         *         by_scheme: Its placements counted by scheme.
+         *         placements: The documents judged against it.
+         */
+        ChainStepOut: {
+            by_scheme: components["schemas"]["SchemeCountOut"];
+            /** Conditions */
+            conditions?: string[];
+            /** Critical */
+            critical: boolean;
+            /** Key */
+            key: string;
+            /**
+             * Known
+             * @default
+             */
+            known: string;
+            /** Placements */
+            placements: components["schemas"]["PlacementOut"][];
+            /** Sentence */
+            sentence: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            verdict: components["schemas"]["StepVerdictOut"];
         };
         /**
          * CharacteriseThemesFrame
@@ -2777,6 +3617,50 @@ export interface components {
             year?: number | null;
         };
         /**
+         * CitationFlagIn
+         * @description Element A: "Useful" or "Not relevant" on one cited or screened-in document.
+         *
+         *     A toggle: a second submit for the same document replaces the first. The
+         *     reason and the note refine a "Not relevant" flag and are optional.
+         */
+        CitationFlagIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "useful" | "not_relevant";
+            /**
+             * Artefact Id
+             * @description The report that the flag was given on. It names the run. Absent on the Sources tab: the task's latest run is used.
+             */
+            artefact_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "citation_flag";
+            /** Note */
+            note?: string | null;
+            /** Reason */
+            reason?: ("off_topic" | "wrong_population" | "not_evidence" | "duplicate" | "other") | null;
+            /**
+             * Source Id
+             * Format: uuid
+             * @description The document: its task source identity.
+             */
+            source_id: string;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_references" | "sources_all";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * CitationOut
          * @description One citation attached to a citation-type claim.
          *
@@ -2851,6 +3735,57 @@ export interface components {
             year?: string | null;
         };
         /**
+         * ClaimFlagIn
+         * @description Element D: a report on one claim, from the foot of the claim's evidence sheet.
+         *
+         *     A toggle: one flag per user and claim, which the user can change or
+         *     retract. The form is one text box, so the note says what the problem is.
+         *     The reason is optional: a flag needs a reason or a note. ``unsupported``
+         *     ("Citation doesn't support it") needs at least one failing citation.
+         */
+        ClaimFlagIn: {
+            /**
+             * Artefact Id
+             * Format: uuid
+             * @description The report that holds the claim.
+             */
+            artefact_id: string;
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+            /**
+             * Failing Citation Ids
+             * @description The claim's citations that the user ticked as not supporting it.
+             */
+            failing_citation_ids?: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "claim_flag";
+            /** Note */
+            note?: string | null;
+            /**
+             * Provenance Viewed
+             * @description The claim's citations whose source the user had in view before the submit.
+             */
+            provenance_viewed?: string[];
+            /** Reason */
+            reason?: ("wrong" | "overstated" | "unsupported") | null;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "report_claim_sidebar";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * ClaimOut
          * @description One span-anchored claim annotation within a block.
          *
@@ -2865,6 +3800,8 @@ export interface components {
          *             was checked (task 058, round 13: the claim's, not each citation's).
          *         grounding_rationale: The judge's recorded reason for the verdict.
          *         theme: Named themes or groups referenced by a theme claim.
+         *         flags: Why a baseline sentence was flagged (for example ``numbers``:
+         *             a figure not found in the cited lines); empty when it was not.
          */
         ClaimOut: {
             /** Citations */
@@ -2879,6 +3816,8 @@ export interface components {
              * @enum {string}
              */
             claim_type: "citation" | "gap" | "reasoning" | "pattern" | "theme" | "unspanned_assertion";
+            /** Flags */
+            flags?: string[];
             gap?: components["schemas"]["GapOut"] | null;
             /** Grounding Rationale */
             grounding_rationale?: string | null;
@@ -2907,6 +3846,23 @@ export interface components {
              * @constant
              */
             type: "completed";
+        };
+        /**
+         * ConditionRowOut
+         * @description One row of the conditions table ("Would it work in ...").
+         */
+        ConditionRowOut: {
+            /** Basis */
+            basis: string;
+            /** Cites */
+            cites: components["schemas"]["RowCiteOut"][];
+            /** Condition */
+            condition: string;
+            /**
+             * State Here
+             * @enum {string}
+             */
+            state_here: "in_place" | "could_be_arranged" | "absent" | "not_known";
         };
         /**
          * ConfirmBaselineIn
@@ -3380,6 +4336,20 @@ export interface components {
             year?: number | null;
         };
         /**
+         * EvidenceParagraphOut
+         * @description Which step of the chain one paragraph of "What the evidence shows" is about.
+         *
+         *     Args:
+         *         index: The paragraph's place in the section's block (blank-line separated), from 0.
+         *         step: The step's key; `null` for a paragraph about no one step.
+         */
+        EvidenceParagraphOut: {
+            /** Index */
+            index: number;
+            /** Step */
+            step?: string | null;
+        };
+        /**
          * EvidenceProfileOut
          * @description An option's source-quality profile — what the evidence base holds so far.
          *
@@ -3457,7 +4427,133 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * FeatureOut
+         * @description Whether one feature is on for the caller.
+         *
+         *     Args:
+         *         key: The feature key; today each is a capability key.
+         *         enabled: Whether the caller may create a task with it.
+         */
+        FeatureOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Key */
+            key: string;
+        };
+        /**
+         * FeedbackListOut
+         * @description The caller's active feedback records on one task.
+         */
+        FeedbackListOut: {
+            /** Data */
+            data: components["schemas"]["FeedbackOut"][];
+        };
+        /**
+         * FeedbackOut
+         * @description One stored feedback record of the caller.
+         */
+        FeedbackOut: {
+            /** Capability Run Id */
+            capability_run_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome" | "strength_flag";
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** @description For a missing-paper record only. */
+            resolution?: components["schemas"]["MissingPaperResolutionOut"] | null;
+            /** Surface */
+            surface: string;
+            /** Target Id */
+            target_id?: string | null;
+            /** Target Type */
+            target_type: string;
+        };
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
+        /**
+         * FollowUpListOut
+         * @description The caller's due follow-ups, newest output first.
+         */
+        FollowUpListOut: {
+            /** Data */
+            data: components["schemas"]["FollowUpOut"][];
+        };
+        /**
+         * FollowUpOut
+         * @description One follow-up question that is due for the caller.
+         */
+        FollowUpOut: {
+            /** Capability */
+            capability: string;
+            /**
+             * Completed At
+             * Format: date-time
+             * @description When the output was completed.
+             */
+            completed_at: string;
+            /**
+             * Outcome Event Id
+             * @description The caller's stored answer. Always null in the list of every task, which leaves out an answered follow-up.
+             */
+            outcome_event_id?: string | null;
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "report" | "task";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Task Name */
+            task_name: string;
+        };
+        /**
+         * FollowUpShownIn
+         * @description The follow-ups that the browser has just shown to the caller.
+         */
+        FollowUpShownIn: {
+            /** Targets */
+            targets: components["schemas"]["FollowUpTarget"][];
+        };
+        /**
+         * FollowUpTarget
+         * @description The output that a follow-up is about.
+         */
+        FollowUpTarget: {
+            /**
+             * Target Id
+             * Format: uuid
+             * @description The report's ``artefact_id``, or the ``task_id`` of a theory of change.
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "report" | "task";
+        };
         /**
          * FreeTextCompileOut
          * @description The 202 body returned for a `free_text` check-in response.
@@ -3880,7 +4976,7 @@ export interface components {
             /** Paused Seconds */
             paused_seconds?: number;
             /** Stage */
-            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
             /** Stage Label */
             stage_label?: string | null;
             /**
@@ -4141,18 +5237,158 @@ export interface components {
          *             creation, whose quota it exempts (ADR 0045).
          *         task_quota: The caller's task quota, or `None` when the caller is
          *             exempt (an administrator).
+         *         features: Each feature with whether it is on for the caller, in the
+         *             order the New page shows them (ADR 0052). Empty when the server
+         *             does not report them.
          */
         MeOut: {
             /** Display Name */
             display_name: string;
             /** Email */
             email?: string | null;
+            /** Features */
+            features?: components["schemas"]["FeatureOut"][];
             /** Is Admin */
             is_admin: boolean;
             organisation?: components["schemas"]["OrganisationRef"] | null;
             task_quota?: components["schemas"]["TaskQuotaOut"] | null;
             /** User Id */
             user_id: string;
+        };
+        /**
+         * MeasureEventIO
+         * @description One dated event in a measure's life.
+         *
+         *     Args:
+         *         date: ``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD``.
+         *         marks: What it marks: announced, consulted on, due to start, started, ended.
+         *         confirmed: Whether a document written after the date says it happened.
+         */
+        MeasureEventIO: {
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /** Date */
+            date: string;
+            /**
+             * Marks
+             * @enum {string}
+             */
+            marks: "announced" | "consulted_on" | "due_to_start" | "started" | "ended";
+        };
+        /**
+         * MeasureIn
+         * @description A measure the user adds.
+         *
+         *     Args:
+         *         name: Its name.
+         *         what_it_does: What it does, to whom.
+         *         responsible_body: The body it belongs to.
+         *         applies_in: Where it applies.
+         *         tier: The level of government.
+         *         state: Its state.
+         *         events: Its dated events.
+         */
+        MeasureIn: {
+            /** Applies In */
+            applies_in?: string | null;
+            /** Events */
+            events?: components["schemas"]["MeasureEventIO"][];
+            /** Name */
+            name: string;
+            /** Responsible Body */
+            responsible_body?: string | null;
+            /** State */
+            state?: ("in_force" | "announced" | "consulted_on" | "paused_or_delayed" | "ended" | "not_clear") | null;
+            /** Tier */
+            tier?: string | null;
+            /** What It Does */
+            what_it_does?: string | null;
+        };
+        /**
+         * MeasurePatch
+         * @description The user's correction of a measure: omitted fields stay as they are.
+         *
+         *     Args:
+         *         name: Its name.
+         *         what_it_does: What it does, to whom.
+         *         responsible_body: The body it belongs to.
+         *         applies_in: Where it applies.
+         *         tier: The level of government.
+         *         state: Its state.
+         *         events: Its dated events, replacing the stored list.
+         */
+        MeasurePatch: {
+            /** Applies In */
+            applies_in?: string | null;
+            /** Events */
+            events?: components["schemas"]["MeasureEventIO"][] | null;
+            /** Name */
+            name?: string | null;
+            /** Responsible Body */
+            responsible_body?: string | null;
+            /** State */
+            state?: ("in_force" | "announced" | "consulted_on" | "paused_or_delayed" | "ended" | "not_clear") | null;
+            /** Tier */
+            tier?: string | null;
+            /** What It Does */
+            what_it_does?: string | null;
+        };
+        /**
+         * MissingPaperIn
+         * @description Element B: "A paper I expected is missing".
+         *
+         *     The user gives a DOI, a URL or a title. The server resolves the paper and
+         *     names the pipeline stage at which it was lost; the user never chooses one.
+         */
+        MissingPaperIn: {
+            /**
+             * Artefact Id
+             * @description The report that the form is under. It names the run. Absent on the Sources tab: the task's latest run is used.
+             */
+            artefact_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "missing_paper";
+            /**
+             * Raw Input
+             * @description A DOI, a URL or a title.
+             */
+            raw_input: string;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_foot" | "sources_tab";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Why */
+            why?: string | null;
+        };
+        /**
+         * MissingPaperResolutionOut
+         * @description The resolver's answer for one missing-paper record.
+         *
+         *     ``failure_stage`` is null while the resolver is still at work (pending).
+         *     ``resolved_id`` is the document's task source identity when the task holds
+         *     the paper, else the paper's own id (an OpenAlex address or a DOI).
+         */
+        MissingPaperResolutionOut: {
+            /** Failure Stage */
+            failure_stage?: ("unresolved" | "cited" | "not_cited" | "not_selected" | "screened_out_s2" | "screened_out_s1" | "acquired_only" | "not_retrieved") | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved Id */
+            resolved_id?: string | null;
+            /** Resolver Confidence */
+            resolver_confidence?: number | null;
         };
         /**
          * MostRelevantNoteOut
@@ -4192,6 +5428,122 @@ export interface components {
         OptionAddedOut: {
             opened_run?: components["schemas"]["LatestRun"] | null;
             option: components["schemas"]["OptionOut"];
+        };
+        /**
+         * OptionAssessmentOut
+         * @description An option's latest assessment: of its current design version, else of any.
+         *
+         *     The page fields are `null` (or empty) until the page is written.
+         *
+         *     Args:
+         *         option_assessment_id: The assessment.
+         *         option_id: The option.
+         *         state: Where the assessment stands.
+         *         failure_reason: Why it failed, in plain words; `null` unless `failed`.
+         *         generation: Which run of this option and design version it is (1 first).
+         *         design_version: The design version assessed.
+         *         current: Whether that is the option's current design version.
+         *         headline: The page's one-line headline.
+         *         ratings: The page's ratings, in plain words.
+         *         basis: What the page rests on, with the search plan by lane.
+         *         chain: The option's chain, its claims, their placements and balances.
+         *         preference_checks: Each plan preference, met or not, with its reason.
+         *         artefact_id: The page's artefact.
+         *         page: The page in the shape ``GET /tasks/{task_id}/artefact`` returns.
+         *         sections: The page's sections, with the step of each evidence paragraph.
+         *         schemes: The schemes table.
+         *         conditions: The conditions table.
+         *         takes: The "What it would take" table.
+         */
+        OptionAssessmentOut: {
+            /** Artefact Id */
+            artefact_id?: string | null;
+            basis?: components["schemas"]["AssessmentBasisOut"] | null;
+            chain?: components["schemas"]["OptionChainOut"] | null;
+            /** Conditions */
+            conditions?: components["schemas"]["ConditionRowOut"][];
+            /** Current */
+            current: boolean;
+            /** Design Version */
+            design_version: number;
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Generation */
+            generation: number;
+            /** Headline */
+            headline?: string | null;
+            /**
+             * Option Assessment Id
+             * Format: uuid
+             */
+            option_assessment_id: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+            page?: components["schemas"]["ArtefactOut"] | null;
+            /** Preference Checks */
+            preference_checks?: components["schemas"]["PreferenceCheckOut"][];
+            ratings?: components["schemas"]["OptionRatingsOut"] | null;
+            /** Schemes */
+            schemes?: components["schemas"]["SchemeRowOut"][];
+            /** Sections */
+            sections?: components["schemas"]["PageSectionOut"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "searching" | "reading" | "analysing" | "writing" | "assessed" | "failed";
+            /** Takes */
+            takes?: components["schemas"]["TakesRowOut"][];
+        };
+        /**
+         * OptionAssessmentStateOut
+         * @description The state of an option's latest assessment, as lists and cards show it.
+         *
+         *     Args:
+         *         state: Where the assessment stands.
+         *         failure_reason: Why it failed, in plain words; `null` unless `failed`.
+         *         current: Whether it is of the option's current design version.
+         *         capability_run_id: The assessment run (the parent walk) that made
+         *             it; `null` when that run is not known.
+         */
+        OptionAssessmentStateOut: {
+            /** Capability Run Id */
+            capability_run_id?: string | null;
+            /** Current */
+            current: boolean;
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "searching" | "reading" | "analysing" | "writing" | "assessed" | "failed";
+        };
+        /**
+         * OptionChainOut
+         * @description An option's chain, stacked from the option to the impact.
+         *
+         *     Args:
+         *         boxes: The boxes, from the option to the impact.
+         *         steps: The steps, in order.
+         *         leap: The key of the step that is the leap.
+         *         leap_why: Why it is the leap.
+         *         form_problems: Form problems the chain kept after its one repair.
+         */
+        OptionChainOut: {
+            /** Boxes */
+            boxes: components["schemas"]["ChainBoxOut"][];
+            /** Form Problems */
+            form_problems?: string[];
+            /** Leap */
+            leap?: string | null;
+            /** Leap Why */
+            leap_why?: string | null;
+            /** Steps */
+            steps: components["schemas"]["ChainStepOut"][];
         };
         /**
          * OptionDesignOut
@@ -4336,6 +5688,7 @@ export interface components {
             ambition?: ("less" | "more") | null;
             /** Ambition Reason */
             ambition_reason?: string | null;
+            assessment?: components["schemas"]["OptionAssessmentStateOut"] | null;
             authority?: components["schemas"]["AuthorityOut"] | null;
             /** Capability Run Id */
             capability_run_id?: string | null;
@@ -4425,8 +5778,15 @@ export interface components {
              * @enum {string}
              */
             state: "included" | "excluded";
+            /** Status */
+            status?: ("in_place" | "in_place_in_part" | "announced" | "ended" | "none_found") | null;
+            /** Status Also In */
+            status_also_in?: string[];
+            status_basis?: components["schemas"]["StatusBasisOut"] | null;
             /** Taxonomy Version */
             taxonomy_version?: string | null;
+            /** Would Be New */
+            would_be_new?: string | null;
         };
         /**
          * OptionProfileOut
@@ -4495,6 +5855,24 @@ export interface components {
              * @enum {string}
              */
             state: "included" | "excluded";
+        };
+        /**
+         * OptionRatingsOut
+         * @description The page's line of ratings, in plain words.
+         */
+        OptionRatingsOut: {
+            /** Cost */
+            cost: string;
+            /** How Sure */
+            how_sure: string;
+            /** In Place Now */
+            in_place_now: string;
+            /** Main Condition */
+            main_condition: string;
+            /** Potential Impact */
+            potential_impact: string;
+            /** Tried */
+            tried: string;
         };
         /**
          * OptionRecordOut
@@ -4622,6 +6000,14 @@ export interface components {
          *             holds none.
          *         maturity: Its maturity rung (task 055); `null` for a longlist
          *             written before the rung existed.
+         *         status: How it relates to the measures already in place; `null`
+         *             until it is marked. Any status can be shortlisted.
+         *         status_basis: What the status rests on; `null` until it is marked.
+         *         status_also_in: The other places it is already in force.
+         *         would_be_new: One sentence on what choosing it could still add;
+         *             `null` until it is marked.
+         *         assessment: Its latest assessment's state (of its current design
+         *             version, else of any); `null` when it has none.
          */
         OptionSummaryOut: {
             /** Also Found As */
@@ -4630,6 +6016,7 @@ export interface components {
             ambition?: ("less" | "more") | null;
             /** Ambition Reason */
             ambition_reason?: string | null;
+            assessment?: components["schemas"]["OptionAssessmentStateOut"] | null;
             authority?: components["schemas"]["AuthorityOut"] | null;
             /** Description */
             description: string;
@@ -4700,8 +6087,15 @@ export interface components {
              * @enum {string}
              */
             state: "included" | "excluded";
+            /** Status */
+            status?: ("in_place" | "in_place_in_part" | "announced" | "ended" | "none_found") | null;
+            /** Status Also In */
+            status_also_in?: string[];
+            status_basis?: components["schemas"]["StatusBasisOut"] | null;
             /** Taxonomy Version */
             taxonomy_version?: string | null;
+            /** Would Be New */
+            would_be_new?: string | null;
         };
         /**
          * OptionsOut
@@ -4796,6 +6190,32 @@ export interface components {
             page_size: number;
             /** Total Items */
             total_items: number;
+        };
+        /**
+         * PageSectionOut
+         * @description One section of an option's page.
+         *
+         *     Args:
+         *         key: The section's key.
+         *         heading: Its heading.
+         *         summary: Its verified summary, or `null`.
+         *         block_id: Its block in the page's artefact.
+         *         paragraphs: For "What the evidence shows", the step of each paragraph.
+         */
+        PageSectionOut: {
+            /**
+             * Block Id
+             * Format: uuid
+             */
+            block_id: string;
+            /** Heading */
+            heading: string;
+            /** Key */
+            key: string;
+            /** Paragraphs */
+            paragraphs?: components["schemas"]["EvidenceParagraphOut"][];
+            /** Summary */
+            summary?: string | null;
         };
         /** Page[ChatTurnOut] */
         Page_ChatTurnOut_: {
@@ -4947,6 +6367,48 @@ export interface components {
             sentence: string;
             /** Where */
             where: boolean;
+        };
+        /**
+         * PlacementOut
+         * @description One document judged against one step of the chain.
+         *
+         *     Args:
+         *         document_id: The task's document (task source snapshot).
+         *         document: Its handle, as the page's citations name it.
+         *         title: Its title.
+         *         support: ``strong``, ``weak``, ``mixed``, ``refutes`` or ``not_about``.
+         *         quote: The words that show it; `null` for ``not_about``.
+         *         line_from: The first line of the quote in the document, when found.
+         *         line_to: The last line of the quote.
+         *         relevance: How directly it tests the step, 0 to 3.
+         *         relevance_reason: What set the relevance.
+         *         weight: Its weight on the evidence plot, as Theory of change weighs a
+         *             judged document: quality × relevance ÷ 9 (0 to 1).
+         */
+        PlacementOut: {
+            /** Document */
+            document: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Line From */
+            line_from?: number | null;
+            /** Line To */
+            line_to?: number | null;
+            /** Quote */
+            quote?: string | null;
+            /** Relevance */
+            relevance: number;
+            /** Relevance Reason */
+            relevance_reason?: string | null;
+            /** Support */
+            support: string;
+            /** Title */
+            title?: string | null;
+            /** Weight */
+            weight: number;
         };
         /**
          * PlanDraft
@@ -5179,7 +6641,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
         };
         /**
          * PlanUpdatedFrame
@@ -5206,6 +6668,98 @@ export interface components {
             type: "plan.updated";
             /** Version */
             version: number;
+        };
+        /**
+         * PreferenceCheckOut
+         * @description One plan preference checked against the option.
+         *
+         *     Args:
+         *         id: The preference's id in the plan.
+         *         preference: The preference in the user's words.
+         *         result: ``met``, ``not_met`` or ``cannot_check``.
+         *         reason: One sentence of reason.
+         */
+        PreferenceCheckOut: {
+            /** Id */
+            id: string;
+            /** Preference */
+            preference: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "met" | "not_met" | "cannot_check";
+        };
+        /**
+         * ProblemClientInfo
+         * @description What the browser attaches to a problem report.
+         */
+        ProblemClientInfo: {
+            /**
+             * Browser
+             * @description The user agent.
+             */
+            browser: string;
+            /**
+             * Time
+             * Format: date-time
+             * @description The browser's clock when the report was sent.
+             */
+            time: string;
+        };
+        /**
+         * ProblemReportIn
+         * @description Element E: "Report a problem", from the app header on any page.
+         */
+        ProblemReportIn: {
+            client: components["schemas"]["ProblemClientInfo"];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Email Copy
+             * @description Whether the user asked for an email copy of the report.
+             * @default false
+             */
+            email_copy: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "problem_report";
+            /**
+             * Page
+             * @description The page path.
+             */
+            page: string;
+            /**
+             * Problem Kind
+             * @enum {string}
+             */
+            problem_kind: "error" | "stalled" | "unusable" | "other";
+            /**
+             * Query Text
+             * @description The research question, when the user left its checkbox on.
+             */
+            query_text?: string | null;
+            /** Step Reached */
+            step_reached?: string | null;
+            /** Step Status */
+            step_status?: string | null;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "app_header";
+            /**
+             * Task Id
+             * @description The task that was open. Absent on a page with no task: the report is then stored with no run.
+             */
+            task_id?: string | null;
         };
         /**
          * ProfileLineOut
@@ -5432,11 +6986,67 @@ export interface components {
             visibility?: ("org" | "private") | null;
         };
         /**
+         * RatingIn
+         * @description A thumbs-up or a thumbs-down on one output, with optional reasons and a note.
+         *
+         *     A toggle: one rating per user and output, which the user can change or
+         *     retract. The server checks the fields against the target type: the
+         *     surface, whether ``artefact_id`` is given, and each reason. The browser
+         *     does not send the feature flag or the trace: the server reads both from
+         *     the target type.
+         */
+        RatingIn: {
+            /**
+             * Artefact Id
+             * @description The report that holds the output. Required for a claim. Absent for each other output: the server finds the output by its id.
+             */
+            artefact_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "rating";
+            /** Note */
+            note?: string | null;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "up" | "down";
+            /**
+             * Reasons
+             * @description Why the output is bad. Optional, and only with a thumbs-down. Each code must belong to the target type.
+             */
+            reasons?: (("wrong_fact" | "overstated" | "not_supported" | "misses_nuance") | ("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other") | ("not_relevant" | "wrong_type" | "wrong_strength" | "other"))[];
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_claim_sidebar" | "chat_answer" | "report_section" | "findings_row" | "toc_link_panel" | "scoping_assessment" | "source_dossier";
+            /**
+             * Target Id
+             * Format: uuid
+             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, or a source id (``task_source_snapshot_id``).
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment" | "source";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * ReferenceOut
          * @description One numbered reference in the artefact's reference list.
          *
          *     Args:
          *         n: Reference number.
+         *         source_id: The task's document, or `None` for a source with no task edge.
          *         title: Reference title.
          *         year: Publication year, or `None` if unknown.
          *         venue: Publication venue, or `None` if unknown.
@@ -5448,6 +7058,8 @@ export interface components {
             authorships?: components["schemas"]["AuthorshipOut"][];
             /** N */
             n: number;
+            /** Source Id */
+            source_id?: string | null;
             /** Title */
             title: string;
             /** Url */
@@ -5480,6 +7092,119 @@ export interface components {
              * Format: uuid
              */
             other_option_id: string;
+        };
+        /**
+         * ReportComparisonRowOut
+         * @description One row of the report's comparison table, in plain words.
+         *
+         *     The first row is current policy continuing (``current_policy`` true, no
+         *     option); every other row is one compared option, in the report's order.
+         *
+         *     Args:
+         *         option_id: The option; `null` for the current-policy row.
+         *         current_policy: Whether this is the current-policy row.
+         *         name: The option's name now; `null` for the current-policy row.
+         *         potential_impact: The cell.
+         *         strength_of_evidence: The cell.
+         *         cost: The cell.
+         *         deliverability_and_timescale: The cell.
+         *         main_risk: The cell.
+         *         next_step: What the evidence would support considering next; `null`
+         *             for the current-policy row.
+         */
+        ReportComparisonRowOut: {
+            /** Cost */
+            cost: string;
+            /** Current Policy */
+            current_policy: boolean;
+            /** Deliverability And Timescale */
+            deliverability_and_timescale: string;
+            /** Main Risk */
+            main_risk: string;
+            /** Name */
+            name?: string | null;
+            /** Next Step */
+            next_step?: ("full_appraisal" | "pilot_with_evaluation" | "only_in_some_settings" | "wait_for_named_evidence" | "set_aside") | null;
+            /** Option Id */
+            option_id?: string | null;
+            /** Potential Impact */
+            potential_impact: string;
+            /** Strength Of Evidence */
+            strength_of_evidence: string;
+        };
+        /**
+         * ReportCoverOut
+         * @description One option the report compares.
+         *
+         *     Args:
+         *         option_id: The option.
+         *         name: Its name now.
+         *         design_version: The design version the report compared.
+         */
+        ReportCoverOut: {
+            /** Design Version */
+            design_version: number;
+            /** Name */
+            name: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+        };
+        /**
+         * ReportOptionOut
+         * @description An option named by the report read.
+         *
+         *     Args:
+         *         option_id: The option.
+         *         name: Its name.
+         */
+        ReportOptionOut: {
+            /** Name */
+            name: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+        };
+        /**
+         * ReportRewriteOut
+         * @description A report rewrite just opened.
+         *
+         *     Args:
+         *         capability_run_id: The walk that writes the report.
+         */
+        ReportRewriteOut: {
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+        };
+        /**
+         * RowCiteOut
+         * @description One citation of a table row.
+         *
+         *     Args:
+         *         document: The document's handle.
+         *         task_source_snapshot_id: The task's document.
+         *         line_from: The first cited line.
+         *         line_to: The last cited line.
+         */
+        RowCiteOut: {
+            /** Document */
+            document: string;
+            /** Line From */
+            line_from: number;
+            /** Line To */
+            line_to: number;
+            /**
+             * Task Source Snapshot Id
+             * Format: uuid
+             */
+            task_source_snapshot_id: string;
         };
         /**
          * RunCreate
@@ -5602,7 +7327,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /** Started At */
             started_at?: string | null;
             /**
@@ -5642,6 +7367,60 @@ export interface components {
              * @enum {string}
              */
             type: "run.status";
+        };
+        /**
+         * SchemeCountOut
+         * @description A step's placements counted by scheme: one scheme counts once.
+         *
+         *     Args:
+         *         supporting: Schemes whose documents support the step.
+         *         mixed: Schemes whose documents are mixed.
+         *         refuting: Schemes whose documents refute it.
+         *         no_scheme: Placed documents on no scheme.
+         */
+        SchemeCountOut: {
+            /**
+             * Mixed
+             * @default 0
+             */
+            mixed: number;
+            /**
+             * No Scheme
+             * @default 0
+             */
+            no_scheme: number;
+            /**
+             * Refuting
+             * @default 0
+             */
+            refuting: number;
+            /**
+             * Supporting
+             * @default 0
+             */
+            supporting: number;
+        };
+        /**
+         * SchemeRowOut
+         * @description One row of the schemes table ("Where it has been tried").
+         */
+        SchemeRowOut: {
+            /** Cites */
+            cites: components["schemas"]["RowCiteOut"][];
+            /** Comparable Because */
+            comparable_because?: string | null;
+            /** Evaluated By */
+            evaluated_by: string;
+            /** Period */
+            period: string;
+            /** Place */
+            place: string;
+            /** Scheme */
+            scheme: string;
+            /** State Now */
+            state_now: string;
+            /** What Was Done */
+            what_was_done: string;
         };
         /**
          * ScopeConstraintsDraft
@@ -5781,7 +7560,6 @@ export interface components {
          *         target_unit: Who or what should change.
          *         where: The jurisdiction the policy would apply to.
          *         outcomes: The outcomes evidence is read against.
-         *         depth: The scoping depth the user chose.
          *         constraints: Typed constraints and preferences, including the default
          *             transferability preference (marked by `default`).
          *         your_context: The user's own situation, verbatim.
@@ -5812,11 +7590,6 @@ export interface components {
              * @default null
              */
             constraints: components["schemas"]["ScopingConstraintOut"][] | null;
-            /**
-             * Depth
-             * @default null
-             */
-            depth: ("rapid" | "standard") | null;
             /**
              * Entry Branch
              * @default null
@@ -5898,7 +7671,6 @@ export interface components {
          *         target_unit: Replacement target unit.
          *         where: Replacement jurisdiction.
          *         outcomes: Replacement outcome list.
-         *         depth: Replacement depth.
          *         constraints: Replacement constraint list. Omitting the default
          *             transferability preference removes it for good.
          *         your_context: Replacement Your context list.
@@ -5915,8 +7687,6 @@ export interface components {
             assumptions?: string[] | null;
             /** Constraints */
             constraints?: components["schemas"]["ScopingConstraintOut"][] | null;
-            /** Depth */
-            depth?: ("rapid" | "standard") | null;
             intended_change?: components["schemas"]["TaggedOut"] | null;
             /** Outcomes */
             outcomes?: components["schemas"]["TaggedOut"][] | null;
@@ -5934,6 +7704,50 @@ export interface components {
             your_options?: components["schemas"]["YourOptionIn"][] | null;
         };
         /**
+         * ScopingReportOut
+         * @description The task's latest report over the assessed options.
+         *
+         *     Args:
+         *         report_id: The report row.
+         *         generation: Which report of the task it is (1 first).
+         *         created_at: When it was written.
+         *         scope_line: How many options it compares and where, and how many
+         *             shortlisted options could not be assessed.
+         *         covers: The options it compares, in its order.
+         *         out_of_date: Whether the shortlisted options assessed now differ from
+         *             those it covers: an option assessed since, an assessed option
+         *             taken off, or a covered option's design moved on. Shortlisted
+         *             options not assessed (see `to_assess`) do not count.
+         *         comparison: The comparison table, current policy first.
+         *         page: The report in the shape ``GET /tasks/{task_id}/artefact`` returns.
+         *         sections: Its sections.
+         */
+        ScopingReportOut: {
+            /** Comparison */
+            comparison: components["schemas"]["ReportComparisonRowOut"][];
+            /** Covers */
+            covers: components["schemas"]["ReportCoverOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Generation */
+            generation: number;
+            /** Out Of Date */
+            out_of_date: boolean;
+            page?: components["schemas"]["ArtefactOut"] | null;
+            /**
+             * Report Id
+             * Format: uuid
+             */
+            report_id: string;
+            /** Scope Line */
+            scope_line?: string | null;
+            /** Sections */
+            sections?: components["schemas"]["PageSectionOut"][];
+        };
+        /**
          * ScopingSteerPointDefaultOut
          * @description One standing instruction on a scoping plan.
          *
@@ -5949,6 +7763,35 @@ export interface components {
             action: "proceed_flag";
             /** Steer Point */
             steer_point: string;
+        };
+        /**
+         * ScreeningOverrideIn
+         * @description Element B: "Should have been kept" on one screened-out document.
+         *
+         *     A toggle with no free text. The server reads the screening stage.
+         */
+        ScreeningOverrideIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "screening_override";
+            /**
+             * Source Id
+             * Format: uuid
+             * @description The document: its task source identity.
+             */
+            source_id: string;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "screened_out_row";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
         };
         /**
          * SearchQueryFrame
@@ -6405,7 +8248,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /** Summary */
             summary?: {
                 [key: string]: number | string;
@@ -6453,7 +8296,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -6485,12 +8328,102 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             type: "stage.started";
+        };
+        /**
+         * StatusBasisOut
+         * @description What an option's status rests on.
+         *
+         *     Args:
+         *         where: Where the matching measure applies; `null` for `none_found`.
+         *         date: When it started, is due to start or ended (`YYYY`, `YYYY-MM`
+         *             or `YYYY-MM-DD`); `null` when the measures give none.
+         *         phrase: A few words naming what exists (`in_place_in_part`) or what
+         *             was announced (`announced`); `null` otherwise.
+         *         home_government: The government the status is for.
+         *         measures: The names of the matching measures.
+         */
+        StatusBasisOut: {
+            /** Date */
+            date?: string | null;
+            /** Home Government */
+            home_government?: string | null;
+            /** Measures */
+            measures?: string[];
+            /** Phrase */
+            phrase?: string | null;
+            /** Where */
+            where?: string | null;
+        };
+        /**
+         * StepVerdictOut
+         * @description A step's balance: Theory of change's verdict over its placements, with its figures.
+         *
+         *     Args:
+         *         verdict: The verdict key.
+         *         label: The verdict in words.
+         *         near_threshold: One more document could change it.
+         *         total_weight: The documents' total weight.
+         *         mean_support: The weight-averaged support, -2 to +2.
+         *         refute_share: The share of the weight that refutes.
+         *         n_documents: Documents that support or refute the step in any way.
+         */
+        StepVerdictOut: {
+            /** Label */
+            label: string;
+            /** Mean Support */
+            mean_support: number;
+            /** N Documents */
+            n_documents: number;
+            /** Near Threshold */
+            near_threshold: boolean;
+            /** Refute Share */
+            refute_share: number;
+            /** Total Weight */
+            total_weight: number;
+            /** Verdict */
+            verdict: string;
+        };
+        /**
+         * StrengthFlagIn
+         * @description Disagreement with the evidence strength of one document, on the Sources tab.
+         *
+         *     A toggle: one flag per user and document, which the user can change or
+         *     retract. The note is the only input, so it is required. The server reads
+         *     the strength that the document has at this time.
+         */
+        StrengthFlagIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "strength_flag";
+            /**
+             * Note
+             * @description Why the user disagrees.
+             */
+            note: string;
+            /**
+             * Source Id
+             * Format: uuid
+             * @description The document: its task source identity.
+             */
+            source_id: string;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "sources_all";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
         };
         /**
          * TaggedOut
@@ -6508,6 +8441,18 @@ export interface components {
             origin: "from_your_question" | "assumed" | "your_call";
             /** Text */
             text: string;
+        };
+        /**
+         * TakesRowOut
+         * @description One line of the "What it would take" table.
+         */
+        TakesRowOut: {
+            /** Cites */
+            cites: components["schemas"]["RowCiteOut"][];
+            /** Line */
+            line: string;
+            /** Words */
+            words: string;
         };
         /**
          * TaskAgentCompletedEvent
@@ -6855,6 +8800,11 @@ export interface components {
          *         has_longlist: Whether a longlist exists for this task: a longlist
          *             walk has written its result (task 045). Always `false` for an
          *             Evidence search task.
+         *         awaiting_shortlist_review: Whether the shortlist waits for the
+         *             owner's review: an Options scoping task whose longlist walk
+         *             ended, with at least one option on the shortlist, no assessment
+         *             started and a plan that is not unattended. Always `false` for
+         *             an Evidence search task.
          *         project_ids: Projects this task belongs to. Empty means
          *             unassigned, which is a normal state, not an error.
          *         source_count: How many Included sources this task has (funnel
@@ -6889,6 +8839,11 @@ export interface components {
             active_run?: components["schemas"]["LatestRun"] | null;
             /** Archived At */
             archived_at?: string | null;
+            /**
+             * Awaiting Shortlist Review
+             * @default false
+             */
+            awaiting_shortlist_review: boolean;
             /**
              * Capability
              * @default evidence_search
@@ -6958,6 +8913,27 @@ export interface components {
             limit: number;
             /** Used */
             used: number;
+        };
+        /**
+         * TaskReportOut
+         * @description The report read: the latest report, or why there is none.
+         *
+         *     Args:
+         *         report: The latest report; `null` when the task has none.
+         *         reason: With no report: `none_assessed` (no shortlisted option is
+         *             assessed), `one_assessed` (one is; see `option`) or `not_written`
+         *             (two or more are, but no report was written). `null` with a report.
+         *         option: With `one_assessed`, that option.
+         *         to_assess: How many shortlisted options have no assessed assessment
+         *             at their current design version.
+         */
+        TaskReportOut: {
+            option?: components["schemas"]["ReportOptionOut"] | null;
+            /** Reason */
+            reason?: ("none_assessed" | "one_assessed" | "not_written") | null;
+            report?: components["schemas"]["ScopingReportOut"] | null;
+            /** To Assess */
+            to_assess: number;
         };
         /**
          * TaskUpdate
@@ -7182,7 +9158,7 @@ export interface components {
              * Stage
              * @default null
              */
-            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "option_profile" | "constrain" | "theme" | "shortlist" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
             /**
              * Total
              * @default null
@@ -7701,6 +9677,8 @@ export interface components {
             evidence_cites: string[];
             /** Evidence Sentence */
             evidence_sentence: string | null;
+            /** Evidence Version */
+            evidence_version?: string | null;
             /** For Text */
             for_text: string;
             /** If Text */
@@ -8413,27 +10391,26 @@ export interface components {
          * @description The longlist verb a Task Agent turn applied, once the user confirmed it.
          *
          *     Args:
-         *         verb: ``add``, ``exclude`` or ``include_again``.
-         *         option_id: The option the verb applied to (the new option, for ``add``).
-         *         label: That option's name.
-         *         capability_run_id: The option search ``add`` opened (a walk with no
-         *             parent), so the thread can follow it. Absent for the other verbs.
+         *         verb: ``add``, ``exclude``, ``include_again`` or ``assess``.
+         *         option_id: The option the verb applied to (the new option, for
+         *             ``add``); absent for ``assess``, which covers the shortlist.
+         *         label: That option's name; for ``assess``, the action's title.
+         *         capability_run_id: The walk the verb opened, so the thread can follow
+         *             it: ``add``'s option search (a walk with no parent), or
+         *             ``assess``'s assessment. Absent for the other verbs.
          */
         TurnActionOut: {
             /** Capability Run Id */
             capability_run_id?: string | null;
             /** Label */
             label: string;
-            /**
-             * Option Id
-             * Format: uuid
-             */
-            option_id: string;
+            /** Option Id */
+            option_id?: string | null;
             /**
              * Verb
              * @enum {string}
              */
-            verb: "add" | "exclude" | "include_again";
+            verb: "add" | "exclude" | "include_again" | "assess";
         };
         /**
          * TurnDecisionOut
@@ -8467,6 +10444,164 @@ export interface components {
             /** Plan Version */
             plan_version: number;
         };
+        /**
+         * UseIntentIn
+         * @description Element C: "Would you use this in your work?", on a completed output.
+         *
+         *     The output is an Evidence search report, an Options scoping comparison
+         *     report, or a theory of change. A toggle: one answer per user and report
+         *     (per user and task for a theory), which the user can change.
+         *     ``dismissed`` is "Not now": it is recorded so that the question is never
+         *     asked again for that output.
+         *
+         *     The server checks the fields against the capability of the task: the
+         *     surface, whether ``artefact_id`` is given, and each change reason.
+         */
+        UseIntentIn: {
+            /**
+             * Artefact Id
+             * @description The report that the answer is about. Absent for a theory of change, where the answer is about the task.
+             */
+            artefact_id?: string | null;
+            /**
+             * Change Reasons
+             * @description What would need to change. Optional. Each code must belong to the capability of the task.
+             */
+            change_reasons?: (("missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("missing_steps" | "implausible_links" | "missing_evidence" | "accuracy_concern" | "other") | ("missing_options" | "wrong_assessment" | "missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other"))[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "use_intent";
+            /** Note */
+            note?: string | null;
+            /**
+             * Shown At
+             * Format: date-time
+             * @description When the browser first showed the question.
+             */
+            shown_at: string;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_key_findings" | "toc_result" | "scoping_report";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Use Intent
+             * @enum {string}
+             */
+            use_intent: "as_is" | "with_edits" | "no" | "dismissed";
+        };
+        /**
+         * UseOutcomeIn
+         * @description The follow-up: "Did you use this in your work?", three weeks after an output.
+         *
+         *     Only the owner of the task is asked, about the latest completed output of
+         *     the task, while the follow-up is due. The output is named as for
+         *     :class:`UseIntentIn`: ``artefact_id`` for a report, absent for a theory of
+         *     change. A toggle: one answer per user and output, which the owner can
+         *     change while the follow-up is due. ``not_yet`` and ``dismissed`` ("Not
+         *     now") are recorded, so that the question is not asked again.
+         *
+         *     The request has no ``shown_at``: the server stores the first show itself.
+         */
+        UseOutcomeIn: {
+            /**
+             * Artefact Id
+             * @description The report that the answer is about. Absent for a theory of change, where the answer is about the task.
+             */
+            artefact_id?: string | null;
+            /**
+             * How Used
+             * @description How the output was used. Optional, and only with a Yes answer.
+             */
+            how_used?: ("shared" | "informed_briefing" | "starting_point" | "background" | "other")[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "use_outcome";
+            /** Note */
+            note?: string | null;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "tasks_list_follow_up" | "output_follow_up";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Use Outcome
+             * @enum {string}
+             */
+            use_outcome: "as_is" | "with_edits" | "no" | "not_yet" | "dismissed";
+            /**
+             * Why Not
+             * @description Why the output was not used. Optional, and only with the answer ``no``. A change reason must belong to the capability of the task.
+             */
+            why_not?: (("missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("missing_steps" | "implausible_links" | "missing_evidence" | "accuracy_concern" | "other") | ("missing_options" | "wrong_assessment" | "missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("no_longer_needed" | "used_another_source"))[];
+        };
+        /**
+         * UserProfileIn
+         * @description Inbound body for ``PUT /api/v1/me/profile``.
+         *
+         *     The first three questions (the workplace, the role and the uses) are
+         *     required. ``profession`` and ``panel_opt_in`` are optional.
+         */
+        UserProfileIn: {
+            /**
+             * Department
+             * @description Where the user works, as typed. Free text.
+             */
+            department: string;
+            /**
+             * Jobs
+             * @description The uses that the user picked. One or more.
+             */
+            jobs: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[];
+            /** Panel Opt In */
+            panel_opt_in?: boolean | null;
+            /**
+             * Profession
+             * @description The user's government profession, if any. Optional.
+             */
+            profession?: ("operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
+            /**
+             * Role
+             * @description The user's role, as typed. Free text.
+             */
+            role: string;
+        };
+        /**
+         * UserProfileOut
+         * @description The caller's onboarding profile. Every field is null before the first answer.
+         */
+        UserProfileOut: {
+            /** Completed At */
+            completed_at?: string | null;
+            /** Department */
+            department?: string | null;
+            /** Jobs */
+            jobs?: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[] | null;
+            /** Panel Opt In */
+            panel_opt_in?: boolean | null;
+            /** Profession */
+            profession?: ("operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
+            /** Role */
+            role?: string | null;
+            /** Skipped Once At */
+            skipped_once_at?: string | null;
+            /** Source */
+            source?: ("signup" | "migration" | "waitlist") | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -8490,10 +10625,15 @@ export interface components {
          *         organisation: Optional organisation or employer.
          *         role_or_reason: Free-text role and/or why they want access.
          *         website: Leave this field empty.
+         *         invite_code: The code of an invite link, if the page address held one.
+         *             Any text up to 64 characters; the route keeps it only when it is
+         *             well formed, and the answer is the same either way.
          */
         WaitlistSignup: {
             /** Email */
             email: string;
+            /** Invite Code */
+            invite_code?: string | null;
             /** Name */
             name: string;
             /** Organisation */
@@ -8828,6 +10968,193 @@ export interface operations {
             };
         };
     };
+    list_feedback_api_v1_feedback_get: {
+        parameters: {
+            query: {
+                task_id: string;
+                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome" | "strength_flag";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_feedback_api_v1_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"] | components["schemas"]["RatingIn"] | components["schemas"]["UseOutcomeIn"] | components["schemas"]["StrengthFlagIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_follow_ups_api_v1_feedback_follow_ups_get: {
+        parameters: {
+            query?: {
+                task_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpShownIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_feedback_api_v1_feedback__feedback_event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retract_api_v1_feedback__feedback_event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_me_api_v1_me_get: {
         parameters: {
             query?: never;
@@ -8844,6 +11171,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeOut"];
+                };
+            };
+        };
+    };
+    get_profile_api_v1_me_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+        };
+    };
+    save_profile_api_v1_me_profile_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserProfileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    skip_profile_api_v1_me_profile_skip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
                 };
             };
         };
@@ -9001,6 +11401,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectArchiveOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resubscribe_api_v1_resubscribe_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, missing or badly formed token. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -9197,6 +11633,169 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtefactOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_assessments_api_v1_tasks__task_id__assessments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentsStartedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_baseline_api_v1_tasks__task_id__baseline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaselineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_measure_api_v1_tasks__task_id__baseline_measures_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeasureIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaselineMeasureOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_measure_api_v1_tasks__task_id__baseline_measures__measure_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                measure_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_measure_api_v1_tasks__task_id__baseline_measures__measure_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                measure_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeasurePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaselineMeasureOut"];
                 };
             };
             /** @description Validation Error */
@@ -9832,6 +12431,38 @@ export interface operations {
             };
         };
     };
+    get_option_assessment_api_v1_tasks__task_id__options__option_id__assessment_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionAssessmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_exclude_api_v1_tasks__task_id__options__option_id__exclude_post: {
         parameters: {
             query?: never;
@@ -10056,6 +12687,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_api_v1_tasks__task_id__report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportRewriteOut"];
                 };
             };
             /** @description Validation Error */
@@ -11283,6 +13976,42 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsubscribe_api_v1_unsubscribe_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, missing or badly formed token. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -193,6 +193,16 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+/** A paper to add: a document with a plus (the sources' missing-paper prompt). */
+export function DocumentPlusIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M9 2H4v12h8V5L9 2z" />
+      <path d="M8 7.5v4M6 9.5h4" />
+    </Glyph>
+  );
+}
+
 /** Shortlist: a circled check, an outline circle when the
  *  option holds no place, a filled circle with a white check when it does;
  *  the fill eases over 150 ms (none under reduced motion). */
@@ -303,6 +313,34 @@ export function ExitFullScreenIcon(props: IconProps) {
   return (
     <Glyph {...props}>
       <path d="M6 2.5V6H2.5M10 2.5V6h3.5M6 13.5V10H2.5M10 13.5V10h3.5" />
+    </Glyph>
+  );
+}
+
+/** Bold: a heavy B (the ops message's formatting buttons); its heavier line is the point. */
+export function BoldIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path strokeWidth="2.25" d="M4.75 8h4.75a2.75 2.75 0 0 1 0 5.5H4.75V2.5h4a2.75 2.75 0 0 1 0 5.5" />
+    </Glyph>
+  );
+}
+
+/** Italic: a slanted I between its two bars. */
+export function ItalicIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M12.5 2.5h-6M9.5 13.5h-6M10 2.5 6 13.5" />
+    </Glyph>
+  );
+}
+
+/** Link: two chain links. */
+export function LinkIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M6.67 8.67a3.33 3.33 0 0 0 5.03.36l2-2a3.33 3.33 0 0 0-4.71-4.71l-1.15 1.14" />
+      <path d="M9.33 7.33a3.33 3.33 0 0 0-5.03-.36l-2 2a3.33 3.33 0 0 0 4.71 4.71l1.14-1.14" />
     </Glyph>
   );
 }

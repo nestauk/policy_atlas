@@ -89,10 +89,13 @@ groups:
   Only `scripts/evals/search/` reads them, never the product.
 - **Tracing.** `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` (all three)
   send traces to Langfuse.
-- **Features.** `POLICY_ATLAS_THEORY_OF_CHANGE=1` lets the API create theory-of-change tasks.
-  The web app reads `VITE_THEORY_OF_CHANGE=1` and `VITE_OPTIONS_SCOPING=1` when it is built or
-  started.
-  `make dev` sets all three. `VITE_MOCK=1` runs the web app against mock data, with no API.
+- **Features.** A feature is a Capability a person may start (Evidence search, Options scoping,
+  Theory of change). An operator turns features on or off on the ops pages, for everyone or for
+  one person, cohort or organisation. `POLICY_ATLAS_FEATURES_ON` gives the starting defaults
+  before any operator change: feature keys separated by commas, read from `features_on` in
+  `infra/pa_config.json` in the cloud. Unset, only Evidence search is on. The web app has no
+  build value for features: it reads them from the API (`GET /api/v1/me`). `make dev` turns all
+  three on. `VITE_MOCK=1` runs the web app against mock data, with no API.
 - **Limits.** `RUNS_PER_USER` (default 3) is the number of runs one user can have at the same
   time. `TASK_QUOTA_PER_YEAR` (default 50) is the number of tasks one user can create in 365
   days; administrators are exempt. `make dev` sets the quota to 100000, so the local user is
@@ -101,6 +104,16 @@ groups:
   `POLICY_ATLAS_UPLOAD_DIR` locally (default `backend/.uploads`, gitignored).
 - **Ingest.** `POLICY_ATLAS_INGEST_MODE` is `in_process` (the default) or `queued`. `queued` also
   needs `POLICY_ATLAS_INGEST_QUEUE_URL`. Only the cloud uses `queued`.
+- **Announcement email (ops server only).** The ops server sends email only when all four of
+  `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL` are
+  set. The ops server needs `PUBLIC_SITE_URL` to start in any case, because invite links are
+  built from it. `ANNOUNCEMENT_IMAGE_BUCKET` names the picture bucket; without it, a local server keeps
+  pictures in the upload folder. In the cloud the deploy sets these from the `email` block of
+  `infra/pa_config.json`, which has three switches: `enabled` (the SES (Simple Email Service)
+  sender that Cognito uses, and the DMARC record), `pictures` (picture hosting) and
+  `announcements` (sending). `pictures` and `announcements` are `true` in both environments.
+  A local ops server has no mailer: the routes that need SES (recipient preview, test, send,
+  retry) answer 503, and the Emails pages are tried against the mock (§ Browser verification).
 
 Where the variables are read:
 
@@ -124,9 +137,14 @@ Where the variables are read:
   - the model provider of the selected route (OpenAI or Amazon Bedrock). Uploaded files are sent
     to it for reading;
   - the search services (OpenAlex and Overton) when their keys are set;
-  - document hosts, to fetch full text (Europe PMC at `www.ebi.ac.uk` receives only a PubMed
-    Central id);
-  - Langfuse, when its keys are set.
+  - document hosts, to fetch full text, including the open copies of a work that OpenAlex lists
+    (Europe PMC at `www.ebi.ac.uk` receives only a PubMed Central id);
+  - Langfuse, when its keys are set;
+  - Amazon SES, from the ops server only, when `email.announcements` is on: each recipient's
+    address and the operator's message.
+- Each search request writes a log line (`search.http_request`: host, status, time) and each
+  refusal by a document host writes one (`fetch_live.refused`: status, host, header names). Neither
+  holds query text, a header value or a key.
 - A slice that adds runtime egress needs approval (the hard gates in the `task-cycle` skill).
 - The tests make no network calls. `pytest-socket` blocks every socket except loopback.
 - Agent and developer network use is not gated: package installs, image pulls, documentation
@@ -139,6 +157,13 @@ Where the variables are read:
 - `make fe-api-smoke`: a short browser test of the built web app against the real local API and
   the `policy_atlas_smoke` database.
 - `cd frontend && pnpm e2e`: the mock-data browser journey (`VITE_MOCK=1`, no backend).
+- `make dev-ops`, then open `http://localhost:5175`: the ops pages against the real local ops
+  server (port 8001), signed in as `dev-user` with the ops role. Run `make dev-seed` once first.
+  It can run beside `make dev`. The local ops server uses the database owner's login, not
+  `pa_ops`, and cannot send email.
+- The ops pages against mock data, with no backend:
+  `cd frontend && VITE_MOCK=1 pnpm exec vite --config vite.ops.config.ts --port 5288 --strictPort`,
+  then open `http://localhost:5288/announcements`.
 
 ## CI parity
 
@@ -171,7 +196,15 @@ workflow, not the Makefile.
   process ([ADR 0039](../adr/0039-options-scoping-longlist-option-searches-and-option-records.md)).
 - **A script that runs the live chain needs an `if __name__ == "__main__":` guard.** The
   full-text parse workers are child processes that import the entry module again. Without the
-  guard, each worker runs the whole live chain again and spends money.
+  guard, each worker runs the whole live chain again and spends money. A script that starts the
+  app needs the guard too: without it each worker boots a second app, whose start-up sweep marks
+  the live walk as interrupted.
+- **A laptop that sleeps breaks long live runs.** Model calls fail and an option walk can pass its
+  time limit. `caffeinate` tied to a server process did not keep the laptop awake. Timings,
+  retries and load results from a laptop do not show how staging behaves; label them as laptop
+  figures.
+- **Restore database copies one at a time.** Several `pg_restore -j` jobs side by side restarted
+  the shared Postgres server and broke every run on it.
 - **Git worktrees do not find the shared dev Postgres.** `docker compose` takes its project name
   from the directory. In a worktree, set `COMPOSE_PROJECT_NAME=policy_atlas` (for example
   `COMPOSE_PROJECT_NAME=policy_atlas make verify`).

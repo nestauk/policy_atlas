@@ -11,6 +11,7 @@ from aws_cdk.assertions import Template
 from infra.cert_stack import PaV3CertStack
 from infra.cognito_auth import CognitoAuth, sign_in_block
 from infra.policy_atlas_stack import PolicyAtlasStack
+from tests.unit.test_security_headers import _csp, _policy
 from tests.unit.test_synth import (
     CDK_CONTEXT,
     CERT_ENV,
@@ -19,6 +20,7 @@ from tests.unit.test_synth import (
     ENV_NAME,
     INFRA_ROOT,
     NETWORK_CONFIG,
+    NO_SIGN_IN_APP_TEMPLATE,
     PA_CONFIG,
     PROD_APP_TEMPLATE,
     TEMPLATES,
@@ -50,10 +52,10 @@ def _sign_in_resources(app_template: dict, cert_template: dict) -> dict:
     }
 
 
-def test_production_sign_in_resources_equal_baseline():
+def test_sign_in_resources_without_a_block_equal_baseline():
     # With no `sign_in` block the change adds nothing. Regenerate the baseline only from
     # code that predates the change: UPDATE_SIGN_IN_BASELINE=1 make -C infra test.
-    rendered = _sign_in_resources(PROD_APP_TEMPLATE, TEMPLATES["cert"])
+    rendered = _sign_in_resources(NO_SIGN_IN_APP_TEMPLATE, TEMPLATES["cert"])
     if os.environ.get("UPDATE_SIGN_IN_BASELINE") == "1":
         BASELINE.parent.mkdir(exist_ok=True)
         BASELINE.write_text(json.dumps(rendered, indent=1, sort_keys=True) + "\n")
@@ -108,9 +110,7 @@ def _domains(template: dict) -> list[dict]:
 
 
 def _csp_directives(template: dict) -> dict[str, str]:
-    [(_, policy)] = _resources(template, "AWS::CloudFront::ResponseHeadersPolicy")
-    headers = policy["Properties"]["ResponseHeadersPolicyConfig"]["CustomHeadersConfig"]["Items"]
-    [csp] = [h["Value"] for h in headers if h["Header"] == "Content-Security-Policy-Report-Only"]
+    csp = _csp(_policy(template))
     return dict(directive.split(" ", 1) for directive in csp.split("; "))
 
 

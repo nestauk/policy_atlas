@@ -3,9 +3,10 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
 import type { components } from "../api/gen/types";
-import { useApiClient, useArtefact, useConversations, useEvidence, useFindings, useLandscape, useLonglist, usePlan, useRuns, useTask, useSourceDossier } from "../api/queries";
+import { useApiClient, useArtefact, useBaseline, useConversations, useEvidence, useFindings, useLandscape, useLonglist, usePlan, useRuns, useTask, useSourceDossier, useTaskReport } from "../api/queries";
 import { useQuery } from "@tanstack/react-query";
 import {
+  baselineMarkdown,
   cardEvidenceMeta,
   cardEvidenceSourceId,
   CASE_STUDIES_INTRO,
@@ -27,6 +28,12 @@ import { referenceAuthorsShort, referenceParts, SOURCE_TITLE_LINK_CLASS } from "
 import { ReferenceUrl } from "../ui/brand/ReferenceUrl";
 import type { SidebarEntry } from "./ArtefactOutline";
 import { ArtefactDownload } from "./ArtefactDownload";
+import { BaselineMeasures } from "./baseline/BaselineMeasures";
+import { OutputRating } from "./feedback/OutputRating";
+import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
+import { basisLine } from "../ui/brand/measures";
+import { SearchPlan } from "./SearchPlan";
+import { track } from "../lib/analytics";
 import { formatDate } from "../lib/dates";
 import { errorCode } from "../lib/errors";
 import { useNow } from "../lib/freshness";
@@ -34,6 +41,7 @@ import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { COPY } from "../lib/vocabulary";
 import { RESULT_VIEWS, resultView } from "./lifecycle";
+import { ReportView } from "./longlist/ReportView";
 import { hasLonglist, isBaselineArtefact, isToc, statusRun } from "./scopingActivity";
 import { useChatsEnabled } from "./taskResult";
 import { LonglistBuilding, LonglistView } from "./longlist/LonglistView";
@@ -53,8 +61,12 @@ import { useOpenAtTop } from "../lib/openAtTop";
 import {
   citationJudgement,
   evidenceTypeLabel,
+  FLAGGED_MARK,
+  flaggedMessage,
+  isFlaggedTier,
   strengthHint,
   TIER_LABEL,
+  toneSquareClass,
   UNCHECKED,
   type CitationJudgement,
 } from "../ui/brand/evidence";
@@ -72,6 +84,12 @@ import {
   type ReportFact,
 } from "./reportPage";
 import { usePublicView } from "./publicView";
+import { CitationFlag } from "./feedback/CitationFlag";
+import { ClaimActions, ClaimHoverActions } from "./feedback/ClaimFlag";
+import { ReferencesMissingPaper } from "./feedback/MissingPaper";
+import { OutputQuestion } from "./feedback/OutputQuestion";
+import { REPORT_QUESTIONS } from "./feedback/questions";
+import { feedbackEnabled } from "../lib/feedback";
 import {
   DisclosureHeading,
   FullReportExpandAllButton,
@@ -86,6 +104,7 @@ import {
   seedReportExpanded,
   type SectionHeadingLevel,
   sectionAnchor,
+  SubheadingLevelContext,
   useExpandAll,
   useOpenWhenNavigated,
   useRememberedOpen,
@@ -133,11 +152,16 @@ interface ClaimLike {
    *  the claim's, not copied onto each citation). */
   grounding_tier?: string | null;
   grounding_rationale?: string | null;
+  /** Why a baseline sentence was flagged (`numbers`: a figure not in the cited lines). */
+  flags?: string[];
   /** True for a claim the live page built from a checked section's
    *  citations: the sheet opens on what the run knows
    *  (the span, the tier, each citation's id, quote and title) and leaves out
    *  what only the committed report has. */
   live?: boolean;
+  /** In-app feedback, element D: the sheet opens scrolled to the thumbs-down
+   *  panel (the thumbs-down in the claim's hover preview was pressed). */
+  openAtPanel?: boolean;
 }
 interface BlockLike {
   block_id: string;
@@ -784,6 +808,74 @@ function claimJudgement(claim: ClaimLike): CitationJudgement | null {
   return citationJudgement(claim.grounding_tier, claim.grounding_rationale);
 }
 
+/**
+ * A claim as Copy puts it on the clipboard: the claim, then "Source:" (or
+ * "Sources:") over each cited source, which is its quotes and then its full
+ * reference with the address in square brackets.
+ *
+ * Args:
+ *   claim: The claim.
+ *   references: The report's reference list. A citation finds its reference
+ *     by number. Without one, the title of the source is used.
+ *
+ * Returns:
+ *   The text. A claim with no citations gives the claim alone.
+ */
+export function claimCopyText(claim: ClaimLike, references: readonly ReferenceRow[]): string {
+  const groups = citationsBySource(claim.citations ?? []);
+  if (groups.length === 0) return scrub(claim.text);
+  const sources = groups.flatMap((group) => {
+    const reference = references.find((candidate) => candidate.n === group[0].n);
+    const parts = reference !== undefined ? referenceParts(reference) : null;
+    return [
+      group.map((citation) => `“${citation.quote}”`).join("\n"),
+      parts === null ? group[0].source_title : referenceLine(parts),
+    ];
+  });
+  const label = groups.length === 1 ? "Source:" : "Sources:";
+  return scrub(`${claim.text}\n\n${label}\n${sources.join("\n\n")}`);
+}
+
+/** One reference as a line of copied text: the names, the title, the venue, the address. */
+function referenceLine(parts: NonNullable<ReturnType<typeof referenceParts>>): string {
+  return [
+    `${parts.lead ?? ""}${parts.title}${parts.afterTitle}`,
+    parts.venue,
+    parts.url !== null ? `[${parts.url}]` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" ");
+}
+
+/**
+ * The text that Copy puts on the clipboard for one report section: its
+ * prose, then the references that its claims cite, in the claim's format.
+ *
+ * Args:
+ *   blocks: The blocks of the section.
+ *   references: The report's reference list.
+ *
+ * Returns:
+ *   The text. A section with no citations gives the prose alone.
+ */
+export function sectionCopyText(
+  blocks: readonly BlockLike[],
+  references: readonly ReferenceRow[],
+): string {
+  const prose = blocks.map((block) => block.prose).join("\n\n");
+  const cited = new Set(
+    blocks.flatMap((block) =>
+      (block.claims ?? []).flatMap((claim) => (claim.citations ?? []).map((citation) => citation.n)),
+    ),
+  );
+  const sources = references
+    .filter((reference) => cited.has(reference.n))
+    .map((reference) => referenceLine(referenceParts(reference)));
+  if (sources.length === 0) return scrub(prose);
+  const label = sources.length === 1 ? "Source:" : "Sources:";
+  return scrub(`${prose}\n\n${label}\n${sources.join("\n")}`);
+}
+
 function nonEmpty(value: string | null | undefined): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
@@ -805,11 +897,14 @@ export function ProvenanceSheet({
   extras,
   judgement = null,
   onClose,
+  footer,
   children,
 }: {
   description?: string;
   claimTexts: string[];
   extras?: ReactNode;
+  /** A block at the foot of the sheet (in-app feedback: the claim flag). */
+  footer?: ReactNode;
   /** The claim's one verdict, shown once under the Claim. */
   judgement?: CitationJudgement | null;
   onClose: () => void;
@@ -853,6 +948,7 @@ export function ProvenanceSheet({
               {children}
             </div>
           )}
+          {footer}
         </div>
       </SheetContent>
     </Sheet>
@@ -862,18 +958,29 @@ export function ProvenanceSheet({
 /** The provenance panel a claim span opens (demo ClaimPanel): the claim, its
  *  type explainer, and every citation's highlighted source passage — over
  *  the shared ProvenanceSheet shell. */
-function ClaimPanel({
+export function ClaimPanel({
   taskId,
   claim,
   onClose,
   onOpenDossier,
+  flagArtefactId,
+  references = [],
 }: {
   taskId: string;
   claim: ClaimLike | null;
   onClose: () => void;
   onOpenDossier: (title: string) => void;
+  /** The report's reference list, for the full references that Copy gives. */
+  references?: readonly ReferenceRow[];
+  /** In-app feedback, element D: the report whose claims can be flagged.
+   *  Absent, the sheet has no flag (flag off, public view, live report). */
+  flagArtefactId?: string;
 }) {
   if (claim === null) return null;
+  const openDossier = (sourceRef: string) => {
+    track("source_opened", { task_id: taskId, from: "claim" });
+    onOpenDossier(sourceRef);
+  };
   const hint = TYPE_HINT[claim.claim_type];
   const gap = claim.gap ?? null;
   const extras = (
@@ -922,7 +1029,7 @@ function ClaimPanel({
                 </p>
               )}
               {(item.sources?.length ?? 0) > 0 ? (
-                <ThemeItemSources sources={item.sources ?? []} onOpenDossier={onOpenDossier} />
+                <ThemeItemSources sources={item.sources ?? []} onOpenDossier={openDossier} />
               ) : typeof item.size === "number" ? (
                 <p className="mt-1 text-meta text-grey">
                   Identified across {item.size} sources
@@ -956,6 +1063,15 @@ function ClaimPanel({
       )}
     </>
   );
+  const sourceBlock = (group: CitationOut[]) => (
+    <SourceGroupBlock
+      key={group[0].citation_id}
+      taskId={taskId}
+      citations={group}
+      onOpenDossier={openDossier}
+      live={claim.live === true}
+    />
+  );
   return (
     <ProvenanceSheet
       description="Claim provenance"
@@ -963,16 +1079,22 @@ function ClaimPanel({
       extras={extras}
       judgement={claimJudgement(claim)}
       onClose={onClose}
+      footer={
+        // A claim of the report while it is written has no stored id to flag.
+        flagArtefactId !== undefined && claim.live !== true ? (
+          <ClaimActions
+            // A sheet that stays open for another claim starts again.
+            key={claim.claim_id}
+            taskId={taskId}
+            artefactId={flagArtefactId}
+            claimId={claim.claim_id}
+            copyText={claimCopyText(claim, references)}
+            openAtPanel={claim.openAtPanel === true}
+          />
+        ) : undefined
+      }
     >
-      {citationsBySource(claim.citations ?? []).map((group) => (
-        <SourceGroupBlock
-          key={group[0].citation_id}
-          taskId={taskId}
-          citations={group}
-          onOpenDossier={onOpenDossier}
-          live={claim.live === true}
-        />
-      ))}
+      {citationsBySource(claim.citations ?? []).map(sourceBlock)}
     </ProvenanceSheet>
   );
 }
@@ -987,10 +1109,13 @@ export function CitationTooltipBody({
   sourceTitle,
   quote,
   statusLine,
+  actions,
 }: {
   sourceTitle: string;
   quote: string;
   statusLine?: string | null;
+  /** In-app feedback: the action row of a claim, in place of the click hint. */
+  actions?: ReactNode;
 }) {
   // statusLine is a plain string by design: the hover's content policy is
   // title · quote · ONE short status (tier label or unchecked wording) ·
@@ -1007,7 +1132,7 @@ export function CitationTooltipBody({
         </p>
       )}
       {statusLine != null && statusLine !== "" && <p className="text-grey">{statusLine}</p>}
-      <p className="text-meta text-grey">Click to view in context</p>
+      {actions ?? <p className="text-meta text-grey">Click to view in context</p>}
     </div>
   );
 }
@@ -1061,6 +1186,8 @@ function ClaimSpan({
   live?: boolean;
 }) {
   const swap = useContext(ReportSwapContext);
+  const feedback = useContext(ClaimFeedbackContext);
+  const { taskId } = useParams();
   // Dev-facing markings (source-check flags, connective reasoning) carry no
   // user-facing detail: their prose renders unmarked.
   if (UNMARKED_TYPES.has(claim.claim_type)) return <span>{scrub(text)}</span>;
@@ -1091,12 +1218,29 @@ function ClaimSpan({
   const renumbered = swap.arriving && before !== undefined && before !== citationNumbers.join(",");
   const first = (claim.citations ?? [])[0];
   const tier = claim.grounding_tier ?? null;
-  const tip =
+  const open = () => {
+    track("claim_opened", { task_id: taskId, claim_id: claim.claim_id, claim_type: claim.claim_type });
+    onOpen(claim);
+  };
+  // In-app feedback, element D: a claim of the committed report has the
+  // action row in its hover preview. Its thumbs-down opens the sheet at the panel.
+  const actions =
+    feedback !== null && taskId !== undefined && !live && claim.live !== true ? (
+      <ClaimHoverActions
+        taskId={taskId}
+        artefactId={feedback.artefactId}
+        claimId={claim.claim_id}
+        copyText={claimCopyText(claim, feedback.references)}
+        onDown={() => onOpen({ ...claim, openAtPanel: true })}
+      />
+    ) : undefined;
+  const hint =
     first !== undefined ? (
       <CitationTooltipBody
         sourceTitle={first.source_title}
         quote={first.quote}
         statusLine={tier !== null ? TIER_LABEL[tier] : null}
+        actions={actions}
       />
     ) : (claim.claim_type === "theme" || claim.claim_type === "pattern") &&
       (claim.theme?.items?.length ?? 0) > 0 ? (
@@ -1126,18 +1270,34 @@ function ClaimSpan({
     ) : (
       <span className="text-meta">{TYPE_HINT[claim.claim_type] ?? "Claim"}</span>
     );
+  // The citation preview has the row inside it; each other preview gets it below.
+  const tip =
+    actions === undefined || first !== undefined ? (
+      hint
+    ) : (
+      <div className="max-w-[260px]">
+        {hint}
+        {actions}
+      </div>
+    );
+  // With the row, the preview has buttons. Radix keeps a hidden copy of a
+  // preview for a screen reader: the label makes that copy plain words, so
+  // the buttons are not there a second time.
+  const tipLabel = actions === undefined ? undefined : "Select the claim to see its evidence";
   const typeLabel = TYPE_LABEL[claim.claim_type];
   return (
-    <span>
+    // `data-claim-id` makes the claim addressable in the page.
+    <span data-claim-id={claim.claim_id}>
       {/* The words are a pointer target only: hover tints them and shows the
           preview, a click opens the panel. The marker after them is the one
           control a keyboard and a screen reader meet,
           so a claim is one tab stop and the sentence is not read as a
           button. A real <button> around the words would be an atomic inline
           block that could never wrap mid-line. */}
-      <Tooltip content={tip}>
+      <Tooltip content={tip} aria-label={tipLabel}>
+        {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; the marker button after the words is the keyboard and screen reader control */}
         <span
-          onClick={() => onOpen(claim)}
+          onClick={open}
           className={
             claim.claim_type === "citation"
               ? CITATION_SPAN_CLASS
@@ -1148,22 +1308,37 @@ function ClaimSpan({
         </span>
       </Tooltip>
       {claim.claim_type === "citation" && citationNumbers.length > 0 && showCitationMarker && (
-        <Tooltip content={tip}>
+        <Tooltip content={tip} aria-label={tipLabel}>
           <button
             type="button"
             aria-label={markerName(claim.citations ?? [])}
-            onClick={() => onOpen(claim)}
+            onClick={open}
             className={renumbered ? `${CITATION_MARKER_CLASS} anim-swap-in` : CITATION_MARKER_CLASS}
           >
             [{citationNumbers.join(",")}]
           </button>
         </Tooltip>
       )}
-      {claim.claim_type !== "citation" && typeLabel !== undefined && (
-        <Tooltip content={tip}>
+      {/* A sentence whose check failed keeps its place with a mark, so the
+          flag shows without a hover; the mark opens the claim's sheet. */}
+      {isFlaggedTier(tier) && showCitationMarker && (
+        <Tooltip content={<span className="text-meta">{flaggedMessage(claim.flags)}</span>}>
           <button
             type="button"
-            onClick={() => onOpen(claim)}
+            onClick={open}
+            aria-label={`${FLAGGED_MARK.word}: ${flaggedMessage(claim.flags)}`}
+            className="citation-number ml-1.5 inline-flex cursor-pointer items-center gap-1 align-[1px] text-caption font-semibold text-grey transition-colors duration-150 hover:text-navy"
+          >
+            <span aria-hidden="true" className={toneSquareClass(FLAGGED_MARK.colour)} />
+            {FLAGGED_MARK.word}
+          </button>
+        </Tooltip>
+      )}
+      {claim.claim_type !== "citation" && typeLabel !== undefined && (
+        <Tooltip content={tip} aria-label={tipLabel}>
+          <button
+            type="button"
+            onClick={open}
             className={`citation-number ml-1 cursor-pointer border px-1.5 align-[2px] text-caption font-semibold ${
               claim.claim_type === "gap"
                 ? "border-yellow/60 bg-yellow-tint/60 text-navy/80 hover:border-yellow"
@@ -1346,69 +1521,60 @@ export function AnnotatedProse({
     (claim) => claim.span === null || claim.span === undefined,
   );
 
-  // Key-findings bullets (028 fork B): prose whose non-empty lines all start
-  // "- " renders as a list. Segments regroup by line; a claim span crossing a
-  // bullet boundary degrades honestly to the trailing anchored list below —
-  // its popover survives, it is never mis-rendered across two bullets.
+  const unspannedLines = unspanned.map((claim) => (
+    <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
+      <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
+    </p>
+  ));
+
+  // Key-findings bullets: prose whose non-empty lines all start
+  // "- " renders as a list.
   const lines = block.prose.split("\n").filter((line) => line.trim() !== "");
   const isBulleted = lines.length > 0 && lines.every((line) => line.trimStart().startsWith("- "));
   if (isBulleted) {
-    const bullets: Array<Array<(typeof segments)[number]>> = [];
-    const crossing: ClaimLike[] = [];
-    let current: Array<(typeof segments)[number]> = [];
-    for (const segment of segments) {
-      const pieces = segment.text.split("\n");
-      pieces.forEach((piece, pieceIndex) => {
-        if (pieceIndex > 0) {
-          if (current.length > 0) bullets.push(current);
-          current = [];
-        }
-        if (piece === "") return;
-        if (segment.kind === "claim" && pieces.filter((p) => p.trim() !== "").length > 1) {
-          // The span crosses a bullet boundary — degrade the whole claim.
-          if (!crossing.includes(segment.claim)) crossing.push(segment.claim);
-          current.push({ kind: "plain", text: piece });
-          return;
-        }
-        current.push(
-          segment.kind === "claim" ? { kind: "claim", text: piece, claim: segment.claim } : { kind: "plain", text: piece },
-        );
-      });
-    }
-    if (current.length > 0) bullets.push(current);
     return (
       <div className={`max-w-prose-measure ${REPORT_BODY_CLASS}`}>
-        {/* The bullet is an Electric Blue square centred on the text's x-height
-            (`BULLET_MARK_CLASS`); the items stand apart.
-            `data-bullet` prints it as a border, since print
-            drops backgrounds. */}
-        <ul className="list-none space-y-3">
-          {bullets.map((bullet, bulletIndex) => {
-            const isGap = bullet.some(
-              (segment) => segment.kind === "claim" && segment.claim.claim_type === "gap",
-            );
-            return (
-              <li key={bulletIndex} className={BULLET_ITEM_CLASS}>
-                <span
-                  aria-hidden="true"
-                  data-bullet={isGap ? "gap" : ""}
-                  className={`${BULLET_MARK_CLASS} ${isGap ? "bg-yellow" : "bg-blue"}`}
-                />
-                <span>{renderLeadColonBullet(bullet, onOpenClaim, live)}</span>
-              </li>
-            );
-          })}
-        </ul>
-        {crossing.map((claim) => (
-          <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
-            <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
-          </p>
-        ))}
-        {unspanned.map((claim) => (
-          <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
-            <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
-          </p>
-        ))}
+        <BulletItems segments={segments} onOpenClaim={onOpenClaim} live={live} />
+        {unspannedLines}
+      </div>
+    );
+  }
+
+  // A written section can mix paragraphs and a bullet list, a blank line
+  // apart; a short line with no closing stop just before a list is the
+  // list's sub-heading ("What this trend assumes").
+  if (lines.some((line) => line.trimStart().startsWith("- "))) {
+    const paragraphs = splitParagraphs(segments);
+    const isList = (paragraph: BulletSegment[]) =>
+      paragraph
+        .map((segment) => segment.text)
+        .join("")
+        .split("\n")
+        .every((line) => line.trim() === "" || line.trimStart().startsWith("- "));
+    return (
+      <div className={`max-w-prose-measure space-y-4 ${REPORT_BODY_CLASS}`}>
+        {paragraphs.map((paragraph, index) => {
+          if (isList(paragraph)) {
+            return <BulletItems key={index} segments={paragraph} onOpenClaim={onOpenClaim} live={live} />;
+          }
+          const text = paragraph.map((segment) => segment.text).join("").trim();
+          const next = paragraphs[index + 1];
+          const subheading = next !== undefined && isList(next) && !text.includes("\n") && text.length <= 80 && !/[.!?:;]$/.test(text);
+          return subheading ? (
+            <ProseSubheading key={index}>{scrub(text)}</ProseSubheading>
+          ) : (
+            <p key={index} className="whitespace-pre-line">
+              {paragraph.map((segment, at) =>
+                segment.kind === "plain" ? (
+                  <span key={at}>{scrub(segment.text)}</span>
+                ) : (
+                  <ClaimSpan key={at} claim={segment.claim} text={segment.text} onOpen={onOpenClaim} live={live} />
+                ),
+              )}
+            </p>
+          );
+        })}
+        {unspannedLines}
       </div>
     );
   }
@@ -1425,12 +1591,94 @@ export function AnnotatedProse({
           );
         })}
       </p>
-      {unspanned.map((claim) => (
+      {unspannedLines}
+    </div>
+  );
+}
+
+/** A block's segments cut at its blank lines, each claim keeping its words. */
+function splitParagraphs(segments: readonly BulletSegment[]): BulletSegment[][] {
+  const paragraphs: BulletSegment[][] = [[]];
+  for (const segment of segments) {
+    segment.text.split(/\n[ \t]*\n\s*/).forEach((piece, index) => {
+      if (index > 0) paragraphs.push([]);
+      if (piece !== "") paragraphs[paragraphs.length - 1].push({ ...segment, text: piece });
+    });
+  }
+  return paragraphs.filter((paragraph) => paragraph.some((segment) => segment.text.trim() !== ""));
+}
+
+/** A sub-heading inside a section's prose, one level under the section's own
+ *  heading. */
+function ProseSubheading({ children }: { children: ReactNode }) {
+  const Heading = useContext(SubheadingLevelContext) === 3 ? "h3" : "h4";
+  return <Heading className="pt-2 text-lead font-bold text-navy max-md:text-body">{children}</Heading>;
+}
+
+/**
+ * Bullet lines as the report's list. Segments regroup by line; a claim span
+ * crossing a bullet boundary degrades honestly to a trailing anchored line —
+ * its popover survives, it is never mis-rendered across two bullets.
+ */
+function BulletItems({
+  segments,
+  onOpenClaim,
+  live,
+}: {
+  segments: readonly BulletSegment[];
+  onOpenClaim: (claim: ClaimLike) => void;
+  live: boolean;
+}) {
+  const bullets: BulletSegment[][] = [];
+  const crossing: ClaimLike[] = [];
+  let current: BulletSegment[] = [];
+  for (const segment of segments) {
+    const pieces = segment.text.split("\n");
+    pieces.forEach((piece, pieceIndex) => {
+      if (pieceIndex > 0) {
+        if (current.length > 0) bullets.push(current);
+        current = [];
+      }
+      if (piece === "") return;
+      if (segment.kind === "claim" && pieces.filter((p) => p.trim() !== "").length > 1) {
+        // The span crosses a bullet boundary — degrade the whole claim.
+        if (!crossing.includes(segment.claim)) crossing.push(segment.claim);
+        current.push({ kind: "plain", text: piece });
+        return;
+      }
+      current.push(
+        segment.kind === "claim" ? { kind: "claim", text: piece, claim: segment.claim } : { kind: "plain", text: piece },
+      );
+    });
+  }
+  if (current.length > 0) bullets.push(current);
+  return (
+    <>
+      {/* The bullet is an Electric Blue square centred on the text's x-height
+          (`BULLET_MARK_CLASS`); the items stand apart.
+          `data-bullet` prints it as a border, since print
+          drops backgrounds. */}
+      <ul className="list-none space-y-3">
+        {bullets.map((bullet, bulletIndex) => {
+          const isGap = bullet.some((segment) => segment.kind === "claim" && segment.claim.claim_type === "gap");
+          return (
+            <li key={bulletIndex} className={BULLET_ITEM_CLASS}>
+              <span
+                aria-hidden="true"
+                data-bullet={isGap ? "gap" : ""}
+                className={`${BULLET_MARK_CLASS} ${isGap ? "bg-yellow" : "bg-blue"}`}
+              />
+              <span>{renderLeadColonBullet(bullet, onOpenClaim, live)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {crossing.map((claim) => (
         <p key={claim.claim_id} className="mt-2 text-lead text-grey max-md:text-body">
           <ClaimSpan claim={claim} text={claim.text} onOpen={onOpenClaim} live={live} />
         </p>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -1510,6 +1758,16 @@ export function SourceDossier({
             source={dossier.data}
             findings={findings.data?.data}
             findingsPending={findings.isPending}
+          />
+        )}
+        {/* In-app feedback: the thumbs are about the source as this pane shows it. */}
+        {dossier.data && (
+          <OutputRating
+            taskId={taskId}
+            type="source"
+            id={dossier.data.source_id}
+            copyText={scrub([dossier.data.title, dossier.data.url].filter(Boolean).join("\n"))}
+            className="mt-6"
           />
         )}
         {!byId && evidence.data !== undefined && source === undefined && (
@@ -1619,12 +1877,14 @@ export function PlaceholderLines({
   const widths = PLACEHOLDER_WIDTHS[index % PLACEHOLDER_WIDTHS.length];
   return (
     <div
-      aria-hidden="true"
+      aria-hidden={leaving ? true : undefined}
       data-testid={leaving ? "placeholder-lines-leaving" : "placeholder-lines"}
       className={`flex max-w-prose-measure flex-col gap-4 py-2 max-md:gap-3.5 ${still ? "" : "anim-breathe"} ${className}`}
     >
+      {/* The bars say nothing to a screen reader; these words do. */}
+      {!leaving && <span className="sr-only">Not written yet.</span>}
       {widths.map((width, line) => (
-        <span key={line} className="block h-2.5 bg-line" style={{ width: `${width}%` }} />
+        <span key={line} aria-hidden="true" className="block h-2.5 bg-line" style={{ width: `${width}%` }} />
       ))}
     </div>
   );
@@ -2652,6 +2912,16 @@ type ReportSwap = {
 };
 const ReportSwapContext = createContext<ReportSwap>({ arriving: false, liveNumbers: new Map() });
 
+/**
+ * In-app feedback, element D: the report whose claims have the action row in
+ * their hover preview, and its reference list for Copy. Null: no row (the
+ * flag is off, a public view, or a page that is not the committed report).
+ */
+const ClaimFeedbackContext = createContext<{
+  artefactId: string;
+  references: readonly ReferenceRow[];
+} | null>(null);
+
 /** The class for an element that arrives with the committed report. */
 function useArrivingClass(): string {
   return useContext(ReportSwapContext).arriving ? "anim-swap-in" : "";
@@ -2921,7 +3191,7 @@ function useLiveReport(
       )}
     </div>,
     <header key="header" id="answer" className="mb-8">
-      <ReportKindRow kind={report ? "Report" : "Baseline"} />
+      <ReportKindRow kind={report ? "Report" : null} />
       {question != null && question !== "" && <h1 className={REPORT_TITLE_CLASS}>{scrub(question)}</h1>}
       {/* The committed report's action line, holding only what the live
           page has, so the swap fills it in place. */}
@@ -3329,8 +3599,9 @@ function MostRelevantSources({
 /**
  * The Result tab. An Evidence search's report, or a scoping task's baseline,
  * renders as it always has; once a scoping task has a longlist the Result
- * gains the view switch — **Baseline · Longlist · Report** — and opens on
- * the longlist. The chosen view rides
+ * gains the view switch — **Baseline · Longlist · Shortlist · Report** — and
+ * opens on the report once one is written, else on the longlist. The chosen
+ * view rides
  * `?view=` so a link or a refresh keeps it. The public view switches too
  * once the task has a longlist (a shared scoping task shows
  * its longlist and shortlist), never onto a longlist being built; its views
@@ -3344,6 +3615,12 @@ export function ArtefactView() {
   // While a longlist walk runs the Result is the longlist being built,
   // before and after the longlist read first answers.
   const building = !isPublicView && isLonglistBuilding(task.data, stream.stages);
+  // The first step of the claim-checking funnel. `capability` says which
+  // kind of result the person started from (docs/posthog.md).
+  const capability = task.data?.capability;
+  useEffect(() => {
+    if (capability !== undefined) track("report_viewed", { task_id: taskId, capability });
+  }, [taskId, capability]);
   // A theory of change is public like the Result tab: the graph and its
   // evidence are on the public read leg.
   if (isToc(task.data)) return <TocResult taskId={taskId} />;
@@ -3365,19 +3642,27 @@ export function ArtefactView() {
 function ScopingResult({ taskId, building }: { taskId: string; building: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const longlist = useLonglist(taskId);
-  const view = resultView(searchParams.get("view"));
+  // Report opens once an option is assessed; before that it is locked.
+  const reportOpen = (longlist.data?.options ?? []).some((option) => option.assessment?.state === "assessed");
+  const report = useTaskReport(reportOpen ? taskId : "");
+  const requested = searchParams.get("view");
+  // With no view asked for, a written report is the default.
+  const defaultView = resultView(null, report.data?.report != null);
+  const view = resultView(requested, defaultView === "report");
+  // Until the report read answers, the default is not known yet.
+  const deciding = requested === null && reportOpen && report.isPending;
   const select = (next: string) => {
     setSearchParams((current) => {
       const params = new URLSearchParams(current);
-      // The longlist is the default; the baseline and the shortlist need spelling out.
-      if (next === "baseline" || next === "shortlist") params.set("view", next);
+      // The default view needs no parameter; the others need spelling out.
+      if (next !== defaultView) params.set("view", next);
       else params.delete("view");
       return params;
     });
   };
   return (
     <>
-      <Tabs value={view} onValueChange={select} className="mx-auto w-full max-w-5xl px-6 pt-6 max-md:px-4">
+      <Tabs value={deciding ? "" : view} onValueChange={select} className="mx-auto w-full max-w-5xl px-6 pt-6 max-md:px-4">
         {/* The tab language of the whole app: the
             growing rule, one line on a phone (scrolling sideways if it must),
             and a view still to come locked as a lifecycle stage is, with no
@@ -3387,7 +3672,7 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
             <TabsTrigger
               key={option.key}
               value={option.key}
-              disabled={option.note !== undefined}
+              disabled={option.key === "report" && !reportOpen}
               className={cn(
                 "mb-0 shrink-0 border-b-[3px] pb-2 data-[state=active]:border-transparent",
                 GROWING_RULE_CLASS,
@@ -3400,18 +3685,23 @@ function ScopingResult({ taskId, building }: { taskId: string; building: boolean
           ))}
         </TabsList>
       </Tabs>
-      {view === "baseline" ? (
+      {deciding ? (
+        <main aria-busy="true" aria-label="Loading the result" className={`${LIFECYCLE_PAGE_CLASS} py-8`} />
+      ) : view === "baseline" ? (
         <ArtefactReport />
       ) : building && (view === "longlist" || longlist.data == null) ? (
         <LonglistBuilding taskId={taskId} />
       ) : longlist.data != null ? (
         view === "shortlist" ? (
           <ShortlistView taskId={taskId} longlist={longlist.data} />
+        ) : view === "report" ? (
+          <ReportView taskId={taskId} />
         ) : (
           <LonglistView taskId={taskId} longlist={longlist.data} />
         )
       ) : longlist.isPending ? (
         <main aria-busy="true" aria-label="Loading the longlist" className={`${LIFECYCLE_PAGE_CLASS} py-8`}>
+          <p role="status" className="sr-only">Loading the longlist…</p>
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="mb-4 h-16 anim-breathe border border-line bg-paper-2" />
           ))}
@@ -3434,6 +3724,42 @@ function committedClaim(sections: readonly SectionLike[] | undefined, claimId: s
     }
   }
   return null;
+}
+
+/**
+ * How many claims a reader can select in the committed report.
+ *
+ * It follows what the page renders. A case-studies section shows its cards
+ * (`CaseStudyCardProse`); each other section shows its blocks
+ * (`AnnotatedProse`). A claim with a span is a control only when
+ * `spanSegments` keeps it, a block's claim with no span has its own line, and
+ * the unmarked types are plain text. A claim id is counted one time.
+ *
+ * Args:
+ *   sections: The committed report's sections.
+ *
+ * Returns:
+ *   The number of different selectable claims.
+ */
+export function selectableClaimCount(sections: readonly SectionLike[]): number {
+  const ids = new Set<string>();
+  const add = (claim: ClaimLike) => {
+    if (!UNMARKED_TYPES.has(claim.claim_type)) ids.add(claim.claim_id);
+  };
+  const addSpanned = (prose: string, claims: ClaimLike[]) => {
+    for (const segment of spanSegments(prose, claims)) if (segment.kind === "claim") add(segment.claim);
+  };
+  for (const section of sections) {
+    if (section.role === "case_studies") {
+      for (const card of section.cards ?? []) addSpanned(card.prose, card.claims ?? []);
+      continue;
+    }
+    for (const block of section.blocks ?? []) {
+      addSpanned(block.prose, block.claims ?? []);
+      for (const claim of block.claims ?? []) if (claim.span == null) add(claim);
+    }
+  }
+  return ids.size;
 }
 
 /** The evidence base: A4 page frame, coverage snapshot, key-findings-first
@@ -3468,6 +3794,8 @@ function ArtefactReport() {
   // walk's state lives on the plan document.
   const baseline = isBaselineArtefact(artefact.data);
   useDocumentTitle(task.data?.name, baseline ? "Baseline" : "Report");
+  // The baseline's stored measures and basis.
+  const baselineRead = useBaseline(baseline ? taskId : "");
   const latestRun = statusRun(task.data);
   // The title is the refined research question from the plan,
   // live and committed; the task's question when the plan has none. The
@@ -3523,6 +3851,16 @@ function ArtefactReport() {
   // return to it.
   const claimParam = searchParams.get("claim");
   const committedSections = artefact.data?.sections as SectionLike[] | undefined;
+  // The bottom of "claims opened out of claims in the report"
+  // (docs/posthog.md). Evidence search only: a baseline is not counted.
+  const isEvidenceSearch = task.data?.capability === "evidence_search";
+  const claimCount = useMemo(
+    () => (isEvidenceSearch && committedSections !== undefined ? selectableClaimCount(committedSections) : null),
+    [isEvidenceSearch, committedSections],
+  );
+  useEffect(() => {
+    if (claimCount !== null) track("evidence_report_loaded", { task_id: taskId, claim_count: claimCount });
+  }, [taskId, claimCount]);
   const claimFromAddress =
     dossierSource === null && claimParam !== null ? committedClaim(committedSections, claimParam) : null;
   const shownClaim =
@@ -3563,6 +3901,10 @@ function ArtefactReport() {
       taskId={taskId}
       claim={shownClaim}
       onClose={closeClaim}
+      references={artefact.data?.references ?? []}
+      flagArtefactId={
+        feedbackEnabled("claim_flag") && !isPublicView ? artefact.data?.artefact_id : undefined
+      }
       onOpenDossier={(sourceRef) =>
         shownClaim !== null && shownClaim.live !== true
           ? openDossierFromClaim(sourceRef, shownClaim.claim_id)
@@ -3623,9 +3965,13 @@ function ArtefactReport() {
   const baselineTitle = useRef<HTMLHeadingElement>(null);
   useOpenAtTop(baselineTitle, "baseline");
   const liveBody = (
+    // The same wrapper as the committed report below, so that React keeps the
+    // page at the swap. A claim of the live report has no action row.
+    <ClaimFeedbackContext.Provider value={null}>
     <ReportSwapContext.Provider value={swapValue}>
       <ReportPage entries={live.entries}>{live.children}</ReportPage>
     </ReportSwapContext.Provider>
+    </ClaimFeedbackContext.Provider>
   );
   // A new run over an existing report: not the replay of the run that made it.
   const rerunLive =
@@ -3679,6 +4025,7 @@ function ArtefactReport() {
   if (artefact.isPending) {
     return (
       <main aria-busy="true" aria-label="Loading the report" className={`${LIFECYCLE_PAGE_CLASS} py-8`}>
+        <p role="status" className="sr-only">Loading the report…</p>
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="mb-4 h-24 anim-breathe border border-line bg-paper-2" />
         ))}
@@ -3736,6 +4083,8 @@ function ArtefactReport() {
   );
   const frontSections =
     firstBodyIndex === -1 ? sections.map((section, index) => ({ section, index })) : sections.slice(0, firstBodyIndex).map((section, index) => ({ section, index }));
+  const conclusionsAt = sections.findIndex((section) => section.role === "conclusions");
+  const useIntentTriggerAt = conclusionsAt === -1 ? sections.length - 1 : conclusionsAt;
   const bodySections =
     firstBodyIndex === -1
       ? []
@@ -3763,11 +4112,15 @@ function ArtefactReport() {
     const to = Math.max(...citedYears);
     facts.push(["Published", from === to ? String(from) : `${from}–${to}`, null]);
   }
-  // The report states when it was made. The run's end is the honest answer —
-  // the artefact read model carries no timestamp of its own. There is
+  // The report states when it was made: the run's end. There is
   // deliberately no author line: the backend has no author for an artefact,
   // and inventing one would have the report assert something nobody wrote.
   const lastUpdated = task.data?.latest_run?.ended_at;
+  // A baseline is headed by its stored title (the plan's short name) and dated by when it was written.
+  const baselineLead = baseline ? baselineDateLine(formatDate(data.created_at, "long")) : null;
+  const pageTitle = baseline ? data.title : (question ?? data.title);
+  const baselineData = baselineRead.data ?? null;
+  const baselineBasis = baselineData === null ? null : basisLine(baselineData.basis);
 
   const topSources = mergeMostRelevantNotes(
     mostRelevantSources(sections),
@@ -3776,9 +4129,9 @@ function ArtefactReport() {
 
   const roadmapText = fullReportIntro(bodySections.length, data.full_report_intro);
 
-  // A baseline is one linear profile, not a summary over a full report: the
-  // two part headings would frame an empty half (it mints no key findings and
-  // no case studies), so the outline lists its sections flat.
+  // A baseline is one linear profile, not a summary over a full report: Key
+  // findings first, then its sections, with no part headings, so the
+  // outline lists its sections flat.
   // Titles in full: the sidebar wraps them; a
   // server `nav_label` still wins.
   const outlineHead: SidebarEntry[] = baseline
@@ -3817,6 +4170,7 @@ function ArtefactReport() {
   );
   const renderSection = ({ section, index }: { section: SectionLike; index: number }) => {
     const id = sectionAnchor(section.title, index);
+    const list = baseline ? sectionList(section.title) : null;
     return section.role === "case_studies" ? (
       <CaseStudiesSection
         key={`section:${id}`}
@@ -3836,12 +4190,34 @@ function ArtefactReport() {
         arrivingClass={arriving}
         level={level}
       >
-        {sectionBlocks(section)}
+        {/* `group`: the section's action row shows on hover or focus of the section. */}
+        <div className="group">
+          {sectionBlocks(section)}
+          {/* The baseline's measures and changes are drawn from its stored
+              list, after the section's prose. */}
+          {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
+          {!baseline && (
+            <OutputRating
+              taskId={taskId}
+              type="section"
+              id={section.blocks?.[0]?.block_id}
+              copyText={sectionCopyText(section.blocks ?? [], data.references ?? [])}
+              className="mt-2"
+            />
+          )}
+        </div>
       </SectionDisclosure>
     );
   };
 
   return (
+    <ClaimFeedbackContext.Provider
+      value={
+        feedbackEnabled("claim_flag") && !isPublicView
+          ? { artefactId: data.artefact_id, references: data.references ?? [] }
+          : null
+      }
+    >
     <ReportSwapContext.Provider value={swapValue}>
       <ReportPage entries={outlineEntries}>
         {[
@@ -3851,28 +4227,47 @@ function ArtefactReport() {
             )}
           </div>,
           <header key="header" id="answer" className="mb-8">
-            <ReportKindRow kind={baseline ? "Baseline" : "Report"}>
+            <ReportKindRow kind={baseline ? null : "Report"}>
               {/* The kind-of-artefact slot. The roll-up's depth label
                   ("scoping pass") stays on the wire for the later per-row
                   surfaces; the Result's heading says what the reader is
                   looking at. */}
               <span className={arriving}>
-                <ArtefactDownload artefact={data} question={baseline ? null : question} />
+                <ArtefactDownload
+                  artefact={data}
+                  question={baseline ? null : question}
+                  markdown={
+                    baseline
+                      ? () =>
+                          baselineMarkdown(
+                            data,
+                            pageTitle,
+                            baselineLead,
+                            (title) => {
+                              const list = sectionList(title);
+                              return list === null || baselineData === null ? [] : measuresMarkdown(baselineData, list);
+                            },
+                            baselineBasis,
+                          )
+                      : undefined
+                  }
+                />
               </span>
             </ReportKindRow>
             {/* A report's title is its question, live and committed, so the
                 heading never changes at the swap; the generated title names
-                the download. A baseline keeps its own title
-                ("Do nothing: …"), which says what the profile is. */}
+                the download. A baseline is headed by the question it
+                was written for, with its date on the line under it. */}
             <h1
               ref={baseline && !swap.swapped ? baselineTitle : undefined}
               tabIndex={baseline ? -1 : undefined}
-              className={cn(REPORT_TITLE_CLASS, baseline && "outline-none")}
+              className={cn(REPORT_TITLE_CLASS, baseline && "outline-hidden")}
             >
-              {scrub(baseline ? data.title : (question ?? data.title))}
+              {scrub(pageTitle)}
             </h1>
+            {baselineLead !== null && <p className={cn(REPORT_DATELINE_CLASS, arriving)}>{baselineLead}</p>}
             {/* The date on its own line under the title. */}
-            {lastUpdated != null && (
+            {!baseline && lastUpdated != null && (
               <p className={cn(REPORT_DATELINE_CLASS, arriving)}>
                 Last updated <time dateTime={lastUpdated}>{formatDate(lastUpdated, "long")}</time>
               </p>
@@ -3909,6 +4304,24 @@ function ArtefactReport() {
           ),
 
           ...frontSections.map(renderSection),
+
+          // In-app feedback, element C: the use-intent question, or its
+          // follow-up when one is due, opens in front of the report when the
+          // reader reaches the conclusions (the last section, when a report
+          // has no conclusions). Not on the baseline of an options task: the
+          // question is about a report. The component checks the flags.
+          !isPublicView && !baseline && sections.length > 0 ? (
+            <OutputQuestion
+              key="use-intent"
+              taskId={taskId}
+              artefactId={data.artefact_id}
+              questions={REPORT_QUESTIONS}
+              triggerId={sectionAnchor(
+                sections[useIntentTriggerAt].title,
+                useIntentTriggerAt,
+              )}
+            />
+          ) : null,
 
           /* The executive summary's last part, above the Full report.
              A baseline writes no
@@ -3957,8 +4370,42 @@ function ArtefactReport() {
 
             {bodySections.map(renderSection)}
 
+            {/* What the baseline rests on, at its foot. */}
+            {baselineBasis !== null && (
+              <div className={`mb-9 ${arriving}`}>
+                <p className="max-w-prose-measure text-body text-grey">{baselineBasis}</p>
+                <SearchPlan
+                  groups={(baselineData?.search_plan ?? []).map((group) => ({
+                    heading: group.covers,
+                    queries: group.searches.map((search) => search.query),
+                  }))}
+                />
+              </div>
+            )}
+
             {(data.references ?? []).length > 0 && (
-              <ReferencesSection references={data.references ?? []} onOpenReference={openDossier} />
+              <ReferencesSection
+                references={data.references ?? []}
+                onOpenReference={openDossier}
+                // In-app feedback, element A: for signed-in readers only.
+                rowExtra={
+                  feedbackEnabled("citation_flag") && !isPublicView
+                    ? (reference) =>
+                        reference.source_id != null && (
+                          <CitationFlag
+                            taskId={taskId}
+                            artefactId={data.artefact_id}
+                            sourceId={reference.source_id}
+                            title={reference.title}
+                            surface="report_references"
+                            beside
+                          />
+                        )
+                    : undefined
+                }
+                // In-app feedback, element B: under the open reference list.
+                foot={<ReferencesMissingPaper taskId={taskId} artefactId={data.artefact_id} />}
+              />
             )}
 
             <div className={arriving}>
@@ -3981,8 +4428,21 @@ function ArtefactReport() {
         ]}
       </ReportPage>
     </ReportSwapContext.Provider>
+    </ClaimFeedbackContext.Provider>
   );
 }
+
+/** One row of the reference list. */
+type ReferenceRow = {
+  n: number;
+  title: string;
+  year?: number | null;
+  venue?: string | null;
+  url?: string | null;
+  authorships?: components["schemas"]["AuthorshipOut"][];
+  /** The cited document's task source identity, when it has one. */
+  source_id?: string | null;
+};
 
 /** References as a collapsible entry with an always-visible summary line —
  *  it is the ArtefactOut.references collection, not a synthesis section
@@ -4000,18 +4460,18 @@ export function ReferencesSection({
   references,
   onOpenReference,
   defaultOpen = false,
+  rowExtra,
+  foot,
 }: {
-  references: Array<{
-    n: number;
-    title: string;
-    year?: number | null;
-    venue?: string | null;
-    url?: string | null;
-    authorships?: components["schemas"]["AuthorshipOut"][];
-  }>;
+  references: ReferenceRow[];
   /** Absent while the report is live: the titles are not links yet. */
   onOpenReference?: (title: string) => void;
   defaultOpen?: boolean;
+  /** A block to the right of each reference (in-app feedback: the citation flag). */
+  rowExtra?: (reference: ReferenceRow) => ReactNode;
+  /** A block under the list, shown only while the list is open (in-app
+   *  feedback: the missing-paper prompt). */
+  foot?: ReactNode;
 }) {
   const [open, setOpen] = useRememberedOpen("references", defaultOpen);
   const arriving = useArrivingClass();
@@ -4049,11 +4509,21 @@ export function ReferencesSection({
               ) : (
                 <span className="w-9 shrink-0 text-right font-semibold tabular-nums text-grey">[{reference.n}]</span>
               )}
-              <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+              {rowExtra === undefined ? (
+                <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+              ) : (
+                <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3">
+                  <div className="min-w-0 flex-1">
+                    <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+                  </div>
+                  {rowExtra(reference)}
+                </div>
+              )}
             </li>
           ))}
         </ol>
       )}
+      {open && foot}
       {open && <MobileDisclosureToggle expanded onToggle={() => setOpen(false)} />}
     </section>
   );

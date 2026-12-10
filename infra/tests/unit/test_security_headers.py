@@ -41,17 +41,26 @@ STAGING_CSP = (
     "https://cognito-idp.eu-west-2.amazonaws.com "
     "https://policy-atlas-v3.auth.eu-west-2.amazoncognito.com https://auth.v3.policyatlas.uk "
     "https://*.eu-west-2.captcha-sdk.awswaf.com https://*.eu-west-2.captcha.awswaf.com "
-    "https://*.eu-west-2.token.awswaf.com; "
+    "https://*.eu-west-2.token.awswaf.com "
+    "https://eu.i.posthog.com https://eu-assets.i.posthog.com; "
     "frame-src 'self' https://policy-atlas-v3.auth.eu-west-2.amazoncognito.com "
     "https://auth.v3.policyatlas.uk; "
     "frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'self'"
 )
 PROD_CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; font-src 'self'; connect-src 'self' "
-    "https://api.policyatlas.uk https://cognito-idp.eu-west-2.amazonaws.com "
-    "https://policy-atlas-v3-prod.auth.eu-west-2.amazoncognito.com; "
-    "frame-src 'self' https://policy-atlas-v3-prod.auth.eu-west-2.amazoncognito.com; "
+    "default-src 'self'; "
+    "script-src 'self' https://*.eu-west-2.captcha-sdk.awswaf.com "
+    "https://*.eu-west-2.captcha.awswaf.com https://*.eu-west-2.token.awswaf.com; "
+    "style-src 'self' 'unsafe-inline' https://static.captcha.awswaf.com; "
+    "img-src 'self' data: blob:; font-src 'self' https://static.captcha.awswaf.com; "
+    "media-src 'self' data:; "
+    "connect-src 'self' https://api.policyatlas.uk "
+    "https://cognito-idp.eu-west-2.amazonaws.com "
+    "https://policy-atlas-v3-prod.auth.eu-west-2.amazoncognito.com https://auth.policyatlas.uk "
+    "https://*.eu-west-2.captcha-sdk.awswaf.com https://*.eu-west-2.captcha.awswaf.com "
+    "https://*.eu-west-2.token.awswaf.com; "
+    "frame-src 'self' https://policy-atlas-v3-prod.auth.eu-west-2.amazoncognito.com "
+    "https://auth.policyatlas.uk; "
     "frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'self'"
 )
 
@@ -95,7 +104,15 @@ def _custom_headers(policy: dict) -> dict[str, dict]:
     }
 
 
-def test_s1_to_s4_report_only_properties_match_each_environment_config():
+def _csp(policy: dict) -> str:
+    """The policy's CSP string, from whichever header carries it."""
+    enforced = policy["SecurityHeadersConfig"].get("ContentSecurityPolicy")
+    if enforced:
+        return enforced["ContentSecurityPolicy"]
+    return _custom_headers(policy)["Content-Security-Policy-Report-Only"]["Value"]
+
+
+def test_s1_to_s4_properties_match_each_environment_config():
     configurations = _configurations()
     expected = {"staging": STAGING_CSP, "prod": PROD_CSP}
     for environment, csp in expected.items():
@@ -114,7 +131,8 @@ def test_s1_to_s4_report_only_properties_match_each_environment_config():
             for behavior in distribution_config["CacheBehaviors"]
         )
         policy = _policy(template)
-        security = policy["SecurityHeadersConfig"]
+        security = dict(policy["SecurityHeadersConfig"])
+        enforced = security.pop("ContentSecurityPolicy", None)
         assert security == {
             "ContentTypeOptions": {"Override": True},
             "FrameOptions": {"FrameOption": "SAMEORIGIN", "Override": False},
@@ -131,13 +149,18 @@ def test_s1_to_s4_report_only_properties_match_each_environment_config():
             "XSSProtection": {"Protection": True, "ModeBlock": True, "Override": False},
         }
         headers = _custom_headers(policy)
-        assert headers["Content-Security-Policy-Report-Only"] == {
-            "Header": "Content-Security-Policy-Report-Only", "Value": csp, "Override": True,
-        }
+        # Exactly one of the two CSP headers, chosen by the environment's csp_mode.
+        if app_config["csp_mode"] == "enforce":
+            assert enforced == {"ContentSecurityPolicy": csp, "Override": True}
+            assert "Content-Security-Policy-Report-Only" not in headers
+        else:
+            assert enforced is None
+            assert headers["Content-Security-Policy-Report-Only"] == {
+                "Header": "Content-Security-Policy-Report-Only", "Value": csp, "Override": True,
+            }
         assert headers["Permissions-Policy"] == {
             "Header": "Permissions-Policy", "Value": PERMISSIONS_POLICY, "Override": True,
         }
-        assert "ContentSecurityPolicy" not in security
         directives = dict(d.split(" ", 1) for d in csp.split("; "))
         for host in ("captcha-sdk", "captcha", "token"):
             source = f"https://*.eu-west-2.{host}.awswaf.com"
@@ -226,11 +249,38 @@ def test_s2_function_adds_waf_source_only_when_captcha_is_enabled():
     assert "awswaf.com" not in content_security_policy(**common, waf_captcha=False)
 
 
+def test_posthog_host_adds_its_two_addresses_to_connect_src_only():
+    common = {
+        "api_origin": "https://api.example.test",
+        "cognito_region": "eu-west-2",
+        "cognito_hosted_domains": ["https://sign-in.example.test"],
+        "waf_captcha": False,
+    }
+    csp = content_security_policy(**common, posthog_host="https://eu.i.posthog.com")
+    directives = dict(d.split(" ", 1) for d in csp.split("; "))
+    assert directives["connect-src"].endswith(
+        " https://eu.i.posthog.com https://eu-assets.i.posthog.com"
+    )
+    assert [name for name, value in directives.items() if "posthog" in value] == ["connect-src"]
+    assert "posthog" not in content_security_policy(**common)
+
+
+def test_posthog_host_outside_the_european_union_is_refused():
+    with pytest.raises(ValueError, match="eu.i.posthog.com"):
+        content_security_policy(
+            api_origin="https://api.example.test",
+            cognito_region="eu-west-2",
+            cognito_hosted_domains=["https://sign-in.example.test"],
+            waf_captcha=False,
+            posthog_host="https://us.i.posthog.com",
+        )
+
+
 def test_s2_cognito_domain_config_couples_the_user_pool_and_csp():
     _, domain = _resources(COUPLING_APP_TEMPLATE, "AWS::Cognito::UserPoolDomain")[0]
     assert domain["Properties"]["Domain"] == "pa-csp-coupling-test"
     policy = _policy(COUPLING_APP_TEMPLATE)
-    csp = _custom_headers(policy)["Content-Security-Policy-Report-Only"]["Value"]
+    csp = _csp(policy)
     hosted_domain = "https://pa-csp-coupling-test.auth.eu-west-2.amazoncognito.com"
     assert hosted_domain in csp.split("connect-src ", maxsplit=1)[1]
     assert f"frame-src 'self' {hosted_domain}" in csp

@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.schema import option
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.option_profile.folding_prompt import FoldingResponse, FoldWire
 from policy_atlas.options_scoping.option_profile.lever_types import (
@@ -112,6 +113,7 @@ def test_typing_one_primary_or_none_fits_the_version_and_the_ambition(
     conn: Connection,
 ) -> None:
     walk = _ProfiledWalk(conn)
+    walk.baseline(drivers=[{"name": "Few entry-level jobs"}])
     walk.option("Free bus passes")
     walk.option("A new body")
     walk.option("Garbled")
@@ -149,10 +151,11 @@ def test_typing_one_primary_or_none_fits_the_version_and_the_ambition(
     assert result.provenance["runner_up"] == {
         str(bus.option_id): {"lever_type": "provide a service"}
     }
-    # The typing prompt receives the plan and the baseline (item 9).
+    # The typing prompt receives the plan and the baseline's short form.
     typed = backend.calls["type"][0]
     assert typed["plan"]["target_unit"] == "16 to 24 year olds"
-    assert typed["baseline_sections"] == []
+    assert typed["baseline"] == baseline_short_form(conn, walk.task_id)
+    assert "Few entry-level jobs" in typed["baseline"]
     assert "runner_up" not in dict(bus._mapping)
     assert "provide a service" not in bus.secondary_lever_types
 
@@ -579,7 +582,7 @@ def test_where_reaches_the_who_decides_call_and_no_other(conn: Connection) -> No
             line_key=i["line_key"],
             plan=i["plan"],
             where=i["where"],
-            baseline_sections=i["baseline_sections"],
+            baseline=i["baseline"],
             options=i["options"],
         )
         for i in profiler.inputs["line"]
@@ -590,7 +593,7 @@ def test_where_reaches_the_who_decides_call_and_no_other(conn: Connection) -> No
     others.append(build_setting_messages(**profiler.inputs["setting"][0]))
     others.extend(
         build_lever_typing_messages(
-            options=call["options"], plan=call["plan"], baseline_sections=call["baseline_sections"]
+            options=call["options"], plan=call["plan"], baseline=call["baseline"]
         )
         for call in backend.calls["type"]
     )
@@ -628,7 +631,7 @@ def test_the_who_can_act_texts_reach_the_who_decides_call_and_no_other(conn: Con
             line_key="who_decides",
             plan=who_decides["plan"],
             where=who_decides["where"],
-            baseline_sections=who_decides["baseline_sections"],
+            baseline=who_decides["baseline"],
             options=who_decides["options"],
             considerations=who_decides["considerations"],
         )[1]["content"]
@@ -649,7 +652,7 @@ def test_a_plan_without_a_who_can_act_constraint_sends_no_texts(conn: Connection
         line_key="who_decides",
         plan=who_decides["plan"],
         where=who_decides["where"],
-        baseline_sections=who_decides["baseline_sections"],
+        baseline=who_decides["baseline"],
         options=who_decides["options"],
     )
     assert "in the user's own words" not in str(with_none)

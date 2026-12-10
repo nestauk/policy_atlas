@@ -238,7 +238,7 @@ describe("longlist presentation (amendment 4)", () => {
   });
 
   it("puts 'the' before the countries that take it", () => {
-    for (const name of ["United States", "Netherlands", "Philippines", "Czech Republic", "Gambia", "Bahamas", "Maldives", "Dominican Republic", "Democratic Republic of the Congo", "Republic of the Congo"]) {
+    for (const name of ["United States", "Netherlands", "Philippines", "Czech Republic", "Gambia", "Bahamas", "Maldives", "Dominican Republic", "Democratic Republic of the Congo", "Republic of the Congo", "European Union"]) {
       expect(countryWithArticle(name)).toBe(`the ${name}`);
     }
     expect(countryWithArticle("Denmark")).toBe("Denmark");
@@ -308,7 +308,7 @@ describe("MATURITY_WORDS (task 055)", () => {
   it("words the four rungs", () => {
     expect(MATURITY_WORDS).toEqual({
       proposal_only: "Proposed, not yet implemented",
-      described: "Implemented, not yet evaluated",
+      described: "Described, not yet evaluated",
       evaluated: "Evaluated",
       reviewed: "Evaluated, including a review",
     });

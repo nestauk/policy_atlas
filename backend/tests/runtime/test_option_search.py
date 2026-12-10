@@ -28,7 +28,7 @@ from policy_atlas.evidence_search.assess import classify as classify_module
 from policy_atlas.evidence_search.assess.classify import MAX_CONCURRENT_CLASSIFY
 from policy_atlas.evidence_search.assess.classify_prompt import ClassifyWire
 from policy_atlas.options_scoping.design import OptionDesign
-from policy_atlas.runtime import option_search, walk_pool
+from policy_atlas.runtime import harness, option_search, walk_pool
 from policy_atlas.runtime import runner as runner_module
 from policy_atlas.runtime.conversation_lifecycle import ensure_active_task_agent_conversation
 from policy_atlas.runtime.runner import NullIO, RunPlanOutcome, run_plan
@@ -269,6 +269,7 @@ def test_a_stub_longlist_walk_fans_out_after_suggest_and_joins_before_the_screen
             "appraise",
             "extract_interventions",
             "longlist",
+            "longlist_status",
             "option_profile",
             "constrain",
             "theme",
@@ -988,12 +989,20 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
     lock = threading.Lock()
     live = 0
     peak = 0
+    full = threading.Event()
 
     def counted_child(*args: Any, **kwargs: Any) -> None:
         nonlocal live, peak
         with lock:
             live += 1
             peak = max(peak, live)
+            if live == OPTION_SEARCH_WIDTH:
+                full.set()
+        # Hold each child until the pool is full: the dispatch loop writes rows between
+        # submits, so under the eight-worker suite a fixed sleep alone can end the first
+        # child before the last one starts. The sleep after it still gives a too-wide
+        # pool time to show a peak above the width.
+        full.wait(timeout=10)
         time.sleep(0.2)
         with lock:
             live -= 1
@@ -1357,6 +1366,71 @@ def test_a_child_abandoned_before_its_row_ends_interrupted_on_opening(engine: En
         with option_search._handles_lock:
             option_search._abandoned.discard(child)
         _cleanup(engine, task_id)
+
+
+def test_an_option_search_cut_off_during_a_step_still_commits_that_step(
+    engine: Engine, child_run_plan: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A longlist's option search marked ``interrupted`` while a step runs keeps
+    that step's writes and finishes; only an assessment's option walk stops."""
+    task_id: uuid.UUID | None = None
+    real_run_plan = runner_module.run_plan
+    real_harness = harness.run_harness
+    outcomes: list[RunPlanOutcome] = []
+    ended = threading.Event()
+
+    def child(*args: Any, **kwargs: Any) -> None:
+        try:
+            outcomes.append(real_run_plan(*args, **kwargs))
+        finally:
+            ended.set()
+
+    def cut_off_first_step(conn: Any, **kwargs: Any) -> dict[str, Any]:
+        with engine.connect() as other:
+            walk = other.execute(
+                select(runs.c.capability_run_id).where(runs.c.run_id == kwargs["run_id"])
+            ).scalar_one()
+            first = other.execute(
+                select(capability_run.c.status).where(capability_run.c.capability_run_id == walk)
+            ).scalar_one() == "running"
+        if first:
+            option_search._end_child(
+                engine, task_id=kwargs["task_id"], child_id=walk, status="interrupted"
+            )
+        return dict(real_harness(conn, **kwargs))
+
+    try:
+        child_run_plan(child)
+        monkeypatch.setattr(runner_module, "run_harness", cut_off_first_step)
+        plan = _longlist_plan("Own")
+        task_id, scope_id, plan_id = _seed_longlist(engine, plan)
+        parent = _seed_walk(engine, task_id, scope_id, plan_id)
+        _seed_option(engine, task_id, "Own", "added_by_you")
+        (walk,) = option_search.dispatch_option_searches(
+            engine,
+            task_id=task_id,
+            parent_id=parent,
+            plan_row={"plan_id": plan_id, "version": 1, "payload": plan.model_dump(mode="json")},
+            suggest_run_id=None,
+            backends=_runner_backends(),
+            session_id=task_id,
+        )
+        assert ended.wait(timeout=60)
+        with engine.connect() as conn:
+            step_runs = list(
+                conn.execute(select(runs.c.status).where(runs.c.capability_run_id == walk))
+                .scalars()
+            )
+            status = conn.execute(
+                select(capability_run.c.status).where(capability_run.c.capability_run_id == walk)
+            ).scalar_one()
+    finally:
+        _cleanup(engine, task_id)
+
+    (outcome,) = outcomes
+    assert outcome.status != "aborted"
+    assert step_runs == [step.status for step in outcome.steps] == ["succeeded"]
+    assert status == "interrupted"
 
 
 @pytest.mark.parametrize("parented", [True, False])

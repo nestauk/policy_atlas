@@ -257,18 +257,18 @@ export function tabOfPath(pathname: string, base: string): LifecycleTab | null {
   return LIFECYCLE_TABS.find((tab) => tab !== "agent" && TAB_PATHS[tab] === `/${segment}`) ?? null;
 }
 
-/** The Result's view switch once a scoping task has a longlist: **Baseline · Longlist · Shortlist · Report**,
- *  Report shown but not openable until assessment. */
-export const RESULT_VIEWS: readonly { key: string; label: string; note?: string }[] = [
+/** The Result's view switch once a scoping task has a longlist: **Baseline · Longlist · Shortlist · Report**.
+ *  The Result locks Report until an option is assessed. */
+export const RESULT_VIEWS: readonly { key: string; label: string }[] = [
   { key: "baseline", label: "Baseline" },
   { key: "longlist", label: "Longlist" },
   { key: "shortlist", label: "Shortlist" },
-  { key: "report", label: "Report", note: "available after assessment" },
+  { key: "report", label: "Report" },
 ];
 
-/** Which view the Result opens on: the longlist unless the baseline is asked
- *  for. */
-export function resultView(requested: string | null): "baseline" | "longlist" | "shortlist" {
-  if (requested === "baseline" || requested === "shortlist") return requested;
-  return "longlist";
+/** Which view the Result opens on: the one asked for, else the report once
+ *  one is written, else the longlist. */
+export function resultView(requested: string | null, hasReport = false): "baseline" | "longlist" | "shortlist" | "report" {
+  if (requested === "baseline" || requested === "longlist" || requested === "shortlist" || requested === "report") return requested;
+  return hasReport ? "report" : "longlist";
 }

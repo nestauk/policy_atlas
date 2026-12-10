@@ -3,9 +3,20 @@ import json
 import tomllib
 from pathlib import Path
 
-from tests.unit.test_synth import BEDROCK_APP_TEMPLATE, OPENAI_APP_TEMPLATE, TEMPLATES, _resources
+from tests.unit.test_synth import (
+    ANNOUNCEMENTS_APP_TEMPLATE, BEDROCK_APP_TEMPLATE, EMAIL_SWITCHES_OFF_APP_TEMPLATE,
+    OPENAI_APP_TEMPLATE, PROD_APP_TEMPLATE, TEMPLATES, _resources,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+# Every in-app feedback element (FEEDBACK_ELEMENTS in the API settings). All of
+# them are on for staging.
+STAGING_FEEDBACK = (
+    "citation_flag,missing_paper,use_intent,use_intent_toc,use_intent_scoping,"
+    "use_follow_up,claim_flag,problem_report,onboarding,rating_chat,rating_section,"
+    "rating_finding,rating_toc_link,rating_assessment,rating_source"
+)
 
 
 API_ENVIRONMENT_NAMES = {
@@ -25,9 +36,16 @@ API_ENVIRONMENT_NAMES = {
     "LANGFUSE_TRACING_ENVIRONMENT",
     "POLICY_ATLAS_MODEL_ROUTE",
     "POLICY_ATLAS_UPLOAD_BUCKET",
-    "POLICY_ATLAS_THEORY_OF_CHANGE",
+    "POLICY_ATLAS_FEEDBACK",
+    "POLICY_ATLAS_CORRECTION_SCORES",
+    "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS",
+    "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS",
+    "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE",
+    "POLICY_ATLAS_VERSION",
+    "POLICY_ATLAS_FEATURES_ON",
     "POLICY_ATLAS_INGEST_MODE",
     "POLICY_ATLAS_INGEST_QUEUE_URL",
+    "POSTHOG_HOST",
 }
 APP_SECRET_NAMES = {
     "OPENAI_API_KEY",
@@ -37,14 +55,25 @@ APP_SECRET_NAMES = {
     "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY",
     "LANGFUSE_HOST",
+    "POSTHOG_PROJECT_TOKEN",
 }
 OPS_ENVIRONMENT_NAMES = {
-    "OIDC_ISSUER", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "APP_ORIGIN",
+    "OIDC_ISSUER", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "APP_ORIGIN", "PUBLIC_SITE_URL",
     "POLICY_ATLAS_SERVICE_ROLE", "POLICY_ATLAS_SELF_SIGNUP",
     "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR", "OPS_UI_DIR",
     "OPS_CONTENT_SECURITY_POLICY", "OPS_CSP_MODE",
-    "RUNS_PER_USER", "TASK_QUOTA_PER_YEAR", "DB_POOL_SIZE", "DB_MAX_OVERFLOW",
-    "FORWARDED_ALLOW_IPS", "LOG_LEVEL", "LOG_FORMAT", "PA_BACKEND_MODE",
+    "RUNS_PER_USER", "TASK_QUOTA_PER_YEAR", "POLICY_ATLAS_FEATURES_ON", "DB_POOL_SIZE",
+    "DB_MAX_OVERFLOW", "FORWARDED_ALLOW_IPS", "LOG_LEVEL", "LOG_FORMAT", "PA_BACKEND_MODE",
+}
+
+# Set on the ops container only when email.announcements is true. The first three
+# are also set on the API container when email.problem_reports is true, with
+# PUBLIC_SITE_URL (the ops container always has that one).
+ANNOUNCEMENT_ENVIRONMENT = {
+    "ANNOUNCEMENT_FROM_ADDRESS": "Policy Atlas <updates@v3.policyatlas.uk>",
+    "ANNOUNCEMENT_REPLY_TO": "policyatlas@nesta.org.uk",
+    "PUBLIC_API_URL": "https://api.v3.policyatlas.uk",
+    "ANNOUNCEMENT_IMAGE_BUCKET": None,
 }
 
 
@@ -74,7 +103,11 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     environment = {
         item["Name"]: item["Value"] for item in api_container["Environment"]
     }
-    assert set(environment) == API_ENVIRONMENT_NAMES
+    # The committed config has problem report email on: the four sender settings.
+    sender_names = (set(ANNOUNCEMENT_ENVIRONMENT) - {"ANNOUNCEMENT_IMAGE_BUCKET"}) | {
+        "PUBLIC_SITE_URL"
+    }
+    assert set(environment) == API_ENVIRONMENT_NAMES | sender_names
     assert environment["APP_ORIGIN"] == "https://v3.policyatlas.uk"
     assert environment["PA_BACKEND_MODE"] == "live"
     assert environment["RUN_EXECUTOR_MAX"] == "10"
@@ -90,17 +123,53 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_INGEST_MODE"] == "queued"
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
-    assert environment["POLICY_ATLAS_THEORY_OF_CHANGE"] == "1"
+    assert environment["POLICY_ATLAS_FEEDBACK"] == STAGING_FEEDBACK
+    assert environment["POLICY_ATLAS_CORRECTION_SCORES"] == "0"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "180"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == "2026-12-09"
+    assert environment["POLICY_ATLAS_VERSION"] == ""
 
 
-def test_theory_of_change_is_on_in_staging_only():
-    """Colleagues try it on staging; production stays off."""
+def test_feedback_is_on_for_staging_and_off_for_prod():
+    """Staging has every element on. Production ships dark: an owner turns an
+    element on by name."""
     config = json.loads((REPO_ROOT / "infra/pa_config.json").read_text())
-    backends = {env: config[env]["policy_atlas_config"]["backend"] for env in config}
-    assert {env: backend.get("theory_of_change") for env, backend in backends.items()} == {
-        "staging": True,
-        "prod": False,
+    assert {env: config[env]["policy_atlas_config"]["backend"]["feedback"] for env in config} == {
+        "staging": STAGING_FEEDBACK,
+        "prod": "",
     }
+    # The scores of users' corrections are off too.
+    assert not any(
+        config[env]["policy_atlas_config"]["backend"]["correction_scores"] for env in config
+    )
+
+
+def _environment(family: str, template: dict) -> dict[str, object]:
+    """The plain environment map of the only container in ``family``."""
+    container = _container(_task_definition(family, template))
+    return {item["Name"]: item["Value"] for item in container["Environment"]}
+
+
+def test_both_services_start_with_the_same_features_in_each_environment():
+    """All three on staging, Evidence search only on production, on the API and the ops server."""
+    expected = {
+        "staging": "evidence_search,options_scoping,theory_of_change",
+        "prod": "evidence_search",
+    }
+    for env_name, template in (("staging", TEMPLATES["app"]), ("prod", PROD_APP_TEMPLATE)):
+        for service in ("api", "ops"):
+            environment = _environment(f"policy-atlas-v3-{service}", template)
+            assert environment["POLICY_ATLAS_FEATURES_ON"] == expected[env_name], (env_name, service)
+
+
+def _image_bucket_id(template: dict) -> str:
+    """The logical id of the announcement picture bucket."""
+    return next(
+        logical_id
+        for logical_id, _ in _resources(template, "AWS::S3::Bucket")
+        if logical_id.startswith("EmailImageBucket")
+    )
 
 
 def _uploads_bucket_id(template: dict | None = None) -> str:
@@ -180,14 +249,20 @@ def test_api_container_references_database_and_app_secrets_without_values():
 def test_ops_container_has_the_complete_least_privilege_environment_and_secret_map():
     container = _container(_task_definition("policy-atlas-v3-ops"))
     environment = {item["Name"]: item["Value"] for item in container["Environment"]}
-    assert set(environment) == OPS_ENVIRONMENT_NAMES
+    # The committed config has announcements on.
+    assert set(environment) == OPS_ENVIRONMENT_NAMES | set(ANNOUNCEMENT_ENVIRONMENT)
     assert environment == {
+        **ANNOUNCEMENT_ENVIRONMENT,
+        "ANNOUNCEMENT_IMAGE_BUCKET": {"Ref": _image_bucket_id(TEMPLATES["app"])},
         "OIDC_ISSUER": environment["OIDC_ISSUER"],
         "OIDC_JWKS_URL": environment["OIDC_JWKS_URL"],
         "OIDC_CLIENT_ID": environment["OIDC_CLIENT_ID"],
         "APP_ORIGIN": "https://ops.v3.policyatlas.uk",
+        # The public site, from domain_name: invite-link addresses and announcement email.
+        "PUBLIC_SITE_URL": "https://v3.policyatlas.uk",
         "POLICY_ATLAS_SERVICE_ROLE": "ops",
-        "POLICY_ATLAS_SELF_SIGNUP": "0",
+        # Staging has self-signup on in the committed config; production has it off.
+        "POLICY_ATLAS_SELF_SIGNUP": "1",
         "POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR": "100",
         "OPS_UI_DIR": "/app/ops-ui",
         # No API origin and no CAPTCHA hosts: the ops pages call only their
@@ -202,9 +277,10 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
             "https://auth.v3.policyatlas.uk; "
             "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'self'"
         ),
-        "OPS_CSP_MODE": "report-only",
+        "OPS_CSP_MODE": "enforce",
         "RUNS_PER_USER": "3",
         "TASK_QUOTA_PER_YEAR": "50",
+        "POLICY_ATLAS_FEATURES_ON": "evidence_search,options_scoping,theory_of_change",
         "DB_POOL_SIZE": "5",
         "DB_MAX_OVERFLOW": "5",
         "FORWARDED_ALLOW_IPS": "1.2.3.4/5",
@@ -216,6 +292,30 @@ def test_ops_container_has_the_complete_least_privilege_environment_and_secret_m
     assert set(secrets) == {"DATABASE_URL"}
     assert "OpsDbSecret" in json.dumps(secrets["DATABASE_URL"])
     assert "db_connection_string" in json.dumps(secrets["DATABASE_URL"])
+
+
+def test_sender_settings_reach_the_ops_and_api_containers_only_when_switched_on():
+    ops = _container(_task_definition("policy-atlas-v3-ops", ANNOUNCEMENTS_APP_TEMPLATE))
+    environment = {item["Name"]: item["Value"] for item in ops["Environment"]}
+    assert set(environment) == OPS_ENVIRONMENT_NAMES | set(ANNOUNCEMENT_ENVIRONMENT)
+    bucket_id = _image_bucket_id(ANNOUNCEMENTS_APP_TEMPLATE)
+    assert {name: environment[name] for name in ANNOUNCEMENT_ENVIRONMENT} == {
+        **ANNOUNCEMENT_ENVIRONMENT, "ANNOUNCEMENT_IMAGE_BUCKET": {"Ref": bucket_id},
+    }
+    # The API (problem report email) gets the four sender settings, never the bucket.
+    api = _container(_task_definition("policy-atlas-v3-api", ANNOUNCEMENTS_APP_TEMPLATE))
+    api_environment = {item["Name"]: item["Value"] for item in api["Environment"]}
+    assert {
+        name: api_environment.get(name) for name in ANNOUNCEMENT_ENVIRONMENT
+    } == ANNOUNCEMENT_ENVIRONMENT
+    assert api_environment["PUBLIC_SITE_URL"] == "https://v3.policyatlas.uk"
+    # Switched off: the ops container has exactly its base settings, the API has none.
+    off = _container(_task_definition("policy-atlas-v3-ops", EMAIL_SWITCHES_OFF_APP_TEMPLATE))
+    assert {item["Name"] for item in off["Environment"]} == OPS_ENVIRONMENT_NAMES
+    api_off = _container(_task_definition("policy-atlas-v3-api", EMAIL_SWITCHES_OFF_APP_TEMPLATE))
+    assert not {item["Name"] for item in api_off["Environment"]} & (
+        set(ANNOUNCEMENT_ENVIRONMENT) | {"PUBLIC_SITE_URL"}
+    )
 
 
 def test_ops_and_api_task_roles_hold_only_their_expected_cognito_permissions():
@@ -265,6 +365,18 @@ def test_bedrock_route_adds_only_the_bedrock_key_from_the_app_secret():
     reference = json.dumps(secrets["AWS_BEARER_TOKEN_BEDROCK"])
     assert "AWS_BEARER_TOKEN_BEDROCK" in reference
     assert "policy_atlas_v3/app" in reference
+
+
+def test_posthog_reaches_the_api_only_where_the_config_names_its_host():
+    """Staging names posthog_host; production does not, and must not name the token."""
+    staging = _container(_task_definition("policy-atlas-v3-api", TEMPLATES["app"]))
+    staging_environment = {item["Name"]: item["Value"] for item in staging["Environment"]}
+    assert staging_environment["POSTHOG_HOST"] == "https://eu.i.posthog.com"
+    assert "policy_atlas_v3/app" in json.dumps(_secret_map(staging)["POSTHOG_PROJECT_TOKEN"])
+
+    prod = _container(_task_definition("policy-atlas-v3-api", PROD_APP_TEMPLATE))
+    assert "POSTHOG_HOST" not in {item["Name"] for item in prod["Environment"]}
+    assert "POSTHOG_PROJECT_TOKEN" not in _secret_map(prod)
 
 
 def test_every_configured_model_route_exists_in_the_backend_route_file():

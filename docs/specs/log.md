@@ -1,5 +1,133 @@
 # Spec update log
 
+## 2026-12-09 (task 073, the longlist's overlapping work is not built)
+* **Update**: [OS components](capabilities/options-scoping/components.md) — spec change SC4 is put
+  back. The longlist's broad search stays in the longlist walk, and the walk screens, classifies,
+  appraises and profiles the whole pool once, after the join. The build's load test, run on a
+  laptop, failed its pass rule for event-log appends; it does not show how staging behaves
+  ([the contract](../tasks/073-scoping-cost-latency-quality/contract.md), § L2 conditions, point 4).
+  The contract says that the spec change is put back when the item stops.
+
+## 2026-12-08 (task 073, scoping cost, latency and quality)
+Owner-accepted spec changes SC1 to SC9 of [the contract](../tasks/073-scoping-cost-latency-quality/contract.md)
+(§ Spec changes for the owner), accepted on 2026-12-08. SC10 waits on a blind test and is not applied.
+* **Update**: [OS capability § Pipeline and gates](capabilities/options-scoping/capability.md),
+  [OS components § 1 and § 8](capabilities/options-scoping/components.md) — an option named at
+  planning holds an *added by you* place that counts towards the five; an option added at the
+  review takes a place at once, beyond the five (SC1, SC2).
+* **Update**: [execution-orchestration](system/execution-orchestration.md),
+  [OS capability § Check-in points](capabilities/options-scoping/capability.md) — the trigger floor
+  stays never suppressible in Evidence search; an Options scoping walk raises none of Evidence
+  search's check-ins or floor triggers, and its own two gates stay (SC3).
+* **Update**: [OS components](capabilities/options-scoping/components.md) — the longlist's broad
+  search is a child walk like the option searches; the walk processes the documents it already
+  holds while the searches run, then the rest after the join, still once per document (SC4). The
+  first read of a document starts as its text lands; the documents read do not change (SC5).
+* **Update**: [OS capability § Depths and modes](capabilities/options-scoping/capability.md),
+  [OS components § 9](capabilities/options-scoping/components.md) — an option's document set also
+  takes the baseline's documents that bear on the option, without a second fetch or read (SC6,
+  narrowed by SC6b below).
+* **Update**: [prompting § Family-general rules](system/prompting.md) — a data block that several
+  steps share may come first, as their shared cached start (SC7).
+* **Update**: [OS components § 9](capabilities/options-scoping/components.md) — a first-read note
+  points to a line range and code takes the quote from those lines; a range outside the text is
+  removed with what rests on it, and counted (SC8). An analyst that runs out of tool calls writes
+  from what it has, and the paper says so (SC9).
+* **Update**: the same passages, after the contract's adversarial review (owner-accepted
+  2026-12-08) — every *added by you* place counts towards the five when Policy Atlas next
+  proposes (SC1b); a floor trigger that fires in an Options scoping walk does not pause it and is
+  still recorded and shown as a flag (SC3b); only the baseline's documents join an option's
+  document set, not the longlist's (SC6b).
+* **Update**: [prompting § Family-general rules](system/prompting.md) — the shared cached start is
+  for sibling calls of one step, not for several steps (SC7b, owner-accepted 2026-12-09).
+
+## 2026-12-03 (task 072, feature access)
+Owner-accepted spec changes of [the contract](../tasks/072-capability-access/contract.md)
+(revision 4, § Spec changes; ADR 0052).
+* **Update**: [vocabulary](vocabulary.md) — adds **Feature**: a part of the product that is on or
+  off for each person, set on the ops pages. Today each feature is one Capability.
+* **Update**: [product](product.md), [web-api](system/web-api.md),
+  [ToC capability § Product surface](capabilities/theory-of-change/capability.md) — the build flags
+  and the server setting for Options scoping and Theory of change are gone. `/me` reports the
+  caller's features, task creation refuses a capability whose feature is off, and the ops host
+  gains the routes that set defaults, order and settings.
+* **Update** (review, awaits the owner's yes in the pull request):
+  [ToC components](capabilities/theory-of-change/components.md) — the last line said "before the
+  build flag is removed"; it now says "before the feature is turned on by default in production".
+
+## 2026-11-30 (task 059, the scoping assessment)
+Owner-accepted spec changes SC1 to SC13 and SC15 of [the contract](../tasks/059-scoping-assessment/contract.md)
+(revision 3.2). SC14 (depth no longer sets the documents read for an option; no time estimate on Assess) was
+accepted the same day and is applied in the capability spec. SC9 applies the task 055 spec changes 1 to 7, 4b, 4c and 9 that fall
+in this bundle; change 8 is dropped.
+* **Update**: [OS capability § Depths and modes](capabilities/options-scoping/capability.md),
+  [OS components § 1](capabilities/options-scoping/components.md),
+  [plan-as-object § Thoroughness](system/plan-as-object.md) — Options scoping runs at one depth,
+  the standard one; the plan no longer asks for a depth. What rapid and deep versions of the
+  whole capability should be is a later design question (SC16). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [provenance-grounding](system/provenance-grounding.md), [OS components](capabilities/options-scoping/components.md),
+  [OS trust](capabilities/options-scoping/trust.md), [OS capability](capabilities/options-scoping/capability.md) —
+  the column-grounded block (the old transferability working) is removed, since transferability is
+  now conditions and a summary in words; the longlist can still be sorted by one judgement when the
+  user asks, while the report's comparison is not sorted and nothing is ranked; the direction
+  vote-count rule stays removed; deferred sections say that a tick marks settled design, not
+  something built; leftover mentions of depth and of the old profile are corrected. Owner rulings
+  of 2026-11-30 on the review of these spec changes.
+* **Update**: [OS capability](capabilities/options-scoping/capability.md), [OS components](capabilities/options-scoping/components.md) —
+  the report's sections, its out-of-date mark and rewrite, no report for fewer than two assessed
+  options, at most ten options assessed with one failure isolated, chat on the baseline through
+  the analysts' tools, and export as PDF and Markdown (SC17). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [web-api](system/web-api.md), [data-model](system/data-model.md),
+  [ES capability](capabilities/evidence-search/capability.md), [OS trust](capabilities/options-scoping/trust.md),
+  [OS capability](capabilities/options-scoping/capability.md), [index](index.md) — follow-on corrections:
+  the baseline check-in no longer quotes a key assumption; an option's state is "assessed" with no
+  "scoping pass / full run"; the full evidence search for an option is marked deferred where it
+  is described; the ratings line is not analytical banding; "start a theory of change" from an
+  option is a later task that starts from the assessment's chain; the evaluation section names
+  the reference-briefing measures. Owner-accepted 2026-11-30.
+* **Update**: [OS capability § Artefact & scope, § Depths and modes](capabilities/options-scoping/capability.md) —
+  the assessment is an in-depth page per option plus one report against current policy; it
+  reads by a first read of every held document and analysts with tools (no `select` read set, no
+  light extraction, no embedding), counts schemes, not documents, and states its basis in place
+  of the *scoping pass* label (SC1, SC2, SC4, SC7). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [OS capability § Pipeline and gates](capabilities/options-scoping/capability.md) —
+  the baseline reads every relevant document and builds a measures ledger, working papers and
+  one write, with stored drivers, measures and powers, user corrections at the check-in, and a
+  short form for later steps (SC10); each longlist option carries a status against the ledger
+  (SC11); the shortlist proposes five places by default by model reasoning over every card, with
+  the risk appetite, Suggest more and the note on what it leaves out (SC9: 055 changes 1, 4);
+  at most ten options go to assessment; the full evidence search and the sense-check branch are
+  deferred (SC8). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [OS capability § Output structure, § Check-in points, § Open decisions](capabilities/options-scoping/capability.md) —
+  the report is an options paper with a scope line in place of the list of unassessed options
+  and one comparison table with "Current policy continues" first; no table on the Shortlist
+  view and no sorts (SC5, SC13); the baseline's sections, with no "Key assumption" and no
+  writer-proposed sections, one shape at both depths (SC10); the card's status lines, ninth line
+  Potential impact and maturity rung; the shortlist view and its assembly record (SC9: 055
+  changes 2, 4c, 9); the assessment page replaces the verdict strip, "At a glance" and the
+  profile's sections (SC1); unattended runs go on into the assessment (SC9, dropping 055
+  change 8). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [OS components](capabilities/options-scoping/components.md) (opening, chain, table,
+  compositions, § 1, § 6, § 6a, § 7, § 8, § 9 to 11, ⟨full run⟩, interface ruling 3, export) —
+  OS's own reading chain (first read, ledger, analysts, one writer) replaces `select`, the light
+  extraction and the `synthesise` templates (SC4, SC10); the six search lanes with relatives in
+  two rings (SC12); the risk appetite, the ninth line, the rewritten `shortlist` and the
+  shortlist walk (SC9: 055 change 3); the longlist status (SC11); the full run deferred (SC8). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [OS trust rules](capabilities/options-scoping/trust.md) — "how sure" is the
+  analyst's judgement in words with the computed balance as a cross-check, counted by scheme
+  (SC2); conditions with their state in the Where and a summary in words, no derived verdict
+  word and no ceiling rule, general knowledge allowed as the model's own sentence (SC3); the
+  comparison in the report only (SC5); Potential impact as a reasoned judgement, others' figures
+  marked (SC6); the basis replaces the *scoping pass* label (SC7); labelled conditional
+  estimates may inform the pick, and a labelled conditional magnitude is permitted (SC9: 055
+  changes 4, 4b); the scope line replaces the list of unassessed options (SC13). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [plan-as-object § Thoroughness](system/plan-as-object.md) — the options-scoping
+  baseline has one shape at both depths and reads every relevant document under one high limit;
+  the assessment reads every document it holds, with no selected read set (SC10). Approved with the task 059 contract per the spec-refinement flow.
+* **Update**: [provenance-grounding § Grounding tiers](system/provenance-grounding.md) — in
+  options scoping's outputs a sentence with no citation is the model's own reasoning, and the
+  absence of a citation is its label; a check of such sentences is deferred (SC15). Approved with the task 059 contract per the spec-refinement flow.
+
 ## 2026-11-20 (task 063, Responses API)
 Owner-accepted spec change 1 of [the contract](../tasks/063-responses-api/contract.md) (M15).
 * **Update**: [ToC components § Web search](capabilities/theory-of-change/components.md) — three

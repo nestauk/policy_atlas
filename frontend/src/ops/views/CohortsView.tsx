@@ -7,7 +7,7 @@ import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { PageHeader, PagePrimary } from "../../ui/brand/PageHeader";
 import { OpsApiError, useCohorts, useDeleteCohort, useSaveCohort, type Cohort } from "../api";
-import { limitWord, plural } from "../format";
+import { limitWord, plural, sentence } from "../format";
 import {
   ACTIONS_TD_CLASS,
   ACTIONS_TH_CLASS,
@@ -22,13 +22,16 @@ import {
   Loading,
   RowMenu,
   SearchField,
+  ShowMoreFoot,
   TABLE_CLASS,
   TABLE_WRAP_CLASS,
   TD_CLASS,
   TH_CLASS,
   useRecordedToast,
+  useShowMore,
   useSort,
 } from "../ui";
+import { ExternalLink } from "../../ui/brand/ExternalLink";
 
 /** A cohort's date, "1 Dec 2026", always with its year; read as a local day, not a UTC instant. */
 // Non-breaking spaces keep each date whole; the range wraps at the dash
@@ -84,6 +87,7 @@ export function CohortsView() {
     },
   );
   const th = { sort, onSort };
+  const { setList, ...more } = useShowMore(rows, JSON.stringify([q, sort]));
 
   if (cohorts.isPending) return <Loading />;
 
@@ -121,8 +125,8 @@ export function CohortsView() {
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((cohort) => (
+              <tbody ref={setList}>
+                {more.shown.map((cohort) => (
                   <tr key={cohort.cohort_id} className="bg-paper">
                     <td className={cn(TD_CLASS, "pl-4")}>
                       <Link
@@ -153,9 +157,9 @@ export function CohortsView() {
                         <ul className="flex flex-col gap-0.5">
                           {cohort.links.map((link) => (
                             <li key={link} className="truncate">
-                              <a href={link} target="_blank" rel="noreferrer noopener" className="text-blue hover:underline" title={link}>
+                              <ExternalLink href={link} className="text-blue underline underline-offset-[3px]" title={link}>
                                 {linkWords(link)}
-                              </a>
+                              </ExternalLink>
                             </li>
                           ))}
                         </ul>
@@ -168,6 +172,7 @@ export function CohortsView() {
                           { label: "Show people", onSelect: () => navigate(`/people?cohort=${cohort.cohort_id}`) },
                           { label: "Edit…", onSelect: () => setEditing(cohort) },
                           { label: "Set quota…", onSelect: () => navigate(`/cohorts/${cohort.cohort_id}/quota`) },
+                          { label: "Manage features…", onSelect: () => navigate(`/cohorts/${cohort.cohort_id}/features`) },
                           { label: "Delete…", onSelect: () => setDeleting(cohort) },
                         ]}
                       />
@@ -179,6 +184,7 @@ export function CohortsView() {
             {rows.length === 0 && <EmptyRows label={all.length === 0 ? "No cohorts yet." : "No cohorts match."} />}
           </div>
         )}
+        {!cohorts.isError && <ShowMoreFoot more={more} />}
       </div>
 
       {editing !== null && (
@@ -355,10 +361,4 @@ function CohortDialog({
       </form>
     </Dialog>
   );
-}
-
-/** A command's refusal as a sentence: first letter up, a full stop at the end. */
-function sentence(message: string): string {
-  const text = message.charAt(0).toUpperCase() + message.slice(1);
-  return /[.!?]$/.test(text) ? text : `${text}.`;
 }

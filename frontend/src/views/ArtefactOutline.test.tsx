@@ -28,6 +28,17 @@ describe("sectionSummary", () => {
       sectionSummary({ title: "T", role: "standard", summary: "pending text", summary_status: "pending", blocks }),
     ).toEqual({ text: "Universal provision raised uptake." });
   });
+
+  it("drops a leading list marker from the first sentence and from a verified summary", () => {
+    for (const prose of ["- Universal provision raised uptake. More follows.", "1. Universal provision raised uptake. More follows."]) {
+      expect(sectionSummary({ title: "T", role: "standard", summary: null, blocks: [{ prose }] })).toEqual({
+        text: "Universal provision raised uptake.",
+      });
+    }
+    expect(
+      sectionSummary({ title: "T", role: "standard", summary: "- Universal provision raised uptake.", summary_status: "verified" }),
+    ).toEqual({ text: "Universal provision raised uptake." });
+  });
 });
 
 describe("SectionDisclosure", () => {
@@ -198,6 +209,8 @@ describe("SectionDisclosure", () => {
       "location",
     );
     expect(scrollIntoView.mock.calls.length + scrollTo.mock.calls.length).toBeGreaterThan(0);
+    // Focus follows the scroll: the next Tab starts in the section.
+    expect(screen.getByRole("button", { name: headingName, expanded: true }).closest("h2, h3")).toHaveFocus();
     history.replaceState(null, "", window.location.pathname);
   });
 

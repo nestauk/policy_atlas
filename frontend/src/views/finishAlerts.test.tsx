@@ -57,6 +57,12 @@ describe("finish alerts", () => {
     expect(shown).toHaveLength(1);
   });
 
+  it("watches the user's own tasks only", () => {
+    setTasks();
+    renderHook(() => useFinishAlerts(), { wrapper });
+    expect(queries.useTasks).toHaveBeenCalledWith({ scope: "mine" }, { background: true });
+  });
+
   it("says when a walk waits for an answer", () => {
     setTasks(task("running"));
     const { rerender } = renderHook(() => useFinishAlerts(), { wrapper });

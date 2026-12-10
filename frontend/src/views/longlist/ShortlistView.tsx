@@ -2,10 +2,12 @@ import { useRef, useState } from "react";
 import { Link } from "react-router";
 
 import type { components } from "../../api/gen/types";
-import { usePatchPlan, useSuggestMore } from "../../api/mutations";
+import { usePatchPlan, useStartAssessments, useSuggestMore } from "../../api/mutations";
 import { usePlan, useRuns, useTask } from "../../api/queries";
 import { actionFailedNotice, suggestConflictSentences } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
+import { useDocumentTitle } from "../../lib/title";
+import { ASSESS_LIMIT, ASSESSING_WORD, assessLabel, assessLimitLine, isAssessedNow, isAssessing } from "../../ui/brand/assessment";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { LINK_CLASS } from "../../ui/brand/inlineActions";
@@ -30,6 +32,8 @@ import { CARD_FROM_SHORTLIST } from "./OptionCard";
 import { NOTE_REVIEWING_WORDS, useNoteRefresh, useRefreshShortlistNote } from "./shortlistNote";
 import { ActionLine } from "../workspace/ActionLine";
 import { formatCount } from "../../lib/format";
+import { AssessmentLine, AssessProgress } from "./assessmentParts";
+import { OptionStatusLines } from "./OptionStatusLines";
 
 type LonglistOut = components["schemas"]["LonglistOut"];
 type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
@@ -88,22 +92,24 @@ function numberOf(value: unknown): number | null {
 
 /**
  * The Shortlist: its own Result view beside Baseline and Longlist. The question as the
- * title; the places in two groups, each with the option's description and,
- * for a pick, Policy Atlas's reason; the not-covered note at the foot of
+ * title; the places in two groups, each with the option's description, its
+ * status against the measures in place and, for a pick, Policy Atlas's reason; the not-covered note at the foot of
  * the picks; the risk appetite over Suggest more, the two controls that
  * re-propose, with a way back to the longlist beside it; Assess as the
- * page's one primary at its end, its reason in words under it while it is
- * off. Adding places happens on the longlist, where
+ * page's one primary at its end, off while a run is active. Adding places
+ * happens on the longlist, where
  * every row and card carries Add to shortlist.
  */
 export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: LonglistOut }) {
   const task = useTask(taskId);
+  useDocumentTitle(task.data?.name, "Shortlist");
   // The public link reads the shortlist; it changes nothing. The
   // plan and the runs are owner-only reads, so the public link never asks.
   const publicView = usePublicView();
   const plan = usePlan(publicView ? "" : taskId);
   const patchPlan = usePatchPlan(taskId);
   const suggest = useSuggestMore(taskId);
+  const startAssess = useStartAssessments(taskId);
   const walkActive = isRunActive(task.data);
   const actions = useOptionActions(taskId, walkActive);
   // A Result-tab switch opens the page at its top, focus on the title.
@@ -130,20 +136,44 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
   const proposalFailed =
     newest !== null && newest.purpose === "shortlist" && (newest.status === "degraded" || newest.status === "failed");
 
+  // The assessment run: working while any option's assessment is being made.
+  const assessing = startAssess.isPending || (walkActive && options.some((option) => isAssessing(option.assessment)));
+  // The run the card follows: the newest assessment walk, or the one just started.
+  const assessRunId = newest?.purpose === "assessment" ? newest.capability_run_id : (startAssess.data?.capability_run_id ?? null);
+  // In the page's order: "Added by you", then the picks, then any no longer on the shortlist.
+  const runOptions =
+    assessRunId === null
+      ? []
+      : [...new Set([...addedByYou, ...picks, ...options])].filter((option) => option.assessment?.capability_run_id === assessRunId);
+  const lastRunAssessed = !walkActive && newest !== null && newest.purpose === "assessment" && newest.status !== "running" && newest.status !== "paused";
+  // The card's count is the shortlist's now, not one run's: a second run
+  // that assessed three more still says how many shortlisted options are assessed.
+  const placedAssessed = placed.filter((option) => isAssessedNow(option.assessment)).length;
+  const placedFailed = placed.filter((option) => option.assessment?.state === "failed").length;
+  const runDone = { assessed: placedAssessed, total: placedAssessed + placedFailed, failed: placedFailed };
+  // Assess: the whole shortlist the first time, then the options without an
+  // assessment at their current design (a failed one counts).
+  const toAssess = placed.filter((option) => !isAssessedNow(option.assessment));
+  const firstAssess = placed.every((option) => option.assessment == null);
+  const assessOver = Math.max(0, placed.length - ASSESS_LIMIT);
+  // No Assess while the shortlist is empty: there is nothing to assess.
+  const showAssess = assessing || toAssess.length > 0;
+  const assessOff = assessing ? null : assessOver > 0 ? assessLimitLine(assessOver) : null;
+  const startAssessRun = () => startAssess.mutate();
+
   const provenance = shortlist.provenance ?? {};
   const linesCut = numberOf(provenance.document_lines_cut);
   const linesTotal = numberOf(provenance.document_lines_total);
-  const baselineCut = numberOf(provenance.baseline_chars_cut);
   const footerLines: string[] = [];
   if (linesCut !== null && linesCut > 0 && linesTotal !== null) {
     footerLines.push(`Policy Atlas read ${formatCount(linesTotal - linesCut)} of ${formatCount(linesTotal)} document lines`);
   }
-  if (baselineCut !== null && baselineCut > 0) footerLines.push("The baseline was cut");
 
-  // A stale shortlist re-proposes, so it needs no open option. Why Suggest
-  // more is off is said in words under it, never only in a tooltip.
+  // A stale shortlist re-proposes, so it needs no open option. While a run is
+  // active both controls are off and the page's run status says why; otherwise
+  // why Suggest more is off is said in words under it, never only in a tooltip.
   const canSuggest = hasOpenOption || shortlist.stale;
-  const suggestOff = walkActive ? "A walk is running." : !canSuggest ? "Nothing left to propose." : null;
+  const suggestOff = !walkActive && !canSuggest ? "Nothing left to propose." : null;
   const hasNote = shortlist.note != null && shortlist.note !== "";
   // The note kept current: rewritten on opening when
   // stale, and once 3 s after the last change on the page if still stale.
@@ -183,6 +213,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
             {option.description !== "" && (
               <p className="mt-1.5 max-w-[62ch] text-body text-ink">{scrub(option.description)}</p>
             )}
+            <OptionStatusLines option={option} muted={option.state === "excluded"} className="mt-1.5" />
             <p className="mt-1.5 text-meta text-grey">
               <span className="font-semibold text-navy">{scrub(leverLabel(option))}</span>
               {footing !== null && (
@@ -204,6 +235,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
                 {constraintLabel(scrub(option.exclusion.constraint))}". {scrub(option.exclusion.reason)}
               </p>
             )}
+            <AssessmentLine taskId={taskId} optionId={option.option_id} assessment={option.assessment} fromShortlist className="mt-2" />
             {actions.notice !== null && actions.notice.optionId === option.option_id && (
               <p role="alert" className="mt-2 text-body text-red">
                 {actions.notice.text}
@@ -230,13 +262,13 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
       {/* One header with the longlist's: "Shortlist" as the
           title, the plan's question under it in Lead Grey, no label over it. */}
       <header>
-        <h1 ref={titleRef} tabIndex={-1} className={cn(REPORT_TITLE_CLASS, "outline-none")}>
+        <h1 ref={titleRef} tabIndex={-1} className={cn(REPORT_TITLE_CLASS, "outline-hidden")}>
           Shortlist
         </h1>
         {question !== "Longlist" && (
           <p className="mt-2 max-w-prose-measure text-lead text-grey max-md:text-body">{question}</p>
         )}
-        {walkActive && (
+        {walkActive && !assessing && (
           <p role="status" className="mt-2 text-meta text-grey">
             Shortlisting…
           </p>
@@ -247,6 +279,16 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
         <p role="alert" className="mt-6 text-body text-red">
           Policy Atlas could not propose. Your places are unchanged.
         </p>
+      )}
+
+      {!publicView && (assessing || lastRunAssessed) && runOptions.length > 0 && (
+        <AssessProgress
+          taskId={taskId}
+          options={runOptions}
+          running={assessing}
+          done={runDone}
+          reportReady={placedAssessed >= 2}
+        />
       )}
 
       {addedByYou.length > 0 && (
@@ -335,7 +377,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
           >
             Suggest more
           </Button>
-          <Link to={`/tasks/${taskId}/result`} className={cn(LINK_CLASS, "text-meta")}>
+          <Link to={`/tasks/${taskId}/result?view=longlist`} className={cn(LINK_CLASS, "text-meta")}>
             Add more from the longlist
           </Link>
         </div>
@@ -360,16 +402,30 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
         </p>
       )}
 
-      {/* The page's one primary; while it is off its reason is a line of
-          words under it, not a tooltip. */}
-      {!publicView && (
+      {/* The page's one primary; while too many options hold a place, that
+          reason is a line of words under it, not a tooltip. While a run is
+          active it is off and the run status says why. After a run with
+          nothing new to assess it goes. */}
+      {!publicView && showAssess && (
         <div className="mt-10 border-t border-line pt-6">
-          <Button variant="primary" disabled aria-describedby="shortlist-assess-off">
-            Assess these {placed.length}
+          <Button
+            variant="primary"
+            disabled={assessing || walkActive || assessOff !== null}
+            aria-describedby={assessOff !== null ? "shortlist-assess-off" : undefined}
+            onClick={startAssessRun}
+          >
+            {assessing ? ASSESSING_WORD : assessLabel(firstAssess, firstAssess ? placed.length : toAssess.length)}
           </Button>
-          <p id="shortlist-assess-off" className="mt-2 text-meta text-grey">
-            Assessment is not yet available.
-          </p>
+          {assessOff !== null && (
+            <p id="shortlist-assess-off" className="mt-2 text-meta text-grey">
+              {assessOff}
+            </p>
+          )}
+          {startAssess.isError && (
+            <p role="alert" className="mt-2 text-body text-red">
+              {actionFailedNotice(startAssess.error, "Policy Atlas couldn't start. Try again.", assessOver > 0 ? { too_many_options: assessLimitLine(assessOver) } : {})}
+            </p>
+          )}
         </div>
       )}
     </ReportPage>

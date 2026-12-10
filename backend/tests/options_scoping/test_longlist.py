@@ -54,6 +54,7 @@ from policy_atlas.evidence_search.extract.interventions_records import (
     PROFILE_ID as INTERVENTIONS_PROFILE_ID,
 )
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.longlist.longlist import (
@@ -90,7 +91,7 @@ from policy_atlas.options_scoping.theme.theme_prompt import (
 )
 from policy_atlas.runtime.scoping_plan import ScopingPlan
 from tests.api.org_support import make_task
-from tests.helpers import now, seed_walk
+from tests.helpers import now, seed_baseline, seed_walk
 from tests.runtime.test_baseline_gate import scoping_plan
 
 UNKNOWN = "Unknown / Insufficient information"
@@ -153,7 +154,7 @@ class _Scripted:
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         seeds: list[dict[str, object]],
         digest: list[dict[str, object]],
         target_size: int,
@@ -163,7 +164,7 @@ class _Scripted:
         self.calls["discover"].append(
             {
                 "plan": plan,
-                "baseline_sections": baseline_sections,
+                "baseline": baseline,
                 "seeds": seeds,
                 "digest": digest,
                 "target_size": target_size,
@@ -228,10 +229,10 @@ class _Scripted:
         *,
         options: list[dict[str, object]],
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
     ) -> UsageResult[LeverTypingResponse]:
         self.calls["type"].append(
-            {"options": options, "plan": plan, "baseline_sections": baseline_sections}
+            {"options": options, "plan": plan, "baseline": baseline}
         )
         return (
             LeverTypingResponse(
@@ -354,6 +355,12 @@ class _Walk:
             )
         )
         return run_id
+
+    def baseline(self, **values: Any) -> list[uuid.UUID]:
+        """Store a baseline on this task (see ``seed_baseline``); returns its measure ids."""
+        return seed_baseline(
+            self.conn, task_id=self.task_id, scope_id=self.scope_id, run_id=self.run(), **values
+        )
 
     def doc(self, meta: dict[str, Any] | None = None) -> uuid.UUID:
         """One document of this task; returns its ``task_source_snapshot`` id."""
@@ -561,6 +568,7 @@ def test_every_record_lands_in_one_option_unclustered_or_not_an_option(
 ) -> None:
     walk = _Walk(conn)
     seed_id = walk.option("Youth guarantee", origin="added_by_you")
+    walk.baseline(measures=[{"name": "Kickstart"}])
     three = walk.doc()
     other = walk.doc()
     walk.record(three, "youth guarantee")
@@ -609,6 +617,7 @@ def test_every_record_lands_in_one_option_unclustered_or_not_an_option(
     assert result.provenance["seed_ids"] == [str(seed_id)]
     discover = backend.calls["discover"][0]
     assert [seed["label"] for seed in discover["seeds"]] == ["Youth guarantee"]
+    assert discover["baseline"] == baseline_short_form(conn, walk.task_id)
     assert discover["max_new"] == LONGLIST_HARD_CEILING - 1
     assert discover["target_size"] == LONGLIST_TARGET_SIZE
 

@@ -18,8 +18,8 @@ def _render(payload: dict[str, Any]) -> str:
         return persisted
     if canonical_steer_point(payload.get("steer_point")) == BASELINE_CONFIRM:
         # The baseline gate's card is a pure function of its bundle, so a pause
-        # written without its render still shows the heading, the key assumption
-        # and the settings rather than "synthesise: succeeded".
+        # written without its render still shows the heading and the settings
+        # rather than "synthesise: succeeded".
         bundle = payload.get("bundle")
         return render_baseline_gate(bundle if isinstance(bundle, dict) else {})
     component = payload.get("component") or "walk"
@@ -120,10 +120,8 @@ def _task_bundle(payload: dict[str, Any]) -> dict[str, Any] | None:
     if point == "finding_groups":
         return {"groups": bundle.get("groups") if isinstance(bundle.get("groups"), list) else []}
     if point == BASELINE_CONFIRM:
-        key_assumption = bundle.get("key_assumption")
         settings = bundle.get("settings")
         return {
-            "key_assumption": key_assumption if isinstance(key_assumption, str) else None,
             "settings": settings if isinstance(settings, dict) else {},
         }
     if point == "synthesis_shape":

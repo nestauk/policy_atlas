@@ -19,7 +19,9 @@ import structlog
 from langfuse import Langfuse
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
 
+from policy_atlas.api.analytics import capture_run_finished
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.core import events, tracing
@@ -71,9 +73,10 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     write_summaries_after_commit,
 )
 from policy_atlas.options_scoping.labels import labels_for_snapshots
+from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
-from policy_atlas.runtime import option_search, steering_events
+from policy_atlas.runtime import assessment, option_search, steering_events
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
     build_watch_discretion_hook,
@@ -94,13 +97,20 @@ from policy_atlas.runtime.capability_registry import (
     expect_task_plan,
     lattice_for,
     purpose_of_scope,
+    spec_for,
 )
 from policy_atlas.runtime.continuation_state import ContinuationState, ResumeDecision
 from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
 from policy_atlas.runtime.harness import run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
-from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE, TARGETED_PURPOSE, ScopingPlan
+from policy_atlas.runtime.scoping_plan import (
+    ASSESSMENT_PURPOSE,
+    BASELINE_GATE_STEP,
+    LONGLIST_PURPOSE,
+    TARGETED_PURPOSE,
+    ScopingPlan,
+)
 from policy_atlas.runtime.steering import (
     BASELINE_CONFIRM,
     DEEPENING_SELECTION,
@@ -214,6 +224,27 @@ LLM_BEARING_COMPONENTS = frozenset(
         "toc_report",
         # Shortlist makes the one proposal call (and its re-ask).
         "shortlist",
+        # One status call over the longlist's options.
+        "longlist_status",
+        # One first-read call for each document.
+        "first_read",
+        # The baseline chain: the search plan, the ledger, the five papers and the writer.
+        "baseline_search_plan",
+        "measures_ledger",
+        "baseline_analysts",
+        "baseline_write",
+        # One option's assessment: the search plan, the screen, the ledger,
+        # the map, the six papers, the chain, the page and the preferences.
+        "option_search_plan",
+        "option_screen",
+        "scheme_ledger",
+        "option_map",
+        "option_analysts",
+        "option_claims",
+        "page_write",
+        "option_preferences",
+        # The report over the assessed options.
+        "scoping_report",
     }
 )
 SPINE_COMPONENTS = frozenset(SPINE)
@@ -331,6 +362,8 @@ class RunnerBackends:
         longlist: Optional model seam for the options-scoping ``longlist``
             step; ``None`` lets the harness resolve the
             deterministic ``StubLonglistBackend``.
+        reads: Optional model seam for the options-scoping reads and the
+            baseline chain; ``None`` lets the harness resolve ``StubReadsBackend``.
         toc: Optional model seam for every theory-of-change step;
             ``None`` lets the harness resolve ``StubTocBackend``.
         queue: The full-text ingest queue client. ``None`` lets the
@@ -358,6 +391,7 @@ class RunnerBackends:
     langfuse_client: Langfuse | None = None
     suggest: SuggestBackend | None = None
     longlist: LonglistBackend | None = None
+    reads: ReadsBackend | None = None
     toc: TocBackend | None = None
     queue: QueueClient | None = None
     connect: ConnectFactory | None = None
@@ -500,6 +534,10 @@ class RunPlanOutcome:
     collation_render: str = ""
     capability_run_id: uuid.UUID | None = None
     follow_on: str | None = None
+
+
+class _WalkCutOff(Exception):
+    """A child walk's parent cut it off while a step ran; the step rolls back."""
 
 
 @dataclass
@@ -1025,6 +1063,9 @@ def _run_plan_impl(
     # run, on a resumed walk).
     option_search_children: list[uuid.UUID] | None = None
     option_searches_joined = False
+    # An assessment run's option walks: started and waited for once, before
+    # ``assess_options``.
+    options_assessed = False
     # A theory-of-change check walk's item searches (S3): the same
     # two barriers, dispatched before the first step and joined before
     # ``toc_select``. A ToC walk never pauses, so never resumes.
@@ -1183,6 +1224,23 @@ def _run_plan_impl(
 
     while remaining_steps:
         step = remaining_steps.pop(0)
+        # An assessment's option walk its parent cut off (its time ran out,
+        # or the parent ended) stops here: its thread runs on after the cut,
+        # and must not make more calls or write more.
+        if (
+            purpose == ASSESSMENT_PURPOSE
+            and parent_capability_run_id is not None
+        ) and option_search.walk_cut_off(
+            engine, task_id=task_id, capability_run_id=capability_run_id
+        ):
+            return _finish_run(
+                engine,
+                step_outcomes,
+                flagged_events,
+                status="aborted",
+                capability_run_id=capability_run_id,
+                task_id=task_id,
+            )
         # The user stopped a theory-of-change walk: end it before the
         # next step; what finished stays.
         if purpose == TOC_PURPOSE and toc_stop_requested(
@@ -1302,6 +1360,28 @@ def _run_plan_impl(
                             stage,
                             f"{joined.failed} of {joined.total} second searches did not finish",
                         )
+        if (
+            purpose == ASSESSMENT_PURPOSE
+            and step.component == "assess_options"
+            and not options_assessed
+        ):
+            # Every option's walk, started on the assessment pool and waited
+            # for outside any transaction; ``assess_options`` then counts how
+            # they ended. Runner-level, as the option searches are.
+            options_assessed = True
+            assessment.run_option_assessments(
+                engine,
+                task_id=task_id,
+                parent_id=capability_run_id,
+                evidence_scope_id=evidence_scope_id,
+                plan_row={
+                    "plan_id": steering_state.plan_id,
+                    "version": steering_state.plan_version,
+                    "payload": steering_state.plan.model_dump(mode="json"),
+                },
+                backends=backend_bundle,
+                session_id=session_id,
+            )
         if purpose == LONGLIST_PURPOSE:
             # The fan-out: the first step after ``suggest`` (whether it
             # succeeded or not — the user's own options are entrants either
@@ -1883,6 +1963,16 @@ def run_plan(
             flagged_events=flagged_events,
             capability_run_id=capability_run_id,
         )
+    except _WalkCutOff:
+        # Ends as the before-step check does.
+        return _finish_run(
+            engine,
+            park_context["step_outcomes"],
+            park_context["flagged_events"],
+            status="aborted",
+            capability_run_id=park_context["capability_run_id"],
+            task_id=task_id,
+        )
     except Exception:
         # A longlist walk that raised after its fan-out leaves no child
         # running behind it; the raise itself is unchanged.
@@ -2064,7 +2154,7 @@ def _handle_after_component_boundary(
     # a failed synthesise reaches this handler (anomalous) before the spine
     # check ends the walk, and a gate card over a baseline that was never
     # written would invite a user to confirm a plan against no evidence.
-    if steer_point_name == BASELINE_CONFIRM and successful_runs.get("synthesise") is None:
+    if steer_point_name == BASELINE_CONFIRM and successful_runs.get(BASELINE_GATE_STEP) is None:
         steer_point_name = None
         triggers = None
     # Run-id attachment (plan pin, review M2): an after_component event attaches
@@ -2096,11 +2186,10 @@ def _handle_after_component_boundary(
     authored_options = observation.authored_options
     # FIX 2: a watch triage that PROMOTES escalates an otherwise-non-pausing
     # attended boundary to a generic-floor pause (the m6 rule / "watch-escalated
-    # substance"). Unattended never pauses (mode table), so a promotion there is
+    # substance"). Unattended never pauses (mode table), and an Options scoping
+    # walk raises none of these pauses (ADR 0053), so a promotion there is
     # recorded only. A promotion cannot add a pause where one already happens.
-    promoted_escalation = (
-        observation.promoted and not should_pause and state.plan.steering_mode != "unattended"
-    )
+    promoted_escalation = _promotion_pauses(observation, should_pause=should_pause, state=state)
     if not should_pause and not promoted_escalation:
         # FIX 1: a fired non-lattice floor trigger that did not pause (Unattended)
         # still flows to the collation so review sees it (the floor is never silent).
@@ -2301,9 +2390,7 @@ def _handle_before_component_boundary(
             anomalous=anomalous,
         )
     authored_options = observation.authored_options
-    promoted_escalation = (
-        observation.promoted and not should_pause and state.plan.steering_mode != "unattended"
-    )
+    promoted_escalation = _promotion_pauses(observation, should_pause=should_pause, state=state)
     if not should_pause and not promoted_escalation:
         if triggers:
             flagged_events.append(_trigger_fired_flag(point, triggers))
@@ -2403,7 +2490,8 @@ def _evaluate_boundary(
     payload either way. A non-lattice after_component boundary that carries its own
     floor classes (:data:`FLOOR_BOUNDARY_FOR_COMPONENT`) reads them here:
     when they fire it pauses (attended) or flows them to the watch/collation only
-    (Unattended), with no steer point. A boundary that fires nothing pauses only
+    (Unattended, and an Options scoping walk outside Frequent), with no steer
+    point. A boundary that fires nothing pauses only
     when it is a Frequent generic pause (present in the static pause set).
     """
     name = lattice_name_for(point, state.lattice)
@@ -2439,6 +2527,11 @@ def _evaluate_boundary(
             # generic non-lattice floor menu.
             if state.plan.steering_mode == "unattended":
                 return (False, None, floor)
+            # A capability whose floor triggers do not pause (ADR 0053) flags the
+            # fired floor as under Unattended; only a Frequent walk keeps its
+            # generic pause at the boundary.
+            if not spec_for(state.capability).floor_triggers_pause:
+                return (point in state.pause_points, None, floor)
             return (True, None, floor)
     if point in state.pause_points:
         return (True, None, None)
@@ -2562,7 +2655,7 @@ def _pause_options_and_bundle(
                 synthesise_run_id=(
                     boundary_run_id
                     if boundary_run_id is not None
-                    else successful_runs.get("synthesise")
+                    else successful_runs.get(BASELINE_GATE_STEP)
                 ),
             ),
         )
@@ -5014,6 +5107,22 @@ def _standing_flag(component: str, steer_point: str, *, rule: str, action: str) 
     }
 
 
+def _promotion_pauses(
+    observation: _WatchObservation, *, should_pause: bool, state: _SteeringState
+) -> bool:
+    """True when the watch's promotion turns a non-pausing boundary into a pause.
+
+    Neither an Unattended walk nor a walk whose capability's floor triggers do
+    not pause (Options scoping) pauses on a promotion; the watch still records it.
+    """
+    return (
+        observation.promoted
+        and not should_pause
+        and state.plan.steering_mode != "unattended"
+        and spec_for(state.capability).floor_triggers_pause
+    )
+
+
 def _trigger_fired_flag(point: PausePoint, triggers: list[dict[str, Any]]) -> dict[str, Any]:
     """One collation flag for a fired non-lattice floor trigger that did not pause (FIX 1).
 
@@ -5735,6 +5844,15 @@ def _open_capability_run(
                 parent_capability_run_id=parent_capability_run_id,
             )
         )
+        if purpose == ASSESSMENT_PURPOSE:
+            # An option's walk is recorded on its assessment row as it opens.
+            assessment.attach_walk(
+                conn,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                evidence_scope_id=evidence_scope_id,
+                scope_context=scope_context,
+            )
         events.append(
             conn,
             task_id=task_id,
@@ -5766,7 +5884,11 @@ def _finish_run(
 ) -> RunPlanOutcome:
     with engine.connect() as conn:
         walk_scope = conn.execute(
-            select(evidence_scope.c.purpose, capability_run.c.parent_capability_run_id)
+            select(
+                evidence_scope.c.purpose,
+                evidence_scope.c.context,
+                capability_run.c.parent_capability_run_id,
+            )
             .select_from(
                 capability_run.join(
                     evidence_scope,
@@ -5778,7 +5900,11 @@ def _finish_run(
             .where(capability_run.c.task_id == task_id)
         ).one_or_none()
     purpose = walk_scope.purpose if walk_scope is not None else None
-    if purpose in (LONGLIST_PURPOSE, TOC_PURPOSE):
+    if purpose in (LONGLIST_PURPOSE, TOC_PURPOSE) or (
+        walk_scope is not None
+        and purpose == ASSESSMENT_PURPOSE
+        and walk_scope.parent_capability_run_id is None
+    ):
         # Every end of a longlist walk — the spine failed, an abort, or the
         # walk's own finish — ends the option searches the join never waited
         # for, before the walk itself. After a join, a no-op.
@@ -5816,11 +5942,12 @@ def _finish_run(
         # but is still an option search: the thread the user is watching
         # is the longlist's, and its end must not close it either (P3).
         is_option_search = walk is not None and walk.purpose == TARGETED_PURPOSE
-        if (
+        cut_off = (
             (is_child or is_option_search)
             and walk is not None
             and walk.status not in ("running", "paused")
-        ):
+        )
+        if cut_off:
             # The parent's join (or its end) cut this option search off and
             # counted it failed; its late finish keeps that
             # record and appends no second terminal event.
@@ -5862,6 +5989,17 @@ def _finish_run(
         # watching belongs to its parent. Nor does any option search.
         # Nor does a theory-of-change walk: the thread stays open
         # through the check and after it.
+        if purpose == ASSESSMENT_PURPOSE and walk_scope is not None and not cut_off:
+            # An assessment the walk leaves on its way ends ``failed``, with why.
+            # A walk cut off by its parent leaves that to the parent, which
+            # gives the reason it was cut.
+            assessment.end_assessment_walk(
+                conn,
+                task_id=task_id,
+                scope_context=walk_scope.context,
+                status=status,
+                outcomes=outcomes,
+            )
         if (
             status in ("succeeded", "degraded")
             and not is_child
@@ -5870,6 +6008,14 @@ def _finish_run(
         ):
             close_task_agent_conversation(conn, task_id=task_id, closed_at=ended_at)
     tick_hub.end_run(task_id, capability_run_id)
+    # In-app feedback analytics: a run that the user started has ended. Not a
+    # child walk and not an option search, which end inside their parent's run.
+    if (
+        walk_scope is not None
+        and walk_scope.parent_capability_run_id is None
+        and purpose != TARGETED_PURPOSE
+    ):
+        capture_run_finished(engine, task_id=task_id, status=status)
     collation = render_collation(flagged_events)
     log.info("runner.collation", render=collation)
     _log_run_summary(outcomes, status=status)
@@ -6081,6 +6227,7 @@ def _run_step_attempt(
             component=step.component,
             session_id=session_id,
         ) as run_span:
+            _store_trace_id(engine, run_id=run_id, trace_id=tracing.trace_id_of(run_span))
             ingest_backends = backends
             if registry_component == "ingest_full_text" and backends.queue is None:
                 # A bundle built without the construction paths (tests, stubs):
@@ -6122,6 +6269,7 @@ def _run_step_attempt(
                     grounding_judge_backend=backends.grounding_judge,
                     suggest_backend=backends.suggest,
                     longlist_backend=backends.longlist,
+                    reads_backend=backends.reads,
                     toc_backend=backends.toc,
                     search_backends=backends.search_backends,
                     search_generation_backend=backends.search_generation,
@@ -6154,6 +6302,12 @@ def _run_step_attempt(
                         summary=component_summary,
                         root_span=run_span,
                     )
+                # An option walk cut off while this step ran leaves none of
+                # the step's writes behind: the raise rolls the transaction back.
+                if option_search.child_walk_cut_off_before_commit(
+                    conn, task_id=task_id, capability_run_id=capability_run_id
+                ):
+                    raise _WalkCutOff
             if registry_component == "synthesise" and component_summary is not None:
                 try:
                     # Deliberately outside the component transaction (a summary
@@ -6220,6 +6374,18 @@ def _run_step_attempt(
                 run_id=str(run_id),
                 **component_summary,
             )
+    except _WalkCutOff:
+        # The step's run closes failed (never completed); the walk ends at
+        # ``run_plan``'s boundary, with no retry.
+        _record_failure_backstop(
+            engine,
+            task_id=task_id,
+            run_id=run_id,
+            registry_component=registry_component,
+            error="The walk was cut off before this step finished.",
+            stamp=stamp,
+        )
+        raise
     except Exception as exc:
         wall_clock_s = time.monotonic() - started
         error = _bounded_error(exc)
@@ -6351,6 +6517,28 @@ def _record_component_timing(
 def _bounded_error(exc: Exception) -> str:
     """``safe_error`` capped at 200 characters; callers log ``exc_info=True``."""
     return safe_error(exc)[:200]
+
+
+def _store_trace_id(engine: Engine, *, run_id: uuid.UUID, trace_id: str | None) -> None:
+    """Store the Langfuse trace id of a component run on its ``runs`` row.
+
+    In-app feedback reads this column to join a feedback event to the trace.
+    The write has its own short transaction, so it survives a rollback of the
+    component transaction: a failed run is the one a problem report needs.
+    A failure is logged and not raised, because telemetry must not fail a run.
+
+    Args:
+        engine: The process engine.
+        run_id: The component run.
+        trace_id: The trace id, or ``None`` when tracing is off (nothing is written).
+    """
+    if trace_id is None:
+        return
+    try:
+        with engine.begin() as conn:
+            conn.execute(runs.update().where(runs.c.run_id == run_id).values(trace_id=trace_id))
+    except SQLAlchemyError as exc:
+        log.warning("run.trace_id_not_stored", run_id=str(run_id), error=type(exc).__name__)
 
 
 def _stamped_stage(

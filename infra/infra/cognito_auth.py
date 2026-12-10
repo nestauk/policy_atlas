@@ -211,15 +211,14 @@ class CognitoAuth(Construct):
             "SpaClient",
             user_pool=self.user_pool,
             generate_secret=False,
-            # Review-stack hardening (026 step 7) + owner adjudication
-            # 30-day refresh kept — normal web-app session
-            # expectations beat the shorter-exfiltration-window argument for
-            # this audience. NB tokens live in sessionStorage, so a new tab
-            # re-runs the hosted-UI round-trip regardless; 30 days mainly
-            # keeps a long-lived open tab renewing silently. Explicit values
-            # so the synth test pins them; no user-enumeration oracle.
+            # The browser keeps the sign-in in localStorage and renews the
+            # hourly access token with the refresh token, so the refresh
+            # token's life is how long a person stays signed in: a full
+            # sign-in with an authenticator code every two weeks.
+            # Explicit values so the synth test pins them; no
+            # user-enumeration oracle.
             access_token_validity=Duration.minutes(60),
-            refresh_token_validity=Duration.days(30),
+            refresh_token_validity=Duration.days(14),
             prevent_user_existence_errors=True,
             o_auth=cognito.OAuthSettings(
                 flows=cognito.OAuthFlows(authorization_code_grant=True),

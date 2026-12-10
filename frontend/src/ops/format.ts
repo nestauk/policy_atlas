@@ -1,5 +1,6 @@
 import { formatDate } from "../lib/dates";
 import { formatCount } from "../lib/format";
+import { OpsApiError } from "./api";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -46,6 +47,28 @@ export function limitWord(value: number | null | undefined): string {
 /** "1 task", "2 tasks". */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${formatCount(n)} ${n === 1 ? one : many}`;
+}
+
+/** A command's refusal as a sentence: first letter up, a full stop at the end. */
+export function sentence(message: string): string {
+  const text = message.charAt(0).toUpperCase() + message.slice(1);
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/**
+ * The server's own sentence for a refused call, or null for any other failure.
+ *
+ * Args:
+ *   error: The query or mutation error.
+ *   statuses: The statuses whose message is shown; any 4xx when left out.
+ *
+ * Returns:
+ *   The message as a sentence, or null when there is none to show.
+ */
+export function serverSentence(error: unknown, statuses?: readonly number[]): string | null {
+  if (!(error instanceof OpsApiError) || error.message === "") return null;
+  const shown = statuses === undefined ? error.status >= 400 && error.status < 500 : statuses.includes(error.status);
+  return shown ? sentence(error.message) : null;
 }
 
 /**

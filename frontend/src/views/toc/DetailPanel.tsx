@@ -2,23 +2,27 @@ import { type ReactNode, useState } from "react";
 
 import { formatCount } from "../../lib/format";
 import { scrub } from "../../lib/scrub";
+import { OutputRating } from "../feedback/OutputRating";
+import { TrackEvent } from "../feedback/TrackEvent";
 import { BulletList } from "../../ui/brand/BulletList";
 import { CloseButton } from "../../ui/brand/CloseButton";
 import { cn } from "../../ui/brand/cn";
 import { useExpandForPrint } from "../../ui/brand/Disclosure";
 import { DisclosureToggle } from "../../ui/brand/DisclosureToggle";
+import { EvidenceBalance } from "../../ui/brand/EvidenceBalance";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
-import { SOURCE_TITLE_LINK_CLASS } from "../../ui/brand/reference";
+import { referenceCitation, SOURCE_TITLE_LINK_CLASS } from "../../ui/brand/reference";
+import { CRITICAL_NAME, CriticalIcon, LAYER_LABEL } from "../../ui/brand/theoryOfChange";
 import { Collapse } from "../../ui/motion/Collapse";
 import { Tooltip } from "../../ui/radix/Tooltip";
-import { CitationMarker, CitationSheet, citedDocuments, documentCitation, DocumentItem, EvidenceBalance, FigureList, ITEM_QUOTE, ITEM_TITLE, LinkDocuments, sourceLine, VerdictWords } from "./Documents";
+import { CitationMarker, CitationSheet, citedDocuments, documentCitation, DocumentItem, FigureList, ITEM_QUOTE, ITEM_TITLE, LinkDocuments, sourceLine, VerdictWords } from "./Documents";
 import { type Editor, EditedLine } from "./Editing";
 import { BoxEditForm, LinkEditForm, NeedsEvidence } from "./EditForms";
 import { AddStudy, DocumentActions, EditedEvidenceBlock, FindMore, NewEvidenceBlock, RemovedDocuments } from "./EvidenceEdits";
-import { CriticalIcon } from "./ReadingGuide";
-import { CRITICAL_DEFINITION, LAYER_LABEL, ORIGIN_LABEL } from "./tocModel";
+import { CRITICAL_DEFINITION, ORIGIN_LABEL } from "./tocModel";
 import type { PanelWidth } from "../workspace/usePanelWidth";
 import type { TocBox, TocDocument, TocEvidence, TocGraph, TocLink } from "./types";
+import { ExternalLink } from "../../ui/brand/ExternalLink";
 
 export type Selection = { kind: "box" | "link"; id: string };
 
@@ -180,9 +184,9 @@ function BoxDetail({
                   {scrub(sourceLine(study.source_type, study.authors, study.year))}
                   {" · "}
                   {study.url !== null ? (
-                    <a href={study.url} target="_blank" rel="noreferrer" className={SOURCE_TITLE_LINK_CLASS}>
+                    <ExternalLink href={study.url} className={SOURCE_TITLE_LINK_CLASS}>
                       {scrub(study.title)}
-                    </a>
+                    </ExternalLink>
                   ) : (
                     scrub(study.title)
                   )}
@@ -233,6 +237,7 @@ function LinkDetail({
   const codes = link.code !== null && source !== null && target !== null ? `${link.code} · ${source} → ${target}` : null;
   return (
     <>
+      <TrackEvent event="toc_link_opened" taskId={taskId} />
       <p className="text-meta text-grey">
         {link.critical && (
           <span className="mr-1">
@@ -241,8 +246,9 @@ function LinkDetail({
         )}
         {link.critical ? (
           <Tooltip content={CRITICAL_DEFINITION} className="max-w-sm text-body text-ink">
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable so its tooltip, the definition, opens from the keyboard */}
             <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-2">
-              Critical connection
+              {CRITICAL_NAME}
             </span>
           </Tooltip>
         ) : (
@@ -342,6 +348,32 @@ function LinkDetail({
                 }}
               />
             </>
+          )}
+          {/* In-app feedback: the thumbs are about the evidence above. A link
+              takes a rating only after a check has given it evidence. */}
+          {link.evidence_sentence !== null && (
+            <OutputRating
+              taskId={taskId}
+              type="toc_link"
+              id={link.link_id}
+              storedId={`${link.link_id}:${link.evidence_version}`}
+              copyText={scrub(
+                [
+                  link.sentence,
+                  link.evidence_sentence,
+                  ...(sentenceCitations.length > 0
+                    ? [
+                        // Each source as the References list it: the names, the year, the title, the address.
+                        `${sentenceCitations.length === 1 ? "Source:" : "Sources:"}\n${sentenceCitations
+                          .map((citation) => cited[citation.n - 1])
+                          .map((doc) => referenceCitation({ ...doc, authorships: doc.authors.map((name) => ({ name })) }))
+                          .join("\n")}`,
+                      ]
+                    : []),
+                ].join("\n\n"),
+              )}
+              className="mt-2"
+            />
           )}
         </>
       )}

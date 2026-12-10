@@ -150,14 +150,14 @@ class _Breaks(StubLonglistBackend):
         self,
         *,
         plan: dict[str, object],
-        baseline_sections: list[tuple[str, str]],
+        baseline: str,
         requirements: list[dict[str, str]],
         preferences: list[dict[str, str]],
         options: list[dict[str, object]],
     ) -> tuple[ConstrainResponse, Any]:
         response, usage = super().constrain(
             plan=plan,
-            baseline_sections=baseline_sections,
+            baseline=baseline,
             requirements=requirements,
             preferences=preferences,
             options=options,
@@ -1496,6 +1496,46 @@ def test_add_proposes_a_design_mints_it_and_opens_a_parentless_walk(
         _await_walks_ended(engine, [built.task_id])
 
 
+def test_an_added_option_holds_a_place_at_once_and_removes_no_pick(
+    engine: Engine, tmp_path: Path
+) -> None:
+    agent = _design_backend()
+    overrides: dict[Callable[..., object], Callable[..., object]] = {
+        get_agent_backend: lambda: agent,
+        get_runner_backends: _runner_backends,
+    }
+    with tenancy_client(tmp_path, overrides=overrides) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        with engine.begin() as conn:
+            picks = list(
+                conn.execute(
+                    select(option.c.option_id)
+                    .where(option.c.task_id == built.task_id, option.c.state == "included")
+                    .order_by(option.c.option_id)
+                    .limit(5)
+                ).scalars()
+            )
+            conn.execute(
+                update(option)
+                .where(option.c.option_id.in_(picks))
+                .values(shortlist_state="proposed", shortlist_reason="Tried at scale.")
+            )
+        response = client.post(
+            f"/api/v1/tasks/{built.task_id}/options",
+            headers=owner.headers,
+            json={"text": "pay employers to hire young people"},
+        )
+        assert response.status_code == 201, response.text
+        added = response.json()["option"]["option_id"]
+
+        listed = _longlist(client, built.task_id, owner.headers).json()
+        places = {o["option_id"]: o["shortlist"] for o in listed["options"]}
+        assert places[added] is not None and places[added]["state"] == "added_by_you"
+        assert picks
+        assert all(places[str(pick)]["state"] == "proposed" for pick in picks)
+        _await_walks_ended(engine, [built.task_id])
+
+
 def test_the_buttons_are_run_active_while_a_parentless_walk_runs(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -2122,7 +2162,7 @@ def test_plan_inputs_changed_is_true_when_the_pinned_version_cannot_be_read(
         conn,
         walk,
         3,
-        base.model_copy(update={"depth": "rapid" if base.depth == "standard" else "standard"}),
+        base.model_copy(update={"where": base.where.model_copy(update={"text": "Wales"})}),
     )
     listed = repository.longlist_out(conn, walk.task_id)
     assert listed is not None

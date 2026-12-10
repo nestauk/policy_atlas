@@ -9,6 +9,7 @@ import {
   AnnotatedProse,
   CitationProvenanceBlock,
   CitationQuote,
+  claimCopyText,
   draftParagraphs,
   highlightParts,
   LiveArtefactBody,
@@ -19,6 +20,8 @@ import {
   ProvenanceSheet,
   ReferencesSection,
   ReportToBe,
+  sectionCopyText,
+  selectableClaimCount,
   settlePlan,
   settleStep,
   showLiveArtefact,
@@ -217,8 +220,11 @@ describe("LiveArtefactBody", () => {
     const placeholders = screen.getAllByTestId("placeholder-lines");
     expect(placeholders).toHaveLength(3);
     for (const lines of placeholders) {
-      expect(lines.children.length).toBeGreaterThanOrEqual(2);
-      expect(lines.children.length).toBeLessThanOrEqual(3);
+      const bars = lines.querySelectorAll('[aria-hidden="true"]');
+      expect(bars.length).toBeGreaterThanOrEqual(2);
+      expect(bars.length).toBeLessThanOrEqual(3);
+      // The bars are silent; a screen reader gets the words.
+      expect(lines).toHaveTextContent("Not written yet.");
     }
     expect(screen.getByText("Written last, after the sections are checked.")).toBeInTheDocument();
     // No pills, no old status copy.
@@ -1116,6 +1122,48 @@ describe("AnnotatedProse", () => {
   });
 });
 
+describe("selectableClaimCount", () => {
+  const claim = (id: string, span: number[] | null, claim_type: "citation" | "gap" | "reasoning" = "citation") => ({
+    claim_id: id,
+    claim_type,
+    text: "",
+    span,
+    citations: [],
+  });
+
+  it("counts each claim a reader can select one time, and no other", () => {
+    const count = selectableClaimCount([
+      {
+        title: "Findings",
+        role: "standard",
+        blocks: [
+          {
+            block_id: "b1",
+            prose: "Money talks loudly.",
+            claims: [
+              claim("spanned", [0, 5]),
+              claim("overlaps-the-first", [3, 11]), // not rendered
+              claim("unmarked", [12, 18], "reasoning"), // plain text
+              claim("own-line", null, "gap"),
+            ],
+          },
+          // The same claim again, in a second block.
+          { block_id: "b2", prose: "Money again.", claims: [claim("spanned", [0, 5])] },
+        ],
+        cards: [{ title: "Not shown", prose: "Hidden card.", claims: [claim("card-outside-case-studies", [0, 6])] }],
+      },
+      {
+        title: "Case studies",
+        role: "case_studies",
+        blocks: [{ block_id: "b3", prose: "Not shown.", claims: [claim("block-in-case-studies", [0, 3])] }],
+        cards: [{ title: "A scheme", prose: "It worked.", claims: [claim("card", [0, 2]), claim("card-no-span", null)] }],
+      },
+    ]);
+    // spanned, own-line, card.
+    expect(count).toBe(3);
+  });
+});
+
 describe("renderLeadColonBullet double-citation suppression", () => {
   it("shows exactly one [n] marker when a citation span crosses the colon", () => {
     // "- Universal breakfast: helped eleven evaluations." — the claim covers
@@ -1307,6 +1355,14 @@ describe("ReferencesSection", () => {
     expect(screen.getByText("[1]")).toBeInTheDocument();
   });
 
+  it("shows its foot only while the list is open", async () => {
+    const user = userEvent.setup();
+    render(<ReferencesSection references={references} onOpenReference={() => {}} foot={<p>Foot block</p>} />);
+    expect(screen.queryByText("Foot block")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "References" }));
+    expect(screen.getByText("Foot block")).toBeInTheDocument();
+  });
+
   it("sets each reference in the citation form, authors and year first, nothing invented when absent", async () => {
     const user = userEvent.setup();
     render(<ReferencesSection references={references} onOpenReference={() => {}} />);
@@ -1352,6 +1408,49 @@ describe("ReferencesSection", () => {
   });
 });
 
+describe("claimCopyText (in-app feedback: the Copy button of a claim)", () => {
+  const citation = { citation_id: "c1", n: 2, source_id: "s2", source_title: "Meals", quote: "First." };
+  const claim = {
+    claim_id: "claim-1",
+    claim_type: "citation" as const,
+    text: "A claim.",
+    grounding_tier: "tier_2",
+    citations: [citation, { ...citation, citation_id: "c2", quote: "Second." }],
+  };
+
+  const references = [
+    { n: 2, title: "Meals", year: 2022, venue: "BMJ Open", url: "https://doi.org/10.1000/x", authorships: [{ name: "Alex Sampleton" }] },
+  ];
+  const reference = "Sampleton A (2022). Meals. BMJ Open. [https://doi.org/10.1000/x]";
+
+  it("gives the claim, then the quotes of the source over its full reference", () => {
+    expect(claimCopyText(claim, references)).toBe(
+      `A claim.\n\nSource:\n“First.”\n“Second.”\n\n${reference}`,
+    );
+  });
+
+  it("gives each of several sources its quotes and its reference", () => {
+    const other = { citation_id: "c3", n: 5, source_id: "s5", source_title: "Breakfast", quote: "Third." };
+    expect(claimCopyText({ ...claim, citations: [citation, other] }, references)).toBe(
+      // The second source has no reference in the list: its title is used.
+      `A claim.\n\nSources:\n“First.”\n\n${reference}\n\n“Third.”\n\nBreakfast`,
+    );
+  });
+
+  it("gives the claim alone when it has no citations", () => {
+    expect(claimCopyText({ ...claim, citations: [] }, references)).toBe("A claim.");
+  });
+
+  it("gives a section as its prose, then each cited reference once", () => {
+    const blocks = [
+      { block_id: "b1", prose: "One.", claims: [claim] },
+      { block_id: "b2", prose: "Two.", claims: [{ ...claim, claim_id: "claim-2" }] },
+    ];
+    expect(sectionCopyText(blocks, references)).toBe(`One.\n\nTwo.\n\nSource:\n${reference}`);
+    expect(sectionCopyText([{ block_id: "b1", prose: "One." }], references)).toBe("One.");
+  });
+});
+
 describe("ProvenanceSheet footer (042 item 5)", () => {
   it("renders the claim without the removed tagline", () => {
     render(
@@ -1361,5 +1460,16 @@ describe("ProvenanceSheet footer (042 item 5)", () => {
     );
     expect(screen.getByText("A claim.")).toBeInTheDocument();
     expect(screen.queryByText(/Every claim links to the exact passage/)).toBeNull();
+  });
+
+  it("shows a footer block after the sources (in-app feedback: the claim flag)", () => {
+    render(
+      <ProvenanceSheet claimTexts={["A claim."]} onClose={() => {}} footer={<p>Flag this claim</p>}>
+        <p>Source one</p>
+      </ProvenanceSheet>,
+    );
+    const source = screen.getByText("Source one");
+    const footer = screen.getByText("Flag this claim");
+    expect(source.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

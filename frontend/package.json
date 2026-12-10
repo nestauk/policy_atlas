@@ -33,6 +33,7 @@
     "html-to-image": "1.11.11",
     "oidc-client-ts": "^3.5.0",
     "openapi-fetch": "^0.17.0",
+    "posthog-js": "^1.453.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-oidc-context": "^3.3.1",
@@ -43,6 +44,7 @@
     "world-atlas": "^2.0.2"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@babel/core": "^7.29.7",
     "@eslint/js": "^9.39.5",
     "@playwright/test": "^1.61.1",
@@ -61,6 +63,7 @@
     "@vitejs/plugin-react": "^6.0.3",
     "babel-plugin-react-compiler": "^1.0.0",
     "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-compiler": "^19.1.0-rc.2",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^16.0.0",

@@ -1,38 +1,19 @@
 
 import { scrub } from "../../lib/scrub";
+import { CRITICAL_NAME, CriticalIcon } from "../../ui/brand/theoryOfChange";
 import { VERDICT_VAR } from "../../ui/brand/verdictTones";
 import { VERDICT_LABEL, VERDICTS } from "./tocModel";
 import type { TocGraph, Verdict } from "./types";
-
-/** The critical connection's mark: a warning triangle with an exclamation point, drawn centred on (x, y). */
-export function CriticalMark({ x = 0, y = 0 }: { x?: number; y?: number }) {
-  return (
-    <g transform={`translate(${x},${y})`} aria-hidden="true">
-      <path d="M0,-9 L9,7 L-9,7 Z" fill="var(--color-paper)" stroke={VERDICT_VAR.against} strokeWidth={2} strokeLinejoin="round" />
-      <path d="M0,-3 L0,2" stroke={VERDICT_VAR.against} strokeWidth={2} strokeLinecap="round" />
-      <circle cx="0" cy="4.6" r="1.1" fill={VERDICT_VAR.against} />
-    </g>
-  );
-}
-
-/** The critical mark at text size, for the key and the detail panel. */
-export function CriticalIcon() {
-  return (
-    <svg width="20" height="18" viewBox="-10 -10 20 18" aria-hidden="true" className="inline-block shrink-0 align-[-3px]">
-      <CriticalMark />
-    </svg>
-  );
-}
 
 /** One trip of the dot along a connection being checked: the shared 1.6 s rhythm. */
 /** Each verdict's dash on the canvas; a solid line has none. */
 const DASH: Record<Verdict, string | undefined> = {
   supported: undefined,
-  not_sure_mixed: undefined,
+  not_sure_mixed: "12 5 2 5",
   not_sure_insufficient: "6 5",
   against: "2 5",
   leaning_supports: "12 5",
-  leaning_against: "12 5",
+  leaning_against: "12 5 2 5 2 5",
 };
 
 /** A short line sample for each verdict, drawn as on the canvas. */
@@ -78,7 +59,7 @@ export function VerdictLegend({ checking = false }: { checking?: boolean }) {
       )}
       <li className="inline-flex items-center gap-1.5">
         <CriticalIcon />
-        Critical connection
+        {CRITICAL_NAME}
       </li>
     </ul>
   );

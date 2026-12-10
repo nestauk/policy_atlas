@@ -62,6 +62,7 @@ from policy_atlas.evidence_search.sourcing.fetch_live import LiveDocumentFetcher
 from policy_atlas.evidence_search.sourcing.ingest_upload import ingest_upload
 from policy_atlas.evidence_search.synthesis.grounding_judge import OpenAIGroundingJudgeBackend
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
+from policy_atlas.options_scoping.reads.reads_backend import OpenAIReadsBackend
 from policy_atlas.options_scoping.scoping_backend import OpenAILonglistBackend
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
@@ -80,7 +81,7 @@ from policy_atlas.runtime.runner import (
     run_plan,
     with_ingest_queue,
 )
-from policy_atlas.runtime.scoping_plan import ScopingPlan
+from policy_atlas.runtime.scoping_plan import ScopingPlan, scoping_scope_context
 from policy_atlas.runtime.steering import (
     Abort,
     Adjust,
@@ -858,6 +859,8 @@ def live_task_agent_and_backends(
         suggest=OpenAIAgentBackend(langfuse_client=langfuse_client),
         # The options-scoping longlist step's calls.
         longlist=OpenAILonglistBackend(langfuse_client=langfuse_client),
+        # The options-scoping first read of each document.
+        reads=OpenAIReadsBackend(langfuse_client=langfuse_client),
         # Every theory-of-change step's calls.
         toc=OpenAITocBackend(langfuse_client=langfuse_client),
     )
@@ -898,8 +901,8 @@ def _scoping_scope_fields(plan: Any) -> dict[str, Any]:
     """Compile a scoping plan's intent record.
 
     The intent text is deterministic — compiled from the plan by
-    ``baseline_prompt.compile_intent``, never written by a model (contract
-    § Model route) — and the context carries the four fields the baseline's
+    ``options_scoping.baseline.intent_prompt.compile_intent``, never written by a model —
+    and the context carries the four fields the baseline's
     screening and section writing read back.
 
     Args:
@@ -908,7 +911,7 @@ def _scoping_scope_fields(plan: Any) -> dict[str, Any]:
     Returns:
         The ``intent``, ``context`` and ``purpose`` column values.
     """
-    from policy_atlas.evidence_search.synthesis.baseline_prompt import compile_intent
+    from policy_atlas.options_scoping.baseline.intent_prompt import compile_intent
 
     outcomes = [outcome.text for outcome in plan.outcomes]
     return {
@@ -918,12 +921,14 @@ def _scoping_scope_fields(plan: Any) -> dict[str, Any]:
             intended_change=plan.intended_change.text,
             outcomes=outcomes,
         ),
-        "context": {
-            "target_unit": plan.target_unit.text,
-            "where": plan.where.text,
-            "outcomes": outcomes,
-            "capability": "options_scoping",
-        },
+        "context": scoping_scope_context(
+            {
+                "target_unit": plan.target_unit.text,
+                "where": plan.where.text,
+                "outcomes": outcomes,
+                "capability": "options_scoping",
+            }
+        ),
         "purpose": "baseline",
     }
 

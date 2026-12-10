@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
 import socket
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -21,6 +22,7 @@ from policy_atlas.evidence_search.sourcing.fetch_live import (
     LiveDocumentFetcher,
     _BlockedURL,
     _PinnedIPNetworkBackend,
+    fetch_europe_pmc_xml,
 )
 from policy_atlas.evidence_search.sourcing.ingest_full_text import FETCH_DEADLINE, _redact_url
 
@@ -428,6 +430,67 @@ def test_cookie_and_authorization_headers_never_ride_requests() -> None:
     assert list(fetcher._client.cookies.jar) == []
 
 
+def test_both_clients_ask_for_gzip_or_deflate_only() -> None:
+    fetcher, document_requests, _ = _fetcher(lambda _request: _ok_response())
+    fetcher.fetch("https://example.com/doc")
+    pmc_requests: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        pmc_requests.append(request)
+        return httpx.Response(200, content=b"<article/>")
+
+    fetch_europe_pmc_xml("PMC1", timeout=5.0, transport=httpx.MockTransport(record))
+
+    assert document_requests[0].headers["accept-encoding"] == "gzip, deflate"
+    assert pmc_requests[0].headers["accept-encoding"] == "gzip, deflate"
+
+
+class _RecordingStream(httpx.SyncByteStream):
+    """A reply body that notes whether anything read it."""
+
+    def __init__(self) -> None:
+        self.was_read = False
+
+    def __iter__(self) -> Iterator[bytes]:
+        self.was_read = True
+        yield b"<article/>"
+
+
+@pytest.mark.parametrize("encoding", ["gzip, gzip", "br", "zstd"])
+def test_an_answer_in_a_compression_format_we_did_not_offer_is_refused_unread(
+    encoding: str,
+) -> None:
+    streams: list[_RecordingStream] = []
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        streams.append(_RecordingStream())
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/xml", "content-encoding": encoding},
+            stream=streams[-1],
+        )
+
+    fetcher, _, _ = _fetcher(answer)
+    result = fetcher.fetch("https://example.com/doc")
+
+    assert (result.status, result.error) == ("error", "fetch_error")
+    assert fetcher._inflight_bytes == 0
+    assert fetch_europe_pmc_xml("PMC1", timeout=5.0, transport=httpx.MockTransport(answer)) is None
+    assert [stream.was_read for stream in streams] == [False, False]
+
+
+def test_a_gzip_answer_is_still_read() -> None:
+    body = gzip.compress(b"plain text body")
+    fetcher, _, _ = _fetcher(
+        lambda _request: _ok_response(body, headers={"content-encoding": "gzip"})
+    )
+
+    result = fetcher.fetch("https://example.com/doc")
+
+    assert result.body == b"plain text body"
+    fetcher.release_body(len(result.body or b""))
+
+
 def test_redact_url_and_logs_drop_query_strings() -> None:
     assert (
         _redact_url("https://user:pass@example.com/path/doc.pdf?token=SECRET#frag")
@@ -757,3 +820,85 @@ def test_the_cooldown_wait_stops_before_the_documents_deadline() -> None:
     fetcher.release_body(2)
     # 8 s to the deadline, less the 5 s margin: rest 3 s, not the full 10 s
     assert clock.sleeps == [pytest.approx(3.0)]
+
+
+_XML = b'<?xml version="1.0"?><article/>'
+
+
+def _times_out(times: int) -> Callable[[httpx.Request], httpx.Response]:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] <= times:
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, content=_XML)
+
+    return handler
+
+
+def test_europe_pmc_is_tried_once_more_after_a_timeout() -> None:
+    fetcher, requests, _ = _fetcher(_times_out(1))
+
+    assert fetcher.fetch_europe_pmc_xml("PMC1") == _XML
+    assert len(requests) == 2
+    fetcher.release_body(len(_XML))
+
+
+def test_europe_pmc_gives_up_after_a_second_timeout() -> None:
+    fetcher, requests, _ = _fetcher(_times_out(2))
+
+    assert fetcher.fetch_europe_pmc_xml("PMC1") is None
+    assert len(requests) == 2
+
+
+def test_europe_pmc_is_not_tried_again_when_the_deadline_leaves_no_room() -> None:
+    fetcher, requests, clock = _fetcher(_times_out(1))
+    # Another 30 s try would end past the deadline less its 5 s margin.
+    token = FETCH_DEADLINE.set(clock.now + 30.0)
+    try:
+        assert fetcher.fetch_europe_pmc_xml("PMC1") is None
+    finally:
+        FETCH_DEADLINE.reset(token)
+    assert len(requests) == 1
+
+
+def test_a_refusal_logs_status_final_host_and_header_names_only() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "example.com":
+            return httpx.Response(302, headers={"location": "https://publisher.example.org/a"})
+        return httpx.Response(
+            403,
+            headers={"set-cookie": "session=SECRET-COOKIE", "x-request-token": "SECRET-TOKEN"},
+            content=b"Forbidden",
+        )
+
+    fetcher, _, _ = _fetcher(handler)
+    with capture_logs() as logs:
+        result = fetcher.fetch("https://example.com/doc")
+
+    assert result.error == "blocked_by_host"
+    refused = [line for line in logs if line["event"] == "fetch_live.refused"]
+    assert len(refused) == 1
+    assert refused[0]["status_code"] == 403
+    assert refused[0]["host"] == "publisher.example.org"
+    assert {"set-cookie", "x-request-token"} <= set(refused[0]["header_names"])
+    assert "SECRET" not in repr(refused[0])
+
+
+def test_a_refusal_logs_at_most_forty_header_names_each_cut_short() -> None:
+    headers = {f"x-{i:03d}-" + "a" * 200: "v" for i in range(100)}
+    fetcher, _, _ = _fetcher(lambda _request: httpx.Response(403, headers=headers))
+    with capture_logs() as logs:
+        fetcher.fetch("https://example.com/doc")
+
+    (refused,) = [line for line in logs if line["event"] == "fetch_live.refused"]
+    assert len(refused["header_names"]) == 40
+    assert all(len(name) <= 64 for name in refused["header_names"])
+
+
+def test_europe_pmc_is_not_tried_again_after_a_refusal() -> None:
+    fetcher, requests, _ = _fetcher(lambda _request: httpx.Response(403))
+
+    assert fetcher.fetch_europe_pmc_xml("PMC1") is None
+    assert len(requests) == 1

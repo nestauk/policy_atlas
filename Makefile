@@ -1,4 +1,4 @@
-.PHONY: setup dev dev-seed test test-fast typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
+.PHONY: setup dev dev-ops dev-seed test test-fast typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
 
 # Root Makefile (025 A.2 monorepo hoist): the Python project lives in
 # backend/; this Makefile owns the shared db service + the root-level gates
@@ -106,11 +106,35 @@ dev:
 	@test -d backend/.dev-issuer || \
 	  (cd backend && uv run python -m policy_atlas.api.dev_issuer init --dir .dev-issuer)
 	@(trap 'kill 0' INT TERM EXIT; \
-	  POLICY_ATLAS_THEORY_OF_CHANGE=1 TASK_QUOTA_PER_YEAR=100000 $(MAKE) -C backend dev & \
+	  POLICY_ATLAS_FEATURES_ON=evidence_search,options_scoping,theory_of_change TASK_QUOTA_PER_YEAR=100000 $(MAKE) -C backend dev & \
 	  token=$$(cd backend && uv run python -m policy_atlas.api.dev_issuer mint \
 	    --dir .dev-issuer --sub dev-user --client-id policy-atlas-dev \
 	    --ttl 14400 2>/dev/null | tail -1); \
-	  cd frontend && VITE_DEV_TOKEN="$$token" VITE_OPTIONS_SCOPING=1 VITE_THEORY_OF_CHANGE=1 pnpm dev & \
+	  cd frontend && VITE_DEV_TOKEN="$$token" pnpm dev & \
+	  wait)
+
+# Run the ops pages locally against the real ops server: the ops server on
+# :8001 and its pages on http://localhost:5175, one Ctrl-C stops both. It can
+# run beside `make dev` (same database, same dev issuer). Signs in as dev-user,
+# who gets the ops role here; run `make dev-seed` once first. Local differences
+# from the deployed ops server: it uses the database owner's login, not the
+# restricted `pa_ops` login, and it cannot send email (those routes answer 503).
+# Invite links point at http://localhost:5173, the page `make dev` serves.
+dev-ops:
+	@! lsof -ti :8001 -sTCP:LISTEN >/dev/null || \
+	  { echo "port 8001 already in use:"; lsof -i :8001 -sTCP:LISTEN; exit 1; }
+	@test -d backend/.dev-issuer || \
+	  (cd backend && uv run python -m policy_atlas.api.dev_issuer init --dir .dev-issuer)
+	@uv run --project backend python scripts/dev_org_seed.py --ops-only
+	@(trap 'kill 0' INT TERM EXIT; \
+	  (cd backend && POLICY_ATLAS_SERVICE_ROLE=ops \
+	    PUBLIC_SITE_URL=http://localhost:5173 \
+	    POLICY_ATLAS_FEATURES_ON=evidence_search,options_scoping,theory_of_change TASK_QUOTA_PER_YEAR=100000 \
+	    uv run --env-file .env uvicorn policy_atlas.api.app:create_app --factory --reload --port 8001) & \
+	  token=$$(cd backend && uv run python -m policy_atlas.api.dev_issuer mint \
+	    --dir .dev-issuer --sub dev-user --client-id policy-atlas-dev \
+	    --ttl 14400 2>/dev/null | tail -1); \
+	  cd frontend && VITE_DEV_TOKEN="$$token" pnpm exec vite --config vite.ops.config.ts --port 5175 --strictPort & \
 	  wait)
 
 # Seed the LOCAL dev DB with "Dev Org" + three enrolled identities so the 033
@@ -183,6 +207,9 @@ eval-check:
 	uv run --project backend python scripts/evals/post_screening_and_synthesis/tests/test_synthesis.py
 	uv run --project backend ruff check scripts/evals/post_screening_and_synthesis
 	uv run --project backend ruff format --check scripts/evals/post_screening_and_synthesis
+	uv run --project backend python scripts/evals/options_scoping/tests/test_options_scoping_evals.py
+	uv run --project backend ruff check scripts/evals/options_scoping
+	uv run --project backend ruff format --check scripts/evals/options_scoping
 
 # Installs frontend dependencies from the committed lockfile.
 # A prerequisite for drift-check (and any other frontend gate) in CI, where

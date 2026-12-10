@@ -21,14 +21,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.auth import AuthenticatedUser
-from policy_atlas.api.contract import MeOut, OrganisationRef, TaskQuotaOut
+from policy_atlas.api.contract import FeatureOut, MeOut, OrganisationRef, TaskQuotaOut
 from policy_atlas.api.deps import get_conn, get_current_user, get_settings
-from policy_atlas.api.identity import sub_display
-from policy_atlas.api.routers.common import effective_limits, tasks_created_since
+from policy_atlas.api.identity import provision_user
+from policy_atlas.api.routers.common import (
+    effective_limits,
+    feature_access,
+    feature_order,
+    tasks_created_since,
+)
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import app_user, organisation
 
@@ -56,21 +60,14 @@ def get_me(
     Args:
         user: The authenticated caller.
         conn: Open database connection.
-        settings: Application settings (the yearly task quota).
+        settings: Application settings (the yearly task quota, the starting features).
 
     Returns:
         The caller's identity, with their organisation resolved by name, and
-        their task quota unless they are exempt (task 064a, Q8).
+        their task quota unless they are exempt, and their
+        features in the New page's order.
     """
-    conn.execute(
-        pg_insert(app_user)
-        .values(
-            user_id=user.user_id,
-            display_name=sub_display(user.user_id),
-            created_at=datetime.now(UTC),
-        )
-        .on_conflict_do_nothing(index_elements=["user_id"])
-    )
+    provision_user(conn, user.user_id)
     # The first time the person opens the app: the
     # ops pages tell an invitation still waiting from one used. Later calls
     # match no row and write nothing.
@@ -105,6 +102,7 @@ def get_me(
     # The limit is the resolved one (own override, else the
     # organisation's, else the setting); ``None`` hides the quota band.
     limits = effective_limits(conn, user.user_id, settings=settings)
+    access = feature_access(conn, user.user_id, settings=settings)
     return MeOut(
         user_id=row["user_id"],
         display_name=row["display_name"],
@@ -119,4 +117,7 @@ def get_me(
                 limit=limits.task_quota,
             )
         ),
+        features=[
+            FeatureOut(key=key, enabled=access[key].enabled) for key in feature_order(conn)
+        ],
     )

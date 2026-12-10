@@ -52,7 +52,7 @@ import pymupdf
 import pymupdf4llm  # type: ignore[import-untyped]
 import structlog
 import trafilatura
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, not_, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
@@ -61,6 +61,7 @@ from policy_atlas.core.embeddings import (
     EmbeddingBackend,
     StubEmbeddingBackend,
     embed_pending_chunks,
+    scope_embeds,
 )
 from policy_atlas.core.liveness import publish_progress
 from policy_atlas.core.markup import strip_markup
@@ -139,6 +140,28 @@ STAGE_POLL_SECONDS = 3.0
 # process). No wait or parse is started that would end within the margin of it.
 FETCH_DEADLINE: ContextVar[float | None] = ContextVar("fetch_deadline", default=None)
 DEADLINE_MARGIN_S = 5.0
+# The longest one request to a document address may take (the live fetcher's timeout).
+FETCH_TIMEOUT_S = 30.0
+
+
+def no_room_before_deadline(now: float, seconds: float) -> bool:
+    """Say whether something lasting ``seconds`` from ``now`` would end too close to the deadline.
+
+    The one rule for extra tries inside a document's fetch: the Europe PMC
+    retry, a retry wait, and a further address of the document are each started
+    only when they still end before ``FETCH_DEADLINE`` less ``DEADLINE_MARGIN_S``.
+    With no deadline set (in process) there is always room.
+
+    Args:
+        now: The current time on the caller's monotonic clock.
+        seconds: How long the extra try may take.
+
+    Returns:
+        True when the extra try must not be started.
+    """
+    deadline = FETCH_DEADLINE.get()
+    return deadline is not None and now + seconds > deadline - DEADLINE_MARGIN_S
+
 
 # Parse profile v2: the same parsers and cuts as v1, with the markup
 # rule (``core.markup.strip_markup``) applied to every chunk's text and heading. The v1
@@ -158,6 +181,8 @@ _JATS_CONTENT_TYPES = frozenset({"application/xml", "text/xml"})
 # Which route served an ingested document (stored as ``source_kind`` on the
 # full-text snapshot's metadata; counted as ``by_route`` in the run summary).
 ROUTE_EUROPE_PMC_XML = "europe_pmc_xml"
+# Served from an open copy that OpenAlex lists and that no other address named.
+ROUTE_OPEN_COPY = "open_copy"
 # Europe PMC full-text XML endpoint: the only
 # thing sent is the PubMed Central id, in the path.
 EUROPE_PMC_HOST = "www.ebi.ac.uk"
@@ -193,6 +218,10 @@ NOT_READ_YET_REASONS = frozenset({"not_ready", "send_failed", "worker_error"})
 # plain path would carry NUL bytes into the INSERT and kill the whole run).
 _NON_TEXT_TYPE_PREFIXES = ("image/", "audio/", "video/", "font/", "model/")
 
+# Characters Postgres cannot store in parsed text: NUL, and the surrogate code
+# points (U+D800 to U+DFFF), which a Python ``str`` can hold but UTF-8 cannot encode.
+_UNSTORABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
+
 # A short page telling the client to enable JavaScript or cookies is the host
 # blocking a bot, not the document — record it as blocked_by_host, never as full
 # text (issue #74: a 284-char "JavaScript is disabled" wall cleared the 200-char
@@ -224,6 +253,11 @@ FETCH_FAILURE_REASON_PRIORITY = (
     "no_url",
 )
 _FETCH_FAILURE_REASON_SET = frozenset(FETCH_FAILURE_REASON_PRIORITY)
+# A ``fetch_failed`` row with one of these stored reasons is not queued again on a
+# rerun: they rank lowest in FETCH_FAILURE_REASON_PRIORITY, so every address tried
+# (the open copies included) answered "no such file" or there was no address at
+# all. An address skipped for the deadline counts as ``timeout``, which passes.
+LASTING_FETCH_FAILURE_REASONS = frozenset({"not_found", "no_url"})
 
 
 def _redact_url(url: str | None) -> str | None:
@@ -519,7 +553,8 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
     """Resolve the ordered candidate-URL cascade from a snapshot's provider fields.
 
     OpenAlex: ``best_oa_location.pdf_url`` → ``primary_location.pdf_url`` →
-    ``open_access.oa_url`` → ``primary_location.landing_page_url``. Overton:
+    ``open_access.oa_url`` → ``primary_location.landing_page_url`` → the open
+    copies (``open_copy_urls``, kept from OpenAlex's ``locations``). Overton:
     ``pdf_url`` → ``document_url``. Deduplicated preserving order; non-URL
     sentinels (e.g. Overton's ``"n/a"``) are treated as absent.
 
@@ -536,6 +571,11 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
     Returns:
         Ordered, deduplicated candidate URLs (possibly empty).
     """
+    return _cascade(metadata, open_copies=True)
+
+
+def _cascade(metadata: dict[str, Any], *, open_copies: bool) -> list[str]:
+    """:func:`candidate_urls`, with or without the open copies."""
     fields = metadata.get("provider_fields") or {}
     backend = metadata.get("backend")
     raw: list[Any]
@@ -548,6 +588,7 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
             primary.get("pdf_url"),
             open_access.get("oa_url"),
             primary.get("landing_page_url"),
+            *(open_copy_urls(metadata) if open_copies else []),
         ]
     elif backend == "overton":
         raw = [fields.get("pdf_url"), fields.get("document_url")]
@@ -567,6 +608,22 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
         if not _doi_url_already_present(urls, encoded):
             urls.append(f"https://doi.org/{encoded}")
     return urls
+
+
+def open_copy_urls(metadata: dict[str, Any]) -> list[str]:
+    """Return the open copies' addresses kept in a snapshot's provider fields.
+
+    Args:
+        metadata: The envelope snapshot's metadata JSONB.
+
+    Returns:
+        The stored ``open_copy_urls`` (web addresses only), or an empty list.
+    """
+    fields = metadata.get("provider_fields")
+    stored = fields.get("open_copy_urls") if isinstance(fields, dict) else None
+    if not isinstance(stored, list):
+        return []
+    return [url for url in (_normalize_url(value) for value in stored) if url is not None]
 
 
 def normalise_pmcid(value: object) -> str | None:
@@ -611,10 +668,19 @@ def europe_pmc_candidate(metadata: dict[str, Any]) -> tuple[str, str] | None:
     return pmcid, EUROPE_PMC_FULL_TEXT_URL.format(pmcid=pmcid)
 
 
-def _route_of(fetched_from: str | None, xml_url: str | None, content_type: str | None) -> str:
-    """Name the route that served a document: Europe PMC XML, PDF, HTML or plain text."""
+def _route_of(
+    fetched_from: str | None,
+    xml_url: str | None,
+    content_type: str | None,
+    metadata: dict[str, Any],
+) -> str:
+    """Name the route that served a document: Europe PMC XML, an open copy, PDF, HTML or plain."""
     if xml_url is not None and fetched_from == xml_url:
         return ROUTE_EUROPE_PMC_XML
+    if fetched_from in open_copy_urls(metadata) and fetched_from not in _cascade(
+        metadata, open_copies=False
+    ):
+        return ROUTE_OPEN_COPY
     base_type = _base_content_type(content_type)
     if base_type == "application/pdf":
         return "pdf"
@@ -839,10 +905,23 @@ def _decode(body: bytes) -> str:
     return body.decode("utf-8", errors="replace")
 
 
+def _empty_html_reason(body: bytes) -> str:
+    """The reason for an HTML page with no readable text.
+
+    A page whose only content is script (a JavaScript or cookie stub, such as a
+    publisher's redirect page) is the host keeping a bot out, not an empty
+    document: ``blocked_by_host``. A page with no script is ``empty``.
+    """
+    lowered = _decode(body).lower()
+    if "<script" in lowered or any(marker in lowered for marker in _STUB_PAGE_MARKERS):
+        return "blocked_by_host"
+    return "empty"
+
+
 def _parse_html(body: bytes) -> dict[str, Any]:
     extracted = trafilatura.extract(body, include_comments=False, include_tables=True)
     if not extracted or not extracted.strip():
-        return {"status": "error", "reason": "empty"}
+        return {"status": "error", "reason": _empty_html_reason(body)}
     # Parse profile v2: the markup rule on each paragraph (a ``<br>`` inside one starts
     # a new line within the same chunk); a paragraph that was only markup is dropped.
     chunks = [
@@ -962,11 +1041,21 @@ def parse_and_segment(body: bytes, content_type: str, thin_min: int) -> dict[str
     for c in result["chunks"]:
         # Stray NULs from PDF/HTML extraction would abort the whole write
         # transaction at INSERT (Postgres text rejects NUL) — replace like any
-        # other undecodable byte.
-        c["content"] = c["content"].replace("\x00", "�")
+        # other undecodable byte. A lone surrogate (a PDF text layer can give
+        # one) cannot be encoded as UTF-8, so it fails the content hash first.
+        c["content"] = _UNSTORABLE_CHARS.sub("�", c["content"])
+        if "heading_path" in c["locator"]:
+            c["locator"]["heading_path"] = [
+                _UNSTORABLE_CHARS.sub("�", h) for h in c["locator"]["heading_path"]
+            ]
     total_chars = sum(len(c["content"]) for c in result["chunks"])
     if total_chars == 0:
-        reason = "no_text_layer" if base_type == "application/pdf" else "empty"
+        if base_type == "application/pdf":
+            reason = "no_text_layer"
+        elif base_type == "text/html":
+            reason = _empty_html_reason(body)
+        else:
+            reason = "empty"
         return {"status": "error", "reason": reason}
     if total_chars < _STUB_PAGE_CEILING_CHARS:
         lowered = "\n".join(c["content"] for c in result["chunks"]).lower()
@@ -1195,20 +1284,33 @@ def _fetch_next_body(doc: _DocState, fetcher: DocumentFetcher) -> _FetchStep:
     bytes_fetched = 0
     while doc.next_url < len(doc.urls):
         url = doc.urls[doc.next_url]
+        if doc.attempts and no_room_before_deadline(time.monotonic(), FETCH_TIMEOUT_S):
+            # A further address would not finish before the deadline: stop here.
+            # ``timeout`` outranks ``not_found``, so the row stays one to try again.
+            doc.attempts.append(f"{_redact_url(url)}: timeout")
+            doc.fetch_failure_reasons.append("timeout")
+            log.info(
+                "fulltext.fetch_attempt",
+                tss_id=str(doc.tss_id),
+                url=_redact_url(url),
+                outcome="past_deadline",
+            )
+            break
         doc.next_url += 1
         if doc.xml_pmcid is not None and url == doc.xml_url:
             xml = _safe_fetch_xml(fetcher, doc.xml_pmcid, tss_id=doc.tss_id)
             if xml is None:
                 # No XML from Europe PMC: fall through to the next candidate,
-                # exactly as a failed URL does.
-                doc.attempts.append(f"{_redact_url(url)}: not_found")
-                doc.fetch_failure_reasons.append("not_found")
+                # exactly as a failed URL does. The hook's ``None`` does not tell a
+                # missing article from a transport failure, so it passes (``fetch_error``).
+                doc.attempts.append(f"{_redact_url(url)}: fetch_error")
+                doc.fetch_failure_reasons.append("fetch_error")
                 doc.reason = _highest_priority_fetch_reason(doc.fetch_failure_reasons)
                 log.info(
                     "fulltext.fetch_attempt",
                     tss_id=str(doc.tss_id),
                     url=_redact_url(url),
-                    outcome="not_found",
+                    outcome="fetch_error",
                 )
                 continue
             bytes_fetched += len(xml)
@@ -1426,16 +1528,18 @@ def _status_counts(conn: Connection, tss_ids: list[uuid.UUID]) -> dict[str, int]
     return {status: int(n) for status, n in rows}
 
 
-def _ingested_snapshot_ids(conn: Connection, tss_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """The full-text snapshots the ``ingested`` rows among ``tss_ids`` link (a fresh read)."""
+def _ids_at_status(
+    conn: Connection, tss_ids: list[uuid.UUID], statuses: tuple[str, ...], column: Any
+) -> set[uuid.UUID]:
+    """``column`` of the rows among ``tss_ids`` at one of ``statuses`` (a fresh read)."""
     if not tss_ids:
         return set()
     return set(
         conn.execute(
-            select(task_source_snapshot.c.full_text_snapshot_id)
+            select(column)
             .where(task_source_snapshot.c.task_source_snapshot_id.in_(tss_ids))
-            .where(task_source_snapshot.c.full_text_status == "ingested")
-            .where(task_source_snapshot.c.full_text_snapshot_id.is_not(None))
+            .where(task_source_snapshot.c.full_text_status.in_(statuses))
+            .where(column.is_not(None))
         ).scalars()
     )
 
@@ -1564,6 +1668,26 @@ class _StageEmbedder:
         return counts
 
 
+class LandedReader(Protocol):
+    """Reads documents while the stage still runs, as each reaches a final status.
+
+    Options scoping passes one (its first read); Evidence search passes none.
+    """
+
+    def hand(self, task_source_snapshot_ids: set[uuid.UUID]) -> None:
+        """Take the documents that reached a final status (some handed before)."""
+
+    def stop(self) -> None:
+        """Stop after a failure of the stage, without reading what is left."""
+
+    def finish(self) -> dict[str, Any]:
+        """Wait for the reads handed over; return their counts and ``usage_totals``."""
+
+
+#: The statuses a document does not leave in this stage.
+_FINAL_STATUSES = ("ingested", "fetch_failed", "parse_failed")
+
+
 def ingest_full_text_sources(
     conn: Connection,
     *,
@@ -1581,6 +1705,7 @@ def ingest_full_text_sources(
     poll_interval_s: float = STAGE_POLL_SECONDS,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    reader: LandedReader | None = None,
 ) -> dict[str, Any]:
     """Ingest full text for a scope's screened-in acquired sources.
 
@@ -1618,6 +1743,8 @@ def ingest_full_text_sources(
         fetcher: The ``DocumentFetcher`` seam; used only by the default queue
             client below.
         embedder: Optional embedding backend. Defaults to the deterministic stub.
+            Unused when the scope's context turns embedding off
+            (:data:`~policy_atlas.core.embeddings.NO_EMBEDDING_KEY`).
         queue: Where the messages go. ``None`` (tests, direct calls) builds the
             inline local client: every document is handled on the caller's thread
             and on ``conn``, each in a savepoint.
@@ -1633,16 +1760,25 @@ def ingest_full_text_sources(
         poll_interval_s: Seconds between status polls.
         clock: Monotonic clock (a test seam for the deadline).
         sleep: Sleep function (a test seam for the deadline).
+        reader: Optional reader of landed documents. At each tick it is handed
+            the rows that reached a final status; before returning, the stage
+            waits for it and adds its counts as ``first_read`` and its model
+            usage as ``usage_totals`` to the summary. It publishes no progress
+            of its own and its errors never fail the stage. ``None`` (Evidence
+            search) leaves the stage and its summary as they were.
 
     Returns:
         Counts dict: ``eligible``, ``attempted`` (documents queued this run),
-        ``already_ingested``, ``ingested``, ``already_in_store`` (the part of
+        ``already_ingested``, ``lasting_failed`` (rows whose stored fetch failure
+        will not pass, see ``LASTING_FETCH_FAILURE_REASONS``: not queued again),
+        ``ingested``, ``already_in_store`` (the part of
         ``ingested`` whose parsed text was in the document store before this
         stage began, so it was linked, not parsed again), ``fetch_failed``,
         ``parse_failed``, ``by_reason``, ``by_route`` (this run's ingested
         documents by serving route), ``bytes_fetched`` (``None`` when the queue
         client cannot report it), ``wall_clock_s``, ``embed``. Invariant:
-        ``eligible == ingested + already_ingested + fetch_failed + parse_failed``.
+        ``eligible == ingested + already_ingested + lasting_failed + fetch_failed
+        + parse_failed``.
     """
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
         LocalQueueClient,
@@ -1656,9 +1792,10 @@ def ingest_full_text_sources(
         embedder = StubEmbeddingBackend()
     pool = AdaptivePool()  # one per stage: it learns the provider's allowance once
     stage_embedder: _StageEmbedder | None = None
+    embeds = scope_embeds(context.context)
     if connect is None:
         connect = inline_connect(conn)
-    else:
+    elif embeds:
         stage_embedder = _StageEmbedder(
             connect=connect, embedder=embedder, pool=pool, task_id=task_id, run_id=run_id
         )
@@ -1687,13 +1824,16 @@ def ingest_full_text_sources(
             sleep=sleep,
             started_at=started_at,
             stage_started=stage_started,
-            embedder=embedder,
+            embedder=embedder if embeds else None,
             pool=pool,
             stage_embedder=stage_embedder,
+            reader=reader,
         )
     except BaseException:
         if stage_embedder is not None:
             stage_embedder.stop()
+        if reader is not None:
+            reader.stop()
         raise
 
 
@@ -1711,9 +1851,10 @@ def _run_stage(
     sleep: Callable[[float], None],
     started_at: float,
     stage_started: datetime,
-    embedder: EmbeddingBackend,
+    embedder: EmbeddingBackend | None,
     pool: AdaptivePool,
     stage_embedder: _StageEmbedder | None,
+    reader: LandedReader | None,
 ) -> dict[str, Any]:
     """The body of :func:`ingest_full_text_sources` (see there)."""
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
@@ -1732,8 +1873,20 @@ def _run_stage(
     # ``queued`` by a run that died are among them: they are sent again.
     queued: list[uuid.UUID] = []
     orphans = 0
+    lasting_failed = 0
     if eligible_ids:
         with connect() as c:
+            is_lasting = and_(
+                task_source_snapshot.c.full_text_status == "fetch_failed",
+                task_source_snapshot.c.full_text_error.in_(LASTING_FETCH_FAILURE_REASONS),
+            )
+            lasting_failed = int(
+                c.execute(
+                    select(func.count())
+                    .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
+                    .where(is_lasting)
+                ).scalar_one()
+            )
             orphans = int(
                 c.execute(
                     select(func.count())
@@ -1746,6 +1899,7 @@ def _run_stage(
                     task_source_snapshot.update()
                     .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
                     .where(task_source_snapshot.c.full_text_status != "ingested")
+                    .where(not_(is_lasting))
                     .values(
                         full_text_snapshot_id=None,
                         full_text_status="queued",
@@ -1762,7 +1916,9 @@ def _run_stage(
         )
     if orphans:
         log.warning("ingest.orphans_requeued", count=orphans)
-    already_ingested = len(eligible_ids) - len(queued)
+    if lasting_failed:
+        log.info("ingest.lasting_failures_not_queued", count=lasting_failed)
+    already_ingested = len(eligible_ids) - len(queued) - lasting_failed
     total = len(eligible_ids)
 
     def publish(ingested_now: int) -> None:
@@ -1803,6 +1959,7 @@ def _run_stage(
 
     deadline = None if stage_deadline_s is None else clock() + stage_deadline_s
     send_failures_closed = False
+    handed_to_reader: set[uuid.UUID] = set()
     while True:
         if sender is not None:
             sender.join(timeout=poll_interval_s)
@@ -1824,7 +1981,23 @@ def _run_stage(
         publish(counts_now.get("ingested", 0))
         if stage_embedder is not None:
             # Documents that arrived since the last tick go to the embedding thread.
-            stage_embedder.hand(_ingested_snapshot_ids(conn, eligible_ids))
+            stage_embedder.hand(
+                _ids_at_status(
+                    conn, eligible_ids, ("ingested",),
+                    task_source_snapshot.c.full_text_snapshot_id,
+                )
+            )
+        if reader is not None:
+            # A row still ``queued`` may yet be fetched again, so only final rows go;
+            # a final row never leaves its status, so it is read and handed once.
+            final = _ids_at_status(
+                conn,
+                [i for i in eligible_ids if i not in handed_to_reader],
+                _FINAL_STATUSES,
+                task_source_snapshot.c.task_source_snapshot_id,
+            )
+            handed_to_reader |= final
+            reader.hand(final)
         if send_done and counts_now.get("queued", 0) == 0:
             break
         if deadline is None and send_done:
@@ -1886,8 +2059,11 @@ def _run_stage(
             raise RuntimeError(f"ingest left a row in status {status!r}")
     assert eligible_set == {row.task_source_snapshot_id for row in rows}
 
+    embed_counts: dict[str, int]
     if stage_embedder is not None:
         embed_counts = stage_embedder.finish(ingested_snapshot_ids)
+    elif embedder is None:  # the scope turned embedding off: no vector at all
+        embed_counts = {"off": 1}
     else:
         embed_counts = embed_pending_chunks(
             conn,
@@ -1902,6 +2078,7 @@ def _run_stage(
         "eligible": total,
         "attempted": len(queued),
         "already_ingested": already_ingested,
+        "lasting_failed": lasting_failed,
         **counts,
         "by_reason": by_reason,
         "by_route": by_route,
@@ -1913,5 +2090,9 @@ def _run_stage(
         "wall_clock_s": round(clock() - started_at, 2),
         "embed": embed_counts,
     }
+    if reader is not None:
+        reads = reader.finish()
+        summary["usage_totals"] = reads.pop("usage_totals")
+        summary["first_read"] = reads
     log.info("fulltext.summary", **summary)
     return summary

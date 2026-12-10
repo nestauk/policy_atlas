@@ -99,8 +99,9 @@ export function useRunStream(taskId: string): RunStreamState {
  *
  * - the tracked run's `stage.completed` / `run.status`: every query under the
  *   task, debounced so a cold full-history replay is one refresh;
- * - a child walk's (an option search's) `stage.completed` / `run.status`:
- *   the options query only, in the same debounce window;
+ * - a child walk's (an option search's or an option assessment's)
+ *   `stage.completed` / `run.status`: the options queries and the longlist
+ *   (whose rows carry each assessment's state), in the same debounce window;
  * - a `task.updated` frame (a rename, by the user or by Policy Atlas): the
  *   task and the task lists, debounced the same way, so a model-written
  *   name shows as it lands rather than at the next refresh;
@@ -148,10 +149,13 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
       invalidateTimer = null;
       const everything = parentPending;
       parentPending = false;
-      const queryKey: readonly unknown[] = everything
-        ? queryKeys.taskRoot(taskId)
-        : [...queryKeys.taskRoot(taskId), "options"];
-      void queryClient.invalidateQueries({ queryKey });
+      if (everything) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) });
+        return;
+      }
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "options"] });
+      // An option's assessment walk moves its state on the longlist's rows.
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "longlist"] });
     };
 
     const scheduleInvalidate = (fromChild: boolean) => {

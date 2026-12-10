@@ -9,6 +9,15 @@ imports `policy_atlas.runtime` or `policy_atlas.evidence_search`.
 
 from __future__ import annotations
 
+from .baseline import (
+    BaselineDriverOut,
+    BaselineMeasureOut,
+    BaselineOut,
+    BaselinePowerOut,
+    MeasureEventIO,
+    MeasureIn,
+    MeasurePatch,
+)
 from .chat import (
     CHAT_MESSAGE_MAX,
     AnswerPayloadOut,
@@ -77,6 +86,13 @@ from .ops import (
     RequestsOut,
     SelfSignupOut,
 )
+from .profile import (
+    ProfileJob,
+    ProfileProfession,
+    ProfileSource,
+    UserProfileIn,
+    UserProfileOut,
+)
 from .projects import (
     PROJECT_NAME_MAX,
     ProjectArchiveOut,
@@ -88,6 +104,8 @@ from .read_models import (
     EVIDENCE_STATUS_INCLUDED,
     OPTION_TEXT_MAX,
     ArtefactOut,
+    AssessmentsStartedOut,
+    AssessmentState,
     AuthorityLabel,
     AuthorityOut,
     AuthorshipOut,
@@ -136,6 +154,8 @@ from .read_models import (
     MostRelevantNoteOut,
     OptionAddedOut,
     OptionAddIn,
+    OptionAssessmentOut,
+    OptionAssessmentStateOut,
     OptionDocumentOut,
     OptionDocumentRole,
     OptionExcludeIn,
@@ -157,6 +177,12 @@ from .read_models import (
     ProfileMark,
     ReferenceOut,
     RelationOut,
+    ReportComparisonRowOut,
+    ReportCoverOut,
+    ReportNextStep,
+    ReportOptionOut,
+    ReportRewriteOut,
+    ScopingReportOut,
     SectionOut,
     SectionRole,
     ShortlistOut,
@@ -165,6 +191,8 @@ from .read_models import (
     SourceDossierOut,
     SourceRecordsOut,
     SourceTagOut,
+    StatusBasisOut,
+    TaskReportOut,
     ThemeOut,
     ThemeRefItemOut,
     ThemeRefOut,
@@ -231,7 +259,6 @@ from .task_agent import (
     PlanStep,
     ScopeConstraintsDraft,
     ScopingConstraintOut,
-    ScopingDepth,
     ScopingPlanDraft,
     ScopingPlanPatch,
     ScopingRiskAppetite,
@@ -267,7 +294,7 @@ from .tasks import (
     TaskStatus,
     TaskUpdate,
 )
-from .tenancy import MeOut, OrganisationRef, TaskQuotaOut, Visibility
+from .tenancy import FeatureOut, MeOut, OrganisationRef, TaskQuotaOut, Visibility
 from .waitlist import (
     WAITLIST_EMAIL_MAX,
     WAITLIST_NAME_MAX,
@@ -278,6 +305,13 @@ from .waitlist import (
 )
 
 __all__ = [
+    "BaselineDriverOut",
+    "BaselineMeasureOut",
+    "BaselineOut",
+    "BaselinePowerOut",
+    "MeasureEventIO",
+    "MeasureIn",
+    "MeasurePatch",
     "EVIDENCE_STATUS_INCLUDED",
     "OPTION_TEXT_MAX",
     "AuthorityLabel",
@@ -315,10 +349,22 @@ __all__ = [
     "OptionRelationKind",
     "OptionState",
     "OptionSummaryOut",
+    "OptionAssessmentOut",
+    "OptionAssessmentStateOut",
+    "AssessmentsStartedOut",
+    "ReportComparisonRowOut",
+    "ReportCoverOut",
+    "ReportNextStep",
+    "ReportOptionOut",
+    "ReportRewriteOut",
+    "ScopingReportOut",
+    "TaskReportOut",
+    "AssessmentState",
     "ShortlistOut",
     "ShortlistState",
     "MaturityOut",
     "ShortlistStateOut",
+    "StatusBasisOut",
     "RelationOut",
     "CHAT_MESSAGE_MAX",
     "LIST_PAGE_SIZE_DEFAULT",
@@ -403,6 +449,7 @@ __all__ = [
     "IcfFindingOut",
     "IofFindingOut",
     "IofStatisticsOut",
+    "FeatureOut",
     "FreeTextCompileOut",
     "FreeTextConfirmResponse",
     "FreeTextResponse",
@@ -427,7 +474,6 @@ __all__ = [
     "ConstraintKind",
     "Origin",
     "ScopingConstraintOut",
-    "ScopingDepth",
     "ScopingRiskAppetite",
     "ScopingPlanDraft",
     "TocPlanDraft",
@@ -506,6 +552,11 @@ __all__ = [
     "SketchBox",
     "SketchLink",
     "Visibility",
+    "UserProfileIn",
+    "ProfileJob",
+    "ProfileProfession",
+    "UserProfileOut",
+    "ProfileSource",
     "WAITLIST_EMAIL_MAX",
     "WAITLIST_NAME_MAX",
     "WAITLIST_ORG_MAX",

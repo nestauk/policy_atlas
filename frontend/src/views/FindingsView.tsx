@@ -5,6 +5,8 @@ import { Link, useParams, useSearchParams } from "react-router";
 import type { components } from "../api/gen/types";
 import { useApiClient, useFindings, useGroups, useTask } from "../api/queries";
 import { HighlightedContext } from "./ArtefactView";
+import { OutputRating } from "./feedback/OutputRating";
+import { track } from "../lib/analytics";
 import { errorCode } from "../lib/errors";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
@@ -238,6 +240,27 @@ function groupLabel(finding: FindingOut): string | null {
   return null;
 }
 
+/**
+ * The text that Copy puts on the clipboard for one finding: what it says,
+ * then its source.
+ *
+ * Args:
+ *   finding: The finding.
+ *
+ * Returns:
+ *   An effect as "intervention: outcome (direction)". An implementation
+ *   finding as "intervention: claim". Then the title of the source.
+ */
+export function findingCopyText(finding: FindingOut): string {
+  const direction =
+    finding.profile === "iof" ? findingLabel(DIRECTION_LABEL, finding.effect_direction) : null;
+  const says =
+    finding.profile === "iof"
+      ? `${finding.outcome}${direction !== null ? ` (${direction})` : ""}`
+      : finding.claim;
+  return scrub(`${finding.intervention}: ${says}\n\nSource:\n${finding.source_title}`);
+}
+
 function FindingRow({
   finding,
   showKind,
@@ -329,6 +352,13 @@ function FindingRow({
             ) : (
               <IcfExpansion finding={finding} taskId={taskId} />
             )}
+            <OutputRating
+              taskId={taskId}
+              type="finding"
+              id={finding.finding_id}
+              copyText={findingCopyText(finding)}
+              className="mt-4"
+            />
           </td>
         </tr>
       )}
@@ -457,7 +487,7 @@ export function FindingsView() {
       )}
 
       {findings.isPending && (
-        <div aria-busy="true" aria-label="Loading findings" className="mt-5 space-y-2">
+        <div role="status" aria-busy="true" aria-label="Loading findings" className="mt-5 space-y-2">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="h-16 anim-breathe border border-line bg-paper-2" />
           ))}
@@ -478,14 +508,14 @@ export function FindingsView() {
             {profile !== undefined || group !== undefined ? " match the filters" : ""}
           </p>
           <div className="mt-2 overflow-x-auto bg-paper shadow-paper ring-1 ring-line">
-            <table className="w-full text-left">
+            <table aria-label="Findings" className="w-full text-left">
               <thead className={`border-b border-line bg-paper-2 ${TABLE_HEADER_TEXT_CLASS}`}>
                 <tr>
-                  <th className="w-8 px-3 py-2.5">
+                  <th scope="col" className="w-8 px-3 py-2.5">
                     <span className="sr-only">Expand</span>
                   </th>
                   {showKind && (
-                    <th className="px-3 py-2.5">
+                    <th scope="col" className="px-3 py-2.5">
                       Kind
                     </th>
                   )}
@@ -493,6 +523,7 @@ export function FindingsView() {
                     (heading) => (
                       <th
                         key={heading}
+                        scope="col"
                         className="px-3 py-2.5"
                       >
                         {heading}
@@ -508,9 +539,10 @@ export function FindingsView() {
                       finding={finding}
                       showKind={showKind}
                       expanded={open === finding.finding_id}
-                      onToggle={() =>
-                        setOpen(open === finding.finding_id ? null : finding.finding_id)
-                      }
+                      onToggle={() => {
+                        if (open !== finding.finding_id) track("finding_opened", { task_id: taskId });
+                        setOpen(open === finding.finding_id ? null : finding.finding_id);
+                      }}
                       taskId={taskId}
                     />
                   </Fragment>

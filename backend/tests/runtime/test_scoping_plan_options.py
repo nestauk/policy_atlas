@@ -45,7 +45,6 @@ def _draft(**overrides: object) -> ScopingPlanDraftWire:
         "intended_change": TaggedText(text="Fewer young people out of work", origin="assumed"),
         "target_unit": TaggedText(text="16 to 24 year olds", origin="your_call"),
         "outcomes": [TaggedText(text="the NEET rate", origin="assumed")],
-        "depth": "standard",
     }
     values.update(overrides)
     return ScopingPlanDraftWire.model_validate(values)

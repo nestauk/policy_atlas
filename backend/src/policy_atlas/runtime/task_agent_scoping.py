@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 import structlog
 from pydantic import ValidationError
@@ -53,18 +53,16 @@ from policy_atlas.runtime.scoping_plan import (
     wire_draft_from_plan,
 )
 from policy_atlas.runtime.task_agent import StubTaskAgentBackend
-from policy_atlas.runtime.task_agent_prompt import (
-    CountryGroupDraft,
-    PartOptionWire,
-    PartProposalWire,
-)
+from policy_atlas.runtime.task_agent_prompt import CountryGroupDraft
 from policy_atlas.runtime.task_agent_scoping_prompt import (
     APPETITE_OPTION_IDS,
-    DEPTH_OPTION_IDS,
     SCOPING_MAX_OUTPUT_TOKENS,
     TASK_AGENT_SCOPING_PROMPT_VERSION,
     LinkedTaskContext,
     ScopingConstraintWire,
+    ScopingPartId,
+    ScopingPartOptionWire,
+    ScopingPartProposalWire,
     ScopingPlanDraftWire,
     ScopingSteerPointDefaultDraft,
     ScopingTurnWire,
@@ -383,26 +381,11 @@ def _after_approve(
 # Zero egress, and every branch keyed off the user's own text so a test reads
 # as a conversation rather than as a turn counter. The words below are the
 # stub's, not the prompt's: the prompt module is lead-owned and hash-pinned,
-# and the stub must never become a second place where product copy lives. The
-# two depth labels are the exception — they are the ids and screen words the
-# prompt fixes (OS ruling 25), so the stub copies them rather than inventing a
-# third spelling.
+# and the stub must never become a second place where product copy lives.
 
 _STUB_SETTINGS_QUESTION = "Who or what should change?"
 _STUB_CONSTRAINT_QUESTION = (
     "Does that limit the evidence I read, or the options you would consider?"
-)
-_STUB_DEPTH_OPTIONS: tuple[tuple[str, str, str], ...] = (
-    (
-        "rapid_pass",
-        "Rapid scoping",
-        "A smaller reading set for each option when you assess. The shorter path.",
-    ),
-    (
-        "standard_pass",
-        "Standard scoping",
-        "A broader reading set for each option when you assess. The fuller path.",
-    ),
 )
 _STUB_APPETITE_OPTIONS: tuple[tuple[str, str, str], ...] = (
     (
@@ -436,19 +419,6 @@ def _confirmed_option(text: str, part_id: str) -> str | None:
     return text[start + len(marker) : end].strip()
 
 
-def _depth_from(text: str) -> str | None:
-    """Resolve a depth choice from a user turn, by marker or in their own words."""
-    option_id = _confirmed_option(text, "depth")
-    if option_id in DEPTH_OPTION_IDS:
-        return DEPTH_OPTION_IDS[option_id]
-    lowered = text.lower()
-    if "standard" in lowered:
-        return "standard"
-    if "rapid" in lowered or "quick" in lowered:
-        return "rapid"
-    return None
-
-
 def _appetite_from(text: str) -> str | None:
     """Resolve a risk-appetite choice from a user turn, by marker or in their words."""
     option_id = _confirmed_option(text, "appetite")
@@ -472,9 +442,11 @@ def _appetite_from(text: str) -> str | None:
 
 
 def _part(
-    part_id: str, step_label: str, title: str, options: list[PartOptionWire]
-) -> PartProposalWire:
-    return PartProposalWire(id=part_id, step_label=step_label, title=title, options=options)
+    part_id: ScopingPartId, step_label: str, title: str, options: list[ScopingPartOptionWire]
+) -> ScopingPartProposalWire:
+    return ScopingPartProposalWire(
+        id=part_id, step_label=step_label, title=title, options=options
+    )
 
 
 def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
@@ -530,23 +502,11 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
     if target_seen:
         draft.target_unit = TaggedText(text=user_turns[1], origin="your_call")
 
-    depth = next((d for text in user_turns if (d := _depth_from(text))), None)
-    if depth is not None:
-        draft.depth = depth
-
-    # The appetite is offered once, on the turn after depth is chosen. Only the
-    # turns from the depth choice onward can answer it, so words in the
-    # question itself ("untested") are not mistaken for a choice. A user who
-    # moves on without choosing leaves it unset (the plan reads mostly_tried).
-    depth_index = next(
-        (i for i, text in enumerate(user_turns) if _depth_from(text)), None
-    )
-    appetite = None
-    if depth_index is not None:
-        appetite = next(
-            (a for text in user_turns[depth_index:] if (a := _appetite_from(text))),
-            None,
-        )
+    # The appetite is offered once, on the turn that names who should change.
+    # Only the turns after it can answer, so words in the question or the
+    # target ("untested") are not mistaken for a choice. A user who moves on
+    # without choosing leaves it unset (the plan reads mostly_tried).
+    appetite = next((a for text in user_turns[2:] if (a := _appetite_from(text))), None)
     if appetite is not None:
         draft.risk_appetite = appetite
 
@@ -562,12 +522,12 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
                 "Plan · settings",
                 _STUB_SETTINGS_QUESTION,
                 [
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="whole_group",
                         label="The whole group the question names",
                         primary=True,
                     ),
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="subgroup",
                         label="A subgroup the question hints at",
                         primary=False,
@@ -591,12 +551,12 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
                 "Plan · constraints",
                 _STUB_CONSTRAINT_QUESTION,
                 [
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="evidence_only",
                         label="It limits the evidence I read",
                         primary=True,
                     ),
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id="options_only",
                         label="It limits the options you would consider",
                         primary=False,
@@ -606,23 +566,7 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
             ready=False,
         )
 
-    if depth is None:
-        return ScopingTurnWire(
-            reply="Deterministic stub Task Agent: choose how deep the scoping goes.",
-            plan_draft=draft,
-            part=_part(
-                "depth",
-                "Plan · depth",
-                "How deep should the scoping go?",
-                [
-                    PartOptionWire(id=option_id, label=label, sub=sub, primary=False)
-                    for option_id, label, sub in _STUB_DEPTH_OPTIONS
-                ],
-            ),
-            ready=False,
-        )
-
-    if appetite is None and depth_index == len(user_turns) - 1:
+    if appetite is None and len(user_turns) == 2:
         return ScopingTurnWire(
             reply="Deterministic stub Task Agent: how far may the shortlist reach?",
             plan_draft=draft,
@@ -631,7 +575,7 @@ def _stub_turn(turns: list[dict[str, str]]) -> ScopingTurnWire:
                 "Plan · risk appetite",
                 "How far may the shortlist reach beyond tried options?",
                 [
-                    PartOptionWire(
+                    ScopingPartOptionWire(
                         id=option_id,
                         label=label,
                         sub=sub,
@@ -710,20 +654,8 @@ OPTIONS_SCOPING_TASK_AGENT = TaskAgentProfile(
     seed_draft=lambda plan: _seed_draft(expect_scoping_plan(plan)),
     stub_turn=_stub_turn,
     # Closed per capability: a scoping card keyed 'thoroughness' would render
-    # an Evidence search control on a plan that has no such dial. The last two
-    # ids are ones the planner proposes.
-    part_ids=frozenset(
-        {
-            "question",
-            "settings",
-            "constraints",
-            "depth",
-            "appetite",
-            "who_can_act",
-            "your_options",
-        }
-    ),
-    # OS ruling 25: neither depth is a recommendation.
-    no_primary_parts=frozenset({"depth"}),
+    # an Evidence search control on a plan that has no such dial. The ids are
+    # the ones the turn's reply format allows.
+    part_ids=frozenset(get_args(ScopingPartId)),
     after_approve=_after_approve,
 )

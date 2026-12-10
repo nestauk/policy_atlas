@@ -193,4 +193,4 @@ review stack (contract C18) and ADR 0042.
 | 7. Design from an option | Revision 3, the option-page button and back-list, shared documents, the newer-run flag | spot checks |
 
 E7 (back-test against reviews) and E8 (expert panel) run once steps 1 to 5 are stable, before the
-build flag is removed.
+feature is turned on by default in production (ADR 0052).

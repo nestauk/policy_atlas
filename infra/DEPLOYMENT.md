@@ -218,6 +218,10 @@ session. Once gate B passes, GitHub Actions owns steady-state `deploy-update` ru
    - `AWS_BEARER_TOKEN_BEDROCK`: needed only once an environment's
      `backend.model_route` in `pa_config.json` is a Bedrock route (§ 5, Switching
      to Bedrock); ECS refuses to start a task that names a missing field.
+   - `POSTHOG_PROJECT_TOKEN`: needed only once an environment's `posthog_host` is
+     set in `pa_config.json` (see `docs/posthog.md`, "On staging and production").
+     The deploy reads the field before it changes anything, and stops if the field
+     is missing.
 
 5. **`CDK_DEFAULT_ACCOUNT` exported** in the operator's shell:
 
@@ -508,8 +512,9 @@ database role.
 **First-deploy order.**
 
 1. Create the allowlist parameter.
-2. Deploy with `ops.desired_count` set to 0. The service exists but runs no
-   tasks.
+2. Deploy with `ops.desired_count` set to 1. One deploy is enough: the template
+   always creates the service with no tasks, and `deploy.sh` starts it only
+   after the migration and the ops database login check.
 3. Grant the first ops role from your machine:
 
    ```bash
@@ -517,12 +522,8 @@ database role.
    make ops-grant ENV=staging EMAIL=<email>
    ```
 
-   Only the CLI can grant `is_ops`; no web page can.
-4. Set `ops.desired_count` to 1 and deploy again.
-
-   The committed staging config already has `desired_count` 1. On an
-   environment where the ops service has never run, set it to 0 for step 2,
-   then back to 1.
+   Only the CLI can grant `is_ops`; no web page can. Until this step the pages
+   run but nobody can use them.
 
 **Self-signup.** `self_signup.enabled` in `pa_config.json` is false by default
 (`max_per_hour` caps the invitations the sweep sends, and its failed attempts, per hour; an enrolment of an existing account sends nothing and is not capped). Before switching it on, make sure the
@@ -537,6 +538,32 @@ make org-domain-add ENV=staging DOMAIN=nesta.org.uk ORG=Nesta
 Then set `enabled` to true and deploy. On production, do this only after the
 WAF (web application firewall) rate rule from task 064b is live.
 
+**Invite links.** An operator makes an invite link on the ops pages ("Invite
+links"): one organisation, optional cohorts, 1 to 10 email domains, a maximum
+number of uses and an end date. A person who uses Request access through the
+link gets an account without an operator. Things to know:
+
+- Links work only where the sweep runs, so only where `self_signup.enabled` is
+  true. With the switch off, a request that carries a code waits on the
+  Requests page like any other.
+- The ops service builds the link's web address from `PUBLIC_SITE_URL`, which
+  the infrastructure code sets to `https://{domain_name}` on the ops container.
+  The ops service does not start without it.
+- A request from a listed domain still gets its account when its link is
+  revoked, expired, full or unknown: it joins the listed organisation, not the
+  link's.
+- A request that fails for a passing reason (a Cognito throttle, an outage)
+  waits 15 minutes before the next try. Only one sweep run works at a time, also
+  when two ops tasks overlap during a deploy.
+- `max_per_hour` covers link accounts and listed-domain accounts together.
+- To stop one link, use Revoke on the page. To stop all of them, set
+  `self_signup.enabled` to false and deploy.
+- A link is never deleted from the page. Delete organisation removes the
+  organisation's links that are revoked and have no uses; any other link makes
+  it refuse.
+- "Many from a file" on Add person never turns a deactivated person back on. It
+  lists them as not added; add such a person with "One person" if you mean it.
+
 **Rollback, one step at a time.**
 
 - Email (SES): set `email.enabled` to false and deploy. The pool goes back to
@@ -550,8 +577,17 @@ WAF (web application firewall) rate rule from task 064b is live.
   reads the quota and cohort tables and writes the first-sign-in column, so it
   must be stopped, and the API image you start afterwards must be one from
   before task 065.
-- Self-signup: set `self_signup.enabled` to false and deploy. The sweep stops.
-  Its schema is removed only by the full downgrade above.
+- Self-signup and invite links: set `self_signup.enabled` to false and deploy.
+  The sweep stops, so listed domains and invite links both stop making
+  accounts. Requests keep arriving and wait. The 065 schema is removed only by
+  the full downgrade above.
+- Invite-link schema (last resort, **destroys data**: every link, every stored
+  code, and the record of which link made which account; ask the owner first):
+  stop both services, run `alembic downgrade 4a1927bf42cf` (the revision before
+  the invite-link migration `9c5cdd050525`; downgrade any later migration
+  first), then start an image from before invite links. A code rollback alone
+  needs no downgrade: the new columns are nullable and older code does not
+  name them.
 
 A rollback never drops a table while a service that reads it is running.
 
@@ -1056,7 +1092,7 @@ app's own host.
 | `img-src` | `'self' data: blob:` | Upload previews (`blob:`) and theory-of-change image exports (`data:`). |
 | `font-src` | `'self'`, plus `https://static.captcha.awswaf.com` when the CAPTCHA is on | The self-hosted fonts under `/fonts/`; the font files that the CAPTCHA stylesheet names. |
 | `media-src` | `'self' data:`, only when the CAPTCHA is on | The audio puzzle plays its clip from a `data:` address. Without the CAPTCHA, `default-src` covers media. |
-| `connect-src` | `'self'`, `https://<backend_subdomain>.<domain_name>`, `https://cognito-idp.<aws_region>.amazonaws.com`, `https://<cognito_domain_prefix>.auth.<aws_region>.amazoncognito.com`, plus the same three regional CAPTCHA hosts as `script-src` when the CAPTCHA is on | The API (including the progress stream); the Cognito sign-in settings; the Cognito token exchange and refresh; the CAPTCHA's own calls (`problem` and `verify` on the captcha host; `inputs`, `mp_verify`, `telemetry` and `voucher` on the token host; `captcha-sdk` in case the script fetches from its own address). |
+| `connect-src` | `'self'`, `https://<backend_subdomain>.<domain_name>`, `https://cognito-idp.<aws_region>.amazonaws.com`, `https://<cognito_domain_prefix>.auth.<aws_region>.amazoncognito.com`, plus the same three regional CAPTCHA hosts as `script-src` when the CAPTCHA is on | The API (including the progress stream); the Cognito sign-in settings; the Cognito token exchange and refresh; the CAPTCHA's own calls (`problem` and `verify` on the captcha host; `inputs`, `mp_verify`, `telemetry` and `voucher` on the token host; `captcha-sdk` in case the script fetches from its own address). When `posthog_host` is set, also `https://eu.i.posthog.com` (analytics events) and `https://eu-assets.i.posthog.com` (the settings that the PostHog browser library reads). |
 | `frame-src` | `'self'`, the Cognito hosted domain | The sign-in library's hidden-frame fallback: the frame opens the Cognito domain, which sends it back to our own address. |
 | `frame-ancestors` | `'self'` | Who may show our page in a frame (same as `X-Frame-Options`). |
 | `form-action` | `'self'` | Where a form may post. |
@@ -1157,8 +1193,8 @@ account; this is the first).
 ### Sign-in: authenticator codes, branded page, own address (task 064d)
 
 ADR 0049. One block in `infra/pa_config.json` under `policy_atlas_config`
-turns each part on. With no block, nothing changes (production today; a test
-compares production's template with a saved copy).
+turns each part on. With no block, nothing changes (a test compares a template
+built without the block with a saved copy).
 
 ```json
 "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.v3.policyatlas.uk"}
@@ -1197,7 +1233,7 @@ compares production's template with a saved copy).
 > Lost or changed your phone? Contact <support> and we will reset it.
 
 **After the deploy.** The change phases in: a session that was open keeps
-working until its refresh token runs out (at most 30 days). Admins and ops
+working until its refresh token runs out (at most 14 days). Admins and ops
 users should sign out and in again at once, so the stronger sign-in applies to
 the accounts that matter most. Then run the live checks in
 `docs/tasks/064d-mfa/contract.md` § Acceptance checks.
@@ -1246,6 +1282,71 @@ block to the `prod` section and deploy.
 **Cost.** Nil beyond today's Essentials plan. The certificate and the custom
 domain are free.
 
+### Announcement email from the ops pages (task 068a)
+
+ADR 0051. An operator writes an email on the ops pages and the ops server sends it
+through SES (Amazon Simple Email Service) to people who have an account. Three switches
+in the `email` block of `infra/pa_config.json` turn the parts on:
+
+```json
+"email": {"enabled": true, "announcements": true, "pictures": true,
+          "reply_to": "policyatlas@nesta.org.uk", "...": "..."}
+```
+
+| Key | What it does |
+|---|---|
+| `enabled` | It exists already (Cognito's email through SES). It now also adds the DMARC record `_dmarc.<sender domain>` with `v=DMARC1; p=none`. DMARC is the DNS entry that tells other mail servers what to do with email that falsely claims to come from our domain; `p=none` only asks for reports and blocks nothing. |
+| `pictures` | A private bucket for announcement pictures. The site's CloudFront distribution serves it at `/email-images/*`. Anyone with a picture's link can open it. |
+| `announcements` | The ops server may send from `updates@<sender domain>` and read the SES suppression list (the addresses that bounced or marked our email as spam). The ops container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO` and `PUBLIC_API_URL` (it always has `PUBLIC_SITE_URL`, which invite links also use). With `pictures` also true it may add pictures and gets `ANNOUNCEMENT_IMAGE_BUCKET`. |
+| `problem_reports` | The public API may send from `updates@<sender domain>`, to email a copy of each "Report a problem" to the `reply_to` inbox and, on request, to the user who sent it. The API container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL`. It gets no access to the suppression list or to pictures. With this false, a report is stored and not emailed. (ADR 0051, amendment of 2026-12-03.) |
+| `reply_to` | Where a reply to an announcement goes. Every recipient sees this address. It is also the inbox that gets every problem report. |
+
+Both switches are true in both environments, so an environment can send from its first
+deploy of this code. With `announcements` false the send routes answer 503 and the ops
+pages cannot send. No address at the product domain
+receives email: a reply goes to `reply_to`.
+
+**Order of steps, for staging first and then production.**
+
+1. Checks by hand. Stop if one fails.
+   ```bash
+   aws sesv2 get-account --region eu-west-2
+   aws sesv2 get-email-identity --email-identity <sender domain> --region eu-west-2
+   ```
+   - `ProductionAccessEnabled` is true.
+   - `SuppressionAttributes.SuppressedReasons` holds `BOUNCE` and `COMPLAINT`.
+   - `SendQuota.MaxSendRate` is above 10 (the sender sends at most 10 emails a second, and
+     sign-in email from Cognito uses the same rate).
+   - The identity shows `DkimAttributes.Status` as `SUCCESS`. DKIM is the signature that
+     lets a mail server check that an email really comes from our domain.
+   - Look up the parent domain's DMARC record (DMARC is explained in the table above):
+     `dig +short TXT _dmarc.<parent domain>`. The new `_dmarc.<sender domain>` record
+     (`p=none`) replaces the parent's policy for the sender domain.
+2. Deploy the code, the migration and the infrastructure in one go. Stop both services,
+   migrate, start, as for every migration (see § 4). This deploy adds the DMARC record,
+   the picture bucket with its `/email-images/*` path, the send permission and the ops
+   settings. The picture bucket is kept for ever once it exists.
+3. Deploy production only after staging passed the live checks in step 4, the checks in
+   step 1 passed on the production account, and the Data Protection Officer's approval is
+   recorded. Production can send from that deploy on.
+4. Run the live checks of the task (contract § Acceptance checks, 1 to 4, 6, 7 and 9).
+   Check 2 uses the mail program's own Unsubscribe button: the mail provider's server
+   posts to `https://api.<domain>/api/v1/unsubscribe?token=…` with no sign-in, through
+   the firewall. If it fails, look in the firewall log group
+   `aws-waf-logs-policy-atlas-v3` for the blocked request before you change anything.
+
+**What an operator must know.**
+
+- "Sent" means SES accepted the email. There is no delivery or open tracking.
+- A row that shows "Not confirmed" belongs to an email that was in flight when the ops
+  server stopped. The server never sends it again, so nobody gets two copies. If it
+  matters, send a new announcement to that one person.
+- When the ops server starts, it finishes any send that still has waiting rows.
+- Every announcement leaves out people who are deactivated, people with no email
+  address, and addresses on the suppression list (they bounced or marked our email as
+  spam). A product update also leaves out people who unsubscribed or have not signed
+  in yet. A service notice reaches everyone else who was chosen.
+
 ## 5. Env & secret map
 
 Generated from `settings.py`'s required/optional calls plus the direct
@@ -1285,6 +1386,8 @@ fixture corpus are intentionally omitted from the deployed task.
 | `POLICY_ATLAS_INGEST_QUEUE_URL` | stack value: the ingest queue's URL | backend ingest stage (task 057) |
 | `POLICY_ATLAS_FIXTURE_CORPUS` | omitted (development/test fixture override) | `evidence_search/sourcing/ingest_full_text.py` |
 | `POLICY_ATLAS_SEARCH_CACHE_TTL_S` | omitted (development tuning; application default) | `evidence_search/sourcing/search_live.py` |
+| `POSTHOG_HOST` | config value: `posthog_host`, passed only when it is set (staging only today) | `api/settings.py` |
+| `POSTHOG_PROJECT_TOKEN` | Secrets Manager field: `policy_atlas_v3/app` `POSTHOG_PROJECT_TOKEN`, passed only when `posthog_host` is set. `scripts/deploy.sh` gives the same two values to the frontend build as `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` | `api/settings.py`, `frontend/src/lib/analytics.ts` |
 | `RUN_EXECUTOR_MAX` | config value: `backend.run_executor_max` | `api/settings.py` |
 | `RUNS_PER_USER` | config value: `backend.runs_per_user` (3 in both environments; task 064a, Q7): how many runs one person may have running at once; administrators are exempt | `api/settings.py` |
 | `TASK_QUOTA_PER_YEAR` | config value: `backend.task_quota_per_year` (50 in both environments; task 064a, Q8): how many tasks one person may create in a rolling 365 days; administrators are exempt | `api/settings.py` |
@@ -1411,6 +1514,13 @@ the CloudFront distribution). `scripts/deploy.sh` fetches them into
 like any other static asset. Binaries never enter the repo or the CDK asset tree
 in committable form — CI's font-guard stays green.
 
+The ops pages are a second build from the same `frontend/public/` folder, and
+the deploy builds them first. So the deploy fetches the fonts before that build
+too, and they ship inside the backend image under `ops-ui/fonts/`. If the ops
+pages show a fallback font and the console says "Failed to decode downloaded
+font", the bundle has no fonts: the ops service answered the font request with
+the page itself.
+
 ## 8. Rollback
 
 - **Task 033 (organisations): roll forward, not back.** The 033 migration's
@@ -1463,6 +1573,24 @@ in committable form — CI's font-guard stays green.
   the point. Lowering `backup_retention_days` again discards the backups older
   than the new value. The 12-character password minimum cannot be undone for
   people who already set a longer password, which is harmless.
+- **Task 068a (announcement email):** four independent rollbacks, in the order of how
+  much they undo.
+  - *Stop sending:* set `email.announcements` false and deploy. Leave `email.pictures`
+    true, so pictures in emails already sent keep working. The send routes answer 503;
+    the tables and the record of sent announcements stay.
+  - *Picture hosting:* set `email.pictures` false and deploy. The CloudFront path goes
+    and pictures in sent emails break. The bucket is kept (not deleted), but switching
+    back on creates a new, empty bucket: the old pictures stay broken unless someone
+    copies the objects across. Do this only if the path itself is the problem.
+  - *DMARC:* the record follows `email.enabled`. To remove only the record, delete the
+    `TxtRecord` in `infra/infra/components/email.py` and deploy.
+  - *Schema (last resort):* stop both services, `alembic downgrade a3c9e1f7b2d4`
+    through the § 6 tunnel, deploy the image from before this task. The downgrade drops
+    the three tables (`announcement`, `announcement_recipient`, `announcement_draft`):
+    the record of every announcement goes, and so does every unsent draft. It also
+    drops everyone's opt-out and unsubscribe token: links in emails already sent stop
+    working, and after a later upgrade people who unsubscribed are subscribed again. Tested on the test
+    database (`tests/core/test_migration_announcements.py`).
 - **Task 064b (firewall and CAPTCHA):** three levels, no data to restore.
   `waf.mode: count` undoes a block without removing anything; `waf.captcha:
   false` removes the CAPTCHA rule and the puzzle; `waf.enabled: false` removes

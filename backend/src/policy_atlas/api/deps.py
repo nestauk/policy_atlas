@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, cast
 
 import structlog
-from fastapi import Request
+from fastapi import HTTPException, Request
+from langfuse import Langfuse
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.auth import get_current_user, get_optional_user
@@ -23,11 +24,13 @@ from policy_atlas.core.embeddings import (
 )
 from policy_atlas.core.model_routes import live_api_key, route
 from policy_atlas.core.uploads import UploadStore, store_from_env
+from policy_atlas.evidence_search.sourcing.search_live import OpenAlexLiveBackend
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
     GroundingJudgeBackend,
     OpenAIGroundingJudgeBackend,
     StubGroundingJudgeBackend,
 )
+from policy_atlas.ops.mail import Mailer, MailSettings
 from policy_atlas.runtime.agent import live_task_agent_and_backends
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
@@ -124,6 +127,131 @@ def get_identity(request: Request) -> Identity:
     """
     return cast(Identity, request.app.state.identity)
 
+
+def require_feedback(element: str) -> Callable[[Request], None]:
+    """Build a route dependency that hides a feedback element when its flag is off.
+
+    Args:
+        element: A name from ``settings.FEEDBACK_ELEMENTS``.
+
+    Returns:
+        A dependency that raises a 404 when the element is off, so the API
+        surface with the flag off is the same as before the element.
+    """
+
+    def check(request: Request) -> None:
+        """Raise a 404 when the element's flag is off."""
+        if element not in get_settings(request).feedback_elements:
+            raise HTTPException(status_code=404, detail="Not found")
+
+    return check
+
+
+def get_langfuse_client() -> Langfuse | None:
+    """Return the Langfuse client that mirrors feedback events as scores.
+
+    Returns:
+        The client, or None when the Langfuse keys are unset. Tests override
+        this seam with a fake client to assert the score call.
+    """
+    return tracing.get_langfuse()
+
+
+def get_paper_lookup() -> OpenAlexLiveBackend | None:
+    """Return the OpenAlex client that resolves a reported missing paper.
+
+    Data source: OpenAlex Works API (publisher: OurResearch; worldwide coverage).
+
+    Returns:
+        The live client when the API runs live and ``OPENALEX_API_KEY`` is
+        set, else None. With None, only an identifier (a DOI or an OpenAlex
+        address) or an exact title of a task document resolves. Tests
+        override this seam with a fake.
+    """
+    key = os.environ.get("OPENALEX_API_KEY")
+    if not _live() or not key:
+        return None
+    return OpenAlexLiveBackend(key, email=os.environ.get("OPENALEX_EMAIL"))
+
+
+def get_optional_mailer(request: Request) -> Mailer | None:
+    """Return the mailer the operations lifespan built, or ``None``.
+
+    Args:
+        request: Incoming request whose application may own a mailer.
+
+    Returns:
+        The mailer, or ``None`` when the sender settings are absent.
+    """
+    return cast("Mailer | None", getattr(request.app.state, "mailer", None))
+
+
+def get_optional_mail_settings(request: Request) -> MailSettings | None:
+    """Return the email settings the lifespan built, or ``None``.
+
+    Args:
+        request: Incoming request whose application may own the settings.
+
+    Returns:
+        The sender, reply and public addresses, or ``None`` when any is unset.
+    """
+    return cast("MailSettings | None", getattr(request.app.state, "mail_settings", None))
+
+
+def get_mailer(request: Request) -> Mailer:
+    """Return the mailer the operations lifespan built.
+
+    Args:
+        request: Incoming request whose application may own a mailer.
+
+    Returns:
+        The mailer.
+
+    Raises:
+        HTTPException: 503 when the sender settings are absent, so no mailer exists.
+    """
+    mailer = get_optional_mailer(request)
+    if mailer is None:
+        raise HTTPException(503, "email sending is not configured")
+    return mailer
+
+
+def get_mail_settings(request: Request) -> MailSettings:
+    """Return the announcement email settings the operations lifespan built.
+
+    Args:
+        request: Incoming request whose application may own the settings.
+
+    Returns:
+        The sender, reply and public addresses.
+
+    Raises:
+        HTTPException: 503 when the sender settings are absent.
+    """
+    mail_settings = getattr(request.app.state, "mail_settings", None)
+    if mail_settings is None:
+        raise HTTPException(503, "email sending is not configured")
+    return cast(MailSettings, mail_settings)
+
+
+def get_announcement_image_store(request: Request) -> UploadStore:
+    """Where announcement pictures go: the store the operations lifespan built.
+
+    Tests override this.
+
+    Args:
+        request: Incoming request whose application may own the store.
+
+    Returns:
+        The store.
+
+    Raises:
+        HTTPException: 503 when neither a bucket nor local development applies.
+    """
+    store = getattr(request.app.state, "announcement_image_store", None)
+    if store is None:
+        raise HTTPException(503, "picture storage is not configured")
+    return cast(UploadStore, store)
 
 
 def get_engine(request: Request) -> Engine:
@@ -299,10 +427,13 @@ __all__ = [
     "get_optional_user",
     "get_engine",
     "get_executor",
+    "get_langfuse_client",
+    "get_paper_lookup",
     "get_grounding_judge_backend",
     "get_agent_backend",
     "get_task_agent_backend",
     "get_runner_backends",
     "runner_backends_for",
     "get_settings",
+    "require_feedback",
 ]

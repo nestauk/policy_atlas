@@ -7,13 +7,15 @@ and each test sees the exact request body the SDK sent, with its timeout.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+import threading
+from collections.abc import Callable, Generator, Iterator
 from typing import Any, cast
 
 import httpx
 import openai
 import pytest
 from openai.types.responses.response import IncompleteDetails
+from posthog.ai.stream import _StreamWrapper
 from pydantic import BaseModel
 from structlog.testing import capture_logs
 
@@ -22,6 +24,7 @@ from policy_atlas.core.openai_client import (
     AnswerCutOff,
     ModelRefusal,
     ModelTurn,
+    TextStream,
     ToolCall,
     parse_structured,
     send_turn,
@@ -290,6 +293,90 @@ def test_parse_structured_refusal_raises_model_refusal() -> None:
     assert caught.value.label == "test parse"
 
 
+def _parse_streamed(client: openai.OpenAI) -> Any:
+    return parse_structured(
+        client,
+        messages=[{"role": "user", "content": "say hi"}],
+        response_format=_Answer,
+        usage_event="test.usage",
+        label="test parse",
+        model="gpt-test",
+        reasoning_effort="none",
+        prompt_cache="auto",
+        timeout_s=20,
+        stream=True,
+        max_completion_tokens=100,
+    )
+
+
+def test_a_streamed_structured_call_gathers_its_pieces_into_the_same_answer() -> None:
+    whole = _Answer(text="hi there").model_dump_json()
+    pieces = [whole[:5], whole[5:11], whole[11:]]
+    client, sent = _client(_streaming(text_stream_events(pieces, usage=_USAGE)))
+    plain_client, plain_sent = _client(
+        lambda: httpx.Response(200, json=structured_response(_Answer(text="hi there")).to_dict())
+    )
+
+    with capture_logs() as logs:
+        parsed, usage = _parse_streamed(client)
+
+    plain, _usage = parse_structured(
+        plain_client,
+        messages=[{"role": "user", "content": "say hi"}],
+        response_format=_Answer,
+        usage_event="test.usage",
+        label="test parse",
+        model="gpt-test",
+        reasoning_effort="none",
+        prompt_cache="auto",
+        timeout_s=20,
+        max_completion_tokens=100,
+    )
+    assert parsed == plain == _Answer(text="hi there")
+    assert usage == _TOKENS
+    assert [entry["event"] for entry in logs] == ["test.usage"]
+    assert sent[0].pop("stream") is True
+    assert sent == plain_sent
+
+
+def test_a_streamed_structured_call_cut_off_raises_answer_cut_off_and_logs_usage() -> None:
+    client, _sent = _client(
+        _streaming(text_stream_events(['{"text": ', '"h'], ending="incomplete", usage=_USAGE))
+    )
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff) as caught:
+        _parse_streamed(client)
+    assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
+    assert [entry["event"] for entry in logs] == ["test.usage"]
+    assert not tracing._retryable(caught.value)
+
+
+class _SilentAfter(httpx.SyncByteStream):
+    """Server-sent events, then a wait past the read timeout."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self._events = events
+
+    def __iter__(self) -> Iterator[bytes]:
+        for event in self._events:
+            yield f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+        raise httpx.ReadTimeout("no piece within the timeout")
+
+
+def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_not_tried_again_here(
+) -> None:
+    events = [event.to_dict() for event in text_stream_events(['{"text": '], usage=_USAGE)[:-1]]
+    client, _sent = _client(
+        lambda: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=_SilentAfter(events)
+        )
+    )
+
+    with pytest.raises(httpx.ReadTimeout) as caught:
+        _parse_streamed(client)
+    assert not tracing._retryable(caught.value)
+
+
 def test_send_turn_cut_off_raises_answer_cut_off() -> None:
     client, _sent = _client(
         lambda: httpx.Response(200, json=cut_off_response("half", usage=_USAGE).to_dict())
@@ -351,6 +438,44 @@ def test_close_stops_a_stream_quietly() -> None:
     assert next(pieces) == "a"
     stream.close()
     assert list(pieces) == []
+
+
+def test_close_from_another_thread_ends_a_posthog_wrapped_stream() -> None:
+    """With PostHog on, the stream is PostHog's generator wrapper; cancel must still work.
+
+    The reader is inside the generator when ``close`` comes from this thread.
+    Python refuses to close a running generator (ValueError); the SDK stream
+    must be closed all the same, and ``close`` must not raise.
+    """
+    reading = threading.Event()
+    closed = threading.Event()
+
+    class _SdkStream:
+        def __iter__(self) -> Iterator[Any]:
+            reading.set()
+            closed.wait(timeout=5)
+            return iter(())
+
+        def close(self) -> None:
+            closed.set()
+
+    sdk_stream = _SdkStream()
+
+    def tracked() -> Generator[Any, None, None]:
+        yield from sdk_stream
+
+    stream = TextStream(_StreamWrapper(tracked(), stream=sdk_stream), label="test")
+    pieces: list[str] = []
+    reader = threading.Thread(target=lambda: pieces.extend(stream))
+    reader.start()
+    assert reading.wait(timeout=5)
+
+    stream.close()
+    reader.join(timeout=5)
+
+    assert closed.is_set()
+    assert not reader.is_alive()
+    assert pieces == []
 
 
 def test_a_failed_answer_raises_a_provider_error_with_its_message() -> None:

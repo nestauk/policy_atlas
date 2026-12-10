@@ -21,6 +21,7 @@ from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
+    FEATURE_KEYS,
     capability_run,
     option_membership,
     project_membership,
@@ -39,11 +40,17 @@ SCOPING_TASK_QUESTION = "What could reduce the number of young people not in wor
 def api_client(
     tmp_path: Path,
     overrides: dict[Callable[..., object], Callable[..., object]] | None = None,
+    feedback_elements: frozenset[str] = frozenset(),
+    settings_values: dict[str, Any] | None = None,
 ) -> Iterator[tuple[TestClient, dict[str, str], dict[str, str]]]:
     """Yield an application client and bearer headers for two distinct users.
 
     Args:
         tmp_path: Per-test temporary directory for a development issuer key.
+        overrides: Dependency overrides for the application.
+        feedback_elements: The in-app feedback elements that are on. Every
+            element is off by default, as in a deployment.
+        settings_values: Other fields of ``Settings``, by name.
 
     Yields:
         Client plus owner and other-user authorization headers.
@@ -56,6 +63,11 @@ def api_client(
         init(key_dir),
         "http://app.example.test",
         os.environ["DATABASE_URL"],
+        feedback_elements=feedback_elements,
+        # Every feature on, as in `make dev`; the server's own default is
+        # Evidence search only.
+        features_on=frozenset(FEATURE_KEYS),
+        **(settings_values or {}),
     )
     # Unique subs per client: the test DB is shared across the suite, and
     # owner-scoped listings would otherwise see other tests' tasks.
@@ -175,16 +187,16 @@ def to_ready(
     *,
     fresh: bool = True,
 ) -> dict[str, Any]:
-    """Drive the stub scoping conversation to a ready plan in four turns.
+    """Drive the stub scoping conversation to a ready plan in three turns.
 
-    The turns are: question, target, depth, then the risk appetite.
+    The turns are: question, target, then the risk appetite.
 
     Args:
         fresh: The conversation starts here, so each turn's part (settings,
-            then depth) is checked; pass ``False`` after earlier turns.
+            then appetite) is checked; pass ``False`` after earlier turns.
 
     Returns:
-        The fourth turn's body, whose plan is ready.
+        The third turn's body, whose plan is ready.
     """
     first = task_agent_turn_ok(client, headers, task_id, "Young people are not getting into work.")
     second = task_agent_turn_ok(client, headers, task_id, "16 to 24 year olds")
@@ -192,13 +204,7 @@ def to_ready(
         assert first["scoping_plan"]["ready"] is False
         assert first["part"]["id"] == "settings"
         assert second["scoping_plan"]["ready"] is False
-        assert second["part"]["id"] == "depth"
-    third = task_agent_turn_ok(
-        client, headers, task_id, "[confirm part=depth option=standard_pass]"
-    )
-    if fresh:
-        assert third["scoping_plan"]["ready"] is False
-        assert third["part"]["id"] == "appetite"
+        assert second["part"]["id"] == "appetite"
     ready = task_agent_turn_ok(
         client, headers, task_id, "[confirm part=appetite option=appetite_mostly]"
     )

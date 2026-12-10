@@ -38,7 +38,9 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         1, "done 1.4: toc item searches dispatch and join in their own branch beside it"
     ),
     ("api/routers/runs.py", "_dispatch_run"): (
-        1, "done 1.3: the draft → check follow-on (S4); longlist follow-on stays OS-only"
+        2,
+        "done 1.3: the draft → check follow-on (S4); the longlist and assessment "
+        "follow-ons stay OS-only",
     ),
     ("api/routers/task_agent.py", "get_plan"): (1, "done 1.3: a ToC branch before it"),
     ("api/routers/task_agent.py", "patch_plan"): (
@@ -65,7 +67,14 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("api/longlist_actions.py", "admit_longlist_action"): (1, "OS-only route: ToC refused"),
     ("api/longlist_start.py", "admit_and_mint"): (1, "OS-only route: ToC refused"),
     ("api/longlist_start.py", "longlist_walk_exists"): (1, "OS-only: longlist walks"),
+    ("api/assessment_start.py", "_admit"): (1, "OS-only: ToC refused (not_scoping)"),
+    ("api/assessment_start.py", "follow_on_assessment"): (
+        1, "OS-only: only a longlist or shortlist walk is followed by an assessment"
+    ),
     ("api/longlist_turns.py", "read_longlist_surface"): (1, "OS-only: ToC has no longlist"),
+    ("api/answer_core.py", "answer_over_scope"): (
+        1, "OS-only: a ToC task's chat keeps passage search; its walks still embed"
+    ),
     ("api/routers/check_ins.py", "respond_to_check_in"): (1, "OS-only: a toc walk never pauses"),
     ("api/routers/task_agent.py", "_dispatch_gate_turn"): (2, "OS-only: the baseline gate"),
     ("api/routers/task_agent.py", "_propose_patch_designs"): (1, "OS-only: option designs"),
@@ -84,6 +93,14 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/scoping_plan.py", "compose_scoping"): (1, "OS composer"),
     ("runtime/task_agent_scoping.py", "read_baseline_state"): (3, "OS module"),
     ("runtime/task_agent_scoping.py", "baseline_built_from"): (1, "OS module"),
+    ("api/routers/feedback.py", "_use_target"): (
+        1, "use-intent: OS takes the comparison report only; ToC has its own branch (the task)"
+    ),
+    ("api/rated_outputs.py", "rated_section"): (
+        2,
+        "a rating of a report section: ES and the OS comparison report have sections; a ToC "
+        "has none and is 404 (its rated output is the link, rated_toc_link)",
+    ),
 }
 
 

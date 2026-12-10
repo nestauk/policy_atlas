@@ -216,6 +216,11 @@ ops_desired_count = ops.get("desired_count")
 if ops_desired_count not in (0, 1):
     raise SystemExit("FAIL: ops.desired_count must be 0 or 1")
 
+# PostHog (product analytics) is on when the environment names its host.
+posthog_host = app.get("posthog_host", "-")
+if not isinstance(posthog_host, str) or not posthog_host:
+    raise SystemExit("FAIL: posthog_host must be a non-empty string, or absent")
+
 values = [
     regions.pop(),
     public_domain,
@@ -227,13 +232,14 @@ values = [
     ops_subdomain,
     ops_allowlist_parameter,
     str(ops_desired_count),
+    posthog_host,
 ]
 if any("\t" in value or "\n" in value for value in values):
     raise SystemExit("FAIL: deployment config values may not contain tabs or newlines")
 print("\t".join(values))
 PY
 )"
-IFS=$'\t' read -r DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN WAF_CAPTCHA OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT <<< "$deploy_config"
+IFS=$'\t' read -r DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN WAF_CAPTCHA OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT POSTHOG_HOST <<< "$deploy_config"
 readonly DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT
 readonly API_BASE_URL="https://${BACKEND_SUBDOMAIN}.${PUBLIC_DOMAIN}"
 readonly OPS_DOMAIN="${OPS_SUBDOMAIN}.${PUBLIC_DOMAIN}"
@@ -511,6 +517,13 @@ run_cdk() {
     PATH="$REPO_ROOT/infra/.venv/bin:$PATH" npx cdk@2.1133.0 "$@" --require-approval never
 }
 
+# The version that in-app feedback stores on each event: the nearest git tag,
+# else the short commit id. The API gets it as POLICY_ATLAS_VERSION and the
+# frontend build as VITE_PA_VERSION.
+pa_version() {
+    git -C "$REPO_ROOT" describe --tags --always --dirty
+}
+
 deploy_all_stacks() {
     local analytics_context=() ops_context
     if [[ "$METABASE_ALLOWLIST_PARAMETER" != "-" ]]; then
@@ -526,6 +539,7 @@ deploy_all_stacks() {
         # The `${array[@]+...}` form keeps an empty array safe under `set -u`
         # on the macOS bash 3.2 operators run this from.
         run_cdk deploy -c "env_name=${ENV_NAME}" -c stage=all \
+            -c "pa_version=$(pa_version)" \
             ${analytics_context[@]+"${analytics_context[@]}"} \
             ${ops_context[@]+"${ops_context[@]}"} --all
     )
@@ -829,6 +843,35 @@ apply_waf_captcha_values() {
     fi
 }
 
+# Give the frontend build its PostHog values, or none. The token is the field
+# POSTHOG_PROJECT_TOKEN of the app secret, and it is read before anything touches
+# AWS state: the API task names the same field, and ECS refuses to start a task
+# whose secret lacks a field it names. The unset matters for the same reason as
+# the CAPTCHA values above.
+apply_posthog_values() {
+    local token
+
+    if [[ "$POSTHOG_HOST" == "-" ]]; then
+        unset VITE_POSTHOG_PROJECT_TOKEN VITE_POSTHOG_HOST
+        return 0
+    fi
+    if ! token="$(aws secretsmanager get-secret-value \
+        --region "$DEPLOY_REGION" \
+        --secret-id "$APP_SECRET_NAME" \
+        --query SecretString \
+        --output text | python3 -c '
+import json
+import sys
+
+print(json.load(sys.stdin).get("POSTHOG_PROJECT_TOKEN") or "")
+')" || [[ -z "$token" ]]; then
+        fail "app secret ${APP_SECRET_NAME} needs the field POSTHOG_PROJECT_TOKEN, because pa_config.json sets posthog_host (infra/DEPLOYMENT.md § 2)"
+    fi
+    export VITE_POSTHOG_PROJECT_TOKEN="$token"
+    export VITE_POSTHOG_HOST="$POSTHOG_HOST"
+    echo "PASS: resolved the PostHog project token for ${POSTHOG_HOST}"
+}
+
 # Resolve and validate everything publish_frontend needs. Called from
 # common_tail BEFORE the outage-inducing steps: a
 # publish-config problem discovered after stop→migrate would strand a stale
@@ -846,19 +889,22 @@ resolve_frontend_publish_config() {
     require_value "fonts bucket SSM export" "$FONTS_BUCKET"
     require_value "CloudFront distribution SSM export" "$DISTRIBUTION_ID"
     export VITE_API_BASE_URL VITE_OIDC_AUTHORITY VITE_OIDC_CLIENT_ID
-    # Options scoping is built up to the longlist only. Show it on staging for
-    # colleagues to test; keep it hidden (listed as planned) in production
-    # until shortlist + assessment land. Drop this once the capability is done.
-    # Theory of change likewise: on staging only, while the API's
-    # POLICY_ATLAS_THEORY_OF_CHANGE (infra/pa_config.json) is on there too.
-    if [[ "$ENV_NAME" == "staging" ]]; then
-        export VITE_OPTIONS_SCOPING=1
-        export VITE_THEORY_OF_CHANGE=1
-    fi
+    # In-app feedback: the frontend shows the elements that the API has on.
+    # One value in infra/pa_config.json feeds both sides.
+    VITE_FEEDBACK="$(python3 -c '
+import json, sys
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+print(config[sys.argv[2]]["policy_atlas_config"]["backend"].get("feedback", ""))
+' "$REPO_ROOT/infra/pa_config.json" "$ENV_NAME")"
+    VITE_PA_VERSION="$(pa_version)"
+    export VITE_FEEDBACK VITE_PA_VERSION
 }
 
-publish_frontend() {
-    local font_file invalidation_id
+# Copy the licensed font files from their private bucket into the frontend's
+# public folder, where a build picks them up. Both builds need them: the public
+# app and the ops pages. A second call copies nothing new.
+fetch_fonts() {
+    local font_file
 
     aws s3 sync "s3://${FONTS_BUCKET}/" "$REPO_ROOT/frontend/public/fonts/"
     if ! font_file="$(find "$REPO_ROOT/frontend/public/fonts" -type f -print -quit)"; then
@@ -867,6 +913,12 @@ publish_frontend() {
     if [[ -z "$font_file" ]]; then
         fail "fonts sync completed but frontend/public/fonts is empty"
     fi
+}
+
+publish_frontend() {
+    local invalidation_id
+
+    fetch_fonts
 
     (
         cd "$REPO_ROOT/frontend"
@@ -891,6 +943,9 @@ publish_frontend() {
 }
 
 build_ops_pages() {
+    # Without the fonts the bundle has no /fonts/ folder, and the ops service
+    # answers each font request with the page itself.
+    fetch_fonts
     (
         cd "$REPO_ROOT/frontend"
         pnpm install --frozen-lockfile
@@ -1028,6 +1083,16 @@ if [[ "${PA_DEPLOY_WAF_KEYS_ONLY:-}" == "1" ]]; then
     exit 0
 fi
 
+# The same harness for the PostHog values. It may override the host so the tests
+# cover both cases whatever the committed config says.
+if [[ "${PA_DEPLOY_POSTHOG_ONLY:-}" == "1" ]]; then
+    POSTHOG_HOST="${PA_DEPLOY_GUARD_POSTHOG_HOST:-$POSTHOG_HOST}"
+    apply_posthog_values
+    echo "VITE_POSTHOG_HOST=${VITE_POSTHOG_HOST:-}"
+    echo "VITE_POSTHOG_PROJECT_TOKEN=${VITE_POSTHOG_PROJECT_TOKEN:-}"
+    exit 0
+fi
+
 # The same kind of harness for the migration waiter: runs the real
 # wait-and-exit-code steps of run_migrations against a task ARN and cluster the
 # caller supplies, so scripts/test_deploy_migration_wait.sh can drive them with a
@@ -1060,6 +1125,7 @@ fi
 # state, so a missing key or permission fails with nothing changed. Both
 # bootstrap and update publish the frontend, so both need them.
 apply_waf_captcha_values
+apply_posthog_values
 prepare_ops_deploy
 
 if [[ "$mode" == "bootstrap" ]]; then

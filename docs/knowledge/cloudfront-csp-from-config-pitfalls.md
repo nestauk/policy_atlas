@@ -63,3 +63,8 @@ synth accepts tokens, and a wrong override flag still produces a valid policy.
   deliberate violation to prove the console reports at all.
 - A console edit of the policy is not undone by a deploy that leaves the policy unchanged;
   see [noop-deploys-dont-reassert-template-pins](noop-deploys-dont-reassert-template-pins.md).
+- The ops pages' policy comes from the same `content_security_policy` function
+  (`infra/infra/policy_atlas_stack.py`, `OPS_CONTENT_SECURITY_POLICY`): `img-src 'self' data:
+  blob:`. It does not allow the public site's origin, so an ops page cannot show a picture
+  stored for an announcement email. The compose preview shows the browser's own copy (a
+  `blob:` address), and the result page shows the picture's description instead.
