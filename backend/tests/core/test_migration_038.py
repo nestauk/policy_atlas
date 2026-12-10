@@ -367,6 +367,8 @@ def _write_deploy_window_rows(engine: Engine, ids: dict[str, uuid.UUID]) -> None
                 session_id=None,
                 started_at=now(),
                 ended_at=None,
+                # A child of the seeded walk: a task holds one active parentless walk.
+                parent_capability_run_id=ids["walk_id"],
             )
         )
         conn.execute(

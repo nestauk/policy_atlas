@@ -225,7 +225,7 @@ def baseline_built_from(conn: Connection, task_id: uuid.UUID) -> int | None:
         )
         .where(capability_run.c.task_id == task_id)
         .where(capability_run.c.capability == OPTIONS_SCOPING)
-        .where(capability_run.c.status.notin_(("running", "paused")))
+        .where(capability_run.c.status.notin_(("queued", "running", "paused")))
         .order_by(capability_run.c.started_at.desc())
         .limit(1)
     ).scalars().first()

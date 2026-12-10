@@ -1659,6 +1659,12 @@ def test_an_added_option_reads_its_own_search_until_the_next_build(conn: Connect
             plan_id=walk.plan_id,
         )
     )
+    # The verb *add* runs only once the longlist walk has ended (one active walk a task).
+    conn.execute(
+        capability_run.update()
+        .where(capability_run.c.capability_run_id == walk.walk_id)
+        .values(status="succeeded", ended_at=now())
+    )
     search_walk = uuid.uuid4()
     conn.execute(
         capability_run.insert().values(

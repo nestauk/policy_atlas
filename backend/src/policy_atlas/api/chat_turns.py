@@ -244,7 +244,7 @@ def _phase_one_turn(
     active_run = conn.execute(
         select(capability_run.c.capability_run_id)
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(("running", "paused")))
+        .where(capability_run.c.status.in_(("queued", "running", "paused")))
         .limit(1)
     ).scalar_one_or_none()
     if active_run is not None:

@@ -61,7 +61,7 @@ _RESOLVE = object()
 
 
 #: A walk that is still going: the admission fences and ``active_run`` read these.
-ACTIVE_WALK_STATUSES: tuple[str, ...] = ("running", "paused")
+ACTIVE_WALK_STATUSES: tuple[str, ...] = ("queued", "running", "paused")
 
 
 LimitKind = Literal["person", "cohort", "organisation", "default", "administrator"]
@@ -504,6 +504,7 @@ def _latest_run_out(
         capability_run_id=walk["capability_run_id"],
         status=walk["status"],
         started_at=walk["started_at"],
+        first_claimed_at=walk.get("first_claimed_at"),
         ended_at=walk["ended_at"],
         paused_seconds=paused_seconds,
         stage=stage,
@@ -684,6 +685,7 @@ def run_out(row: RowMapping | dict[str, Any]) -> RunOut:
         plan_version=row["plan_version"],
         status=row["status"],
         started_at=row["started_at"],
+        first_claimed_at=row.get("first_claimed_at"),
         ended_at=row["ended_at"],
         artefact_id=row.get("artefact_id"),
         parent_capability_run_id=row.get("parent_capability_run_id"),

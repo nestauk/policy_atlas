@@ -18,6 +18,7 @@ from .common import StageKey
 
 #: Run lifecycle status. Contract (spec § Runs).
 RunStatus = Literal[
+    "queued",
     "running",
     "paused",
     "succeeded",
@@ -26,6 +27,9 @@ RunStatus = Literal[
     "aborted",
     "interrupted",
 ]
+
+#: Why a queued run still waits for a worker (computed when read).
+WaitingReason = Literal["no_worker", "ceiling", "token_limit", "deploy"]
 
 #: A theory-of-change walk's kind: the draft, an
 #: uploaded theory's read, a check, or "Update the report".
@@ -90,8 +94,11 @@ class RunOut(BaseModel):
         task_id: Owning task.
         plan_id: Identity of the plan the run executes.
         plan_version: Plan version current at run creation.
-        status: Current run status.
-        started_at: When the run started executing.
+        status: Current run status. `queued` while it waits for a worker.
+        started_at: When the start was accepted.
+        first_claimed_at: When a worker first took the run, or `None` while
+            it is `queued`.
+        waiting_reason: Why a `queued` run still waits, or `None`.
         ended_at: When the run reached a terminal status, or `None` while
             still running or paused.
         paused_seconds: Seconds the run spent in finished pauses at
@@ -120,6 +127,8 @@ class RunOut(BaseModel):
     plan_version: int
     status: RunStatus
     started_at: datetime
+    first_claimed_at: datetime | None = None
+    waiting_reason: WaitingReason | None = None
     ended_at: datetime | None = None
     # A factory, as for a list field: the generated front-end type then has
     # the field as optional, so a client object without it is still valid.

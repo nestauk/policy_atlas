@@ -659,7 +659,7 @@ def archive_task_route(
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest in {"running", "paused"}:
+    if latest in {"queued", "running", "paused"}:
         raise ApiConflict("run_active", "the latest run is still active")
     # A run admitted but not yet inserted is invisible to the row check above —
     # consult the in-process dispatch reservation or archive can win that window

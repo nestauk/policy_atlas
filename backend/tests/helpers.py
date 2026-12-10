@@ -831,7 +831,7 @@ def seed_walk(
       with no row; the walk table carries no foreign key to the plan).
 
     A walk in a terminal status ends at ``ended_at`` (default: when it
-    started); a ``running`` or ``paused`` walk has not ended. ``with_run``
+    started); a ``queued``, ``running`` or ``paused`` walk has not ended. ``with_run``
     adds one ``runs`` row under the walk, in the walk's status.
     """
     from policy_atlas.core.schema import capability_run, task_plan
@@ -860,7 +860,7 @@ def seed_walk(
             created_at=scope_created_at,
         )
     walk_id = walk_id or uuid.uuid4()
-    ended = None if status in ("running", "paused") else (ended_at or started)
+    ended = None if status in ("queued", "running", "paused") else (ended_at or started)
     values: dict[str, Any] = {
         "capability_run_id": walk_id,
         "task_id": task_id,

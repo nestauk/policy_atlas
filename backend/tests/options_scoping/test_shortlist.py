@@ -23,7 +23,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.read_models.card_text import CardText
 from policy_atlas.core import events
-from policy_atlas.core.schema import evidence_scope, longlist_result, option
+from policy_atlas.core.schema import capability_run, evidence_scope, longlist_result, option
 from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
@@ -86,6 +86,14 @@ def _shortlist(
     """Run ``shortlist`` under its own shortlist-purpose intent record."""
     context: dict[str, Any] = {"suggest": True} if suggest else {}
     scope_id = walk._scope(SHORTLIST_PURPOSE, context)
+    # A task holds one active parentless walk: the walks before this one have ended.
+    walk.conn.execute(
+        update(capability_run)
+        .where(capability_run.c.task_id == walk.task_id)
+        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(capability_run.c.status.in_(("running", "paused")))
+        .values(status="succeeded", ended_at=now())
+    )
     run_id = walk.run(walk._walk(scope_id))
     summary = shortlist_scope(
         walk.conn,

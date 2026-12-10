@@ -402,7 +402,7 @@ def _end_child(
             update(capability_run)
             .where(capability_run.c.task_id == task_id)
             .where(capability_run.c.capability_run_id == child_id)
-            .where(capability_run.c.status.in_(("running", "paused")))
+            .where(capability_run.c.status.in_(("queued", "running", "paused")))
             .values(status=status, ended_at=datetime.now(UTC))
         ).rowcount
         if changed:
@@ -1139,7 +1139,7 @@ def _running_since_before(
                 select(capability_run.c.capability_run_id)
                 .where(capability_run.c.task_id == task_id)
                 .where(capability_run.c.capability_run_id.in_(child_ids))
-                .where(capability_run.c.status.in_(("running", "paused")))
+                .where(capability_run.c.status.in_(("queued", "running", "paused")))
                 .where(capability_run.c.started_at < cutoff)
             ).scalars()
         )
@@ -1169,7 +1169,7 @@ def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.
             .where(capability_run.c.task_id == task_id)
             .where(capability_run.c.capability_run_id == capability_run_id)
         ).scalar_one_or_none()
-    return status is not None and status not in ("running", "paused")
+    return status is not None and status not in ("queued", "running", "paused")
 
 
 def child_walk_cut_off_before_commit(
@@ -1224,7 +1224,7 @@ def child_walk_cut_off_before_commit(
         if isinstance(exc.orig, LockNotAvailable):
             return True
         raise
-    return status not in ("running", "paused")
+    return status not in ("queued", "running", "paused")
 
 
 def _ended(child: uuid.UUID, status: str | None) -> bool:

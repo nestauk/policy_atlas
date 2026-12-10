@@ -564,7 +564,7 @@ def _run_active(conn: Connection, task_id: uuid.UUID) -> bool:
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest in {"running", "paused"}:
+    if latest in {"queued", "running", "paused"}:
         return True
     from policy_atlas.api.routers.runs import dispatch_reserved
 

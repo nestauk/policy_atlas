@@ -531,6 +531,7 @@ def opened_run(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UU
         capability_run_id=row["capability_run_id"],
         status=row["status"],
         started_at=row["started_at"],
+        first_claimed_at=row["first_claimed_at"],
         ended_at=row["ended_at"],
     )
 

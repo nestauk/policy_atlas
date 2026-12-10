@@ -69,6 +69,8 @@ def test_planning_transcript_migration_downgrade_roundtrip(engine: Engine) -> No
             # 029: the unified conversation model additively attaches turns to
             # their Task Agent conversation (approved schema gate, strand 1).
             "conversation_id",
+            # The caller of a turn and the process that runs it.
+            "caller", "owner_process",
         }
     finally:
         command.upgrade(cfg, "head")

@@ -4354,7 +4354,7 @@ def _added_searches(
     ended = {
         oid: walk.evidence_scope_id
         for oid, walk in latest.items()
-        if walk.status not in ("running", "paused")
+        if walk.status not in ("queued", "running", "paused")
     }
     record_ids: dict[uuid.UUID, list[uuid.UUID]] = {}
     if ended:

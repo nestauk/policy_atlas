@@ -405,7 +405,8 @@ def _frames_for_row(
             "continuation.claimed": "running",
         }.get(event_type, payload.get("status"))
         if capability_run_id is None or status not in {
-            "running", "paused", "succeeded", "degraded", "failed", "aborted", "interrupted"
+            "queued", "running", "paused", "succeeded", "degraded", "failed", "aborted",
+            "interrupted",
         }:
             return []
         run_frame = RunStatusFrame(

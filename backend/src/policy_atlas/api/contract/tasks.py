@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .common import StageKey, reject_explicit_nulls
-from .runs import RunStatus
+from .runs import RunStatus, WaitingReason
 from .tenancy import Visibility
 
 #: Task lifecycle status. Contract (spec § Tasks; soft-delete only).
@@ -185,8 +185,12 @@ class LatestRun(BaseModel):
 
     Args:
         capability_run_id: Identity of the task's most recent run.
-        status: That run's current status.
-        started_at: When that run started executing.
+        status: That run's current status. `queued` while it waits for a
+            worker.
+        started_at: When that run's start was accepted.
+        first_claimed_at: When a worker first took that run, or `None` while
+            it is `queued`.
+        waiting_reason: Why a `queued` run still waits, or `None`.
         ended_at: When that run reached a terminal status, or `None` while
             still running or paused.
         paused_seconds: On `TaskOut.active_run` only: seconds that run spent
@@ -202,6 +206,8 @@ class LatestRun(BaseModel):
     capability_run_id: uuid.UUID
     status: RunStatus
     started_at: datetime
+    first_claimed_at: datetime | None = None
+    waiting_reason: WaitingReason | None = None
     ended_at: datetime | None = None
     # A factory, as for a list field: the generated front-end type then has
     # the field as optional, so a client object without it is still valid.

@@ -5946,7 +5946,7 @@ def _finish_run(
             cut_off = (
                 (is_child or is_option_search)
                 and walk is not None
-                and walk.status not in ("running", "paused")
+                and walk.status not in ("queued", "running", "paused")
             )
             if cut_off:
                 # The parent's join (or its end) cut this option search off and

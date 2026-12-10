@@ -1433,7 +1433,10 @@ def test_a_late_finish_never_overwrites_an_ended_option_search(
     try:
         plan = _longlist_plan("Own")
         task_id, scope_id, plan_id = _seed_longlist(engine, plan)
-        parent = _seed_walk(engine, task_id, scope_id, plan_id)
+        # The verb add's search starts only once the longlist walk has ended.
+        parent = _seed_walk(
+            engine, task_id, scope_id, plan_id, status="running" if parented else "succeeded"
+        )
         option_id = _seed_option(engine, task_id, "Own", "added_by_you")
         child = _targeted_walk(
             engine,

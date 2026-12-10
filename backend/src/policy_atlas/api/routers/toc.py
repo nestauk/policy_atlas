@@ -184,7 +184,7 @@ def check_status(walk: Row[Any] | None) -> CheckStatus:
     if walk is None:
         return "none"
     kind = (walk.context or {}).get(TOC_WALK_KEY)
-    if walk.status in ("running", "paused"):
+    if walk.status in ("queued", "running", "paused"):
         return "checking" if kind == TOC_WALK_CHECK else "drafting"
     if walk.status in ("succeeded", "degraded"):
         if kind == TOC_WALK_CHECK:

@@ -172,7 +172,7 @@ def _assessment_walk_active(conn: Connection, task_id: uuid.UUID) -> bool:
                 & (evidence_scope.c.task_id == capability_run.c.task_id),
             )
             .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.status.in_(("running", "paused")))
+            .where(capability_run.c.status.in_(("queued", "running", "paused")))
             .where(evidence_scope.c.purpose == ASSESSMENT_PURPOSE)
             .limit(1)
         ).first()

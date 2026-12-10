@@ -1835,7 +1835,7 @@ def patch_plan(
             conn.execute(
                 select(capability_run.c.status)
                 .where(capability_run.c.task_id == task_id)
-                .where(capability_run.c.status.in_(("running", "paused")))
+                .where(capability_run.c.status.in_(("queued", "running", "paused")))
                 .limit(1)
             ).scalar_one_or_none()
             is not None

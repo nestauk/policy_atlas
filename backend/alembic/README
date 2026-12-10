@@ -10,3 +10,6 @@ Database migrations, made with Alembic (a migration tool for SQLAlchemy).
 - To migrate your dev database, run this from backend/: uv run alembic upgrade head
   (make setup does this too). Alembic reads DATABASE_URL from the environment or backend/.env.
 - The tests migrate their own test database. The migration tests are in tests/core/.
+- Each new revision states `compatible_with_previous = True` or `False` at module level: can
+  the release before it run on the schema it makes? The deploy script takes the rolling path
+  only when every new revision says True; a revision that says nothing counts as False.

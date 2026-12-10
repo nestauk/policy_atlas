@@ -474,6 +474,12 @@ def test_a_theory_of_change_check_gives_its_reservation_back_once_the_row_exists
                 plan_id=kwargs["plan_id"],
             )
         hold.wait(10)
+        with engine_.begin() as conn:
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == kwargs["capability_run_id"])
+                .values(status="succeeded", ended_at=now())
+            )
         return SimpleNamespace(follow_on=None)
 
     def rows() -> dict[uuid.UUID, str]:
@@ -537,9 +543,8 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
 ) -> None:
     """Q14: the walk row exists, the dispatch raises, and only that id is interrupted.
 
-    The other ``running`` row is a parentless walk on the same task, the
-    shape another surface would leave by starting in the gap after the
-    reservation is dropped (the contract's hazard); it is left alone. Once
+    The other ``running`` row is a child walk on the same task (the database
+    allows one active parentless walk for each task); it is left alone. Once
     it ends, the task can be started again (no ``run_active``).
     """
     others: list[uuid.UUID] = []
@@ -562,6 +567,7 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
                 status="running",
                 scope_id=kwargs["evidence_scope_id"],
                 plan_id=kwargs["plan_id"],
+                parent=kwargs["capability_run_id"],
             )
             others.append(other.walk_id)
         raise RuntimeError("between pipeline steps")

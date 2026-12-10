@@ -186,8 +186,9 @@ def test_acquire_table_count(conn: Connection) -> None:
     # The ops and cohort tables, the three announcement tables, the five
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
-    # then the two invite-link tables.
-    assert len(metadata.tables) == 70
+    # then the two invite-link tables, then the worker, live-tick, model-job,
+    # token-day and deploy-state tables.
+    assert len(metadata.tables) == 75
 
 
 def seed_coverage_row(
