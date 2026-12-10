@@ -1537,7 +1537,7 @@ class OpenAISynthesisBackend:
         with _open_model_call():
             try:
                 if self._langfuse_client is None:
-                    return _stream()
+                    return tracing.with_model_place(step, _stream)()
                 with (
                     tracing._observation(
                         self._langfuse_client,
@@ -1546,7 +1546,7 @@ class OpenAISynthesisBackend:
                     ) as span,
                     tracing.request_id_scope(span),
                 ):
-                    return _stream(span)
+                    return tracing.with_model_place(step, _stream)(span)
             except Exception as exc:
                 log.warning(
                     "synthesis.section_emit_stream.fallback",
@@ -1812,7 +1812,7 @@ class OpenAISynthesisBackend:
         with _open_model_call():
             try:
                 if self._langfuse_client is None:
-                    return _stream()
+                    return tracing.with_model_place(step, _stream)()
                 with (
                     tracing._observation(
                         self._langfuse_client,
@@ -1821,7 +1821,7 @@ class OpenAISynthesisBackend:
                     ) as span,
                     tracing.request_id_scope(span),
                 ):
-                    return _stream(span)
+                    return tracing.with_model_place(step, _stream)(span)
             except Exception as exc:
                 log.warning(
                     "synthesis.key_findings_stream.fallback",
@@ -1958,7 +1958,7 @@ class OpenAISynthesisBackend:
         with _open_model_call():
             try:
                 if self._langfuse_client is None:
-                    return _stream()
+                    return tracing.with_model_place(step, _stream)()
                 with (
                     tracing._observation(
                         self._langfuse_client,
@@ -1967,7 +1967,7 @@ class OpenAISynthesisBackend:
                     ) as span,
                     tracing.request_id_scope(span),
                 ):
-                    return _stream(span)
+                    return tracing.with_model_place(step, _stream)(span)
             except Exception as exc:
                 log.warning(
                     "synthesis.case_studies_stream.fallback",
@@ -2180,7 +2180,7 @@ class OpenAISynthesisBackend:
         with _open_model_call():
             try:
                 if self._langfuse_client is None:
-                    return _stream()
+                    return tracing.with_model_place(step, _stream)()
                 with (
                     tracing._observation(
                         self._langfuse_client,
@@ -2189,7 +2189,7 @@ class OpenAISynthesisBackend:
                     ) as span,
                     tracing.request_id_scope(span),
                 ):
-                    return _stream(span)
+                    return tracing.with_model_place(step, _stream)(span)
             except Exception as exc:
                 log.warning(
                     "synthesis.full_report_intro_stream.fallback",

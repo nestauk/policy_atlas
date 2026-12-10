@@ -174,9 +174,16 @@ def _create(client: Any, **kwargs: Any) -> Any:
     The id goes into the current :func:`policy_atlas.core.tracing.request_id_scope`
     (if one is open): from the answer (the SDK's ``_request_id``), from a stream's
     response headers, or from an HTTP error status.
+
+    A request sent outside :func:`~policy_atlas.core.tracing.traced_attempts`
+    or a streamed call's place takes a place of its model's tier here, so no
+    model request passes the shared limit.
     """
+    from policy_atlas.core import tracing  # tracing imports this module
+
     try:
-        response = client.responses.create(**kwargs)
+        with tracing.model_place_for_model(str(kwargs.get("model", ""))):
+            response = client.responses.create(**kwargs)
     except openai.APIStatusError as exc:
         _note_request_id(exc.request_id or _header_request_id(exc.response))
         raise

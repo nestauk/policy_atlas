@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from policy_atlas.core.limits import Limits
+from policy_atlas.core.limits import WIDEST_CALL_SITE, Limits, Tier
 from policy_atlas.core.schema import FEATURE_KEYS
 
 #: Where full-text ingestion runs: ``in_process`` on the API's own
@@ -358,7 +358,19 @@ def limits_from_env() -> Limits:
     ``TOC_JOIN_ROUND_S``                    wait added per round (300)
     ``ASSESS_WALK_LIMIT_S``                 one option walk's run time (5,400)
     ``ASSESS_WAIT_CEILING_S``               an assessment's whole wait (43,200)
+    ``MODEL_CALLS_FAST``                    ``fast`` calls in flight across the
+                                            deployment (no limit)
+    ``MODEL_CALLS_STANDARD``                the same, ``standard`` (no limit)
+    ``MODEL_CALLS_FRONTIER``                the same, ``frontier`` (no limit)
+    ``MODEL_CALLS_EMBED``                   the same, embeddings (no limit)
+    ``TOKEN_DAY_CAP``                       the account's weighted tokens a day
+                                            (no guard)
+    ``TOKEN_DAY_SHARE``                     share of that cap above which new
+                                            runs wait (0.85)
     ======================================  ==================================
+
+    A model-call limit below its tier's widest single call site
+    (``limits.WIDEST_CALL_SITE``) is refused: one run alone would pass it.
 
     Returns:
         The limits.
@@ -389,7 +401,34 @@ def limits_from_env() -> Limits:
         assess_wait_ceiling_s=_positive_float(
             "ASSESS_WAIT_CEILING_S", default=default.assess_wait_ceiling_s
         ),
+        fast_calls=_model_calls("fast"),
+        standard_calls=_model_calls("standard"),
+        frontier_calls=_model_calls("frontier"),
+        embed_calls=_model_calls("embed"),
+        token_day_cap=_positive_int("TOKEN_DAY_CAP", default=0) or None,
+        token_day_share=_share("TOKEN_DAY_SHARE", default=default.token_day_share),
     )
+
+
+def _model_calls(tier: Tier) -> int | None:
+    """Read one tier's deployment limit of calls in flight (``MODEL_CALLS_<TIER>``)."""
+    name = f"MODEL_CALLS_{tier.upper()}"
+    if _optional(name) is None:
+        return None
+    value = _positive_int(name, default=1)
+    if value < WIDEST_CALL_SITE[tier]:
+        raise RuntimeError(
+            f"{name} must be at least {WIDEST_CALL_SITE[tier]}, the tier's widest call site"
+        )
+    return value
+
+
+def _share(name: str, *, default: float) -> float:
+    """Load a share: a number above 0 and at most 1."""
+    value = _positive_float(name, default=default)
+    if value > 1:
+        raise RuntimeError(f"{name} must be at most 1")
+    return value
 
 
 def features_on_from_env() -> frozenset[str]:

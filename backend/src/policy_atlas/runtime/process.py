@@ -7,11 +7,14 @@ in force for the process: the shared limits and the event notice switch.
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from sqlalchemy import create_engine
+import structlog
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import runner_backends_for
@@ -20,6 +23,14 @@ from policy_atlas.core import events, limits, tick_store
 from policy_atlas.runtime import fencing
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.worker import Worker, WorkerConfig
+
+log = structlog.get_logger()
+
+#: Processes whose heartbeat is younger than the lease: each takes a share of
+#: every deployment-wide limit (model calls, search pacing).
+_LIVE_WORKERS = text(
+    "SELECT count(*) FROM worker WHERE heartbeat_at > now() - make_interval(secs => :lease)"
+)
 
 
 @dataclass(frozen=True)
@@ -74,6 +85,10 @@ def build_runtime(settings: Settings) -> WalkRuntime:
     tick_store.install(
         settings.database_url, notify=settings.events_notify, start=settings.worker_loop
     )
+    if settings.worker_loop:
+        _start_share_refresh(
+            engine, every_s=settings.heartbeat_seconds, lease_s=settings.lease_seconds
+        )
     return WalkRuntime(engine=engine, executor=executor, backends=backends)
 
 
@@ -111,3 +126,33 @@ def build_worker(
         runs_walks=runs_walks,
         worker_id=worker_id,
     )
+
+
+def refresh_shares(engine: Engine, *, lease_s: float) -> int:
+    """Count the live processes and resize this process's shares of the deployment limits.
+
+    Args:
+        engine: The database engine.
+        lease_s: How old a heartbeat may be and still count as live.
+
+    Returns:
+        The live processes counted.
+    """
+    with engine.connect() as conn:
+        live = int(conn.execute(_LIVE_WORKERS, {"lease": lease_s}).scalar_one())
+    limits.refresh(live)
+    return live
+
+
+def _start_share_refresh(engine: Engine, *, every_s: float, lease_s: float) -> None:
+    """Refresh the shares on a timer, on a thread that lives as long as the process."""
+
+    def loop() -> None:
+        while True:
+            try:
+                refresh_shares(engine, lease_s=lease_s)
+            except Exception as exc:  # noqa: BLE001 - the last count stands until the next
+                log.warning("limits.refresh_failed", error=type(exc).__name__)
+            time.sleep(every_s)
+
+    threading.Thread(target=loop, name="policy-atlas-shares", daemon=True).start()

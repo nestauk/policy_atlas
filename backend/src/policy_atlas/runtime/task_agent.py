@@ -321,7 +321,7 @@ class OpenAITaskAgentBackend:
             attempt += 1
             started: list[bool] = []
             try:
-                return self._stream_attempt(
+                return tracing.with_model_place(profile.step, self._stream_attempt)(
                     profile,
                     messages,
                     on_delta=on_delta,

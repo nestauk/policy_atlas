@@ -1,0 +1,312 @@
+"""The shared model-call limit: each process's share, the fair order between tasks,
+and every model request holding a place of its tier.
+
+Callers are threads that block on events, so each test controls when a place
+frees and reads the order places were granted in; no test measures wall time.
+"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import pytest
+
+from policy_atlas.core import limits, liveness, tracing
+from policy_atlas.core.model_routes import route
+from policy_atlas.core.openai_client import _create
+
+_WAIT_S = 10.0
+
+
+class _Grants:
+    """Callers of one limiter: each holds its place until released; grants are logged in order."""
+
+    def __init__(self, limiter: limits.FairLimiter) -> None:
+        self.limiter = limiter
+        self.log: list[str] = []
+        self._holding: dict[str, list[threading.Event]] = {}
+        self._cv = threading.Condition()
+        self.threads: list[threading.Thread] = []
+        self._closing = False
+
+    def call(self, task: str) -> None:
+        """Start one caller of ``task``; it waits in line for a place."""
+        release = threading.Event()
+
+        def run() -> None:
+            with self.limiter.slot(task):
+                with self._cv:
+                    self.log.append(task)
+                    self._holding.setdefault(task, []).append(release)
+                    if self._closing:
+                        release.set()
+                    self._cv.notify_all()
+                assert release.wait(_WAIT_S)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.threads.append(thread)
+
+    def wait_grants(self, count: int) -> None:
+        with self._cv:
+            assert self._cv.wait_for(lambda: len(self.log) >= count, _WAIT_S), self.log
+
+    def release(self, task: str) -> None:
+        """Free one place held by ``task``."""
+        with self._cv:
+            self._holding[task].pop(0).set()
+
+    def held(self, task: str) -> int:
+        with self._cv:
+            return sum(not event.is_set() for event in self._holding.get(task, []))
+
+    def release_all(self) -> None:
+        with self._cv:
+            self._closing = True
+            for events in self._holding.values():
+                for event in events:
+                    event.set()
+
+
+def _queued(grants: _Grants, waiting: int) -> None:
+    """Wait until ``waiting`` callers stand in line (they are all started)."""
+    limiter = grants.limiter
+    with limiter._cv:
+        assert limiter._cv.wait_for(
+            lambda: sum(len(q) for q in limiter._waiting.values()) >= waiting, _WAIT_S
+        )
+
+
+@pytest.mark.parametrize("limit", [5, 4, 12])
+@pytest.mark.parametrize("workers", [1, 2, 3, 5])
+def test_each_process_takes_its_whole_share_of_the_limit(limit: int, workers: int) -> None:
+    assert limits.share(limit, workers, widest=1) == max(1, limit // workers)
+
+
+def test_a_share_is_never_below_the_widest_call_site_of_its_tier() -> None:
+    assert limits.share(12, 5, widest=4) == 4
+
+
+def test_a_refresh_after_a_worker_joins_resizes_the_share(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(limits.WIDEST_CALL_SITE, "fast", 1)
+    limits.install(limits.Limits(fast_calls=12))
+    try:
+        limits.refresh(1)
+        limiter = limits.model_limiter("fast")
+        assert limiter is not None and limiter.places == 12
+        limits.refresh(3)
+        assert limiter.places == 4
+    finally:
+        limits.refresh(1)
+        limits.install(limits.Limits())
+
+
+def test_after_a_shrink_no_place_is_granted_until_calls_in_flight_fall_below_it() -> None:
+    grants = _Grants(limits.FairLimiter(4))
+    for _ in range(4):
+        grants.call("a")
+    grants.wait_grants(4)
+    grants.call("a")
+    _queued(grants, 1)
+    grants.limiter.resize(2)
+    grants.release("a")
+    grants.release("a")
+    limiter = grants.limiter
+    with limiter._cv:
+        assert limiter._cv.wait_for(lambda: limiter._in_flight == 2, _WAIT_S)
+    assert len(grants.log) == 4
+    grants.release("a")
+    grants.wait_grants(5)
+    grants.release_all()
+
+
+@pytest.mark.parametrize(("tasks", "places"), [(2, 5), (3, 5)])
+def test_with_no_more_tasks_than_places_each_task_reaches_its_share(
+    tasks: int, places: int
+) -> None:
+    names = [f"t{i}" for i in range(tasks)]
+    grants = _Grants(limits.FairLimiter(places))
+    # The first task takes every place, then every task queues more calls.
+    for _ in range(places):
+        grants.call(names[0])
+    grants.wait_grants(places)
+    for name in names:
+        for _ in range(places):
+            grants.call(name)
+    _queued(grants, places * tasks)
+    floor = places // tasks
+    # The first task gives back its places one by one.
+    for given in range(1, places + 1):
+        grants.release(names[0])
+        grants.wait_grants(places + given)
+    assert all(grants.held(name) >= floor for name in names), {n: grants.held(n) for n in names}
+    grants.release_all()
+
+
+def test_with_more_tasks_than_places_none_waits_behind_two_turns_of_another() -> None:
+    names = [f"t{i}" for i in range(6)]
+    grants = _Grants(limits.FairLimiter(4))
+    for _ in range(4):
+        grants.call(names[0])
+    grants.wait_grants(4)
+    for name in names:
+        for _ in range(3):
+            grants.call(name)
+    _queued(grants, 18)
+    order: list[str] = []
+    while len(order) < 18:
+        holder = next(name for name in grants.log if grants.held(name))
+        grants.release(holder)
+        grants.wait_grants(4 + len(order) + 1)
+        order.append(grants.log[-1])
+    for name in names:
+        seen: dict[str, int] = {}
+        for granted in order:
+            if granted == name:
+                break
+            seen[granted] = seen.get(granted, 0) + 1
+        assert max(seen.values(), default=0) < 2, (name, order)
+    grants.release_all()
+
+
+@pytest.fixture
+def fast_limit(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[int], None]]:
+    """Set a limit on the ``fast`` tier (with no floor from its widest call site)."""
+    monkeypatch.setitem(limits.WIDEST_CALL_SITE, "fast", 1)
+
+    def set_limit(places: int) -> None:
+        limits.install(limits.Limits(fast_calls=places))
+
+    yield set_limit
+    limits.install(limits.Limits())
+
+
+class _Gauge:
+    """Counts calls in flight and keeps the highest count; each call waits for ``go``."""
+
+    def __init__(self) -> None:
+        self.go = threading.Event()
+        self.now = 0
+        self.most = 0
+        self._lock = threading.Lock()
+        self.entered = threading.Semaphore(0)
+
+    def __call__(self, *_: Any, **__: Any) -> str:
+        with self._lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+        self.entered.release()
+        assert self.go.wait(_WAIT_S)
+        with self._lock:
+            self.now -= 1
+        return "ok"
+
+
+def _run_all(targets: list[Callable[[], Any]]) -> None:
+    threads = [threading.Thread(target=target, daemon=True) for target in targets]
+    for thread in threads:
+        thread.start()
+    return_threads.extend(threads)
+
+
+return_threads: list[threading.Thread] = []
+
+
+def _line(waiting: int) -> None:
+    """Wait until ``waiting`` calls stand in line for a ``fast`` place."""
+    limiter = limits.model_limiter("fast")
+    assert limiter is not None
+    with limiter._cv:
+        assert limiter._cv.wait_for(
+            lambda: sum(len(q) for q in limiter._waiting.values()) >= waiting, _WAIT_S
+        )
+
+
+def _join() -> None:
+    while return_threads:
+        return_threads.pop().join(_WAIT_S)
+
+
+def test_traced_calls_of_a_tier_stay_within_its_places(fast_limit: Callable[[int], None]) -> None:
+    fast_limit(2)
+    gauge = _Gauge()
+    _run_all(
+        [
+            lambda: tracing.traced_attempts(None, name="t", step="screen_abstract", call=gauge)
+            for _ in range(5)
+        ]
+    )
+    for _ in range(2):
+        assert gauge.entered.acquire(timeout=_WAIT_S)
+    _line(3)
+    gauge.go.set()
+    _join()
+    assert gauge.most == 2
+
+
+def test_a_request_sent_outside_a_traced_call_takes_a_place_of_its_models_tier(
+    fast_limit: Callable[[int], None],
+) -> None:
+    fast_limit(1)
+    gauge = _Gauge()
+
+    class _Client:
+        class responses:  # noqa: N801 - the SDK's attribute name
+            create = staticmethod(gauge)
+
+    model = route().tiers["fast"]
+    _run_all([lambda: _create(_Client, model=model, input="x") for _ in range(3)])
+    assert gauge.entered.acquire(timeout=_WAIT_S)
+    _line(2)
+    gauge.go.set()
+    _join()
+    assert gauge.most == 1
+
+
+def test_a_streamed_call_holds_its_place_until_the_stream_is_read(
+    fast_limit: Callable[[int], None],
+) -> None:
+    fast_limit(1)
+    gauge = _Gauge()
+    read = tracing.with_model_place("screen_abstract", gauge)
+    _run_all([read, read])
+    assert gauge.entered.acquire(timeout=_WAIT_S)
+    _line(1)
+    gauge.go.set()
+    _join()
+    assert gauge.most == 1
+
+
+def test_calls_are_counted_against_the_task_that_made_them(
+    fast_limit: Callable[[int], None],
+) -> None:
+    fast_limit(1)
+    seen: list[object] = []
+    limiter = limits.model_limiter("fast")
+    assert limiter is not None
+    task_id = uuid.uuid4()
+
+    def call() -> None:
+        with limiter._cv:
+            seen.extend(limiter._held)
+
+    with liveness.task_liveness(task_id):
+        tracing.traced_attempts(None, name="t", step="screen_abstract", call=call)
+    assert seen == [task_id]
+
+
+def test_every_route_step_counts_against_a_known_tier() -> None:
+    steps = route().steps
+    assert steps
+    assert {route().tier_for(step) for step in steps} <= set(limits.TIERS)
+
+
+def test_with_no_limit_set_a_call_takes_no_place() -> None:
+    limits.install(limits.Limits())
+    assert limits.model_limiter("fast") is None
+    assert tracing.traced_attempts(None, name="t", step="screen_abstract", call=lambda: 1) == 1
