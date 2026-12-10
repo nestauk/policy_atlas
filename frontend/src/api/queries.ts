@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useAuth } from "../auth";
+import { apiError } from "../lib/errors";
 import { createAuthedApiClient } from "./client";
 import type { components } from "./gen/types";
 import { isRunActive } from "../views/scopingActivity";
@@ -169,8 +170,8 @@ export function useMe() {
   return useQuery({
     queryKey: queryKeys.me(),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/me");
-      if (error) throw error;
+      const { data, error, response } = await client.GET("/api/v1/me");
+      if (error) throw apiError(error, response);
       return data;
     },
     staleTime: Infinity,
@@ -197,10 +198,10 @@ export function useTasks(query?: TasksQuery, options?: { enabled?: boolean; back
     queryKey: queryKeys.tasks(query),
     enabled: options?.enabled,
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks", {
+      const { data, error, response } = await client.GET("/api/v1/tasks", {
         params: { query: { page_size: WHOLE_LIST_PAGE_SIZE, ...query } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     refetchInterval: (activeQuery) => {
@@ -230,10 +231,10 @@ export function useTasksPaged(
     enabled: options?.enabled,
     initialPageParam: 1,
     queryFn: async ({ pageParam }) => {
-      const { data, error } = await client.GET("/api/v1/tasks", {
+      const { data, error, response } = await client.GET("/api/v1/tasks", {
         params: { query: { ...query, page: pageParam } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     getNextPageParam: (last) =>
@@ -253,10 +254,10 @@ export function useProjects(query?: ProjectsQuery) {
   return useQuery({
     queryKey: queryKeys.projects(query),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/projects", {
+      const { data, error, response } = await client.GET("/api/v1/projects", {
         params: { query: { page_size: WHOLE_LIST_PAGE_SIZE, ...query } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
   });
@@ -274,10 +275,10 @@ export function useProjectsPaged(query?: Omit<ProjectsQuery, "page">) {
     queryKey: queryKeys.projectsPaged(query),
     initialPageParam: 1,
     queryFn: async ({ pageParam }) => {
-      const { data, error } = await client.GET("/api/v1/projects", {
+      const { data, error, response } = await client.GET("/api/v1/projects", {
         params: { query: { ...query, page: pageParam } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     getNextPageParam: (last) =>
@@ -291,10 +292,10 @@ export function useProject(projectId: string) {
   return useQuery({
     queryKey: queryKeys.project(projectId),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/projects/{project_id}", {
+      const { data, error, response } = await client.GET("/api/v1/projects/{project_id}", {
         params: { path: { project_id: projectId } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(projectId),
@@ -316,21 +317,10 @@ export function useTask(taskId: string, options?: { pollWhileRunning?: boolean }
       const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}", {
         params: { path: { task_id: taskId } },
       });
-      if (error) throw Object.assign(new Error("Failed to load task"), { status: response.status });
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
-    // A 4xx (an anonymous 404 on a private/unknown Task) means the
-    // same thing on every attempt — retrying it just holds the caller
-    // (PublicTaskShell's stash-and-splash fallback) for ~7s across the
-    // default 3 retries before landing where it was always going to land.
-    // Retry only a network failure (no `status`) or a server error, up to
-    // the default cap.
-    retry: (failureCount, error) => {
-      const status = (error as { status?: number }).status;
-      if (status !== undefined && status < 500) return false;
-      return failureCount < 3;
-    },
     refetchInterval: (activeQuery) => {
       if (options?.pollWhileRunning !== true) return false;
       return isRunActive(activeQuery.state.data) ? 15_000 : false;
@@ -354,10 +344,10 @@ export function useCheckIns(
   return useQuery({
     queryKey: queryKeys.checkIns(taskId, status),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/check-ins", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/check-ins", {
         params: { path: { task_id: taskId }, query: { status } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId) && (options?.enabled ?? true),
@@ -384,10 +374,10 @@ export function useFunnel(taskId: string) {
   return useQuery({
     queryKey: queryKeys.funnel(taskId),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/funnel", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/funnel", {
         params: { path: { task_id: taskId } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -401,10 +391,10 @@ export function useLandscape(taskId: string, scope?: "cited") {
   return useQuery({
     queryKey: queryKeys.landscape(taskId, scope),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/landscape", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/landscape", {
         params: { path: { task_id: taskId }, query: scope !== undefined ? { scope } : undefined },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -418,10 +408,10 @@ export function useEvidence(taskId: string, query?: EvidenceQuery) {
   return useQuery({
     queryKey: queryKeys.evidence(taskId, query),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/evidence", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/evidence", {
         params: { path: { task_id: taskId }, query },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -435,10 +425,10 @@ export function useFindings(taskId: string, query?: FindingsQuery) {
   return useQuery({
     queryKey: queryKeys.findings(taskId, query),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/findings", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/findings", {
         params: { path: { task_id: taskId }, query },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -460,7 +450,7 @@ export function useSourceRecords(
     queryKey: queryKeys.sourceRecords(taskId, sourceId ?? "", optionId),
     queryFn: async () => {
       if (!sourceId) return undefined;
-      const { data, error } = await client.GET(
+      const { data, error, response } = await client.GET(
         "/api/v1/tasks/{task_id}/sources/{source_id}/records",
         {
           params: {
@@ -469,7 +459,7 @@ export function useSourceRecords(
           },
         },
       );
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId && sourceId) && (options?.enabled ?? true),
@@ -484,11 +474,11 @@ export function useSourceDossier(taskId: string, sourceId: string | null) {
     queryKey: queryKeys.sourceDossier(taskId, sourceId ?? ""),
     queryFn: async () => {
       if (!sourceId) return undefined;
-      const { data, error } = await client.GET(
+      const { data, error, response } = await client.GET(
         "/api/v1/tasks/{task_id}/sources/{source_id}",
         { params: { path: { task_id: taskId, source_id: sourceId } } },
       );
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId && sourceId),
@@ -502,10 +492,10 @@ export function useDecisions(taskId: string, query?: PageQuery, refetchInterval?
   return useQuery({
     queryKey: queryKeys.decisions(taskId, query?.page, query?.page_size),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/decisions", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/decisions", {
         params: { path: { task_id: taskId }, query },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -520,10 +510,10 @@ export function useTaskAgentTurns(taskId: string, query?: PageQuery) {
   return useQuery({
     queryKey: queryKeys.taskAgentTurns(taskId, query?.page, query?.page_size),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/task-agent-turns", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/task-agent-turns", {
         params: { path: { task_id: taskId }, query },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -542,10 +532,10 @@ export function useConversations(
   return useQuery({
     queryKey: queryKeys.conversations(taskId, query),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/conversations", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/conversations", {
         params: { path: { task_id: taskId }, query },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId) && (options?.enabled ?? true),
@@ -559,10 +549,10 @@ export function useConversation(conversationId: string) {
   return useQuery({
     queryKey: queryKeys.conversation(conversationId),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/conversations/{conversation_id}", {
+      const { data, error, response } = await client.GET("/api/v1/conversations/{conversation_id}", {
         params: { path: { conversation_id: conversationId } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(conversationId),
@@ -589,10 +579,10 @@ export function useChatTurns(conversationId: string) {
       let page = 1;
       let pagination: components["schemas"]["PageMeta"] | undefined;
       for (;;) {
-        const { data, error } = await client.GET("/api/v1/conversations/{conversation_id}/turns", {
+        const { data, error, response } = await client.GET("/api/v1/conversations/{conversation_id}/turns", {
           params: { path: { conversation_id: conversationId }, query: { page, page_size: CHAT_TURNS_PAGE_SIZE } },
         });
-        if (error) throw error;
+        if (error) throw apiError(error, response);
         turns.push(...data.data);
         pagination = data.pagination;
         if (data.data.length < CHAT_TURNS_PAGE_SIZE || turns.length >= data.pagination.total_items) break;
@@ -616,7 +606,7 @@ export function usePlan(taskId: string) {
         { params: { path: { task_id: taskId } } },
       );
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId),
@@ -636,10 +626,10 @@ export function useRuns(taskId: string, query?: RunsQuery, refetchInterval?: num
   return useQuery({
     queryKey: queryKeys.runs(taskId, query?.page, query?.page_size, query?.parentless),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/runs", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/runs", {
         params: { path: { task_id: taskId }, query },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -663,7 +653,7 @@ export function useArtefact(taskId: string) {
       // thrown 404 here retries four times and holds a blank skeleton for
       // ~10s on a fresh task.
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId),
@@ -683,7 +673,7 @@ export function useCoverage(taskId: string) {
       );
       // No coverage record yet (nothing has run) is a normal state.
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId),
@@ -696,10 +686,10 @@ export function useGroups(taskId: string) {
   return useQuery({
     queryKey: [...queryKeys.taskRoot(taskId), "groups"] as const,
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/groups", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/groups", {
         params: { path: { task_id: taskId } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -720,7 +710,7 @@ export function useOption(taskId: string, optionId: string) {
         { params: { path: { task_id: taskId, option_id: optionId } } },
       );
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId) && Boolean(optionId),
@@ -739,7 +729,7 @@ export function useOptionAssessment(taskId: string, optionId: string, options?: 
         params: { path: { task_id: taskId, option_id: optionId } },
       });
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId) && Boolean(optionId) && (options?.enabled ?? true),
@@ -752,10 +742,10 @@ export function useTaskReport(taskId: string) {
   return useQuery({
     queryKey: [...queryKeys.taskRoot(taskId), "report"] as const,
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/report", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/report", {
         params: { path: { task_id: taskId } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data;
     },
     enabled: Boolean(taskId),
@@ -777,7 +767,7 @@ export function useOptions(taskId: string, options?: { enabled?: boolean }) {
         params: { path: { task_id: taskId } },
       });
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId) && (options?.enabled ?? true),
@@ -798,7 +788,7 @@ export function useLonglist(taskId: string) {
         { params: { path: { task_id: taskId } } },
       );
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId),
@@ -817,7 +807,7 @@ export function useBaseline(taskId: string) {
         params: { path: { task_id: taskId } },
       });
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId),
@@ -840,7 +830,7 @@ export function useToc(taskId: string) {
         params: { path: { task_id: taskId } },
       });
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId),
@@ -859,10 +849,10 @@ export function useTocDocumentContext(taskId: string, evidenceId: string | null,
     enabled: evidenceId !== null,
     queryKey: [...queryKeys.tocEvidence(taskId), "context", evidenceId, quote ?? null] as const,
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/toc/evidence/{evidence_id}/context", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/toc/evidence/{evidence_id}/context", {
         params: { path: { task_id: taskId, evidence_id: evidenceId ?? "" }, query: quote ? { quote } : {} },
       });
-      if (data === undefined) throw error;
+      if (data === undefined) throw apiError(error, response);
       return data;
     },
   });
@@ -880,7 +870,7 @@ export function useTocEvidence(taskId: string) {
         params: { path: { task_id: taskId } },
       });
       if (response.status === 404) return null;
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? null;
     },
     enabled: Boolean(taskId),
@@ -894,8 +884,8 @@ export function useTocUploads(taskId: string, enabled: boolean) {
   return useQuery({
     queryKey: [...queryKeys.toc(taskId), "uploads"],
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/toc/uploads", { params: { path: { task_id: taskId } } });
-      if (error) throw error;
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/toc/uploads", { params: { path: { task_id: taskId } } });
+      if (error) throw apiError(error, response);
       return data ?? [];
     },
     enabled: Boolean(taskId) && enabled,
@@ -909,11 +899,11 @@ export function useTocUploadFile(taskId: string, uploadId: string | null | undef
   return useQuery({
     queryKey: [...queryKeys.toc(taskId), "upload", uploadId],
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/toc/uploads/{upload_id}", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/toc/uploads/{upload_id}", {
         params: { path: { task_id: taskId, upload_id: uploadId as string } },
         parseAs: "blob",
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data as unknown as Blob;
     },
     enabled: Boolean(taskId) && Boolean(uploadId),
@@ -927,10 +917,10 @@ export function useTocHistory(taskId: string, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.tocHistory(taskId),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/toc/history", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/toc/history", {
         params: { path: { task_id: taskId } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? [];
     },
     enabled: Boolean(taskId) && enabled,
@@ -944,10 +934,10 @@ export function useTocProposals(taskId: string, enabled: boolean, polling: boole
   return useQuery({
     queryKey: queryKeys.tocProposals(taskId),
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/toc/proposals", {
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/toc/proposals", {
         params: { path: { task_id: taskId } },
       });
-      if (error) throw error;
+      if (error) throw apiError(error, response);
       return data ?? [];
     },
     enabled: Boolean(taskId) && enabled,

@@ -4,7 +4,7 @@ import { useParams, useSearchParams } from "react-router";
 import { useApiClient, useCoverage, useLonglist, useEvidence, useFindings, useLandscape, useTask, useSourceDossier, useSourceRecords } from "../api/queries";
 import type { components } from "../api/gen/types";
 import { track } from "../lib/analytics";
-import { errorCode } from "../lib/errors";
+import { apiError, errorCode } from "../lib/errors";
 import { Figures } from "../lib/figures";
 import { safeHref } from "../lib/safeHref";
 import { scrub } from "../lib/scrub";
@@ -901,10 +901,10 @@ function DownloadSourcesButton({ taskId, taskName }: { taskId: string; taskName?
       // ponytail: offset pagination, no snapshot — a source arriving mid-download
       // can shift pages; add a cursor if downloads during active runs matter.
       for (let page = 1; ; page += 1) {
-        const { data, error } = await client.GET("/api/v1/tasks/{task_id}/evidence", {
+        const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/evidence", {
           params: { path: { task_id: taskId }, query: { page, page_size: 200 } },
         });
-        if (data === undefined) throw error;
+        if (data === undefined) throw apiError(error, response);
         rows.push(...data.data);
         if (page * data.pagination.page_size >= data.pagination.total_items) break;
       }

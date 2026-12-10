@@ -104,18 +104,71 @@ export function actionFailedNotice(
   return overrides[code] ?? conflictSentences[code];
 }
 
+/** What a failed API call says, whichever shape it was thrown in. */
+export interface ApiErrorInfo {
+  /** The HTTP status; absent for a network failure. */
+  status?: number;
+  /** The envelope's machine-readable code. */
+  code?: string;
+  /** The server's `Retry-After`, in milliseconds. */
+  retryAfterMs?: number;
+}
+
 /**
- * Extract the API's machine-readable error `code` from a thrown
- * query/mutation error envelope (`{ error: { code, message } }`).
+ * Build the error a read throws: an `Error` that keeps the response's
+ * envelope (`error.error.code`) and adds its `status`, `code` and
+ * `retryAfterMs`.
+ *
+ * Args:
+ *   body: The parsed error body the API client returned.
+ *   response: The response it came from.
+ *
+ * Returns:
+ *   The error to throw.
+ */
+export function apiError(body: unknown, response: Response): Error & ApiErrorInfo {
+  const envelope = isRecord(body) && isRecord(body.error) ? body.error : undefined;
+  const message = typeof envelope?.message === "string" ? envelope.message : `Request failed with status ${response.status}`;
+  const info: ApiErrorInfo = { status: response.status };
+  if (typeof envelope?.code === "string") info.code = envelope.code;
+  const wait = retryAfterMs(response.headers.get("Retry-After"));
+  if (wait !== null) info.retryAfterMs = wait;
+  return Object.assign(new Error(message), isRecord(body) ? body : {}, info);
+}
+
+/**
+ * Read what a failed call says from either thrown shape: an action's
+ * `Error{code,status}`, a read's `apiError`, or a bare envelope
+ * (`{ error: { code } }`).
  *
  * Args:
  *   error: The `error` thrown by a query or mutation function.
  *
  * Returns:
- *   The envelope's `code`, or `undefined` if the shape doesn't match.
+ *   The status, code and wait it carries; empty for a network failure.
+ */
+export function apiErrorInfo(error: unknown): ApiErrorInfo {
+  if (!isRecord(error)) return {};
+  const info: ApiErrorInfo = {};
+  if (typeof error.status === "number") info.status = error.status;
+  const code = typeof error.code === "string" ? error.code : isRecord(error.error) ? error.error.code : undefined;
+  if (typeof code === "string") info.code = code;
+  if (typeof error.retryAfterMs === "number") info.retryAfterMs = error.retryAfterMs;
+  return info;
+}
+
+/**
+ * Extract the API's machine-readable error `code` from a thrown
+ * query or mutation error, whichever shape it was thrown in.
+ *
+ * Args:
+ *   error: The `error` thrown by a query or mutation function.
+ *
+ * Returns:
+ *   The `code`, or `undefined` if the shape doesn't match.
  */
 export function errorCode(error: unknown): string | undefined {
-  return (error as { error?: { code?: string } } | null | undefined)?.error?.code;
+  return apiErrorInfo(error).code;
 }
 
 /**
