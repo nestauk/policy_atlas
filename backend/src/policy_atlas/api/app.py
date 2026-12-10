@@ -384,7 +384,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         CORSMiddleware,
         allow_origins=[app_settings.app_origin],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         # x-aws-waf-token: the waitlist form's CAPTCHA token;
         # read by the firewall, never by the API.
         allow_headers=["Authorization", "Content-Type", "x-aws-waf-token"],
