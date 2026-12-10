@@ -1,20 +1,30 @@
-"""Load metrics: the calls the code makes, so a later change can publish them.
+"""Load metrics, written as CloudWatch Embedded Metric Format (EMF) lines.
 
 In plain terms: the code says "one more model call", "this call was
-throttled", "this wait took 3 s" through the three functions here. Today they
-do nothing. A later change makes them publish to Amazon CloudWatch (in the
-embedded metric format, EMF: metric lines written to the log) without touching
-the callers.
+throttled", "this wait took 3 s" through the three functions here. When the
+environment variable ``METRICS_NAMESPACE`` is set, each call prints one JSON
+line on standard output. CloudWatch Logs reads that line and turns it into a
+metric (that is what "embedded metric format" means: no AWS call, no extra
+package). Without the variable the functions do nothing, so tests and laptops
+publish nothing.
 
-Every metric is broken down only by the dimensions named in the function
-signatures: small fixed sets (provider, step, model tier, capability,
-outcome). A user, task, run or worker id is never a dimension; those belong in
-log lines.
+Every metric is broken down by ``Environment`` (``METRICS_ENVIRONMENT``) and
+only by the other dimensions named in the function signatures: small fixed
+sets (provider, step, model tier, capability, outcome). A user, task, run or
+worker id is never a dimension; those belong in log lines.
 """
 
 from __future__ import annotations
 
+import contextvars
+import json
+import os
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Literal
+
+import structlog
 
 #: The metric names the code uses.
 Metric = Literal[
@@ -36,12 +46,63 @@ Metric = Literal[
     "WeightedTokensDay",
     # Seconds since that figure was read.
     "TokenDayAgeSeconds",
+    # A parentless run that ended, by its end status (dimension Outcome).
+    "RunsFinished",
+    # Parentless runs waiting in the queue now.
+    "RunsWaiting",
+    # Parentless runs waiting or running, divided by the live processes that run walks.
+    "RunsPerLiveWorker",
+    # Seconds a run waited in the queue before its first claim.
+    "QueueWaitSeconds",
+    # Seconds from a run's start request to its first step (what the person sees first).
+    "TimeToFirstEventSeconds",
 ]
 
 #: Who answered the call.
 Provider = Literal["model", "embedding", "overton", "openalex", "crossref"]
-#: How the call or attempt ended.
-Outcome = Literal["ok", "error", "throttled", "timeout"]
+#: How a call or attempt ended (``ok`` to ``timeout``), or a run's end status.
+Outcome = Literal[
+    "ok",
+    "error",
+    "throttled",
+    "timeout",
+    "succeeded",
+    "degraded",
+    "failed",
+    "interrupted",
+    "aborted",
+]
+
+
+def enabled() -> bool:
+    """Whether metrics are published (``METRICS_NAMESPACE`` is set)."""
+    return bool(os.environ.get("METRICS_NAMESPACE"))
+
+
+def _emit(name: Metric, value: float, unit: str, dimensions: dict[str, str | None]) -> None:
+    """Print one EMF line for one value, when ``METRICS_NAMESPACE`` is set."""
+    if not enabled():
+        return
+    namespace = os.environ["METRICS_NAMESPACE"]
+    fields = {"Environment": os.environ.get("METRICS_ENVIRONMENT", "local")}
+    fields.update({key: value for key, value in dimensions.items() if value is not None})
+    line = {
+        "_aws": {
+            "Timestamp": int(time.time() * 1000),
+            "CloudWatchMetrics": [
+                {
+                    "Namespace": namespace,
+                    "Dimensions": [list(fields)],
+                    "Metrics": [{"Name": name, "Unit": unit}],
+                }
+            ],
+        },
+        **fields,
+        name: value,
+    }
+    # structlog's printer takes the same lock as every log line, so a metric
+    # line is never cut into a log line written at the same moment.
+    structlog.PrintLogger().msg(json.dumps(line, separators=(",", ":")))
 
 
 def count(
@@ -54,7 +115,7 @@ def count(
     capability: str | None = None,
     outcome: Outcome | None = None,
 ) -> None:
-    """Add ``value`` to a counter. Does nothing yet.
+    """Add ``value`` to a counter.
 
     Args:
         name: The metric.
@@ -63,8 +124,20 @@ def count(
         step: The model route's step name (a fixed list).
         tier: The model tier.
         capability: The capability the call served.
-        outcome: How the call ended.
+        outcome: How the call or run ended.
     """
+    _emit(
+        name,
+        value,
+        "Count",
+        {
+            "Provider": provider,
+            "Step": step,
+            "Tier": tier,
+            "Capability": capability,
+            "Outcome": outcome,
+        },
+    )
 
 
 def gauge(
@@ -75,7 +148,7 @@ def gauge(
     tier: str | None = None,
     capability: str | None = None,
 ) -> None:
-    """Record the current level of something (how full a limit is). Does nothing yet.
+    """Record the current level of something (how full a limit is, how old a figure is).
 
     Args:
         name: The metric.
@@ -84,6 +157,8 @@ def gauge(
         tier: The model tier.
         capability: The capability.
     """
+    unit = "Seconds" if name.endswith("Seconds") else "Count"
+    _emit(name, value, unit, {"Provider": provider, "Tier": tier, "Capability": capability})
 
 
 def timing(
@@ -95,7 +170,7 @@ def timing(
     tier: str | None = None,
     outcome: Outcome | None = None,
 ) -> None:
-    """Record how long something took, so percentiles can be read. Does nothing yet.
+    """Record how long something took; each value is kept, so percentiles can be read.
 
     Args:
         name: The metric.
@@ -105,3 +180,46 @@ def timing(
         tier: The model tier.
         outcome: How the call ended.
     """
+    _emit(
+        name,
+        seconds,
+        "Seconds",
+        {"Provider": provider, "Step": step, "Tier": tier, "Outcome": outcome},
+    )
+
+
+#: For a run that has not shown its first step yet: when it was started, on
+#: this process's monotonic clock. A list, so the walks under the run (which
+#: copy the context) share it, and the first step of any of them empties it.
+_first_event_due: contextvars.ContextVar[list[float] | None] = contextvars.ContextVar(
+    "policy_atlas_first_event_due", default=None
+)
+
+
+@contextmanager
+def first_event_clock(waited_s: float | None) -> Iterator[None]:
+    """Time the run executed in this block to its first step, for ``TimeToFirstEventSeconds``.
+
+    Args:
+        waited_s: How long the run waited in the queue before this claim, or
+            ``None`` when it was claimed before (a resumed run is not timed).
+    """
+    if waited_s is None:
+        yield
+        return
+    token = _first_event_due.set([time.monotonic() - waited_s])
+    try:
+        yield
+    finally:
+        _first_event_due.reset(token)
+
+
+def first_event() -> None:
+    """Record ``TimeToFirstEventSeconds`` if this is the timed run's first step."""
+    due = _first_event_due.get()
+    try:
+        started = due.pop() if due else None
+    except IndexError:  # another walk of the run took it at the same moment
+        return
+    if started is not None:
+        timing("TimeToFirstEventSeconds", time.monotonic() - started)

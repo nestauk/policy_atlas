@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
-from policy_atlas.core import events, token_day, tracing
+from policy_atlas.core import events, metrics, token_day, tracing
 from policy_atlas.core.schema import capability_run, event_log, task, task_plan
 from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime.continuation_state import ContinuationState
@@ -215,6 +215,43 @@ def run_end_facts(row: Mapping[str, Any] | RowMapping) -> dict[str, Any]:
     elif status == "interrupted" and int(row.get("crash_resumes") or 0) > CRASH_RESUME_LIMIT:
         end_reason = "resumes_exhausted"
     return {"stop_requested": status == "running" and cancelled, "end_reason": end_reason}
+
+
+#: The queue's load now: parentless runs waiting, waiting or running, and the
+#: live processes that take runs.
+_LOAD = text(
+    """
+    SELECT
+      (SELECT count(*) FROM capability_run
+        WHERE parent_capability_run_id IS NULL AND status = 'queued') AS waiting,
+      (SELECT count(*) FROM capability_run
+        WHERE parent_capability_run_id IS NULL AND status IN ('queued', 'running')) AS active,
+      (SELECT count(*) FROM worker
+        WHERE runs_walks AND heartbeat_at > now() - make_interval(secs => :lease)) AS walkers
+    """
+)
+
+
+def publish_load(engine: Engine, *, lease_s: float) -> None:
+    """Publish ``RunsWaiting`` and ``RunsPerLiveWorker`` for the whole deployment.
+
+    Every process calls this on its timer, and each publishes the same
+    deployment-wide figures from one query, never its own share. The alarms
+    and the workers' scaling read the maximum and the average of each minute,
+    which several copies of one value leave unchanged, so nothing is counted
+    twice. An idle queue publishes 0, so the scaling never sees missing data.
+
+    Args:
+        engine: Database engine.
+        lease_s: How old a heartbeat may be and still count as live.
+    """
+    if not metrics.enabled():
+        return
+    with engine.connect() as conn:
+        load = conn.execute(_LOAD, {"lease": lease_s}).one()
+    metrics.gauge("RunsWaiting", load.waiting)
+    # With no live worker the runs that wait still count, as if for one.
+    metrics.gauge("RunsPerLiveWorker", load.active / max(load.walkers, 1))
 
 
 def wake() -> None:
@@ -415,7 +452,10 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
     from policy_atlas.runtime.runner import on_walk_end
 
     engine = worker.engine
-    with on_walk_end(functools.partial(_after_walk, claim=claim)):
+    with (
+        on_walk_end(functools.partial(_after_walk, claim=claim)),
+        metrics.first_event_clock(claim.queue_wait_s),
+    ):
         try:
             if claim.stop_reason == stops.CANCEL:
                 fencing.fenced_write(

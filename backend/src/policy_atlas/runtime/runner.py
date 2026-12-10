@@ -25,7 +25,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
-from policy_atlas.core import events, tracing
+from policy_atlas.core import events, metrics, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.inference import StubEchoProvider
 from policy_atlas.core.liveness import tick_hub
@@ -6618,6 +6618,8 @@ def _run_step_attempt(
                 event_type="plan.compiled",
                 payload=plan_payload,
             )
+        # The step's opening (its ``run.started``) is what the person sees first.
+        metrics.first_event()
 
         # Lifecycle events deliberately bracket, rather than participate in, the
         # component transaction. This makes stage.started visible to the live SSE
