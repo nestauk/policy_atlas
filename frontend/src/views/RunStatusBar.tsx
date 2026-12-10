@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { useStopsAsked } from "../api/mutations";
+import { useNetworkBlocked } from "../api/networkBlocked";
 import { useConversations, useTask } from "../api/queries";
 import { Figures } from "../lib/figures";
 import { useNow } from "../lib/freshness";
@@ -167,7 +168,8 @@ export function RunStatusBar() {
   // the reconnecting line replaces the bar's words, after the
   // rail, and the words come back when the stream returns. The Agent tab
   // shows it at the top of the Task Agent's column instead.
-  const reconnecting = onPage && stream.connectionStatus === "reconnecting";
+  const blocked = useNetworkBlocked();
+  const reconnecting = onPage && (stream.connectionStatus === "reconnecting" || blocked);
   const open = (onPage && ticking && !agentInSidebar) || reconnecting;
   const nowMs = useNow(open);
   const { words, row, paused } = useRunWords(stream, live?.isOwner ?? false, live?.ownerName ?? null);

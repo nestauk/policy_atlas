@@ -160,6 +160,10 @@ const MOCK_STATES: readonly MockState[] = [
   "unknown-status",
 ];
 let mockState: MockState | null = null;
+/** Under `stopping`: a stop was asked, so the walk sends nothing more until it ends. */
+let mockStopAsked = false;
+/** Under `blocked`: once a stream was refused, every request is (as the firewall's block is). */
+let mockBlockAll = false;
 /** True once the task's stream was refused under `access-ended`. */
 let mockAccessEnded = false;
 
@@ -167,6 +171,8 @@ let mockAccessEnded = false;
 export function setMockState(state: MockState | null) {
   mockState = state;
   mockAccessEnded = false;
+  mockStopAsked = false;
+  mockBlockAll = false;
   if (state === "unknown-status") {
     mockTask.latest_run = {
       capability_run_id: MOCK_RUN_ID,
@@ -201,9 +207,29 @@ export function setMockRelease(release: string | null) {
   mockRelease = release;
 }
 
+/** Under `lost`, a job's result frame becomes its failure frame with the code `lost`. */
+function lostFrame(frame: MockFrame): MockFrame {
+  const failed = { code: "lost", message: null, occurred_at: "occurred_at" in frame ? frame.occurred_at : frameTime() };
+  switch (frame.type) {
+    case "agent_turn.completed":
+      return { ...failed, type: "agent_turn.failed", client_turn_id: frame.client_turn_id, turn_index: frame.turn_index, sequence: frame.sequence };
+    case "checkin.compiled":
+      return { ...failed, type: "checkin.compile_failed", check_in_id: frame.check_in_id, job_id: frame.job_id, sequence: frame.sequence };
+    case "toc.upload_read":
+      return { ...failed, type: "toc.upload_failed", job_id: frame.job_id, upload_id: frame.upload_id, sequence: frame.sequence };
+    case "option.designed":
+      return { ...failed, type: "option.design_failed", job_id: frame.job_id, sequence: frame.sequence };
+    default:
+      return frame;
+  }
+}
+
 /** Send a frame to every open task stream; `build` takes a sequence only for a stored frame. */
 function broadcastTask(build: (nextSequence: () => number) => MockFrame) {
-  for (const stream of mockTaskStreams) stream.send(build(stream.nextSequence));
+  for (const stream of mockTaskStreams) {
+    const frame = build(stream.nextSequence);
+    stream.send(mockState === "lost" ? lostFrame(frame) : frame);
+  }
 }
 
 /** Tell every open user stream where the mock task's run stands. */
@@ -524,6 +550,8 @@ export function resetMockScenario() {
   mockRelease = null;
   mockState = null;
   mockAccessEnded = false;
+  mockStopAsked = false;
+  mockBlockAll = false;
   mockRunCancelled = false;
   mockCompiles = new Map();
   mockWalkStages = {};
@@ -546,7 +574,10 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const isAction = method !== "GET";
   const isStream = method === "GET" && path.endsWith("/events");
   if (mockState === "busy" && isAction) return faultResponse(503);
-  if (mockState === "blocked" && (isAction || isStream)) return blockedResponse();
+  if (mockState === "blocked" && (isAction || isStream || mockBlockAll)) {
+    if (isStream) mockBlockAll = true;
+    return blockedResponse();
+  }
   if (mockState === "stream-limit" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {
     return new Response(JSON.stringify({ error: { code: "stream_limit", message: "too many open event streams" } }), {
       status: 429,
@@ -1027,6 +1058,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     if (mockState === "stopping" && currentRun.status === "running") {
       // A running run finishes its step first: the answer still says running.
       const answer = json(currentRun, 202);
+      mockStopAsked = true;
       void pace(8000).then(stopNow);
       return answer;
     }
@@ -1849,7 +1881,7 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       await runStarted.promise;
       const emit = (frame: SseFrame) => {
         // A cancelled run's walk stops at once; the cancel sent its own frame.
-        if (mockRunCancelled) return;
+        if (mockRunCancelled || mockStopAsked) return;
         recordWalkStage(frame);
         send(frame);
       };

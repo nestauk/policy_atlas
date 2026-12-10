@@ -107,6 +107,9 @@ export function useUserStream(enabled: boolean): void {
       onBlocked: () => {
         blocked = true;
       },
+      onStreamLimit: () => {
+        blocked = true;
+      },
       onConnected: () => {
         if (closed) return;
         blocked = false;
