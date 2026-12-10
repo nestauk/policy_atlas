@@ -651,7 +651,7 @@ describe("RunTrace for a run that waits to start", () => {
     render(trace({ status: "queued", stages: [], liveness: {} }));
     expect(flat(header().textContent)).toContain("Waiting to start");
     expect(liveMark()).toBeNull();
-    expect(time()).toHaveTextContent(/^$/);
+    expect(screen.queryByTestId("trace-time")).toBeNull();
   });
 });
 

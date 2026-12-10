@@ -575,7 +575,8 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const isStream = method === "GET" && path.endsWith("/events");
   if (mockState === "busy" && isAction) return faultResponse(503);
   if (mockState === "blocked" && (isAction || isStream || mockBlockAll)) {
-    if (isStream) mockBlockAll = true;
+    // The page has loaded by then: the block then takes every request.
+    if (isStream) void pace(3000).then(() => (mockBlockAll = true));
     return blockedResponse();
   }
   if (mockState === "stream-limit" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {

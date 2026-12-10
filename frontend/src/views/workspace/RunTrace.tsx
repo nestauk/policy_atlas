@@ -403,7 +403,9 @@ function TopLine({
             </span>
           )}
         </p>
-        {/* The time never truncates or wraps inside: the words give way. */}
+        {/* The time never truncates or wraps inside: the words give way.
+            With neither (a run that waits), the words take the line. */}
+        {(time !== "" || link !== null) && (
         <span className={cn(RIGHT_GROUP, "shrink-0")}>
           <span data-testid="trace-time" className="whitespace-nowrap text-grey @lg:text-right">
             <Figures text={time} />
@@ -411,6 +413,7 @@ function TopLine({
           </span>
           {link !== null ? <span className="@lg:text-right">{link}</span> : <span aria-hidden="true" className="hidden @lg:block" />}
         </span>
+        )}
       </div>
     </div>
   );

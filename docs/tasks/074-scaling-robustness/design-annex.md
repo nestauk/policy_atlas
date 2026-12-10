@@ -170,4 +170,9 @@ No new words: the sentences in `conflictSentences` show, as they were always mea
 
 ## Polish log
 
-_None yet._
+Round 1 (frontend-designer, after the build; mock mode, 1280 and 400 wide):
+
+- The trace's top line for a waiting run kept an empty time column, so "Waiting to start" wrapped at 400; with no time and no link the words now take the line.
+- The waiting line in the run status bar reads as the bar's other lines: its first sentence in navy semibold, the second in grey, with a still square instead of the turning mark and no clock.
+- The Stop confirm reuses the archive confirm's form (the sentence at Body size, an outline "Stop run", a ghost "Keep running"); the focus goes to "Keep running" and back to Stop when the confirm closes.
+- The resume line sits in the step list's frame (the spine and the rule above), with no mark of its own, so it does not read as a step.
