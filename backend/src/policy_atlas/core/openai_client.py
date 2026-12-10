@@ -128,6 +128,12 @@ def _check_finished(response: Any, *, label: str, usage: TokenUsage | None) -> N
         return
     reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
     if reason == "max_output_tokens":
+        from policy_atlas.core import tracing  # tracing imports this module
+
+        tracing.note_answer_at_cap(
+            model=str(getattr(response, "model", "") or ""),
+            cap=getattr(response, "max_output_tokens", None),
+        )
         raise AnswerCutOff(label, usage)
     raise ModelRefusal(label, usage, why=f"stopped by the provider ({reason or 'no reason given'})")
 

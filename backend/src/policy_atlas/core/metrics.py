@@ -38,6 +38,8 @@ Metric = Literal[
     "provider.retries",
     # An event number that was taken by another writer, so the append read again.
     "events.number_retries",
+    # A model answer the provider stopped at the call's output cap.
+    "model.calls_at_cap",
     # Seconds a model call waited for a place of its tier's shared limit.
     "model_limit.wait_seconds",
     # Places of a tier's shared limit held in this process now.

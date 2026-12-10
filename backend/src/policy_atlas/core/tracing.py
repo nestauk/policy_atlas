@@ -96,7 +96,15 @@ def _await_model_call_gates(step: str) -> None:
         _gate_sleep(GATE_POLL_S)
 
 
-def model_place(step: str, tier: limits.Tier | None = None) -> AbstractContextManager[None]:
+#: The route step of the model call this thread is making, for what is
+#: recorded about the call's answer (see :func:`note_answer_at_cap`).
+_call_step: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "policy_atlas_call_step", default=None
+)
+
+
+@contextmanager
+def model_place(step: str, tier: limits.Tier | None = None) -> Iterator[None]:
     """Hold one place of the step's tier limit for one model call, all its attempts included.
 
     In plain terms: the process may have only so many calls of a tier in flight
@@ -108,17 +116,23 @@ def model_place(step: str, tier: limits.Tier | None = None) -> AbstractContextMa
         step: The model route step; its tier is read from the route file.
         tier: The tier itself, for a call with no route step (embeddings).
 
-    Returns:
-        A context manager that holds the place for its block.
+    Yields:
+        Nothing; the place is held for the block.
     """
-    if not limits.any_model_limit():
-        return nullcontext()
-    if tier is None:
-        # Imported here: the route module reads files at first use.
-        from policy_atlas.core.model_routes import route
+    token = _call_step.set(step)
+    try:
+        if not limits.any_model_limit():
+            yield
+            return
+        if tier is None:
+            # Imported here: the route module reads files at first use.
+            from policy_atlas.core.model_routes import route
 
-        tier = cast("limits.Tier | None", route().tier_for(step))
-    return limits.model_place(tier, liveness.current_task_id())
+            tier = cast("limits.Tier | None", route().tier_for(step))
+        with limits.model_place(tier, liveness.current_task_id()):
+            yield
+    finally:
+        _call_step.reset(token)
 
 
 def model_place_for_model(model: str) -> AbstractContextManager[None]:
@@ -136,10 +150,33 @@ def model_place_for_model(model: str) -> AbstractContextManager[None]:
     """
     if not limits.any_model_limit():
         return nullcontext()
+    tier = _tier_of_model(model)
+    return limits.model_place(cast("limits.Tier | None", tier), liveness.current_task_id())
+
+
+def _tier_of_model(model: str) -> str | None:
+    """The route's tier whose model id is ``model``, or ``None``."""
     from policy_atlas.core.model_routes import route
 
-    tier = next((name for name, model_id in route().tiers.items() if model_id == model), None)
-    return limits.model_place(cast("limits.Tier | None", tier), liveness.current_task_id())
+    return next((name for name, model_id in route().tiers.items() if model_id == model), None)
+
+
+def note_answer_at_cap(*, model: str, cap: int | None) -> None:
+    """Log and count one answer the provider stopped at the call's output cap.
+
+    Called where such an answer is found, just before it fails as a cut
+    answer. The log line names the step, the tier and the cap, never the text.
+
+    Args:
+        model: The model id the request sent.
+        cap: The call's output cap (``max_output_tokens``), when known.
+    """
+    from policy_atlas.core.model_routes import route
+
+    step = _call_step.get()
+    tier = route().tier_for(step) if step else _tier_of_model(model)
+    log.warning("model_call.at_cap", step=step, tier=tier, cap=cap)
+    metrics.count("model.calls_at_cap", step=step, tier=tier)
 
 
 def with_model_place[**P, R](step: str, fn: Callable[P, R]) -> Callable[P, R]:
