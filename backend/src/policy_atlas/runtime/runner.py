@@ -7005,17 +7005,21 @@ def _store_trace_id(engine: Engine, *, run_id: uuid.UUID, trace_id: str | None) 
     In-app feedback reads this column to join a feedback event to the trace.
     The write has its own short transaction, so it survives a rollback of the
     component transaction: a failed run is the one a problem report needs.
-    A failure is logged and not raised, because telemetry must not fail a run.
+    A database error is logged and not raised, because telemetry must not fail a run.
 
     Args:
         engine: The process engine.
         run_id: The component run.
         trace_id: The trace id, or ``None`` when tracing is off (nothing is written).
+
+    Raises:
+        FenceLost: Another worker holds the run; this one must stop.
     """
     if trace_id is None:
         return
     try:
-        with engine.begin() as conn:
+        # Fenced like every write of a walk: a worker that lost the run writes nothing.
+        with fencing.fenced_begin(engine) as conn:
             conn.execute(runs.update().where(runs.c.run_id == run_id).values(trace_id=trace_id))
     except SQLAlchemyError as exc:
         log.warning("run.trace_id_not_stored", run_id=str(run_id), error=type(exc).__name__)
