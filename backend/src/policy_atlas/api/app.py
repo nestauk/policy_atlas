@@ -29,7 +29,6 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from policy_atlas.api import continuation
 from policy_atlas.api.auth import JwtAuthenticator
 from policy_atlas.api.body_limit import BodyLimitMiddleware
 from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
@@ -49,7 +48,7 @@ from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
 
 if TYPE_CHECKING:
-    from policy_atlas.runtime.runner import RunnerBackends
+    pass
 
 log = structlog.get_logger()
 
@@ -604,10 +603,23 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        from policy_atlas.runtime.process import build_runtime
+        from policy_atlas.runtime.process import build_runtime, build_worker
 
         runtime = build_runtime(settings)
         engine = runtime.engine
+        # In ``in_process`` mode this process runs the worker loop; in
+        # ``service`` mode it only keeps a heartbeat row and starts no walk.
+        # A process that starts marks no run interrupted: the leases cover it.
+        worker = build_worker(
+            runtime,
+            settings,
+            kind="api",
+            runs_walks=settings.worker_mode == "in_process",
+        )
+        worker.register()
+        if settings.worker_loop:
+            worker.start()
+        app.state.worker = worker
         executor = runtime.executor
         http_client = httpx.Client(timeout=httpx.Timeout(5.0), follow_redirects=False)
         # Built once at boot so a bad Langfuse configuration fails the start,
@@ -622,31 +634,11 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             from policy_atlas.api.deps import warn_on_partial_live_keys
 
             warn_on_partial_live_keys()
-            report = continuation.startup_sweep(engine)
-            for candidate in report.redispatch:
-                executor.submit(
-                    _claim_and_execute,
-                    engine,
-                    candidate.task_id,
-                    candidate.capability_run_id,
-                    claim_first=True,
-                    backends=runtime.backends,
-                )
-            for candidate in report.reexecute:
-                # Already claimed before the previous process died, never
-                # executed — execute directly, the claim is durable.
-                executor.submit(
-                    _claim_and_execute,
-                    engine,
-                    candidate.task_id,
-                    candidate.capability_run_id,
-                    claim_first=False,
-                    backends=runtime.backends,
-                )
             log_api_ready(ingest_mode=settings.ingest_mode)
             yield
         finally:
             log_api_stopping()
+            worker.stop()
             http_client.close()
             executor.shutdown(wait=True)
             if langfuse_client is not None:
@@ -673,8 +665,7 @@ def _ops_lifespan(
     """Build the isolated operations-service lifespan.
 
     The operations service owns the identity provider and optional signup sweep,
-    but never starts the API process's executor, continuation drainer, ingest
-    consumer, or startup sweep.
+    but never starts the API process's executor, worker or ingest consumer.
     """
 
     @asynccontextmanager
@@ -792,53 +783,6 @@ async def _sweep_loop(engine: Engine, identity: Identity, settings: Settings) ->
             await asyncio.to_thread(sweep_once, engine, identity, settings)
         except Exception:
             log.exception("ops.sweep_failed")
-
-
-def _claim_and_execute(
-    engine: Engine,
-    task_id: Any,
-    capability_run_id: Any,
-    *,
-    claim_first: bool,
-    backends: RunnerBackends,
-) -> None:
-    """Claim (unless pre-claimed) and execute one durable continuation.
-
-    Runs on the process's own backends (built by ``build_runtime`` with the
-    same key-driven rule as the request path), so the drainer never falls
-    through to run_plan's stub bundle and NullIO — which would run a
-    redispatched real continuation against deterministic stubs and
-    auto-continue every subsequent pause.
-    """
-    from policy_atlas.api.deps import get_agent_backend
-    from policy_atlas.api.run_io import ParkIO
-
-    try:
-        if claim_first:
-            claim = continuation.claim_continuation(
-                engine,
-                task_id=task_id,
-                capability_run_id=capability_run_id,
-            )
-            if claim is None:
-                return
-        continuation.execute_continuation(
-            engine,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            backends=backends,
-            io=ParkIO(),
-            agent=get_agent_backend(),
-        )
-    except Exception:
-        log.exception(
-            "continuation.startup_dispatch_failed",
-            task_id=str(task_id),
-            capability_run_id=str(capability_run_id),
-        )
-        continuation.mark_interrupted_best_effort(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        )
 
 
 def _install_exception_handlers(app: FastAPI) -> None:

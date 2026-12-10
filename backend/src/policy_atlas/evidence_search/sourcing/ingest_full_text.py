@@ -1853,7 +1853,9 @@ def _run_stage(
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
         LocalQueueClient,
         new_message,
+        run_group_id,
     )
+    from policy_atlas.runtime import fencing
 
     eligible_ids = [
         row.task_source_snapshot_id
@@ -1929,10 +1931,17 @@ def _run_stage(
     # returns only when every document is done, so the ticks come from here).
     messages = [new_message(link_row_id=tss_id, run_id=run_id) for tss_id in queued]
     send_box: dict[str, Any] = {}
+    group_id: str | None = None
+    if messages and not isinstance(queue, LocalQueueClient):
+        # Messages leave the process: a worker that lost its run sends none,
+        # and each message names its run as the group, so runs share the queue.
+        with connect() as send_conn:
+            fencing.check(send_conn)
+            group_id = run_group_id(send_conn, run_id)
 
     def do_send() -> None:
         try:
-            send_box["result"] = queue.send(messages)
+            send_box["result"] = queue.send(messages, group_id=group_id)
         except BaseException as exc:  # re-raised on the stage's thread
             send_box["error"] = exc
 

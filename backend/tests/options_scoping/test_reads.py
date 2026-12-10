@@ -461,7 +461,7 @@ class _LandingQueue:
         self.waits = 0
         self.at_wait: dict[int, Any] = {}
 
-    def send(self, messages: Any) -> SendResult:
+    def send(self, messages: Any, *, group_id: str | None = None) -> SendResult:
         return SendResult(sent=[m["link_row_id"] for m in messages])
 
     def clock(self) -> float:

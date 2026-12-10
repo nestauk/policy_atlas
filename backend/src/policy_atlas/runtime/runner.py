@@ -18,6 +18,7 @@ from typing import Any, Literal, Protocol, cast, runtime_checkable
 import structlog
 from langfuse import Langfuse
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import StageKey
@@ -74,7 +75,7 @@ from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
-from policy_atlas.runtime import assessment, option_search, steering_events
+from policy_atlas.runtime import assessment, fencing, option_search, steering_events
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
     build_watch_discretion_hook,
@@ -1998,7 +1999,7 @@ def _park_capability_run(
     completed_components: list[str],
 ) -> uuid.UUID:
     """Atomically mark a parked walk and snapshot parity-sensitive state."""
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         pause_rows = conn.execute(
             select(event_log)
             .where(event_log.c.task_id == task_id)
@@ -3825,7 +3826,7 @@ def _abort_and_record(
             payload=decision,
         )
         return
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         conn.execute(
             task_plan.update()
             .where(task_plan.c.plan_id == state.plan_row_id)
@@ -3858,7 +3859,7 @@ def _apply_runner_adjustment(
 ) -> _SteeringState:
     if state.plan_row_id is None:
         raise SteeringAdjustmentError("plan_row_id is required to persist an adjustment")
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         plan_row = conn.execute(
             select(task_plan).where(task_plan.c.plan_id == state.plan_row_id)
         ).one()
@@ -3960,7 +3961,7 @@ def _apply_replacement_rerun(
     if not isinstance(option_value, dict) or not isinstance(base_directive, dict):
         raise SteeringAdjustmentError(f"{component} re-run directive must contain a {key!r} object")
     merged_directive = {key: {**base_directive, **option_value}}
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         plan_row = conn.execute(
             select(task_plan).where(task_plan.c.plan_id == state.plan_row_id)
         ).one()
@@ -4206,7 +4207,7 @@ def _apply_segment_reentry(
                 f"segment re-entry amendment names component {component!r} outside the "
                 "re-walked segment"
             )
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         plan_row = conn.execute(
             select(task_plan).where(task_plan.c.plan_id == state.plan_row_id)
         ).one()
@@ -5818,7 +5819,7 @@ def _open_capability_run(
         transaction because it too selects the chain, and that record's
         context (it marks an acquire-only option search).
     """
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         # A run's start is work on the task; first in the
         # transaction, as in ``_finish_run``.
         if parent_capability_run_id is None:
@@ -5830,8 +5831,12 @@ def _open_capability_run(
         scope_context = context_of_scope(
             conn, task_id=task_id, evidence_scope_id=evidence_scope_id
         )
+        # A run a worker claimed from the queue already has its row (status
+        # ``running``, its start time the time the start was accepted); any
+        # other walk writes it here.
         conn.execute(
-            capability_run.insert().values(
+            pg_insert(capability_run)
+            .values(
                 capability_run_id=capability_run_id,
                 task_id=task_id,
                 evidence_scope_id=evidence_scope_id,
@@ -5843,6 +5848,7 @@ def _open_capability_run(
                 started_at=datetime.now(UTC),
                 parent_capability_run_id=parent_capability_run_id,
             )
+            .on_conflict_do_nothing(index_elements=["capability_run_id"])
         )
         if purpose == ASSESSMENT_PURPOSE:
             # An option's walk is recorded on its assessment row as it opens.
@@ -5911,7 +5917,7 @@ def _finish_run(
         # A theory-of-change check walk's item searches end the same way.
         option_search.abandon_children(engine, task_id=task_id, parent_id=capability_run_id)
     def write_end() -> None:
-        with engine.begin() as conn:
+        with fencing.fenced_begin(engine) as conn:
             # A run's end is work on the task. First in the
             # transaction, before the walk row is locked: the API takes the task
             # row before run rows, and one order means no deadlock. Only a walk
@@ -6011,7 +6017,7 @@ def _finish_run(
 
     # The run's end must not be lost to a passing database error: the walk
     # would stay ``running`` with nothing left to finish it.
-    events.retry_transaction(write_end, name="run.finished")
+    fencing.wait_while_unreachable(write_end, name="run.finished")
     tick_hub.end_run(task_id, capability_run_id)
     collation = render_collation(flagged_events)
     log.info("runner.collation", render=collation)
@@ -6159,7 +6165,7 @@ def _run_step_attempt(
         # that fails here (an event number that could not be taken, a lost
         # connection) fails the step through the backstop below, as any
         # other failure does.
-        with engine.begin() as conn:
+        with fencing.fenced_begin(engine) as conn:
             stamped = _stamped_stage(
                 conn,
                 task_id=task_id,
@@ -6205,7 +6211,7 @@ def _run_step_attempt(
         # component transaction. This makes stage.started visible to the live SSE
         # tail while work is in flight and leaves started->failed coherent if the
         # component transaction is rolled back before its node can record failure.
-        with engine.begin() as conn:
+        with fencing.fenced_begin(engine) as conn:
             events.append(
                 conn,
                 task_id=task_id,
@@ -6238,7 +6244,7 @@ def _run_step_attempt(
             # The step's transaction. Its commit is the step's checkpoint: the
             # step's results, the attempt's status and ``component.completed``
             # land together or not at all.
-            with engine.begin() as conn:
+            with fencing.fenced_begin(engine) as conn:
                 _apply_directive(
                     conn,
                     task_id=task_id,
@@ -6532,7 +6538,7 @@ def _record_component_timing(
         "headline_counts": headline_counts,
     }
     try:
-        with engine.begin() as conn:
+        with fencing.fenced_begin(engine) as conn:
             events.append(
                 conn,
                 task_id=task_id,
@@ -6608,14 +6614,17 @@ def _record_failure_backstop(
     walk handles it as any other failed step.
     """
     try:
-        _write_failure_backstop(
-            engine,
-            task_id=task_id,
-            run_id=run_id,
-            registry_component=registry_component,
-            error=error,
-            capability_run_id=capability_run_id,
-            stamp=stamp,
+        fencing.wait_while_unreachable(
+            lambda: _write_failure_backstop(
+                engine,
+                task_id=task_id,
+                run_id=run_id,
+                registry_component=registry_component,
+                error=error,
+                capability_run_id=capability_run_id,
+                stamp=stamp,
+            ),
+            name="component.failed",
         )
     except Exception:  # noqa: BLE001 - the step's failure must not escape the step
         log.warning("runner.failure_backstop_unwritten", run_id=str(run_id), exc_info=True)
@@ -6631,7 +6640,7 @@ def _write_failure_backstop(
     capability_run_id: uuid.UUID,
     stamp: dict[str, Any] | None,
 ) -> None:
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         run_row = conn.execute(
             select(runs.c.status, runs.c.ended_at)
             .where(runs.c.task_id == task_id)

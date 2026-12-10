@@ -49,7 +49,14 @@ NOTIFY_CHANNEL = "policy_atlas_events"
 #: Events that change a run's status. Their notice also names the task's
 #: owner, so a stream of that person's runs needs no query to route it.
 RUN_STATUS_EVENTS = frozenset(
-    {"run.opened", "run.parked", "run.interrupted", "run.finished", "continuation.claimed"}
+    {
+        "run.queued",
+        "run.opened",
+        "run.parked",
+        "run.interrupted",
+        "run.finished",
+        "continuation.claimed",
+    }
 )
 
 _sleep = time.sleep
@@ -165,7 +172,12 @@ def _with_notice(insert: Any, event_type: str) -> Any:
     return select(func.pg_notify(NOTIFY_CHANNEL, notice)).select_from(appended)
 
 
-def retry_transaction[T](write: Callable[[], T], *, name: str) -> T:
+def retry_transaction[T](
+    write: Callable[[], T],
+    *,
+    name: str,
+    retry: Callable[[DBAPIError], bool] | None = None,
+) -> T:
     """Run a whole write transaction, trying it again after a database error.
 
     For a write that must not be lost to a passing failure, such as the end of
@@ -177,6 +189,8 @@ def retry_transaction[T](write: Callable[[], T], *, name: str) -> T:
     Args:
         write: Opens, writes and commits one transaction.
         name: What is written, for the log line.
+        retry: Which database errors are worth another try; ``None`` tries
+            every one. An error it refuses is raised at once.
 
     Returns:
         What ``write`` returned.
@@ -189,7 +203,7 @@ def retry_transaction[T](write: Callable[[], T], *, name: str) -> T:
         try:
             return write()
         except DBAPIError as exc:
-            if attempt == TRANSACTION_ATTEMPTS:
+            if attempt == TRANSACTION_ATTEMPTS or (retry is not None and not retry(exc)):
                 raise
             log.warning(
                 "event_log.transaction_retried",

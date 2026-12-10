@@ -330,9 +330,8 @@ def test_an_uploaded_theory_keeps_its_review_line(
     task_id, plan_row = seed_toc(engine)
     cleanup.append(task_id)
     _review_first(engine, plan_row)
-    backends = RunnerBackends(search_backends=[], toc=StubTocBackend())
     read = _draft(engine, task_id, plan_row)
-    assert run_toc_sequence(engine, task_id=task_id, first_outcome=read, backends=backends) is None
+    assert not run_toc_sequence(engine, task_id=task_id, first_outcome=read)
     # The reader acts here: the review line is posted and no check starts.
     assert len(_replies(engine, task_id)) == 1
     assert [w.context["toc_walk"] for w in _walks(engine, task_id)] == ["draft"]

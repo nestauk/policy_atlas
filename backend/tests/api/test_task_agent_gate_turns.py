@@ -495,7 +495,7 @@ def test_a_confirm_whose_longlist_did_not_open_says_so(
     from policy_atlas.api.longlist_start import LonglistRefused
 
     def refuse(*args: Any, **kwargs: Any) -> uuid.UUID:
-        raise LonglistRefused("capacity", "the walk executor is at capacity")
+        raise LonglistRefused("user_capacity", "you already have 3 runs in progress")
 
     monkeypatch.setattr(task_agent_router, "open_longlist_walk", refuse)
     task_id: uuid.UUID | None = None

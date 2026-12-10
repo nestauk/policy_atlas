@@ -1,19 +1,19 @@
-"""The Task Agent's longlist verbs (task 045 Phase 7.2, S11; deliverable 10).
+"""The Task Agent's longlist verbs.
 
-The contract's verbs bullet: a turn while the longlist exists and no walk is
+A turn while the longlist exists and no walk is
 active is sorted; a question is answered over the union of the longlist and
 targeted scopes with citations, including a document only an option search
 found; a document screened in under two scopes is one row with the longlist
 scope's labels; a verb is confirmed before it is applied and never inferred;
 *add* proposes a design through ``option_design_v1``, mints *added by you*
-and opens a child walk with no parent that never closes the conversation;
+and stores a ``queued`` option search with no parent that never closes the
+conversation;
 *exclude* records the reason; the buttons and the verbs write the same state
 and one History event each; a turn while a walk runs is ``run_active``; an
 Evidence search task's turns are unchanged; the ordinary chat resolves the
-longlist walk after it runs. (The retrieval unit cap and its honest reply went
-with task 057's SQL retrieval.)
+longlist walk after it runs.
 
-The longlist is the real component's, built by 6.1's fixture
+The longlist is the real component's, built by the longlist routes' fixture
 (``test_longlist_routes._build``) and committed.
 """
 
@@ -37,7 +37,6 @@ from policy_atlas.api.deps import (
     get_agent_backend,
     get_chat_backend,
     get_chat_embedding_backend,
-    get_executor,
     get_runner_backends,
     get_task_agent_backend,
 )
@@ -77,15 +76,14 @@ from tests.api.resource_support import (  # noqa: F401 — the autouse teardown
     end_walks,
     remove_committed_tasks_after_walks,
 )
-from tests.api.resource_support import await_walks_ended as _await_walks_ended
 from tests.api.resource_support import task_agent_turn as _turn
 from tests.api.test_longlist_routes import (
     _Built,
     _decisions,
     _org_build,
 )
-from tests.api.test_longlist_start import RecordingExecutor
-from tests.helpers import now, seed_ingested_full_text, seed_walk
+from tests.api.test_longlist_start import end_queued, queued_runs
+from tests.helpers import now, run_queued, seed_ingested_full_text, seed_walk
 from tests.options_scoping.test_assessment_walks import _extra_options, _shortlist
 from tests.options_scoping.test_longlist import RCT
 from tests.runtime.test_option_search import (
@@ -771,7 +769,8 @@ def test_a_different_verb_replaces_the_pending_action_and_other_keeps_it(
 def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
     engine: Engine, tmp_path: Path
 ) -> None:
-    """The design is proposed back; the child walk never closes the thread (P3)."""
+    """The design is proposed back; the option search is stored ``queued`` with
+    no parent and, once run, never closes the thread."""
     design = OptionDesignWire.model_validate(
         {
             "name": "Wage subsidy",
@@ -830,10 +829,11 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
                 .where(capability_run.c.capability_run_id == opened)
             ).one()
         assert walk.parent_capability_run_id is None and walk.purpose == "targeted"
+        assert (walk.status, walk.start_surface) == ("queued", "chat")
         history = _decisions(client, built, owner2.headers)
         assert [h["kind"] for h in history] == ["option.added"]
 
-        _await_walks_ended(engine, [built.task_id])
+        run_queued(client.app, built.task_id, backends=_runner_backends())
         with engine.connect() as conn:
             status = conn.execute(
                 select(capability_run.c.status).where(capability_run.c.capability_run_id == opened)
@@ -848,14 +848,14 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
 def test_a_confirmed_add_that_fails_after_its_commit_is_never_applied_twice(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A4: the confirming turn consumes the pending *add* in the option's own
+    """The confirming turn consumes the pending *add* in the option's own
     transaction, so a retry after a failure past that commit mints nothing."""
     from policy_atlas.api import longlist_actions
 
-    def search_fails(*args: Any, **kwargs: Any) -> uuid.UUID:
-        raise RuntimeError("the option-search pool is gone")
+    def marks_fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the status marks failed")
 
-    monkeypatch.setattr(longlist_actions, "run_option_search", search_fails)
+    monkeypatch.setattr(longlist_actions, "_mark_added_status", marks_fail)
     design = OptionDesignWire.model_validate(
         {
             "name": "Wage subsidy",
@@ -877,6 +877,9 @@ def test_a_confirmed_add_that_fails_after_its_commit_is_never_applied_twice(
         assert proposed.status_code == 200, proposed.text
         failed = _turn(client, owner2.headers, built.task_id, "Go ahead")
         assert failed.status_code == 500, failed.text
+        # The option search was stored with the option; it ends before the retry.
+        assert len(queued_runs(engine, built.task_id)) == 1
+        end_queued(engine, built.task_id)
         retried = _turn(client, owner2.headers, built.task_id, "Go ahead")
         assert retried.status_code == 200, retried.text
         assert retried.json()["kind"] == "reply"
@@ -938,12 +941,6 @@ def test_a_parentless_option_search_never_closes_the_conversation(engine: Engine
 # --- assess: proposed, then started through the button's admission -------------------
 
 
-def _assess_overrides(
-    holder: _Holder, executor: RecordingExecutor
-) -> dict[Callable[..., object], Callable[..., object]]:
-    return {**_overrides(holder), get_executor: lambda: executor}
-
-
 def _assessment_rows(engine: Engine, task_id: uuid.UUID) -> int:
     with engine.connect() as conn:
         return len(
@@ -957,8 +954,7 @@ def _assessment_rows(engine: Engine, task_id: uuid.UUID) -> int:
 
 def test_assess_is_proposed_and_starts_nothing(engine: Engine, tmp_path: Path) -> None:
     holder = _Holder(_agent(_sort("assess")))
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
         client,
         (owner, colleague, _),
     ):
@@ -973,7 +969,7 @@ def test_assess_is_proposed_and_starts_nothing(engine: Engine, tmp_path: Path) -
         )
         assert body["kind"] == "reply" and body["action"] is None
         assert body["part"]["id"] == "longlist_action"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
         assert _assessment_rows(engine, built.task_id) == 0
         pending = _latest_row(engine, built.task_id).task_agent_state["pending"]
         assert pending["verb"] == "assess"
@@ -984,8 +980,7 @@ def test_assess_with_no_shortlisted_option_says_so_and_stores_nothing(
     engine: Engine, tmp_path: Path
 ) -> None:
     holder = _Holder(_agent(_sort("assess")))
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
         client,
         (owner, colleague, _),
     ):
@@ -994,7 +989,7 @@ def test_assess_with_no_shortlisted_option_says_so_and_stores_nothing(
         response = _turn(client, owner.headers, built.task_id, "Assess these")
         assert response.json()["reply"] == longlist_turns.NOTHING_TO_ASSESS_REPLY
         assert _latest_row(engine, built.task_id).task_agent_state is None
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 @pytest.mark.parametrize("confirm", ["button", "assent"])
@@ -1002,8 +997,7 @@ def test_a_confirmed_assess_starts_one_assessment_walk_and_a_retry_starts_none(
     engine: Engine, tmp_path: Path, confirm: str
 ) -> None:
     holder = _Holder()
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
         client,
         (owner, colleague, _),
     ):
@@ -1020,23 +1014,23 @@ def test_a_confirmed_assess_starts_one_assessment_walk_and_a_retry_starts_none(
         body = applied.json()
         assert body["kind"] == "action"
         assert body["reply"] == "The assessment has started."
-        assert len(executor.submitted) == 1
+        assert len(queued_runs(engine, built.task_id)) == 1
         assert body["action"]["verb"] == "assess"
-        assert body["action"]["capability_run_id"] == str(
-            executor.submitted[0]["capability_run_id"]
-        )
+        stored = queued_runs(engine, built.task_id)
+        assert body["action"]["capability_run_id"] == str(stored[0].capability_run_id)
+        assert (stored[0].start_surface, stored[0].started_by) == ("chat", owner.user_id)
         # The same rows the button's admission writes: one queued assessment.
         assert _assessment_rows(engine, built.task_id) == 1
         assert _latest_row(engine, built.task_id).task_agent_state is None
         # Reloaded, the stored turn names the walk it opened.
         assert _latest_row(engine, built.task_id).response["action"]["capability_run_id"] == str(
-            executor.submitted[0]["capability_run_id"]
+            stored[0].capability_run_id
         )
 
         retried = _turn(client, owner.headers, built.task_id, _CONFIRM)
         assert retried.status_code == 409, retried.text
         assert retried.json()["error"]["code"] == "run_active"
-        assert len(executor.submitted) == 1
+        assert len(queued_runs(engine, built.task_id)) == 1
         end_walks(engine, built.task_id)
 
 
@@ -1044,8 +1038,7 @@ def test_a_question_between_proposal_and_confirmation_leaves_assess_waiting(
     engine: Engine, tmp_path: Path
 ) -> None:
     holder = _Holder()
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
         client,
         (owner, colleague, _),
     ):
@@ -1055,11 +1048,11 @@ def test_a_question_between_proposal_and_confirmation_leaves_assess_waiting(
         _turn(client, owner.headers, built.task_id, "Assess these")
         asked = _turn(client, owner.headers, built.task_id, "What happens when I assess?")
         assert asked.json()["kind"] == "answer"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
         assert _latest_row(engine, built.task_id).task_agent_state["pending"]["verb"] == "assess"
         applied = _turn(client, owner.headers, built.task_id, _CONFIRM)
         assert applied.json()["kind"] == "action"
-        assert len(executor.submitted) == 1
+        assert len(queued_runs(engine, built.task_id)) == 1
         end_walks(engine, built.task_id)
 
 
@@ -1067,8 +1060,7 @@ def test_a_shortlist_changed_since_the_proposal_is_proposed_again(
     engine: Engine, tmp_path: Path
 ) -> None:
     holder = _Holder(_agent(_sort("assess")))
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
         client,
         (owner, colleague, _),
     ):
@@ -1083,7 +1075,7 @@ def test_a_shortlist_changed_since_the_proposal_is_proposed_again(
             "shortlist: Mentoring; Youth guarantee? Confirm to start the assessment."
         )
         assert body["part"]["id"] == "longlist_action"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
         pending = _latest_row(engine, built.task_id).task_agent_state["pending"]
         assert pending["option_ids"] == [str(option_id) for option_id in places]
 
@@ -1092,8 +1084,7 @@ def test_a_refused_assessment_becomes_a_reply_and_starts_nothing(
     engine: Engine, tmp_path: Path
 ) -> None:
     holder = _Holder(_agent(_sort("assess")))
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
         client,
         (owner, colleague, _),
     ):
@@ -1105,7 +1096,7 @@ def test_a_refused_assessment_becomes_a_reply_and_starts_nothing(
         body = refused.json()
         assert body["kind"] == "reply"
         assert body["reply"].startswith(f"At most {ASSESS_LIMIT} options can be assessed at once")
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
         assert _assessment_rows(engine, built.task_id) == 0
         stored = _latest_row(engine, built.task_id)
         assert stored.reply == body["reply"]
@@ -1115,8 +1106,8 @@ def test_a_refused_assessment_becomes_a_reply_and_starts_nothing(
 def test_an_assessment_that_fails_to_open_says_so_and_can_be_confirmed_again(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The open is replaced, not the executor: a failed submit leaves the admitted
-    # run's rows behind, and they refuse the retry as an active run.
+    # The open itself fails: a failure after the run is stored would leave the
+    # queued run behind, and it refuses the retry as an active run.
     calls: list[int] = []
 
     def open_fails_once(*args: Any, **kwargs: Any) -> Any:
@@ -1127,8 +1118,7 @@ def test_an_assessment_that_fails_to_open_says_so_and_can_be_confirmed_again(
 
     monkeypatch.setattr(longlist_turns, "open_assessment_walk", open_fails_once)
     holder = _Holder(_agent(_sort("assess")))
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_assess_overrides(holder, executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
         client,
         (owner, colleague, _),
     ):
@@ -1140,12 +1130,12 @@ def test_an_assessment_that_fails_to_open_says_so_and_can_be_confirmed_again(
         stored = _latest_row(engine, built.task_id)
         assert stored.reply == longlist_turns.ASSESS_FAILED_REPLY
         assert stored.task_agent_state["pending"]["verb"] == "assess"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
         retried = _turn(client, owner.headers, built.task_id, _CONFIRM)
         assert retried.status_code == 200, retried.text
         assert retried.json()["kind"] == "action"
-        assert len(executor.submitted) == 1
+        assert len(queued_runs(engine, built.task_id)) == 1
         end_walks(engine, built.task_id)
 
 

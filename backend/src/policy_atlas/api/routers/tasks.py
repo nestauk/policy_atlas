@@ -661,13 +661,6 @@ def archive_task_route(
     ).scalar_one_or_none()
     if latest in {"queued", "running", "paused"}:
         raise ApiConflict("run_active", "the latest run is still active")
-    # A run admitted but not yet inserted is invisible to the row check above —
-    # consult the in-process dispatch reservation or archive can win that window
-    # and the run executes against a hidden task.
-    from policy_atlas.api.routers.runs import dispatch_reserved
-
-    if dispatch_reserved(task_id):
-        raise ApiConflict("run_active", "the latest run is still active")
     archived = archive_task(conn, task_id, user.user_id)
     refreshed = conn.execute(
         select(task).where(task.c.task_id == task_id)

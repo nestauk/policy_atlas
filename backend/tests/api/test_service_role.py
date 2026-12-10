@@ -21,7 +21,6 @@ from sqlalchemy.engine import Engine
 
 import policy_atlas.api.deps as deps_module
 import policy_atlas.runtime.process as process_module
-from policy_atlas.api import continuation
 from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
@@ -153,13 +152,13 @@ def test_ops_mode_starts_without_a_ui_bundle(tmp_path: Path) -> None:
 def test_ops_lifespan_does_not_start_api_work(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only the API role starts the executor, key warning, and continuation sweep."""
+    """Only the API role starts the executor, the key warning and the worker."""
     del engine
     executor = MagicMock(spec=ThreadPoolExecutor)
-    sweep = MagicMock()
+    worker = MagicMock()
     warning = MagicMock()
     monkeypatch.setattr(process_module, "ThreadPoolExecutor", executor)
-    monkeypatch.setattr(continuation, "startup_sweep", sweep)
+    monkeypatch.setattr(process_module, "build_worker", worker)
     monkeypatch.setattr(deps_module, "warn_on_partial_live_keys", warning)
 
     ops_app = create_app(
@@ -172,7 +171,7 @@ def test_ops_lifespan_does_not_start_api_work(
     with TestClient(ops_app):
         assert not hasattr(ops_app.state, "run_executor")
     executor.assert_not_called()
-    sweep.assert_not_called()
+    worker.assert_not_called()
     warning.assert_not_called()
 
     api_app = create_app(
@@ -184,7 +183,7 @@ def test_ops_lifespan_does_not_start_api_work(
     )
     with TestClient(api_app):
         pass
-    sweep.assert_called_once()
+    worker.assert_called_once()
 
 
 def test_api_mode_builds_no_mailer_even_with_the_sender_settings(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Any, Literal
 
 import structlog
@@ -24,8 +23,6 @@ from policy_atlas.api.deps import (
     get_agent_backend,
     get_current_user,
     get_engine,
-    get_executor,
-    get_runner_backends,
     get_settings,
 )
 from policy_atlas.api.longlist_start import (
@@ -35,12 +32,11 @@ from policy_atlas.api.longlist_start import (
 )
 from policy_atlas.api.routers.access import accessible_task
 from policy_atlas.api.routers.common import effective_limits
-from policy_atlas.api.run_io import ParkIO
+from policy_atlas.api.run_queue import wake
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events, tracing
+from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, task
 from policy_atlas.runtime.agent_backend import AgentBackend
-from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE
 from policy_atlas.runtime.steering_history import steering_history
 
@@ -140,54 +136,6 @@ def list_check_ins(
     )
 
 
-def execute_claimed(
-    engine: Engine,
-    *,
-    task_id: uuid.UUID,
-    capability_run_id: uuid.UUID,
-    backends: RunnerBackends,
-    agent: AgentBackend,
-    user_id: str,
-) -> None:
-    """Execute one already-claimed continuation on the walk executor.
-
-    Shared with the Task Agent turn route (task 044): a decision taken in words
-    at the baseline gate resumes the walk exactly as the card does.
-
-    Args:
-        engine: Database engine.
-        task_id: Task owning the walk.
-        capability_run_id: The claimed walk to execute.
-        backends: Runner backend bundle.
-        agent: Steering-router/watch backend for the resumed walk.
-    """
-    try:
-        # The check-in responder drives everything after the resume, so the
-        # remaining components trace under their user id. The session id comes
-        # from the persisted continuation state inside run_plan.
-        with tracing.trace_scope(user_id=user_id):
-            continuation.execute_continuation(
-                engine,
-                task_id=task_id,
-                capability_run_id=capability_run_id,
-                backends=backends,
-                io=ParkIO(),
-                agent=agent,
-            )
-    except Exception:
-        log.exception(
-            "api.continuation_dispatch_failed",
-            task_id=str(task_id),
-            capability_run_id=str(capability_run_id),
-        )
-        # Without this the walk stays `running` forever with no thread attached:
-        # the user sees a permanently
-        # running run and every new dispatch 409s until the next restart's sweep.
-        continuation.mark_interrupted_best_effort(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        )
-
-
 @router.post("/{task_id}/check-ins/{check_in_id}/response", response_model=FreeTextCompileOut)
 def respond_to_check_in(
     task_id: uuid.UUID,
@@ -196,12 +144,10 @@ def respond_to_check_in(
     request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> FreeTextCompileOut | Response:
-    """Compile or durably answer one check-in, dispatching continuations after commit."""
+    """Compile or durably answer one check-in; an answer queues the paused run again."""
     with engine.connect() as conn:
         accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
     try:
@@ -267,28 +213,13 @@ def respond_to_check_in(
                 plan_row=plan_row_of_walk(
                     engine, task_id=task_id, capability_run_id=result.capability_run_id
                 ),
-                backends=backends,
-                executor=executor,
                 user_id=user.user_id,
                 user_cap=cap,
-                await_run=False,
+                start_surface="check_in",
             )
         except LonglistRefused as exc:
             log.warning("check_in_longlist_refused", task_id=str(task_id), reason=exc.reason)
     if result.continuation_requested:
-        claim = continuation.claim_continuation(
-            engine,
-            task_id=task_id,
-            capability_run_id=result.capability_run_id,
-        )
-        if claim is not None:
-            executor.submit(
-                execute_claimed,
-                engine,
-                task_id=claim.task_id,
-                capability_run_id=claim.capability_run_id,
-                backends=backends,
-                agent=agent,
-                user_id=user.user_id,
-            )
+        # The answer put the paused run back in the queue; a worker continues it.
+        wake()
     return Response(status_code=204)

@@ -21,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
-from policy_atlas.api import continuation, gate_turns, transcript_rows
+from policy_atlas.api import gate_turns, transcript_rows
 from policy_atlas.api.answer_core import apply_appraisal_labels
 from policy_atlas.api.app import ApiCapacity, ApiConflict
 from policy_atlas.api.auth import AuthenticatedUser
@@ -82,11 +82,11 @@ from policy_atlas.api.longlist_turns import (
     read_longlist_surface,
 )
 from policy_atlas.api.routers.access import accessible_task
-from policy_atlas.api.routers.check_ins import execute_claimed
 from policy_atlas.api.routers.common import (
     active_parentless_walk,
     effective_limits,
 )
+from policy_atlas.api.run_queue import wake
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import STAGE_PRESENTATION, STAGE_ROW, STEP_VERBS
 from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_question
@@ -911,8 +911,6 @@ def _dispatch_gate_turn(
                         engine,
                         task_id=task_id,
                         gate_run_id=gate.capability_run_id,
-                        executor=executor,
-                        runner_backends=runner_backends,
                         user_id=user_id,
                         user_cap=user_cap,
                     )
@@ -953,15 +951,9 @@ def _dispatch_gate_turn(
                 )
             )
             if outcome.continue_walk is not None:
-                _resume_walk(
-                    engine,
-                    task_id=task_id,
-                    capability_run_id=outcome.continue_walk,
-                    executor=executor,
-                    runner_backends=runner_backends,
-                    agent=agent,
-                    user_id=user_id,
-                )
+                # The decision put the paused walk back in the queue, as the
+                # same decision taken on the card does; a worker continues it.
+                wake()
             return result
 
         return finish(
@@ -986,8 +978,6 @@ def _open_follow_on_longlist(
     *,
     task_id: uuid.UUID,
     gate_run_id: uuid.UUID,
-    executor: ThreadPoolExecutor,
-    runner_backends: RunnerBackends,
     user_id: str,
     user_cap: int | None,
 ) -> LatestRun | None:
@@ -995,7 +985,7 @@ def _open_follow_on_longlist(
 
     After the decision's commit and outside any transaction, on the version
     the gate's walk ran — the one the decision confirmed (A10). A refusal (the
-    executor at capacity, a plan too long to screen against, a newer version
+    person's run limit, a plan too long to screen against, a newer version
     minted meanwhile) does not undo
     the decision, which is durable, nor fail the turn: the turn records the
     decision without an opened walk, and the plan document's confirm action
@@ -1009,47 +999,14 @@ def _open_follow_on_longlist(
             engine,
             task_id=task_id,
             plan_row=plan_row_of_walk(engine, task_id=task_id, capability_run_id=gate_run_id),
-            backends=runner_backends,
-            executor=executor,
             user_id=user_id,
             user_cap=user_cap,
+            start_surface="chat",
         )
     except LonglistRefused as exc:
         log.warning("gate_turn_longlist_refused", task_id=str(task_id), reason=exc.reason)
         return None
     return opened_run(engine, task_id=task_id, capability_run_id=run_id)
-
-
-def _resume_walk(
-    engine: Engine,
-    *,
-    task_id: uuid.UUID,
-    capability_run_id: uuid.UUID,
-    executor: ThreadPoolExecutor,
-    runner_backends: RunnerBackends,
-    agent: AgentBackend,
-    user_id: str,
-) -> None:
-    """Claim and dispatch the walk a gate decision asked to continue.
-
-    The same claim-then-execute the card route runs (``check_ins``): a decision
-    taken in words must move the walk exactly as the same decision taken on the
-    card does, or a confirmed walk would sit paused forever.
-    """
-    claim = continuation.claim_continuation(
-        engine, task_id=task_id, capability_run_id=capability_run_id
-    )
-    if claim is None:
-        return
-    executor.submit(
-        execute_claimed,
-        engine,
-        task_id=claim.task_id,
-        capability_run_id=claim.capability_run_id,
-        backends=runner_backends,
-        agent=agent,
-        user_id=user_id,
-    )
 
 
 def _line(event: BaseModel) -> bytes:
@@ -1198,7 +1155,6 @@ def create_task_agent_turn(
                             chat_backend=chat_backend,
                             embedding_backend=embedding_backend,
                             runner_backends=runner_backends,
-                            executor=executor,
                             user_cap=_task_owner_run_limit(
                                 engine, task_id=task_id, settings=settings
                             ),
@@ -1802,8 +1758,6 @@ def patch_plan(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     titles: Annotated[TitleWriter, Depends(get_title_backend)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> PlanOut:
@@ -1900,8 +1854,6 @@ def patch_plan(
         engine,
         task_id=task_id,
         user=user,
-        executor=executor,
-        backends=backends,
         user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
         previous=scoped[0],
         current=scoped[1],
@@ -1914,8 +1866,6 @@ def _open_shortlist_after_patch(
     *,
     task_id: uuid.UUID,
     user: AuthenticatedUser,
-    executor: ThreadPoolExecutor,
-    backends: RunnerBackends,
     user_cap: int | None,
     previous: ScopingPlan,
     current: ScopingPlan,
@@ -1931,7 +1881,7 @@ def _open_shortlist_after_patch(
     When those fields differ, a Rebuild is due and its chain proposes again,
     so nothing opens here.
 
-    A refused opener (``run_active``, ``capacity``, …) opens nothing and is
+    A refused opener (``run_active``, ``user_capacity``, …) opens nothing and is
     not an error: the version has already been saved, and the longlist read
     model's ``shortlist.stale`` tells the user to press Suggest more.
 
@@ -1939,8 +1889,6 @@ def _open_shortlist_after_patch(
         engine: Database engine.
         task_id: The options-scoping task.
         user: The user traces are attributed to.
-        executor: The walk executor.
-        backends: The runner backend bundle.
         user_cap: The resolved per-person run limit.
         previous: The approved plan before the patch.
         current: The plan the patch saved.
@@ -1961,8 +1909,6 @@ def _open_shortlist_after_patch(
         run_id = open_shortlist_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=user_cap,
             suggest=False,
@@ -2123,8 +2069,6 @@ def confirm_baseline(
     payload: ConfirmBaselineIn,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> PlanOut:
     """Record that a plan version was confirmed, and open the longlist walk.
@@ -2236,8 +2180,6 @@ def confirm_baseline(
         engine,
         task_id=task_id,
         out=out,
-        executor=executor,
-        backends=backends,
         user=user,
         user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
     )
@@ -2248,8 +2190,6 @@ def _open_confirmed_longlist(
     *,
     task_id: uuid.UUID,
     out: PlanOut,
-    executor: ThreadPoolExecutor,
-    backends: RunnerBackends,
     user: AuthenticatedUser,
     user_cap: int | None,
 ) -> PlanOut:
@@ -2263,8 +2203,8 @@ def _open_confirmed_longlist(
         ``out`` with ``opened_run`` set.
 
     Raises:
-        ApiConflict: The opener's ``run_active``, ``capacity``,
-            ``user_capacity`` or ``plan_stale``.
+        ApiConflict: The opener's ``run_active``, ``user_capacity`` or
+            ``plan_stale``.
         HTTPException: 422 when the plan cannot be screened against.
     """
     with engine.connect() as conn:
@@ -2282,8 +2222,6 @@ def _open_confirmed_longlist(
             engine,
             task_id=task_id,
             plan_row=dict(plan_row),
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=user_cap,
         )

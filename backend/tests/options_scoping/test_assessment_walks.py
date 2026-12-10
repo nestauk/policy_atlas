@@ -1,6 +1,6 @@
 """Assessing the shortlisted options: the start route, the walks, the states and the rerun.
 
-"Assess these N" (``POST /assessments``) opens one parent walk that runs one
+"Assess these N" (``POST /assessments``) stores one ``queued`` parent walk that runs one
 child walk for each shortlisted option not yet assessed at its current design
 version, then the report step. The option steps are stubs here; the walks,
 the stored states and the refusals are real.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
@@ -25,7 +25,7 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api import assessment_start
 from policy_atlas.api.assessment_start import follow_on_assessment
 from policy_atlas.api.continuation import mark_interrupted_best_effort
-from policy_atlas.api.deps import get_executor, get_runner_backends
+from policy_atlas.api.deps import get_runner_backends
 from policy_atlas.core import events, limits
 from policy_atlas.core.schema import (
     artefact,
@@ -33,7 +33,6 @@ from policy_atlas.core.schema import (
     chunk,
     chunk_embedding,
     event_log,
-    evidence_scope,
     option,
     option_assessment,
     runs,
@@ -51,26 +50,15 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _Built, _org_build
-from tests.api.test_longlist_start import RecordingExecutor
-from tests.helpers import now, seed_scope, seed_task_and_run, seed_walk
+from tests.api.test_longlist_start import queued_runs
+from tests.helpers import now, run_queued, seed_scope, seed_task_and_run, seed_walk
 from tests.runtime.test_runner import _runner_backends
 
 _ACTIVE = ("running", "paused")
 
 
-@pytest.fixture
-def walk_executor() -> Iterator[ThreadPoolExecutor]:
-    """A real walk executor: the parent walk runs on it, as in the product."""
-    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-walks")
-    yield executor
-    executor.shutdown(wait=True)
-
-
-def _client(
-    tmp_path: Path, executor: Any
-) -> Any:
+def _client(tmp_path: Path) -> Any:
     overrides: dict[Callable[..., object], Callable[..., object]] = {
-        get_executor: lambda: executor,
         get_runner_backends: _runner_backends,
     }
     return tenancy_client(tmp_path, overrides=overrides)
@@ -181,10 +169,23 @@ def _start(client: TestClient, built: _Built, owner: Principal) -> Any:
     return client.post(f"/api/v1/tasks/{built.task_id}/assessments", headers=owner.headers)
 
 
+def _run_on_worker(client: TestClient, task_id: uuid.UUID) -> None:
+    """Run the task's queued runs on a worker, to their end.
+
+    The worker runs with the runner backends the client's app is given (a
+    dependency override reaches only the routes, not the worker).
+    """
+    app: Any = client.app
+    backends = app.dependency_overrides.get(get_runner_backends, _runner_backends)()
+    run_queued(app, task_id, backends=backends)
+
+
 def _assess(client: TestClient, engine: Engine, built: _Built, owner: Principal) -> dict[str, Any]:
+    """Start an assessment and run it on a worker to its end."""
     started = _start(client, built, owner)
     assert started.status_code == 202, started.text
     body: dict[str, Any] = started.json()
+    _run_on_worker(client, built.task_id)
     body["status"] = _wait_for_walk(engine, uuid.UUID(body["capability_run_id"]))
     return body
 
@@ -213,8 +214,7 @@ def _failing_for(engine: Engine, failing: uuid.UUID) -> Callable[..., dict[str, 
 def test_a_start_assesses_the_shortlisted_options_with_no_finished_assessment(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee, mentoring, package = _shortlist(
             engine, built, "Youth guarantee", "Mentoring", "Guarantee package"
@@ -242,9 +242,9 @@ def test_a_start_assesses_the_shortlisted_options_with_no_finished_assessment(
 
 
 def test_a_second_start_with_nothing_new_is_refused(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee", "Mentoring")
         first = _assess(client, engine, built, owner)
@@ -259,8 +259,7 @@ def test_a_second_start_with_nothing_new_is_refused(
 def test_a_failed_option_is_picked_up_as_a_new_generation_and_the_others_are_not(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee, mentoring = _shortlist(engine, built, "Youth guarantee", "Mentoring")
         _seed_assessment(engine, built, guarantee, state="assessed")
@@ -279,8 +278,7 @@ def test_a_failed_option_is_picked_up_as_a_new_generation_and_the_others_are_not
 
 
 def test_a_start_while_another_walk_runs_is_refused(engine: Engine, tmp_path: Path) -> None:
-    executor = RecordingExecutor()  # opens each walk's row and leaves it running
-    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
         assert _start(client, built, owner).status_code == 202
@@ -290,44 +288,33 @@ def test_a_start_while_another_walk_runs_is_refused(engine: Engine, tmp_path: Pa
 
         assert again.status_code == 409, again.text
         assert again.json()["error"]["code"] == "run_active"
-        assert len(executor.submitted) == 1
+        assert len(queued_runs(engine, built.task_id)) == 1
         end_walks(engine, built.task_id)
 
 
-def test_a_run_minted_but_never_opened_holds_the_task_for_a_minute_only(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_assessment_record_with_no_run_row_does_not_hold_the_task(
+    engine: Engine, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(assessment_start, "_PROCESS_STARTED", now() - timedelta(hours=1))
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+    """The stored run is the fence: nothing is held in memory, so an intent
+    record whose run row never came does not refuse the next start."""
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
         with engine.begin() as conn:
-            # A dispatch that failed before writing its walk row.
-            stuck = seed_scope(
-                conn, built.task_id, {}, intent="assessment", purpose="assessment"
-            )
+            seed_scope(conn, built.task_id, {}, intent="assessment", purpose="assessment")
 
-        fenced = _start(client, built, owner)
-        with engine.begin() as conn:
-            conn.execute(
-                evidence_scope.update()
-                .where(evidence_scope.c.evidence_scope_id == stuck)
-                .values(created_at=now() - timedelta(minutes=2))
-            )
         started = _start(client, built, owner)
 
-        assert fenced.status_code == 409, fenced.text
-        assert fenced.json()["error"]["code"] == "run_active"
         assert started.status_code == 202, started.text
-        end_walks(engine, built.task_id)
+        assert [str(row.capability_run_id) for row in queued_runs(engine, built.task_id)] == [
+            started.json()["capability_run_id"]
+        ]
 
 
 def test_a_shortlist_of_eleven_is_refused_and_one_of_ten_is_accepted(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
         extra = _extra_options(engine, built, 10)
@@ -350,7 +337,7 @@ def test_a_shortlist_of_eleven_is_refused_and_one_of_ten_is_accepted(
 def test_an_option_off_the_shortlist_keeps_its_assessment_and_its_read(
     engine: Engine, tmp_path: Path
 ) -> None:
-    with _client(tmp_path, RecordingExecutor()) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         (guarantee,) = _shortlist(engine, built, "Youth guarantee")
         assessment_id = _seed_assessment(engine, built, guarantee, state="assessed")
@@ -385,10 +372,9 @@ def test_an_option_off_the_shortlist_keeps_its_assessment_and_its_read(
 def test_one_option_failing_leaves_the_others_assessed_and_the_run_degraded(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee, mentoring, package = _shortlist(
             engine, built, "Youth guarantee", "Mentoring", "Guarantee package"
@@ -412,11 +398,10 @@ def test_one_option_failing_leaves_the_others_assessed_and_the_run_degraded(
 def test_an_option_moves_through_every_state_and_each_is_readable_while_it_runs(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[str] = []
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         (guarantee,) = _shortlist(engine, built, "Youth guarantee")
         url = f"/api/v1/tasks/{built.task_id}/options/{guarantee}/assessment"
@@ -439,9 +424,9 @@ def test_an_option_moves_through_every_state_and_each_is_readable_while_it_runs(
 
 
 def test_the_report_step_runs_after_every_option_walk_has_ended(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee", "Mentoring", "Guarantee package")
         run = _assess(client, engine, built, owner)
@@ -473,10 +458,9 @@ def test_the_report_step_runs_after_every_option_walk_has_ended(
 def test_the_rerun_finds_the_stored_search_plan_and_makes_none(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee, mentoring = _shortlist(engine, built, "Youth guarantee", "Mentoring")
         original = harness._SCOPING_STEPS["option_map"]
@@ -516,7 +500,7 @@ def test_the_rerun_finds_the_stored_search_plan_and_makes_none(
 
 
 def test_an_assessment_writes_no_embedding(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def embeddings(task_id: uuid.UUID) -> int:
         with engine.connect() as conn:
@@ -536,7 +520,7 @@ def test_an_assessment_writes_no_embedding(
                 ).scalar_one()
             )
 
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee", "Mentoring")
         before = embeddings(built.task_id)
@@ -550,8 +534,7 @@ def test_an_assessment_writes_no_embedding(
 def test_an_unattended_longlist_end_opens_the_assessment_of_at_most_ten_options(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (_client_, (owner, colleague, _)):
+    with _client(tmp_path) as (_client_, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
         extra = _extra_options(engine, built, 11)
@@ -578,10 +561,6 @@ def test_an_unattended_longlist_end_opens_the_assessment_of_at_most_ten_options(
             ended=RunPlanOutcome(
                 status="succeeded", steps=[], flagged_events=[], capability_run_id=built.walk_id
             ),
-            backends=_runner_backends(),
-            executor=executor,  # type: ignore[arg-type]
-            user_id=owner.user_id,
-            user_cap=None,
         )
 
         assert opened is not None
@@ -649,7 +628,6 @@ def _until_cut_off(engine: Engine, name: str) -> Callable[..., dict[str, Any]]:
 def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_limits(monkeypatch, assess_walk_limit_s=1.0)
@@ -666,7 +644,7 @@ def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
         (_until_cut_off(engine, "scheme_ledger"), harness._SCOPING_STEPS["scheme_ledger"][1]),
     )
     monkeypatch.setitem(harness._SCOPING_STEPS, "option_map", (option_map, map_key))
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
 
@@ -682,7 +660,6 @@ def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
 def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     key = harness._SCOPING_STEPS["page_write"][1]
@@ -706,7 +683,7 @@ def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
         return result
 
     monkeypatch.setitem(harness._SCOPING_STEPS, "page_write", (page_write, key))
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
 
@@ -743,24 +720,23 @@ def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
 def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # One worker: the second option queues while the first runs. Each walk
-    # takes over four seconds, so timed from the join the second would pass
-    # the eight-second limit; timed from its own start it does not.
+    # takes over eight seconds, so timed from the join the second would pass
+    # the eighteen-second limit; timed from its own start it does not.
     one_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-assess")
     monkeypatch.setattr(assessment, "assess_pool", lambda: one_worker)
-    _set_limits(monkeypatch, assess_walk_limit_s=8.0)
+    _set_limits(monkeypatch, assess_walk_limit_s=18.0)
     original, key = harness._SCOPING_STEPS["option_search_plan"]
 
     def slow(conn: Any, **kwargs: Any) -> dict[str, Any]:
-        time.sleep(4)
+        time.sleep(8)
         return dict(original(conn, **kwargs))
 
     monkeypatch.setitem(harness._SCOPING_STEPS, "option_search_plan", (slow, key))
     try:
-        with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+        with _client(tmp_path) as (client, (owner, colleague, _)):
             built = _org_build(engine, owner, colleague, linked=False)
             _shortlist(engine, built, "Youth guarantee", "Mentoring")
 
@@ -775,7 +751,6 @@ def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
 def test_the_wait_running_out_fails_the_option_still_being_assessed(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_limits(monkeypatch, assess_wait_ceiling_s=1.0)
@@ -787,7 +762,7 @@ def test_the_wait_running_out_fails_the_option_still_being_assessed(
             harness._SCOPING_STEPS["option_search_plan"][1],
         ),
     )
-    with _client(tmp_path, walk_executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
 
@@ -825,8 +800,7 @@ def _seed_option_walk(
 def test_a_start_while_an_option_walk_still_runs_is_refused(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee, _mentoring = _shortlist(engine, built, "Youth guarantee", "Mentoring")
         running = _seed_assessment(engine, built, guarantee, state="analysing")
@@ -844,8 +818,7 @@ def test_a_start_while_an_option_walk_still_runs_is_refused(
 def test_a_stale_row_on_its_way_is_failed_by_the_next_start(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (client, (owner, colleague, _)):
+    with _client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         (guarantee,) = _shortlist(engine, built, "Youth guarantee")
         stale = _seed_assessment(engine, built, guarantee, state="analysing")
@@ -864,7 +837,7 @@ def test_a_stale_row_on_its_way_is_failed_by_the_next_start(
 def test_an_interrupted_option_walk_fails_its_own_row_only(
     engine: Engine, tmp_path: Path
 ) -> None:
-    with _client(tmp_path, RecordingExecutor()) as (_client_, (owner, colleague, _)):
+    with _client(tmp_path) as (_client_, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee, mentoring = _shortlist(engine, built, "Youth guarantee", "Mentoring")
         own = _seed_assessment(engine, built, guarantee, state="analysing")
@@ -881,8 +854,7 @@ def test_an_interrupted_option_walk_fails_its_own_row_only(
 def test_a_start_whose_commit_fails_leaves_the_task_free_to_start(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (_client_, (owner, colleague, _)):
+    with _client(tmp_path) as (_client_, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
         failed_once: list[bool] = []
@@ -896,8 +868,6 @@ def test_a_start_whose_commit_fails_leaves_the_task_free_to_start(
             return assessment_start.open_assessment_walk(
                 engine,
                 task_id=built.task_id,
-                backends=_runner_backends(),
-                executor=executor,  # type: ignore[arg-type]
                 user_id=owner.user_id,
                 user_cap=None,
             )
@@ -914,11 +884,12 @@ def test_a_start_whose_commit_fails_leaves_the_task_free_to_start(
         end_walks(engine, built.task_id)
 
 
-def test_the_unattended_follow_on_keeps_to_the_owners_run_limit(
+def test_the_unattended_follow_on_is_never_refused_by_the_owners_run_limit(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with _client(tmp_path, executor) as (_client_, (owner, colleague, _)):
+    """The follow-on runs after a walk the owner already started: it is stored
+    ``queued`` even when the owner's limit is full."""
+    with _client(tmp_path) as (_client_, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Youth guarantee")
         with engine.begin() as conn:
@@ -937,12 +908,17 @@ def test_the_unattended_follow_on_keeps_to_the_owners_run_limit(
                     }
                 )
             )
-            # The owner's other task holds the one run the limit allows.
+            # The owner's other task holds the one run a limit of one allows.
             other, _run = seed_task_and_run(conn)
             conn.execute(
                 task.update().where(task.c.task_id == other).values(owner_user_id=owner.user_id)
             )
             seed_walk(conn, other, status="running")
+        with pytest.raises(assessment_start.AssessmentRefused) as refused:
+            assessment_start.open_assessment_walk(
+                engine, task_id=built.task_id, user_id=owner.user_id, user_cap=1
+            )
+        assert refused.value.reason == "user_capacity"
 
         opened = follow_on_assessment(
             engine,
@@ -950,12 +926,12 @@ def test_the_unattended_follow_on_keeps_to_the_owners_run_limit(
             ended=RunPlanOutcome(
                 status="succeeded", steps=[], flagged_events=[], capability_run_id=built.walk_id
             ),
-            backends=_runner_backends(),
-            executor=executor,  # type: ignore[arg-type]
-            user_id=owner.user_id,
-            user_cap=1,
         )
 
-        assert opened is None
-        assert executor.submitted == []
+        assert opened is not None
+        assert [
+            (row.capability_run_id, row.start_surface)
+            for row in queued_runs(engine, built.task_id)
+        ] == [(opened.capability_run_id, "follow_on")]
         end_walks(engine, other)
+

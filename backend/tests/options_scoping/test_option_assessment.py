@@ -11,8 +11,7 @@ import json
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,7 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.deps import get_executor, get_runner_backends
+from policy_atlas.api.deps import get_runner_backends
 from policy_atlas.core import events, limits
 from policy_atlas.core.schema import (
     capability_run,
@@ -264,22 +263,13 @@ class _Analysts(StubReadsBackend):
         }, None
 
 
-@pytest.fixture
-def walk_executor() -> Iterator[ThreadPoolExecutor]:
-    """A real walk executor: the parent walk runs on it, as in the product."""
-    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-walks")
-    yield executor
-    executor.shutdown(wait=True)
-
-
 def _client(
-    tmp_path: Path, executor: Any, backend: StubReadsBackend, search: Any = None, **kwargs: Any
+    tmp_path: Path, backend: StubReadsBackend, search: Any = None, **kwargs: Any
 ) -> Any:
     def backends() -> RunnerBackends:
         return RunnerBackends(search_backends=[search or _PerQuery()], reads=backend, **kwargs)
 
     overrides: dict[Callable[..., object], Callable[..., object]] = {
-        get_executor: lambda: executor,
         get_runner_backends: backends,
     }
     return tenancy_client(tmp_path, overrides=overrides)
@@ -288,7 +278,6 @@ def _client(
 def _run(
     engine: Engine,
     tmp_path: Path,
-    executor: ThreadPoolExecutor,
     backend: StubReadsBackend,
     before: Callable[[_Built, uuid.UUID], None] | None = None,
     runs: int = 1,
@@ -302,7 +291,7 @@ def _run(
     ``after`` is called with the client, the owner, the build and the option
     while the client is open.
     """
-    with _client(tmp_path, executor, backend, search, **backends) as (
+    with _client(tmp_path, backend, search, **backends) as (
         client,
         (owner, colleague, _),
     ):
@@ -370,9 +359,9 @@ def _user_message(messages: list[Any]) -> str:
 
 
 def test_the_stored_search_plan_has_six_lanes_and_a_mechanism_and_acquire_runs_its_queries(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id = _run(engine, tmp_path, _Analysts())
 
     (row,) = _assessments(engine, option_id)
     assert [lane["lane"] for lane in row.search_plan["lanes"]] == list(LANES)
@@ -410,9 +399,9 @@ def test_each_lane_runs_at_most_its_limit_of_searches_and_the_rest_are_counted()
 
 
 def test_each_kept_document_keeps_the_lane_that_found_it(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id = _run(engine, tmp_path, _Analysts())
 
     (row,) = _assessments(engine, option_id)
     documents = _documents(engine, built.task_id)
@@ -424,7 +413,7 @@ def test_each_kept_document_keeps_the_lane_that_found_it(
 
 
 def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def in_part(built: _Built, option_id: uuid.UUID) -> None:
         with engine.begin() as conn:
@@ -446,7 +435,7 @@ def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
             )
 
     backend = _Analysts()
-    _run(engine, tmp_path, walk_executor, backend, before=in_part)
+    _run(engine, tmp_path, backend, before=in_part)
 
     plan_input = next(
         _user_message(messages)
@@ -461,7 +450,7 @@ def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
 
 
 def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def baseline(built: _Built, option_id: uuid.UUID) -> None:
         with engine.begin() as conn:
@@ -479,7 +468,7 @@ def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
             )
 
     backend = _Analysts()
-    _run(engine, tmp_path, walk_executor, backend, before=baseline)
+    _run(engine, tmp_path, backend, before=baseline)
 
     for kind in OPTION_FIRST_PAPERS:
         (brief,) = backend.briefs[kind]
@@ -491,9 +480,9 @@ def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
 
 
 def test_a_document_with_no_full_text_is_held_and_marked_abstract_only(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id = _run(engine, tmp_path, _Analysts())
 
     (row,) = _assessments(engine, option_id)
     held = _documents(engine, built.task_id)["A scheme with no abstract"]
@@ -504,9 +493,9 @@ def test_a_document_with_no_full_text_is_held_and_marked_abstract_only(
 
 
 def test_a_screened_out_document_gets_no_first_read(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id = _run(engine, tmp_path, _Analysts())
 
     (row,) = _assessments(engine, option_id)
     documents = _documents(engine, built.task_id)
@@ -524,13 +513,13 @@ def test_a_screened_out_document_gets_no_first_read(
 
 
 def test_a_failed_screen_batch_keeps_its_documents(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def broken(messages: list[EasyInputMessageParam]) -> BaseModel:
         raise RuntimeError("the screen call failed")
 
     built, option_id = _run(
-        engine, tmp_path, walk_executor, _Analysts(answers={"option_screen": broken})
+        engine, tmp_path, _Analysts(answers={"option_screen": broken})
     )
 
     (row,) = _assessments(engine, option_id)
@@ -626,12 +615,11 @@ def _option_screen_rows(engine: Engine, scope_id: uuid.UUID) -> dict[uuid.UUID, 
 
 
 def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_option(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     built, option_id = _run(
         engine,
         tmp_path,
-        walk_executor,
         _Analysts(answers={"option_screen": _screen_drops_dropped}),
         before=_baseline_documents(engine),
     )
@@ -664,7 +652,7 @@ def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_o
 
 
 def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def broken(messages: list[EasyInputMessageParam]) -> BaseModel:
         raise RuntimeError("the screen call failed")
@@ -672,7 +660,6 @@ def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
     built, option_id = _run(
         engine,
         tmp_path,
-        walk_executor,
         _Analysts(answers={"option_screen": broken}),
         before=_baseline_documents(engine),
     )
@@ -690,7 +677,7 @@ def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
 
 
 def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     screened = threading.Event()
 
@@ -700,7 +687,7 @@ def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
 
     walk = threading.Thread(
         target=_run,
-        args=(engine, tmp_path, walk_executor, _Analysts(answers={"option_screen": screen})),
+        args=(engine, tmp_path, _Analysts(answers={"option_screen": screen})),
     )
     read_slots = limits.slots("read")
     for _ in range(FIRST_READ_WIDTH):
@@ -719,9 +706,9 @@ def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
 
 
 def test_the_scheme_ledger_is_stored_without_handles_no_document_has(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    _built, option_id = _run(engine, tmp_path, _Analysts())
 
     (row,) = _assessments(engine, option_id)
     (scheme,) = row.scheme_ledger["schemes"]
@@ -731,9 +718,9 @@ def test_the_scheme_ledger_is_stored_without_handles_no_document_has(
 
 
 def test_the_map_is_stored_without_handles_no_document_has(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    _built, option_id = _run(engine, tmp_path, _Analysts())
 
     (row,) = _assessments(engine, option_id)
     (question,) = row.map["questions"]
@@ -864,10 +851,10 @@ class _Staggered(_Analysts):
 
 
 def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_once(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     backend = _Staggered()
-    _run(engine, tmp_path, walk_executor, backend)
+    _run(engine, tmp_path, backend)
 
     order = [event for event, _ in backend.log]
     returned = order.index("status returns")
@@ -877,12 +864,12 @@ def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_onc
 
 
 def test_a_leader_that_fails_still_frees_its_followers(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor,
+    engine: Engine, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("policy_atlas.options_scoping.reads.analyst.FOLLOWER_WAIT_S", 300.0)
     backend = _Staggered(failing="status")
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     at: dict[str, float] = {}
     for event, when in backend.log:
@@ -901,10 +888,10 @@ def _map_with_every_document_core(messages: list[EasyInputMessageParam]) -> Base
 
 
 def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_returns_them(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     backend = _Analysts(answers={"option_map": _map_with_every_document_core})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     (row,) = _assessments(engine, option_id)
     core = [entry["id"] for entry in row.map["core"]]
@@ -930,10 +917,10 @@ def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_retur
 
 
 def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     backend = _Analysts()
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     (row,) = _assessments(engine, option_id)
     papers = _papers(engine, row.option_assessment_id)
@@ -946,9 +933,9 @@ def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
 
 
 def test_the_happened_papers_chain_is_in_its_meta(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    _built, option_id = _run(engine, tmp_path, _Analysts())
 
     (row,) = _assessments(engine, option_id)
     meta = _papers(engine, row.option_assessment_id)["happened"].meta
@@ -959,7 +946,7 @@ def test_the_happened_papers_chain_is_in_its_meta(
 
 
 def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_paper(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     backend = _Analysts(failing="views")
     counted: dict[str, int] = {}
@@ -971,7 +958,7 @@ def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_pap
         counted["first_reads"] = len(backend.calls)
 
     _built, option_id = _run(
-        engine, tmp_path, walk_executor, backend, runs=2, between=heal
+        engine, tmp_path, backend, runs=2, between=heal
     )
 
     first, second = _assessments(engine, option_id)
@@ -990,9 +977,9 @@ def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_pap
 
 
 def test_an_option_assessment_writes_no_embedding(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    built, _option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, _option_id = _run(engine, tmp_path, _Analysts())
 
     with engine.connect() as conn:
         vectors = conn.execute(

@@ -1,0 +1,556 @@
+"""The worker: it keeps a heartbeat, takes waiting runs from the queue and runs them.
+
+The queue is the ``capability_run`` table itself: a run waits as ``queued``
+until a worker claims it. A worker's lease on the runs it holds is its own
+heartbeat row in ``worker``: while that row's ``heartbeat_at`` is younger than
+the lease, nobody else touches its runs. Nothing writes a run's row between
+its claim and its end.
+
+Heartbeat, scan and claim are plain methods with an injected clock, so tests
+call them by hand; in a real process :meth:`Worker.start` runs a thin thread
+that calls them on a timer.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass
+from typing import Any
+
+import structlog
+from sqlalchemy import create_engine, delete, insert, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.pool import NullPool
+
+from policy_atlas.core import tracing
+from policy_atlas.core.schema import worker as worker_table
+from policy_atlas.runtime import fencing
+
+log = structlog.get_logger()
+
+#: The one advisory lock every claim takes first, so two claims never count the
+#: ceiling at the same moment.
+CLAIM_LOCK_KEY = 74_001
+#: The newest ``queue_payload`` layout this code reads (key ``v``).
+QUEUE_PAYLOAD_VERSION = 1
+#: The newest ``run_state`` layout this code reads; 0 is "none stored".
+RUN_STATE_VERSION = 0
+
+#: Picks the next run and claims it, in one statement. A run that continues
+#: after a check-in goes before new starts, then the oldest. A ``running`` run
+#: is taken only when its worker's heartbeat is older than the lease (a
+#: ``NOT EXISTS``, not a join: a join locked with the run would lock worker
+#: rows and stall their heartbeats). ``FOR NO KEY UPDATE``: a child row being
+#: written holds a key lock on the run that ``FOR UPDATE`` would wait for.
+_CLAIM = text(
+    """
+    WITH picked AS (
+        SELECT r.capability_run_id, r.status AS was
+        FROM capability_run r
+        WHERE r.parent_capability_run_id IS NULL
+          AND (
+            r.status = 'queued'
+            OR (
+              CAST(:expired_ok AS boolean)
+              AND r.status = 'running'
+              AND NOT EXISTS (
+                SELECT 1 FROM worker w
+                WHERE w.worker_id = r.claimed_by
+                  AND w.heartbeat_at > now() - make_interval(secs => :lease)
+              )
+            )
+          )
+          AND coalesce((r.queue_payload ->> 'v')::int, 0) <= :queue_version
+          AND coalesce((r.run_state ->> 'v')::int, 0) <= :state_version
+        ORDER BY (r.queue_payload -> 'continuation') IS NULL, r.started_at, r.capability_run_id
+        LIMIT 1
+        FOR NO KEY UPDATE OF r SKIP LOCKED
+    )
+    UPDATE capability_run c
+    SET claimed_by = :me,
+        fence = c.fence + 1,
+        first_claimed_at = coalesce(c.first_claimed_at, now()),
+        status = 'running',
+        crash_resumes = c.crash_resumes + CASE WHEN picked.was = 'running' THEN 1 ELSE 0 END,
+        stop_reason = CASE WHEN c.stop_reason = 'deploy' THEN NULL ELSE c.stop_reason END
+    FROM picked
+    WHERE c.capability_run_id = picked.capability_run_id
+    RETURNING c.capability_run_id, c.task_id, c.capability, c.fence, picked.was,
+              c.queue_payload, c.started_by, c.start_surface
+    """
+)
+
+#: Parentless runs that are running under a live lease: what the ceiling counts.
+_LIVE_RUNS = text(
+    """
+    SELECT count(*) FROM capability_run r
+    WHERE r.parent_capability_run_id IS NULL AND r.status = 'running'
+      AND EXISTS (
+        SELECT 1 FROM worker w
+        WHERE w.worker_id = r.claimed_by
+          AND w.heartbeat_at > now() - make_interval(secs => :lease)
+      )
+    """
+)
+
+
+@dataclass(frozen=True)
+class Claim:
+    """A run a worker has just taken.
+
+    Attributes:
+        capability_run_id: The run.
+        task_id: Its task.
+        capability: Its capability.
+        fence: The fencing number this claim wrote.
+        lease_ran_out: Whether the run was ``running`` under a worker whose
+            lease had run out (not ``queued``).
+        queue_payload: What the start stored for the worker (may be empty).
+        started_by: Who started it.
+        start_surface: Where it was started.
+        worker_id: The worker that took it.
+    """
+
+    capability_run_id: uuid.UUID
+    task_id: uuid.UUID
+    capability: str
+    fence: int
+    lease_ran_out: bool
+    queue_payload: dict[str, Any]
+    started_by: str | None
+    start_surface: str | None
+    worker_id: uuid.UUID
+
+    @property
+    def held(self) -> fencing.Fence:
+        """The fence a write for this run checks."""
+        return fencing.Fence(self.capability_run_id, self.worker_id, self.fence)
+
+
+@dataclass(frozen=True)
+class WorkerConfig:
+    """The numbers a worker runs by (all from :class:`~policy_atlas.api.settings.Settings`).
+
+    Attributes:
+        cap: Runs this worker holds at once.
+        ceiling: Runs the whole deployment holds at once.
+        lease_s: How long runs stay a worker's after its last heartbeat.
+        heartbeat_s: Time between heartbeats.
+        scan_s: Time between looks for runs.
+        streak_s: Unbroken heartbeats needed before taking a run whose
+            worker's lease ran out.
+        release: The image's release number.
+    """
+
+    cap: int
+    ceiling: int
+    lease_s: float = 60.0
+    heartbeat_s: float = 10.0
+    scan_s: float = 15.0
+    streak_s: float = 90.0
+    release: int = 0
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> WorkerConfig:
+        """Build from the process settings."""
+        return cls(
+            cap=settings.run_executor_max,
+            ceiling=settings.run_ceiling,
+            lease_s=settings.lease_seconds,
+            heartbeat_s=settings.heartbeat_seconds,
+            scan_s=settings.claim_scan_seconds,
+            streak_s=settings.claim_streak_seconds,
+            release=settings.release,
+        )
+
+
+def token_guard_open(conn: Connection) -> bool:
+    """The day's token guard, read under the claim lock. Always open for now."""
+    del conn
+    return True
+
+
+#: The workers this process runs, woken when a run is stored queued here.
+_local_workers: set[Worker] = set()
+_local_lock = threading.Lock()
+
+
+def wake_local_workers() -> None:
+    """Ask every worker of this process to look for runs now."""
+    with _local_lock:
+        workers = list(_local_workers)
+    for each in workers:
+        each.wake()
+
+
+class Worker:
+    """One process's worker: heartbeat, claim, and the runs it executes.
+
+    Args:
+        engine: The database engine the walks use.
+        config: The worker's numbers.
+        execute: Runs one claimed run to its end, on a worker thread, with the
+            run's fence set for that thread.
+        kind: ``api`` (the worker loop inside the API process) or ``worker``.
+        runs_walks: Whether this process runs the worker loop in the current
+            mode (an API process in ``service`` mode registers with ``False``).
+        clock: A monotonic clock, in seconds (tests pass their own).
+        heartbeat_engine: Where the heartbeat connects; by default its own
+            engine with no pool, so a heartbeat never waits for a pooled
+            connection.
+        worker_id: The worker's id; a new one by default.
+    """
+
+    def __init__(
+        self,
+        engine: Engine,
+        config: WorkerConfig,
+        *,
+        execute: Callable[[Worker, Claim], None],
+        kind: str = "worker",
+        runs_walks: bool = True,
+        clock: Callable[[], float] = time.monotonic,
+        heartbeat_engine: Engine | None = None,
+        worker_id: uuid.UUID | None = None,
+    ) -> None:
+        self.engine = engine
+        self.config = config
+        self.execute = execute
+        self.kind = kind
+        self.runs_walks = runs_walks
+        self.clock = clock
+        self.worker_id = worker_id or uuid.uuid4()
+        self._heartbeat_engine = heartbeat_engine or create_engine(
+            engine.url, poolclass=NullPool, hide_parameters=True
+        )
+        self._heartbeat_conn: Connection | None = None
+        self._last_ok: float | None = None
+        self._streak_since: float | None = None
+        self._lock = threading.Lock()
+        self._held = 0
+        self._futures: set[Future[None]] = set()
+        self._executor = ThreadPoolExecutor(
+            max_workers=config.cap, thread_name_prefix="policy-atlas-walk"
+        )
+        self._wake = threading.Event()
+        self._stopping = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # --- heartbeat ---------------------------------------------------------
+
+    @property
+    def _max_gap(self) -> float:
+        # A heartbeat may come half an interval late and still keep the streak.
+        return self.config.heartbeat_s * 1.5
+
+    def register(self) -> None:
+        """Write this worker's row; its heartbeat starts now."""
+        with self.engine.begin() as conn:
+            # A process that restarts with the same id takes its row back.
+            conn.execute(
+                pg_insert(worker_table)
+                .values(
+                    worker_id=self.worker_id,
+                    kind=self.kind,
+                    runs_walks=self.runs_walks,
+                    release=self.config.release,
+                )
+                .on_conflict_do_update(
+                    index_elements=["worker_id"],
+                    set_={
+                        "kind": self.kind,
+                        "runs_walks": self.runs_walks,
+                        "release": self.config.release,
+                        "heartbeat_at": text("now()"),
+                    },
+                )
+            )
+        self._note_heartbeat(self.clock())
+        tracing.set_model_call_gate(self, self.model_calls_allowed)
+        if self.runs_walks:
+            with _local_lock:
+                _local_workers.add(self)
+        log.info(
+            "worker.registered",
+            worker_id=str(self.worker_id),
+            kind=self.kind,
+            runs_walks=self.runs_walks,
+            release=self.config.release,
+        )
+
+    def heartbeat(self) -> bool:
+        """Write ``heartbeat_at = now()`` (the database's clock) on the worker's own connection.
+
+        After a failure the next heartbeat opens a fresh connection.
+
+        Returns:
+            Whether the heartbeat was written.
+        """
+        try:
+            if self._heartbeat_conn is None:
+                self._heartbeat_conn = self._heartbeat_engine.connect().execution_options(
+                    isolation_level="AUTOCOMMIT"
+                )
+            written = self._heartbeat_conn.execute(
+                update(worker_table)
+                .where(worker_table.c.worker_id == self.worker_id)
+                .values(heartbeat_at=text("now()"))
+            ).rowcount
+            if not written:
+                # The row was removed (a stop by mistake, an operator): write it again.
+                self._heartbeat_conn.execute(
+                    insert(worker_table).values(
+                        worker_id=self.worker_id,
+                        kind=self.kind,
+                        runs_walks=self.runs_walks,
+                        release=self.config.release,
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001 - a failed heartbeat is counted, not raised
+            log.warning(
+                "worker.heartbeat_failed",
+                worker_id=str(self.worker_id),
+                error=type(exc).__name__,
+            )
+            self._drop_heartbeat_connection()
+            return False
+        self._note_heartbeat(self.clock())
+        return True
+
+    def _note_heartbeat(self, at: float) -> None:
+        if self._last_ok is None or at - self._last_ok > self._max_gap:
+            self._streak_since = at
+        self._last_ok = at
+
+    def _drop_heartbeat_connection(self) -> None:
+        conn, self._heartbeat_conn = self._heartbeat_conn, None
+        if conn is not None:
+            try:
+                conn.invalidate()
+                conn.close()
+            except Exception:  # noqa: BLE001 - the connection is gone either way
+                pass
+
+    def may_claim_expired(self) -> bool:
+        """Whether this worker may take a run whose worker's lease ran out.
+
+        Only when its own heartbeats have completed without a gap for the
+        last ``streak_s`` seconds, by its own clock: after a database outage
+        every worker renews before any may take another's run.
+        """
+        if self._last_ok is None or self._streak_since is None:
+            return False
+        at = self.clock()
+        unbroken = at - self._last_ok <= self._max_gap
+        return unbroken and at - self._streak_since >= self.config.streak_s
+
+    def model_calls_allowed(self) -> bool:
+        """Whether new model calls may start: no heartbeat missing for longer than the lease."""
+        return self._last_ok is None or self.clock() - self._last_ok <= self.config.lease_s
+
+    # --- claim and scan ----------------------------------------------------
+
+    @property
+    def held(self) -> int:
+        """Runs this worker holds now."""
+        with self._lock:
+            return self._held
+
+    def claim(self) -> Claim | None:
+        """Take the next run, if this worker, the ceiling and the deploy state allow one.
+
+        One transaction: the fixed claim lock, the deploy switch, the
+        deployment ceiling, the token guard, then the one claim statement.
+        A claim of a run whose lease ran out is judged again just before its
+        commit, and rolled back if this worker's own heartbeat streak broke
+        while the statement ran.
+
+        Returns:
+            The claim, or ``None`` when nothing may be taken.
+        """
+        if self.held >= self.config.cap:
+            return None
+        with self.engine.connect() as conn:
+            transaction = conn.begin()
+            try:
+                conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CLAIM_LOCK_KEY})
+                no_claims = conn.execute(
+                    text("SELECT no_claims FROM deploy_state WHERE id = 1")
+                ).scalar_one_or_none()
+                if no_claims:
+                    transaction.rollback()
+                    return None
+                live = conn.execute(_LIVE_RUNS, {"lease": self.config.lease_s}).scalar_one()
+                if live >= self.config.ceiling:
+                    transaction.rollback()
+                    log.info("worker.ceiling_reached", live=int(live), ceiling=self.config.ceiling)
+                    return None
+                if not token_guard_open(conn):
+                    transaction.rollback()
+                    return None
+                row = conn.execute(
+                    _CLAIM,
+                    {
+                        "me": self.worker_id,
+                        "expired_ok": self.may_claim_expired(),
+                        "lease": self.config.lease_s,
+                        "queue_version": QUEUE_PAYLOAD_VERSION,
+                        "state_version": RUN_STATE_VERSION,
+                    },
+                ).mappings().one_or_none()
+                if row is None:
+                    transaction.rollback()
+                    return None
+                lease_ran_out = row["was"] == "running"
+                if lease_ran_out and not self.may_claim_expired():
+                    transaction.rollback()
+                    log.info(
+                        "worker.claim_withdrawn", capability_run_id=str(row["capability_run_id"])
+                    )
+                    return None
+                transaction.commit()
+            except BaseException:
+                if transaction.is_active:
+                    transaction.rollback()
+                raise
+        claim = Claim(
+            capability_run_id=row["capability_run_id"],
+            task_id=row["task_id"],
+            capability=row["capability"],
+            fence=int(row["fence"]),
+            lease_ran_out=lease_ran_out,
+            queue_payload=dict(row["queue_payload"] or {}),
+            started_by=row["started_by"],
+            start_surface=row["start_surface"],
+            worker_id=self.worker_id,
+        )
+        log.info(
+            "run.claimed",
+            capability_run_id=str(claim.capability_run_id),
+            task_id=str(claim.task_id),
+            capability=claim.capability,
+            start_surface=claim.start_surface,
+            worker_id=str(self.worker_id),
+            fence=claim.fence,
+            lease_ran_out=lease_ran_out,
+        )
+        return claim
+
+    def scan(self) -> list[Claim]:
+        """Claim runs until none is left or this worker is full, and start each one.
+
+        A worker that does not run walks (an API process in ``service`` mode)
+        claims nothing.
+
+        Returns:
+            The runs claimed by this scan.
+        """
+        claimed: list[Claim] = []
+        while self.runs_walks and not self._stopping.is_set():
+            claim = self.claim()
+            if claim is None:
+                break
+            claimed.append(claim)
+            with self._lock:
+                self._held += 1
+                future = self._executor.submit(self._run, claim)
+                self._futures.add(future)
+            future.add_done_callback(self._forget)
+        return claimed
+
+    def _forget(self, future: Future[None]) -> None:
+        with self._lock:
+            self._futures.discard(future)
+
+    def _run(self, claim: Claim) -> None:
+        try:
+            with fencing.holding(claim.held):
+                self.execute(self, claim)
+        except fencing.FenceLost:
+            # Another worker holds the run: stop here and write nothing more.
+            log.warning(
+                "run.stopped_fence_lost",
+                capability_run_id=str(claim.capability_run_id),
+                task_id=str(claim.task_id),
+            )
+        except Exception:
+            log.exception("run.execute_failed", capability_run_id=str(claim.capability_run_id))
+        finally:
+            with self._lock:
+                self._held -= 1
+            # A place came free: look again for waiting runs.
+            self.wake()
+
+    def wait_idle(self, timeout: float | None = None) -> None:
+        """Wait until every run this worker started has returned."""
+        while True:
+            with self._lock:
+                pending = set(self._futures)
+            if not pending:
+                return
+            wait(pending, timeout=timeout)
+
+    # --- the thread that drives it ---------------------------------------
+
+    def wake(self) -> None:
+        """Look for runs now instead of at the next scan."""
+        self._wake.set()
+
+    def start(self) -> None:
+        """Start the thread that heartbeats and scans on a timer."""
+        self._thread = threading.Thread(
+            target=self._loop, name="policy-atlas-worker", daemon=True
+        )
+        self._thread.start()
+
+    def _loop(self) -> None:
+        next_heartbeat = next_scan = self.clock()
+        beating = True
+        while not self._stopping.is_set():
+            now = self.clock()
+            if now >= next_heartbeat:
+                # After an outage the heartbeat is the first statement sent.
+                beating = self.heartbeat()
+                next_heartbeat = now + self.config.heartbeat_s
+            woken = self._wake.is_set()
+            if beating and self.runs_walks and (woken or now >= next_scan):
+                self._wake.clear()
+                try:
+                    self.scan()
+                except Exception:  # noqa: BLE001 - the next scan tries again
+                    log.exception("worker.scan_failed", worker_id=str(self.worker_id))
+                next_scan = now + self.config.scan_s
+            self._wake.wait(timeout=max(0.0, min(next_heartbeat, next_scan) - self.clock()))
+
+    def stop(self, *, remove: bool = True, wait_for_runs: bool = True) -> None:
+        """Stop the thread; with ``remove``, wait for the runs and delete the worker's row.
+
+        Args:
+            remove: Delete the worker row (a clean stop). ``False`` leaves it
+                to age out, as a dead process's row would.
+            wait_for_runs: Wait for the runs this worker holds to return.
+        """
+        self._stopping.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join()
+        self._executor.shutdown(wait=wait_for_runs)
+        with _local_lock:
+            _local_workers.discard(self)
+        tracing.set_model_call_gate(self, None)
+        self._drop_heartbeat_connection()
+        if remove:
+            try:
+                with self.engine.begin() as conn:
+                    conn.execute(
+                        delete(worker_table).where(worker_table.c.worker_id == self.worker_id)
+                    )
+            except Exception:  # noqa: BLE001 - the row ages out on its own
+                log.warning("worker.row_not_removed", worker_id=str(self.worker_id))
+        self._heartbeat_engine.dispose()
+        log.info("worker.stopped", worker_id=str(self.worker_id), removed=remove)

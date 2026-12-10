@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from policy_atlas.core.limits import Limits
@@ -15,6 +15,9 @@ from policy_atlas.core.schema import FEATURE_KEYS
 #: Where full-text ingestion runs: ``in_process`` on the API's own
 #: threads (the default), or ``queued`` through the cloud queue and function.
 IngestMode = Literal["in_process", "queued"]
+#: Where walks run: ``in_process`` (the API process runs the worker loop, the
+#: default) or ``service`` (separate worker processes do; the API runs none).
+WorkerMode = Literal["in_process", "service"]
 
 
 #: The features that are on for everyone when no one has chosen otherwise.
@@ -85,6 +88,29 @@ class Settings:
             environment variable each; see :func:`limits_from_env`.
         events_notify: Whether each appended event also sends a Postgres notice
             (``EVENTS_NOTIFY=1``; off by default).
+        worker_mode: Where walks run (``WORKER_MODE``): ``in_process`` or
+            ``service``.
+        worker_loop: Whether a timer thread drives this process's worker
+            (heartbeat and scans). :func:`load_settings` turns it on; a test
+            builds its settings by hand and drives the worker by calling it.
+        run_resume: Whether a run whose worker died is taken by another
+            worker (``RUN_RESUME=1``) or marked interrupted (``0``, the default).
+        lease_seconds: How long a worker's run stays its own after its last
+            heartbeat (``LEASE_SECONDS``).
+        heartbeat_seconds: How often a worker writes its heartbeat
+            (``HEARTBEAT_SECONDS``).
+        claim_scan_seconds: How often a worker looks for runs to take
+            (``CLAIM_SCAN_SECONDS``).
+        claim_streak_seconds: How long a worker's own heartbeats must have
+            succeeded without a gap before it may take a run whose worker
+            died (``CLAIM_STREAK_SECONDS``).
+        run_ceiling: The most runs the whole deployment holds at once
+            (``RUN_CEILING``; by default ``run_executor_max``).
+        step_end_write_wait_seconds: How long a step-end write waits for a
+            database that cannot be reached (``STEP_END_WRITE_WAIT_SECONDS``).
+        release: The release number of the running image (``RELEASE``).
+        drain_seconds: How long a process that holds runs keeps going after it
+            is told to stop (``DRAIN_SECONDS``).
     """
 
     oidc_issuer: str
@@ -119,6 +145,17 @@ class Settings:
     announcement_image_bucket: str | None = None
     limits: Limits = field(default_factory=Limits)
     events_notify: bool = False
+    worker_mode: WorkerMode = "in_process"
+    worker_loop: bool = False
+    run_resume: bool = False
+    lease_seconds: float = 60.0
+    heartbeat_seconds: float = 10.0
+    claim_scan_seconds: float = 15.0
+    claim_streak_seconds: float = 90.0
+    run_ceiling: int = 2
+    step_end_write_wait_seconds: float = 900.0
+    release: int = 0
+    drain_seconds: float = 300.0
 
 
 def load_settings() -> Settings:
@@ -151,6 +188,7 @@ def load_settings() -> Settings:
 
     ingest_mode = ingest_mode_from_env()
     service_role = service_role_from_env()
+    run_executor_max = _positive_int("RUN_EXECUTOR_MAX", default=2)
 
     jwks_path = Path(jwks_path_value) if jwks_path_value is not None else None
     if jwks_path is not None and not jwks_path.is_file():
@@ -163,7 +201,7 @@ def load_settings() -> Settings:
         oidc_jwks_path=jwks_path,
         app_origin=app_origin,
         database_url=database_url,
-        run_executor_max=_positive_int("RUN_EXECUTOR_MAX", default=2),
+        run_executor_max=run_executor_max,
         runs_per_user=_positive_int("RUNS_PER_USER", default=3),
         task_quota_per_year=_positive_int("TASK_QUOTA_PER_YEAR", default=50),
         jwks_cache_ttl_seconds=_positive_int("OIDC_JWKS_CACHE_TTL_SECONDS", default=300),
@@ -191,7 +229,105 @@ def load_settings() -> Settings:
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
         limits=limits_from_env(),
         events_notify=_flag("EVENTS_NOTIFY"),
+        **worker_settings_from_env(run_executor_max),
     )
+
+
+def load_worker_settings() -> Settings:
+    """Load the settings a worker process needs, and no sign-in settings.
+
+    A worker serves no request, so it reads no ``OIDC_*`` or ``APP_ORIGIN``
+    variable; those fields are left empty.
+
+    Returns:
+        Settings for :func:`policy_atlas.runtime.process.build_runtime`.
+
+    Raises:
+        RuntimeError: A missing ``DATABASE_URL`` or a value that is not valid;
+            the message names the variable.
+    """
+    ingest_mode = ingest_mode_from_env()
+    run_executor_max = _positive_int("RUN_EXECUTOR_MAX", default=2)
+    return Settings(
+        oidc_issuer="",
+        oidc_client_id="",
+        oidc_jwks_url=None,
+        oidc_jwks_path=None,
+        app_origin="",
+        database_url=_required("DATABASE_URL"),
+        run_executor_max=run_executor_max,
+        db_pool_size=_positive_int("DB_POOL_SIZE", default=5),
+        db_max_overflow=_nonnegative_int("DB_MAX_OVERFLOW", default=10),
+        ingest_mode=ingest_mode,
+        ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
+        limits=limits_from_env(),
+        events_notify=_flag("EVENTS_NOTIFY"),
+        **worker_settings_from_env(run_executor_max),
+    )
+
+
+def worker_settings_from_env(run_executor_max: int) -> dict[str, Any]:
+    """Read the queue and worker settings, one environment variable each.
+
+    ==================================  =====================================
+    Variable                            Meaning (default)
+    ==================================  =====================================
+    ``WORKER_MODE``                     ``in_process`` or ``service``
+    ``RUN_RESUME``                      ``1`` takes a lost run again (``0``)
+    ``LEASE_SECONDS``                   a worker's hold after its last
+                                        heartbeat (60)
+    ``HEARTBEAT_SECONDS``               time between heartbeats (10)
+    ``CLAIM_SCAN_SECONDS``              time between looks for runs (15)
+    ``CLAIM_STREAK_SECONDS``            unbroken heartbeats before taking a
+                                        lost run (90)
+    ``RUN_CEILING``                     runs the deployment holds at once
+                                        (``RUN_EXECUTOR_MAX``)
+    ``STEP_END_WRITE_WAIT_SECONDS``     wait for an unreachable database (900)
+    ``RELEASE``                         the image's release number (0)
+    ``DRAIN_SECONDS``                   time to finish after a stop (300)
+    ==================================  =====================================
+
+    Args:
+        run_executor_max: The worker cap, the default of ``RUN_CEILING``.
+
+    Returns:
+        The fields of :class:`Settings` they set.
+
+    Raises:
+        RuntimeError: A value is not valid, or the heartbeat is too slow for
+            the lease; the message names the variable.
+    """
+    mode = _optional("WORKER_MODE")
+    if mode not in (None, "in_process", "service"):
+        raise RuntimeError("WORKER_MODE must be in_process or service")
+    lease = _positive_float("LEASE_SECONDS", default=60.0)
+    heartbeat = _positive_float("HEARTBEAT_SECONDS", default=10.0)
+    # A missed heartbeat is allowed up to half an interval late; that gap
+    # must stay under lease minus interval, or another worker could take a
+    # run whose worker is only slow.
+    if heartbeat * 2.5 >= lease:
+        raise RuntimeError(
+            "HEARTBEAT_SECONDS must be under LEASE_SECONDS / 2.5 "
+            f"(got {heartbeat} and {lease})"
+        )
+    streak = _positive_float("CLAIM_STREAK_SECONDS", default=90.0)
+    if streak < heartbeat:
+        raise RuntimeError("CLAIM_STREAK_SECONDS must be at least HEARTBEAT_SECONDS")
+    return {
+        "worker_mode": mode or "in_process",
+        "worker_loop": True,
+        "run_resume": _flag("RUN_RESUME"),
+        "lease_seconds": lease,
+        "heartbeat_seconds": heartbeat,
+        "claim_scan_seconds": _positive_float("CLAIM_SCAN_SECONDS", default=15.0),
+        "claim_streak_seconds": streak,
+        "run_ceiling": _positive_int("RUN_CEILING", default=run_executor_max),
+        "step_end_write_wait_seconds": _positive_float(
+            "STEP_END_WRITE_WAIT_SECONDS", default=900.0
+        ),
+        "release": _nonnegative_int("RELEASE", default=0),
+        "drain_seconds": _positive_float("DRAIN_SECONDS", default=300.0),
+    }
 
 
 def limits_from_env() -> Limits:

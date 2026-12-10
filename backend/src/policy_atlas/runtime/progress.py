@@ -10,6 +10,7 @@ import structlog
 from sqlalchemy.engine import Engine
 
 from policy_atlas.core import events
+from policy_atlas.runtime import fencing
 
 log = structlog.get_logger()
 
@@ -354,7 +355,7 @@ class ProgressEmitter:
         if self._disabled:
             return
         try:
-            with self._engine.begin() as conn:
+            with fencing.fenced_begin(self._engine) as conn:
                 events.append(
                     conn,
                     task_id=self._task_id,

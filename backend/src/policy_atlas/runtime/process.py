@@ -7,6 +7,7 @@ in force for the process: the shared limits and the event notice switch.
 
 from __future__ import annotations
 
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -16,7 +17,9 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api.deps import runner_backends_for
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import events, limits
+from policy_atlas.runtime import fencing
 from policy_atlas.runtime.runner import RunnerBackends
+from policy_atlas.runtime.worker import Worker, WorkerConfig
 
 
 @dataclass(frozen=True)
@@ -25,7 +28,8 @@ class WalkRuntime:
 
     Attributes:
         engine: The database engine (its pool of connections).
-        executor: The walk executor: one thread per walk, ``run_executor_max`` wide.
+        executor: A small pool for work the API runs off the request that is not a
+            walk (the Theory of change review); walks run on the worker.
         backends: The model, search and fetch backends, built once and shared by
             the walks this process starts itself.
     """
@@ -47,6 +51,11 @@ def build_runtime(settings: Settings) -> WalkRuntime:
     """
     limits.install(settings.limits)
     events.configure(notify=settings.events_notify)
+    fencing.configure(write_wait_s=settings.step_end_write_wait_seconds)
+    # Imported here: the run queue's module reaches the API routers.
+    from policy_atlas.api import run_queue
+
+    run_queue.configure(ceiling=settings.run_ceiling, lease_s=settings.lease_seconds)
     engine = create_engine(
         settings.database_url,
         pool_pre_ping=True,
@@ -62,3 +71,39 @@ def build_runtime(settings: Settings) -> WalkRuntime:
         engine, ingest_mode=settings.ingest_mode, ingest_queue_url=settings.ingest_queue_url
     )
     return WalkRuntime(engine=engine, executor=executor, backends=backends)
+
+
+def build_worker(
+    runtime: WalkRuntime,
+    settings: Settings,
+    *,
+    kind: str,
+    runs_walks: bool,
+    worker_id: uuid.UUID | None = None,
+) -> Worker:
+    """Build this process's worker over its runtime (not yet registered or started).
+
+    Args:
+        runtime: What :func:`build_runtime` built.
+        settings: The process settings.
+        kind: ``api`` for the worker inside the API process, ``worker`` for a
+            worker process.
+        runs_walks: Whether it takes runs (``False`` for an API process in
+            ``service`` mode, which only keeps its heartbeat row).
+        worker_id: The worker's id; a new one by default.
+
+    Returns:
+        The worker; the caller registers, starts and stops it.
+    """
+    from policy_atlas.api.run_queue import execute_claim
+
+    return Worker(
+        runtime.engine,
+        WorkerConfig.from_settings(settings),
+        execute=lambda worker, claim: execute_claim(
+            worker, claim, backends=runtime.backends, run_resume=settings.run_resume
+        ),
+        kind=kind,
+        runs_walks=runs_walks,
+        worker_id=worker_id,
+    )

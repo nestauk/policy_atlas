@@ -23,7 +23,12 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events
-from policy_atlas.core.schema import capability_run, characterisation_result, task_plan
+from policy_atlas.core.schema import (
+    capability_run,
+    characterisation_result,
+    event_log,
+    task_plan,
+)
 from policy_atlas.core.tags import has_control_character
 from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_KEY,
@@ -31,8 +36,8 @@ from policy_atlas.options_scoping.assess.store import (
     fail_unfinished,
     listed_assessment_ids,
 )
+from policy_atlas.runtime import fencing, steering_events
 from policy_atlas.runtime import runner as runner_module
-from policy_atlas.runtime import steering_events
 from policy_atlas.runtime.agent_backend import AgentBackend
 from policy_atlas.runtime.capability_registry import (
     capability_of_task,
@@ -64,6 +69,7 @@ from policy_atlas.runtime.steering import (
     validate_steering_delta,
 )
 from policy_atlas.runtime.task_plan import canonical_steer_point
+from policy_atlas.runtime.worker import QUEUE_PAYLOAD_VERSION
 
 log = structlog.get_logger()
 
@@ -125,41 +131,6 @@ class CompiledSteer:
 
     render: str
     confirm_token: str
-
-
-@dataclass(frozen=True)
-class ClaimedContinuation:
-    """A continuation atomically claimed for execution.
-
-    Args:
-        task_id: Task owning the walk.
-        capability_run_id: Walk to execute.
-        requested_event_id: Durable continuation-request event.
-        decision_event_id: Steering decision being resumed from.
-    """
-
-    task_id: uuid.UUID
-    capability_run_id: uuid.UUID
-    requested_event_id: uuid.UUID
-    decision_event_id: uuid.UUID
-
-
-@dataclass(frozen=True)
-class SweepReport:
-    """The work discovered during API startup recovery.
-
-    Args:
-        interrupted_capability_run_ids: Running walks honestly marked interrupted.
-        redispatch: Unclaimed parked continuations, ordered for dispatch.
-        reexecute: Walks whose continuation was claimed but never made component
-            progress before the process died — the claim is durable, the walk sat
-            at a clean boundary, so the sweep re-executes rather than interrupts
-            (interrupting here would discard a just-answered multi-day park).
-    """
-
-    interrupted_capability_run_ids: tuple[uuid.UUID, ...]
-    redispatch: tuple[ClaimedContinuation, ...]
-    reexecute: tuple[ClaimedContinuation, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -425,77 +396,67 @@ def confirm_free_text(
             raise InvalidResponseError(str(exc)) from exc
 
 
-def claim_continuation(
-    engine: Engine,
+def record_claim(
+    conn: Connection,
     *,
     task_id: uuid.UUID,
     capability_run_id: uuid.UUID,
-) -> ClaimedContinuation | None:
-    """Atomically claim the first unclaimed continuation for a parked walk.
+    requested_event_id: uuid.UUID,
+    decision_event_id: uuid.UUID,
+) -> None:
+    """Append ``continuation.claimed`` for a paused run a worker has just taken again.
+
+    The history of the claim (the queue itself is the run's row). Takes the
+    task row first, the lock order every walk write keeps.
 
     Args:
-        engine: Database engine.
-        task_id: Task owning the parked walk.
-        capability_run_id: Walk whose continuation should be claimed.
-
-    Returns:
-        The claim, or ``None`` when it is not currently claimable.
-
-    Raises:
-        LookupError: If the task does not exist.
+        conn: A connection inside the worker's fenced write transaction.
+        task_id: Task owning the walk.
+        capability_run_id: The walk.
+        requested_event_id: The answer's ``continuation.requested`` event.
+        decision_event_id: The steering decision being resumed from.
     """
-    with engine.begin() as conn:
-        task_lock(conn, task_id)
-        cap = (
-            conn.execute(
-                select(capability_run)
-                .where(capability_run.c.task_id == task_id)
-                .where(capability_run.c.capability_run_id == capability_run_id)
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if cap is None or cap["status"] != "paused":
-            return None
-        requested = _unclaimed_requests(
-            conn, task_id=task_id, capability_run_id=capability_run_id
-        )
-        if not requested:
-            return None
-        request = requested[0]
-        decision_event_id = _payload_uuid(request["payload"], "decision_event_id")
-        if decision_event_id is None:
-            raise LookupError("continuation request has no decision event identity")
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=request["run_id"],
-            event_type="continuation.claimed",
-            payload={
-                "capability_run_id": str(capability_run_id),
-                "decision_event_id": str(decision_event_id),
-                "requested_event_id": str(request["event_id"]),
-                "claimed_at": datetime.now(UTC).isoformat(),
-            },
-        )
-        conn.execute(
-            update(capability_run)
-            .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.capability_run_id == capability_run_id)
-            .values(status="running")
-        )
-    claim = ClaimedContinuation(
+    task_lock(conn, task_id)
+    requested_run_id = conn.execute(
+        select(event_log.c.run_id).where(event_log.c.event_id == requested_event_id)
+    ).scalar_one_or_none()
+    events.append(
+        conn,
         task_id=task_id,
-        capability_run_id=capability_run_id,
-        requested_event_id=request["event_id"],
-        decision_event_id=decision_event_id,
+        run_id=requested_run_id,
+        event_type="continuation.claimed",
+        payload={
+            "capability_run_id": str(capability_run_id),
+            "decision_event_id": str(decision_event_id),
+            "requested_event_id": str(requested_event_id),
+            "claimed_at": datetime.now(UTC).isoformat(),
+        },
     )
     log.info(
-        "continuation.claimed",
-        task_id=str(task_id),
-        capability_run_id=str(capability_run_id),
+        "continuation.claimed", task_id=str(task_id), capability_run_id=str(capability_run_id)
     )
-    return claim
+
+
+def has_pause_snapshot(
+    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
+) -> bool:
+    """Whether a walk was parked once and continued: what a resume can start from.
+
+    Args:
+        conn: Open database connection.
+        task_id: Task owning the walk.
+        capability_run_id: The walk.
+
+    Returns:
+        ``True`` when the walk has a ``run.parked`` snapshot and a claimed
+        continuation to carry on from.
+    """
+    kinds = {
+        row["event_type"]
+        for row in events.read(conn, task_id, ["run.parked", "continuation.claimed"])
+        if _payload_uuid(row["payload"], "capability_run_id") == capability_run_id
+    }
+    return kinds == {"run.parked", "continuation.claimed"}
 
 
 def execute_continuation(
@@ -512,15 +473,15 @@ def execute_continuation(
 
     ``backends`` and ``io`` are deliberately required:
     a ``None`` default fell through to ``run_plan``'s stub bundle
-    and ``NullIO`` — the startup drainer redispatched real continuations onto
-    deterministic stubs that auto-continued every subsequent pause.
+    and ``NullIO``, which would run a real continuation on deterministic stubs
+    that continue every later pause.
 
     Args:
         engine: Database engine.
         task_id: Task owning the walk.
         capability_run_id: Claimed walk to resume.
         backends: Runner component backends (the caller decides live vs stub).
-        io: Runner IO seam (``ParkIO()`` on every API/drainer path).
+        io: Runner IO seam (``ParkIO()`` on every worker path).
         discretion_hook: Optional runner discretion hook.
         agent: Optional router/watch backend.
 
@@ -586,13 +547,14 @@ def mark_interrupted_best_effort(
 ) -> None:
     """Terminally mark a walk whose executor raised outside runner handling.
 
-    Called from executor catch-blocks:
-    an exception between claim/dispatch commit and runner-owned status handling
-    left the walk ``running`` forever with no thread. Best-effort by design —
-    a failure here is logged and the startup sweep remains the backstop.
+    Called by the worker that holds the run: when the walk raised outside the
+    runner's own handling, and when it took a run whose worker's lease ran out
+    (resume off). Best effort: a failure here is logged, and the run is
+    taken again once this worker's lease runs out. The write is fenced: a
+    worker that no longer holds the run writes nothing.
     """
     try:
-        with engine.begin() as conn:
+        with fencing.fenced_begin(engine) as conn:
             task_lock(conn, task_id)
             updated = conn.execute(
                 update(capability_run)
@@ -618,124 +580,6 @@ def mark_interrupted_best_effort(
             task_id=str(task_id),
             capability_run_id=str(capability_run_id),
         )
-
-
-def startup_sweep(engine: Engine) -> SweepReport:
-    """Recover walk state after a process death (idempotent, fires per boot).
-
-    Classifies every ``running`` walk three ways:
-
-    - claimed continuation with **no component progress** after the claim → the
-      walk sat at a clean boundary with the full durable record intact; it is
-      returned for direct re-execution, never interrupted;
-    - anything else ``running`` → died mid-execution → honestly ``interrupted``.
-      A walk with **no event attachment at all** (death between ``run.opened``
-      and the first component) is interrupted with a null attachment rather
-      than failing the sweep — raising here bricked every subsequent API boot.
-
-    Args:
-        engine: Database engine.
-
-    Returns:
-        Interrupted walks, unclaimed parked continuations, and claimed-but-
-        unexecuted continuations, each in deterministic order.
-    """
-    interrupted: list[uuid.UUID] = []
-    reexecute: list[ClaimedContinuation] = []
-    with engine.begin() as conn:
-        running = (
-            conn.execute(
-                select(capability_run)
-                .where(capability_run.c.status == "running")
-                .order_by(capability_run.c.task_id, capability_run.c.capability_run_id)
-            )
-            .mappings()
-            .all()
-        )
-        for cap in running:
-            task_lock(conn, cap["task_id"])
-            claim = _claimed_without_progress(
-                conn,
-                task_id=cap["task_id"],
-                capability_run_id=cap["capability_run_id"],
-            )
-            if claim is not None:
-                reexecute.append(claim)
-                continue
-            attachment = _latest_attachment(
-                conn,
-                task_id=cap["task_id"],
-                capability_run_id=cap["capability_run_id"],
-            )
-            if attachment is None:
-                log.warning(
-                    "continuation.sweep_orphan_without_attachment",
-                    task_id=str(cap["task_id"]),
-                    capability_run_id=str(cap["capability_run_id"]),
-                )
-            conn.execute(
-                update(capability_run)
-                .where(capability_run.c.capability_run_id == cap["capability_run_id"])
-                .where(capability_run.c.status == "running")
-                .values(status="interrupted", ended_at=datetime.now(UTC))
-            )
-            events.append(
-                conn,
-                task_id=cap["task_id"],
-                run_id=attachment,
-                event_type="run.interrupted",
-                payload={"capability_run_id": str(cap["capability_run_id"])},
-            )
-            _fail_assessment_rows(
-                conn, task_id=cap["task_id"], capability_run_id=cap["capability_run_id"]
-            )
-            interrupted.append(cap["capability_run_id"])
-
-        redispatch = _redispatchable_requests(conn)
-    return SweepReport(tuple(interrupted), tuple(redispatch), tuple(reexecute))
-
-
-def _claimed_without_progress(
-    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
-) -> ClaimedContinuation | None:
-    """Return the walk's claimed continuation if nothing executed after the claim.
-
-    The claim commits ``status=running`` in the request thread before the
-    executor takes over, so a death in that window leaves a fully recoverable
-    walk. "Progress" is any run-attached non-continuation event after the
-    claim: component emissions (``run.started`` …) carry no
-    ``capability_run_id`` in their payload, but they always carry a ``run_id``
-    attachment, and one active walk per task means any such event after the
-    claim belongs to this walk's execution. Missing real progress here would
-    silently re-run an already-committed component — err toward interruption.
-    """
-    rows = events.read(conn, task_id)
-    claim_row: dict[str, Any] | None = None
-    for row in rows:
-        if (
-            row["event_type"] == "continuation.claimed"
-            and _payload_uuid(row["payload"], "capability_run_id") == capability_run_id
-        ):
-            claim_row = row
-    if claim_row is None:
-        return None
-    for row in rows:
-        if (
-            row["sequence"] > claim_row["sequence"]
-            and not str(row["event_type"]).startswith("continuation.")
-            and row["run_id"] is not None
-        ):
-            return None
-    requested_event_id = _payload_uuid(claim_row["payload"], "requested_event_id")
-    decision_event_id = _payload_uuid(claim_row["payload"], "decision_event_id")
-    if requested_event_id is None or decision_event_id is None:
-        return None
-    return ClaimedContinuation(
-        task_id=task_id,
-        capability_run_id=capability_run_id,
-        requested_event_id=requested_event_id,
-        decision_event_id=decision_event_id,
-    )
 
 
 def _pending_pause(
@@ -1537,8 +1381,13 @@ def _request_continuation(
     decision_event_id: uuid.UUID,
     actor: str,
 ) -> AnswerResult:
-    """Append the durable-before-executable request paired to a decision."""
-    events.append(
+    """Append the request paired to a decision and put the paused run back in the queue.
+
+    The run goes from ``paused`` to ``queued``; its ``queue_payload`` points at
+    the decision, so the worker that claims it continues from the pause. The
+    request event stays as history. Call with the task row locked.
+    """
+    requested_event_id = events.append(
         conn,
         task_id=task_id,
         run_id=pause.run_id,
@@ -1548,6 +1397,30 @@ def _request_continuation(
             "decision_event_id": str(decision_event_id),
             "requested_at": datetime.now(UTC).isoformat(),
         },
+    )
+    queue_payload = conn.execute(
+        select(capability_run.c.queue_payload)
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == pause.capability_run_id)
+    ).scalar_one()
+    conn.execute(
+        update(capability_run)
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.capability_run_id == pause.capability_run_id)
+        .where(capability_run.c.status == "paused")
+        .values(
+            status="queued",
+            queue_payload={
+                **(queue_payload or {}),
+                "v": QUEUE_PAYLOAD_VERSION,
+                "agent": True,
+                "continuation": {
+                    "requested_event_id": str(requested_event_id),
+                    "decision_event_id": str(decision_event_id),
+                    "by": actor,
+                },
+            },
+        )
     )
     log.info(
         "continuation.requested",
@@ -1660,25 +1533,6 @@ def _validate_segment_bounds(state: Any, response: ReEnterSegment, payload: dict
         raise InvalidResponseError("segment re-entry delta names a component outside the re-walk")
 
 
-def _unclaimed_requests(
-    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
-) -> list[dict[str, Any]]:
-    """Return unclaimed requests for one walk in event sequence order."""
-    rows = events.read(conn, task_id)
-    claimed = {
-        _payload_uuid(row["payload"], "requested_event_id")
-        for row in rows
-        if row["event_type"] == "continuation.claimed"
-    }
-    return [
-        row
-        for row in rows
-        if row["event_type"] == "continuation.requested"
-        and _payload_uuid(row["payload"], "capability_run_id") == capability_run_id
-        and row["event_id"] not in claimed
-    ]
-
-
 def _claimed_decision(
     conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
 ) -> dict[str, Any]:
@@ -1778,37 +1632,6 @@ def _latest_attachment(
         ):
             return row["run_id"]
     return None
-
-
-def _redispatchable_requests(conn: Connection) -> list[ClaimedContinuation]:
-    """Return every unclaimed request on a still-parked walk deterministically."""
-    rows = (
-        conn.execute(
-            select(capability_run)
-            .where(capability_run.c.status == "paused")
-            .order_by(capability_run.c.task_id, capability_run.c.capability_run_id)
-        )
-        .mappings()
-        .all()
-    )
-    redispatch: list[ClaimedContinuation] = []
-    for cap in rows:
-        for request in _unclaimed_requests(
-            conn,
-            task_id=cap["task_id"],
-            capability_run_id=cap["capability_run_id"],
-        ):
-            decision_id = _payload_uuid(request["payload"], "decision_event_id")
-            if decision_id is not None:
-                redispatch.append(
-                    ClaimedContinuation(
-                        task_id=cap["task_id"],
-                        capability_run_id=cap["capability_run_id"],
-                        requested_event_id=request["event_id"],
-                        decision_event_id=decision_id,
-                    )
-                )
-    return redispatch
 
 
 def _put_compilation(token: str, pending: _PendingCompilation) -> None:

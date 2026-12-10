@@ -1,10 +1,10 @@
-"""The shortlist buttons and their History lines (task 055, items 2 and 5; P9).
+"""The shortlist buttons and their History lines.
 
-Contract acceptance, item 2: *add to shortlist* on a pick turns it the
+*Add to shortlist* on a pick turns it the
 user's place; *remove* on a pick sets it aside and opens no walk; *remove*
 on the user's place clears it; *exclude* clears a place and *include again*
-does not restore it; the events carry the actor. Item 5's route: Suggest
-more opens a shortlist walk (202 with the walk) and is refused while a walk
+does not restore it; the events carry the actor. Suggest more stores a
+shortlist walk ``queued`` (202 with the walk) and is refused while a walk
 runs, when nothing is left to propose, and when there is no longlist. The
 History lines: the two user events read as the user's decision with the
 option's name; ``shortlist.proposed`` reads as Policy Atlas's.
@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.deps import get_executor, get_runner_backends
+from policy_atlas.api.deps import get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     baseline_measure,
@@ -42,13 +42,13 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _build, _Built, _org_build
-from tests.api.test_longlist_start import RecordingExecutor
+from tests.api.test_longlist_start import queued_runs
 from tests.helpers import now
 from tests.runtime.test_runner import _runner_backends
 
 
-def _overrides(executor: RecordingExecutor) -> dict[Callable[..., object], Callable[..., object]]:
-    return {get_executor: lambda: executor, get_runner_backends: _runner_backends}
+def _overrides() -> dict[Callable[..., object], Callable[..., object]]:
+    return {get_runner_backends: _runner_backends}
 
 
 def _set(engine: Engine, option_id: uuid.UUID, **values: Any) -> None:
@@ -99,11 +99,13 @@ def _set_appetite(engine: Engine, built: _Built, appetite: str) -> None:
         )
 
 
-def _scope_context(engine: Engine, executor: RecordingExecutor) -> dict[str, Any]:
+def _scope_context(engine: Engine, task_id: uuid.UUID) -> dict[str, Any]:
+    """The intent record of the task's newest stored ``queued`` walk."""
     with engine.connect() as conn:
         record = conn.execute(
             select(evidence_scope).where(
-                evidence_scope.c.evidence_scope_id == executor.submitted[-1]["evidence_scope_id"]
+                evidence_scope.c.evidence_scope_id
+                == queued_runs(engine, task_id)[-1].evidence_scope_id
             )
         ).one()
     assert record.purpose == "shortlist"
@@ -318,8 +320,7 @@ def test_exclude_clears_a_place_and_include_again_does_not_restore_it(
 def test_the_buttons_are_run_active_while_a_parentless_walk_runs(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -338,15 +339,14 @@ def test_the_buttons_are_run_active_while_a_parentless_walk_runs(
         ):
             assert response.status_code == 409, response.text
             assert response.json()["error"]["code"] == "run_active"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
         end_walks(engine, built.task_id)
 
 
 def test_suggest_more_opens_a_shortlist_walk_and_a_second_press_is_run_active(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -357,15 +357,14 @@ def test_suggest_more_opens_a_shortlist_walk_and_a_second_press_is_run_active(
         )
         assert opened.status_code == 202, opened.text
         body = opened.json()
-        assert body["status"] == "running"
-        assert [str(call["capability_run_id"]) for call in executor.submitted] == [
-            body["capability_run_id"]
-        ]
+        assert body["status"] == "queued"
+        stored = queued_runs(engine, built.task_id)
+        assert [str(row.capability_run_id) for row in stored] == [body["capability_run_id"]]
+        assert stored[0].start_surface == "shortlist"
         with engine.connect() as conn:
             record = conn.execute(
                 select(evidence_scope).where(
-                    evidence_scope.c.evidence_scope_id
-                    == executor.submitted[0]["evidence_scope_id"]
+                    evidence_scope.c.evidence_scope_id == stored[0].evidence_scope_id
                 )
             ).one()
         assert (record.purpose, record.context.get("suggest")) == ("shortlist", True)
@@ -379,8 +378,7 @@ def test_suggest_more_opens_a_shortlist_walk_and_a_second_press_is_run_active(
 
 
 def test_suggest_more_with_nothing_left_is_refused(engine: Engine, tmp_path: Path) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -394,13 +392,12 @@ def test_suggest_more_with_nothing_left_is_refused(engine: Engine, tmp_path: Pat
         )
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "nothing_to_propose"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_suggest_more_on_a_stale_proposal_re_proposes(engine: Engine, tmp_path: Path) -> None:
     """After an appetite change Suggest more proposes again, even with every option placed."""
-    executor = RecordingExecutor(status="succeeded")  # no 60-second teardown wait
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -413,14 +410,13 @@ def test_suggest_more_on_a_stale_proposal_re_proposes(engine: Engine, tmp_path: 
             f"/api/v1/tasks/{built.task_id}/shortlist/suggest", headers=owner.headers
         )
         assert opened.status_code == 202, opened.text
-        assert "suggest" not in _scope_context(engine, executor)
+        assert "suggest" not in _scope_context(engine, built.task_id)
 
 
 def test_suggest_more_on_a_current_proposal_keeps_the_places(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor(status="succeeded")  # no 60-second teardown wait
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -431,12 +427,11 @@ def test_suggest_more_on_a_current_proposal_keeps_the_places(
             f"/api/v1/tasks/{built.task_id}/shortlist/suggest", headers=owner.headers
         )
         assert opened.status_code == 202, opened.text
-        assert _scope_context(engine, executor).get("suggest") is True
+        assert _scope_context(engine, built.task_id).get("suggest") is True
 
 
 def test_suggest_more_without_a_longlist_is_a_404(engine: Engine, tmp_path: Path) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -449,14 +444,13 @@ def test_suggest_more_without_a_longlist_is_a_404(engine: Engine, tmp_path: Path
             f"/api/v1/tasks/{built.task_id}/shortlist/suggest", headers=owner.headers
         )
         assert refused.status_code == 404, refused.text
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_suggest_more_after_a_longlist_input_change_is_plan_stale(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -473,7 +467,7 @@ def test_suggest_more_after_a_longlist_input_change_is_plan_stale(
         )
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "plan_stale"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_the_proposal_reads_as_policy_atlas_s_decision(engine: Engine, tmp_path: Path) -> None:
@@ -504,8 +498,7 @@ def test_the_proposal_reads_as_policy_atlas_s_decision(engine: Engine, tmp_path:
 
 
 def test_the_buttons_are_422_on_an_evidence_search_task(engine: Engine, tmp_path: Path) -> None:
-    executor = RecordingExecutor()
-    with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+    with api_client(tmp_path, _overrides()) as (client, owner, _other):
         task_id = create_task(client, owner)
         oid = uuid.uuid4()
         for response in (
@@ -514,13 +507,12 @@ def test_the_buttons_are_422_on_an_evidence_search_task(engine: Engine, tmp_path
             client.post(f"/api/v1/tasks/{task_id}/shortlist/suggest", headers=owner),
         ):
             assert response.status_code == 422, response.text
-        assert executor.submitted == []
+        assert queued_runs(engine, uuid.UUID(task_id)) == []
 
 
 def test_the_shortlist_routes_are_the_owner_s(engine: Engine, tmp_path: Path) -> None:
     """An outsider gets 404, a same-organisation reader 403, another task's option 404."""
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, stranger),
     ):
@@ -540,7 +532,7 @@ def test_the_shortlist_routes_are_the_owner_s(engine: Engine, tmp_path: Path) ->
             assert refused.status_code == 404, (verb, refused.text)
         assert _row(engine, foreign).shortlist_state is None
         assert _row(engine, oid).shortlist_state is None
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_the_note_is_rewritten_only_when_the_places_have_moved(

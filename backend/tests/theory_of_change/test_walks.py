@@ -8,7 +8,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.routers.runs import _dispatch_run
 from policy_atlas.api.toc_start import DRAFT_LANDED_MESSAGE, STRESS_TEST_MESSAGE
 from policy_atlas.core.schema import (
     capability_run,
@@ -30,7 +29,7 @@ from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import StubTocBackend, stub_draft
 from policy_atlas.theory_of_change.draft_prompt import DraftResponse
 from policy_atlas.theory_of_change.graph import check_graph
-from tests.helpers import now, oa_record
+from tests.helpers import now, oa_record, start_and_run
 
 
 def toc_plan(**overrides: Any) -> TocPlan:
@@ -263,14 +262,7 @@ def test_a_draft_fixed_on_the_retry_lands(engine: Engine, cleanup: list[uuid.UUI
 def _start(
     engine: Engine, task_id: uuid.UUID, plan_row: dict[str, Any], backends: RunnerBackends
 ) -> None:
-    _dispatch_run(
-        engine,
-        task_id=task_id,
-        capability="theory_of_change",
-        plan_row=plan_row,
-        backends=backends,
-        user_id="test-user",
-    )
+    start_and_run(engine, task_id=task_id, plan_row=plan_row, backends=backends)
 
 
 def _walks(engine: Engine, task_id: uuid.UUID) -> list[Any]:
@@ -388,8 +380,8 @@ def test_a_check_already_following_the_draft_is_not_minted_twice(
         io=NullIO(),
         session_id=task_id,
     )
-    assert run_toc_sequence(engine, task_id=task_id, first_outcome=draft, backends=backends)
-    assert run_toc_sequence(engine, task_id=task_id, first_outcome=draft, backends=backends) is None
+    assert run_toc_sequence(engine, task_id=task_id, first_outcome=draft)
+    assert not run_toc_sequence(engine, task_id=task_id, first_outcome=draft)
     assert [w.context["toc_walk"] for w in _walks(engine, task_id)] == ["draft", "check"]
 
 

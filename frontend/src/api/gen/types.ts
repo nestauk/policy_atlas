@@ -577,10 +577,9 @@ export interface paths {
          *
          *     One run: one walk for each option, a few at a time, then the report. The
          *     access check runs in its own short transaction, then the opener takes the
-         *     dispatch lock and the task row. Refused with 409 ``run_active`` (another
+         *     task row and stores the run ``queued``. Refused with 409 ``run_active`` (another
          *     walk runs on the task), ``too_many_options`` (the shortlist holds more
-         *     than the run takes), ``nothing_to_assess``, ``capacity`` or
-         *     ``user_capacity``.
+         *     than the run takes), ``nothing_to_assess`` or ``user_capacity``.
          */
         post: operations["post_assessments_api_v1_tasks__task_id__assessments_post"];
         delete?: never;
@@ -687,7 +686,7 @@ export interface paths {
         put?: never;
         /**
          * Respond To Check In
-         * @description Compile or durably answer one check-in, dispatching continuations after commit.
+         * @description Compile or durably answer one check-in; an answer queues the paused run again.
          */
         post: operations["respond_to_check_in_api_v1_tasks__task_id__check_ins__check_in_id__response_post"];
         delete?: never;
@@ -1266,8 +1265,8 @@ export interface paths {
          *     page call), through the same admission as Assess. Refused with 409
          *     ``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted
          *     options), ``options_not_assessed`` (a shortlisted option still needs
-         *     assessing: Assess is the action then), ``too_many_options``,
-         *     ``capacity`` or ``user_capacity``.
+         *     assessing: Assess is the action then), ``too_many_options``
+         *     or ``user_capacity``.
          */
         post: operations["post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post"];
         delete?: never;
@@ -1295,7 +1294,10 @@ export interface paths {
         put?: never;
         /**
          * Create Run
-         * @description Dispatch an approved plan off the request path and return its walk row.
+         * @description Store the approved plan's walk as a ``queued`` run and return it.
+         *
+         *     A worker takes the run from the queue; the answer is the stored row, so
+         *     what it says and what is stored agree.
          *
          *     Starting a theory of change also names the task from the plan's question,
          *     unless the user has named it (task 058, round 14, as Evidence search and
@@ -1375,9 +1377,9 @@ export interface paths {
          * @description Open a shortlist walk that fills the open places (Suggest more; task 055).
          *
          *     The access check runs in its own short transaction, then the opener takes
-         *     the dispatch lock and the task row itself (the order ``create_run``
-         *     uses). Refused with 409 ``run_active``, ``capacity``, ``user_capacity``, ``plan_stale`` or
-         *     ``nothing_to_propose``, and 404 when the task has no longlist.
+         *     the task row itself and stores the walk ``queued``. Refused with 409
+         *     ``run_active``, ``user_capacity``, ``plan_stale`` or ``nothing_to_propose``,
+         *     and 404 when the task has no longlist.
          */
         post: operations["post_suggest_more_api_v1_tasks__task_id__shortlist_suggest_post"];
         delete?: never;

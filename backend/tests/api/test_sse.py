@@ -62,7 +62,7 @@ from tests.api.org_support import (
     seeded,
     unique_email,
 )
-from tests.helpers import delete_task_data
+from tests.helpers import continue_answered, delete_task_data
 from tests.runtime.test_runner import _base_plan, _runner_backends, _seed_task
 from tests.runtime.test_steering import _insert_plan_row
 
@@ -673,16 +673,9 @@ def test_sse_parked_pending_then_resolved_history(engine: Engine, tmp_path: Path
                     response={"kind": "option", "option_id": "continue"},
                     actor=api.owner_id,
                 )
-                claim = await asyncio.to_thread(
-                    continuation.claim_continuation,
-                    engine,
-                    task_id=task_id,
-                    capability_run_id=answer.capability_run_id,
-                )
-                assert claim is not None
                 assert (
                     await asyncio.to_thread(
-                        continuation.execute_continuation,
+                        continue_answered,
                         engine,
                         task_id=task_id,
                         capability_run_id=answer.capability_run_id,

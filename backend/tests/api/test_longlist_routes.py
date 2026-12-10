@@ -26,7 +26,6 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
@@ -78,7 +77,7 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     end_walks,
     remove_committed_tasks_after_walks,
 )
-from tests.api.resource_support import await_walks_ended as _await_walks_ended
+from tests.api.test_longlist_start import queued_runs
 from tests.helpers import now, seed_run, seed_walk
 from tests.options_scoping.test_longlist import (
     RCT,
@@ -1481,19 +1480,15 @@ def test_add_proposes_a_design_mints_it_and_opens_a_parentless_walk(
         listed = _longlist(client, built.task_id, owner.headers).json()
         assert added["option_id"] in listed["unthemed_option_ids"]
 
-        # The add's own option search is a parentless walk: it fences the next add.
-        with engine.connect() as conn:
-            status = conn.execute(
-                select(capability_run.c.status).where(capability_run.c.capability_run_id == opened)
-            ).scalar_one()
-        if status in ("running", "paused"):
-            again = client.post(
-                f"/api/v1/tasks/{built.task_id}/options",
-                headers=owner.headers,
-                json={"text": "another"},
-            )
-            assert again.status_code == 409
-        _await_walks_ended(engine, [built.task_id])
+        # The add's own option search is a parentless walk, stored ``queued``:
+        # it fences the next add.
+        assert walk.status == "queued"
+        again = client.post(
+            f"/api/v1/tasks/{built.task_id}/options",
+            headers=owner.headers,
+            json={"text": "another"},
+        )
+        assert again.status_code == 409
 
 
 def test_an_added_option_holds_a_place_at_once_and_removes_no_pick(
@@ -1533,7 +1528,6 @@ def test_an_added_option_holds_a_place_at_once_and_removes_no_pick(
         assert places[added] is not None and places[added]["state"] == "added_by_you"
         assert picks
         assert all(places[str(pick)]["state"] == "proposed" for pick in picks)
-        _await_walks_ended(engine, [built.task_id])
 
 
 def test_the_buttons_are_run_active_while_a_parentless_walk_runs(
@@ -1880,62 +1874,47 @@ def test_a_document_with_no_row_here_takes_its_twin_s_own_row() -> None:
     assert twins[0].place == "multiple countries"
 
 
-# --- step-7 fixes (A4, A5, S2, F3) ----------------------------------------------------
+# --- fixes: the queued search, shared documents ---------------------------------------
 
 
 def test_add_answers_with_the_option_when_its_search_is_still_queued(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    engine: Engine, tmp_path: Path
 ) -> None:
-    """A4: the option has committed, so a slow option-search pool is no 500. The
-    reservation fences the task until the queued search settles."""
-    from concurrent.futures import Future
-
-    from policy_atlas.api import longlist_actions
-    from policy_atlas.api.routers import runs as runs_router
-    from policy_atlas.runtime import option_search
-
-    queued: Future[None] = Future()
-    child_id = uuid.uuid4()
-
-    def run_option_search(*args: Any, **kwargs: Any) -> uuid.UUID:
-        with option_search._handles_lock:
-            option_search._futures[child_id] = queued
-        return child_id
-
-    def never_opens(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("executor did not create a capability run")
-
-    monkeypatch.setattr(longlist_actions, "run_option_search", run_option_search)
-    monkeypatch.setattr(longlist_actions, "_await_new_run", never_opens)
+    """The option and its search are stored together and the add answers at once,
+    before any worker takes the search. The stored ``queued`` search fences the
+    task until it runs: nothing is held in memory."""
     agent = _design_backend()
     overrides: dict[Callable[..., object], Callable[..., object]] = {
         get_agent_backend: lambda: agent,
         get_runner_backends: _runner_backends,
     }
-    try:
-        with tenancy_client(tmp_path, overrides=overrides) as (client, (owner, colleague, _)):
-            built = _org_build(engine, owner, colleague, linked=False)
-            response = client.post(
-                f"/api/v1/tasks/{built.task_id}/options",
-                headers=owner.headers,
-                json={"text": "pay employers to hire young people"},
-            )
-            assert response.status_code == 201, response.text
-            assert response.json()["opened_run"] is None
-            assert response.json()["option"]["name"] == "Wage subsidy"
-            assert built.task_id in runs_router._dispatching_tasks
-            again = client.post(
-                f"/api/v1/tasks/{built.task_id}/options",
-                headers=owner.headers,
-                json={"text": "another"},
-            )
-            assert again.status_code == 409, again.text
-            queued.set_result(None)
-            assert built.task_id not in runs_router._dispatching_tasks
-            assert built.task_id not in runs_router._search_reservations
-    finally:
-        with option_search._handles_lock:
-            option_search._futures.pop(child_id, None)
+    with tenancy_client(tmp_path, overrides=overrides) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        response = client.post(
+            f"/api/v1/tasks/{built.task_id}/options",
+            headers=owner.headers,
+            json={"text": "pay employers to hire young people"},
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["option"]["name"] == "Wage subsidy"
+        stored = queued_runs(engine, built.task_id)
+        assert [(row.start_surface, row.started_by) for row in stored] == [
+            ("add_option", owner.user_id)
+        ]
+        opened = response.json()["opened_run"]
+        assert opened is not None
+        assert (opened["capability_run_id"], opened["status"]) == (
+            str(stored[0].capability_run_id),
+            "queued",
+        )
+        again = client.post(
+            f"/api/v1/tasks/{built.task_id}/options",
+            headers=owner.headers,
+            json={"text": "another"},
+        )
+        assert again.status_code == 409, again.text
+        assert again.json()["error"]["code"] == "run_active"
+        assert len(queued_runs(engine, built.task_id)) == 1
 
 
 def test_a_document_two_added_searches_share_counts_for_both(conn: Connection) -> None:

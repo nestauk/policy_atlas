@@ -12,7 +12,6 @@ alone.
 from __future__ import annotations
 
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 import structlog
@@ -44,7 +43,6 @@ from policy_atlas.api.deps import (
     get_conn,
     get_current_user,
     get_engine,
-    get_executor,
     get_optional_user,
     get_runner_backends,
     get_settings,
@@ -158,6 +156,7 @@ def post_option(
     engine: Annotated[Engine, Depends(get_engine)],
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> OptionAddedOut:
     """Add an option by hand: propose its design, mint it, open its option search.
 
@@ -171,7 +170,10 @@ def post_option(
     if not words:
         raise HTTPException(status_code=422, detail="an option needs words")
     with engine.begin() as conn:
-        accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True, for_update=True)
+        access = accessible_task(
+            conn, task_id=task_id, user_id=user.user_id, write=True, for_update=True
+        )
+        cap = effective_limits(conn, access.row["owner_user_id"], settings=settings).runs
         try:
             admit_longlist_action(conn, task_id=task_id)
             plan_row = current_plan_row(conn, task_id=task_id)
@@ -193,19 +195,14 @@ def post_option(
             design=design,
             backends=backends,
             user_id=user.user_id,
+            user_cap=cap,
         )
     except LonglistRefused as exc:
         raise http_error(exc) from None
-    capture_event(request, "option_added", properties={"opened_search": added.run_open})
+    capture_event(request, "option_added", properties={"opened_search": True})
     return OptionAddedOut(
         option=_card(engine, task_id, added.option_id),
-        # ``None`` while the search is still queued: the card reads it
-        # as search pending, and the run stream announces the walk.
-        opened_run=(
-            opened_run(engine, task_id=task_id, capability_run_id=added.capability_run_id)
-            if added.run_open
-            else None
-        ),
+        opened_run=opened_run(engine, task_id=task_id, capability_run_id=added.capability_run_id),
     )
 
 
@@ -322,16 +319,14 @@ def post_suggest_more(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> LatestRun:
     """Open a shortlist walk that fills the open places (Suggest more; task 055).
 
     The access check runs in its own short transaction, then the opener takes
-    the dispatch lock and the task row itself (the order ``create_run``
-    uses). Refused with 409 ``run_active``, ``capacity``, ``user_capacity``, ``plan_stale`` or
-    ``nothing_to_propose``, and 404 when the task has no longlist.
+    the task row itself and stores the walk ``queued``. Refused with 409
+    ``run_active``, ``user_capacity``, ``plan_stale`` or ``nothing_to_propose``,
+    and 404 when the task has no longlist.
     """
     with engine.begin() as conn:
         access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
@@ -340,8 +335,6 @@ def post_suggest_more(
         run_id = open_shortlist_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=cap,
             suggest=True,
@@ -360,18 +353,15 @@ def post_assessments(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AssessmentsStartedOut:
     """Assess the shortlisted options not yet assessed at their current design.
 
     One run: one walk for each option, a few at a time, then the report. The
     access check runs in its own short transaction, then the opener takes the
-    dispatch lock and the task row. Refused with 409 ``run_active`` (another
+    task row and stores the run ``queued``. Refused with 409 ``run_active`` (another
     walk runs on the task), ``too_many_options`` (the shortlist holds more
-    than the run takes), ``nothing_to_assess``, ``capacity`` or
-    ``user_capacity``.
+    than the run takes), ``nothing_to_assess`` or ``user_capacity``.
     """
     with engine.begin() as conn:
         access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
@@ -380,8 +370,6 @@ def post_assessments(
         opened = open_assessment_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=cap,
         )
@@ -449,8 +437,6 @@ def post_report_rewrite(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReportRewriteOut:
     """Write the report again over the shortlisted options, with no new assessment.
@@ -459,8 +445,8 @@ def post_report_rewrite(
     page call), through the same admission as Assess. Refused with 409
     ``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted
     options), ``options_not_assessed`` (a shortlisted option still needs
-    assessing: Assess is the action then), ``too_many_options``,
-    ``capacity`` or ``user_capacity``.
+    assessing: Assess is the action then), ``too_many_options``
+    or ``user_capacity``.
     """
     with engine.begin() as conn:
         access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
@@ -469,11 +455,10 @@ def post_report_rewrite(
         opened = open_assessment_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=cap,
             report_only=True,
+            start_surface="report",
         )
     except AssessmentRefused as exc:
         raise assessment_http_error(exc) from None

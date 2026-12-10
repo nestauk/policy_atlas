@@ -1511,3 +1511,195 @@ def seed_baseline(
             )
         )
     return measure_ids
+
+
+def run_queued(worker: Any, *task_ids: uuid.UUID, backends: Any = None) -> None:
+    """Run what is queued now for ``task_ids``, to the end, on a worker.
+
+    The worker takes runs from the whole (shared) test database, so waiting
+    runs of other tasks, left behind by earlier tests, are first set aside as
+    ``interrupted``. Then the worker claims and runs until nothing waits: a run
+    that queues another (a follow-on) is run too.
+
+    Args:
+        worker: A :class:`policy_atlas.runtime.worker.Worker`, or an app whose
+            state holds one.
+        task_ids: The tasks whose runs should run; none sets nothing aside.
+        backends: Run with these runner backends instead, on a second worker
+            over the same engine (a test that stubs the backends).
+    """
+    from policy_atlas.api.run_queue import execute_claim
+    from policy_atlas.core.schema import capability_run
+    from policy_atlas.runtime.worker import Worker
+
+    worker = getattr(getattr(worker, "state", None), "worker", worker)
+    own = None
+    if backends is not None:
+        own = worker = Worker(
+            worker.engine,
+            worker.config,
+            execute=lambda w, claim: execute_claim(w, claim, backends=backends, run_resume=False),
+        )
+        own.register()
+    try:
+        while True:
+            if task_ids:
+                with worker.engine.begin() as conn:
+                    conn.execute(
+                        update(capability_run)
+                        .where(capability_run.c.status == "queued")
+                        .where(capability_run.c.task_id.not_in(task_ids))
+                        .values(status="interrupted", ended_at=now())
+                    )
+            claimed = worker.scan()
+            worker.wait_idle()
+            if not claimed:
+                return
+    finally:
+        if own is not None:
+            own.stop()
+
+
+def take_over_lost_runs(
+    engine: Any, *task_ids: uuid.UUID, backends: Any = None, resume: bool = False
+) -> None:
+    """Let a worker with a full heartbeat streak take every run of ``task_ids`` whose worker died.
+
+    A ``running`` run with no live worker (or none at all) is one whose lease
+    ran out. Other tasks' waiting and running runs, left behind by earlier
+    tests on the shared database, are first set aside as ``interrupted``.
+
+    Args:
+        engine: The database engine.
+        task_ids: The tasks whose lost runs are taken.
+        backends: The runner backends a resumed run walks with.
+        resume: The ``RUN_RESUME`` setting the worker runs with.
+    """
+    from policy_atlas.api.run_queue import execute_claim
+    from policy_atlas.core.schema import capability_run
+    from policy_atlas.runtime.worker import Worker, WorkerConfig
+
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.status.in_(("queued", "running")))
+            .where(capability_run.c.task_id.not_in(task_ids))
+            .values(status="interrupted", ended_at=now())
+        )
+    clock = [1000.0]
+    taker = Worker(
+        engine,
+        WorkerConfig(cap=4, ceiling=100),
+        execute=lambda w, claim: execute_claim(w, claim, backends=backends, run_resume=resume),
+        clock=lambda: clock[0],
+        heartbeat_engine=engine,
+    )
+    taker.register()
+    try:
+        for _ in range(10):
+            clock[0] += 10
+            taker.heartbeat()
+        while taker.scan():
+            taker.wait_idle()
+    finally:
+        taker.stop()
+
+
+def start_and_run(
+    engine: Any,
+    *,
+    task_id: uuid.UUID,
+    plan_row: dict[str, Any],
+    backends: Any,
+    user_id: str = "test-user",
+) -> None:
+    """Store a run as the Start button does, then run it and what follows it, to the end.
+
+    Args:
+        engine: The database engine.
+        task_id: The task.
+        plan_row: Its approved plan row.
+        backends: The runner backends the walks run with.
+        user_id: Who starts it.
+    """
+    from policy_atlas.api.run_queue import queue_run
+    from policy_atlas.api.toc_start import start_scope
+    from policy_atlas.core.schema import task
+    from policy_atlas.runtime.worker import Worker, WorkerConfig
+
+    with engine.begin() as conn:
+        capability = conn.execute(
+            select(task.c.capability).where(task.c.task_id == task_id)
+        ).scalar_one()
+        scope_id = (
+            start_scope(conn, task_id=task_id, plan_row=plan_row)
+            if capability == "theory_of_change"
+            else plan_row["evidence_scope_id"]
+        )
+        queue_run(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            plan_row=plan_row,
+            started_by=user_id,
+            start_surface="start",
+        )
+    worker = Worker(
+        engine, WorkerConfig(cap=2, ceiling=100), execute=lambda _w, _c: None,
+        heartbeat_engine=engine,
+    )
+    try:
+        run_queued(worker, task_id, backends=backends)
+    finally:
+        worker.stop()
+
+
+def continue_answered(
+    engine: Any, *, task_id: uuid.UUID, capability_run_id: uuid.UUID, backends: Any, io: Any
+) -> Any:
+    """Claim a run a check-in answer queued again, as a worker does, and continue it with ``io``.
+
+    Other tasks' waiting runs on the shared database are set aside first.
+
+    Returns:
+        The continued walk's outcome.
+    """
+    from policy_atlas.api import continuation
+    from policy_atlas.core.schema import capability_run
+    from policy_atlas.runtime import fencing
+    from policy_atlas.runtime.worker import Worker, WorkerConfig
+
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.status == "queued")
+            .where(capability_run.c.capability_run_id != capability_run_id)
+            .values(status="interrupted", ended_at=now())
+        )
+    worker = Worker(
+        engine, WorkerConfig(cap=2, ceiling=100), execute=lambda _w, _c: None,
+        heartbeat_engine=engine,
+    )
+    worker.register()
+    try:
+        claim = worker.claim()
+        assert claim is not None and claim.capability_run_id == capability_run_id
+        pointer = claim.queue_payload["continuation"]
+        with fencing.holding(claim.held):
+            with fencing.fenced_begin(engine) as conn:
+                continuation.record_claim(
+                    conn,
+                    task_id=task_id,
+                    capability_run_id=capability_run_id,
+                    requested_event_id=uuid.UUID(pointer["requested_event_id"]),
+                    decision_event_id=uuid.UUID(pointer["decision_event_id"]),
+                )
+            return continuation.execute_continuation(
+                engine,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                backends=backends,
+                io=io,
+            )
+    finally:
+        worker.stop()

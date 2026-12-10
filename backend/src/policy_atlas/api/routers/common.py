@@ -19,9 +19,10 @@ from sqlalchemy import cast as cast_sql
 from sqlalchemy.engine import Connection, RowMapping
 
 from policy_atlas.api.contract import LatestRun, RunOut, StageKey, TaskLinkOut, TaskOut
-from policy_atlas.api.contract.runs import TocWalkKind
+from policy_atlas.api.contract.runs import TocWalkKind, WaitingReason
 from policy_atlas.api.identity import owner_display_for
 from policy_atlas.api.routers.access import readable_task_leg
+from policy_atlas.api.run_queue import waiting_reason
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import presentation, stage_for_payload
 from policy_atlas.core.schema import (
@@ -499,6 +500,7 @@ def _latest_run_out(
     walk: RowMapping,
     stage: StageKey | None = None,
     paused_seconds: float = 0,
+    waiting: WaitingReason | None = None,
 ) -> LatestRun:
     return LatestRun(
         capability_run_id=walk["capability_run_id"],
@@ -507,6 +509,7 @@ def _latest_run_out(
         first_claimed_at=walk.get("first_claimed_at"),
         ended_at=walk["ended_at"],
         paused_seconds=paused_seconds,
+        waiting_reason=waiting,
         stage=stage,
         stage_label=presentation(stage)[0] if stage is not None else None,
     )
@@ -873,7 +876,12 @@ def task_out(
         ).scalar()
     )
     if latest is not None:
-        latest_out = _latest_run_out(latest)
+        latest_out = _latest_run_out(
+            latest,
+            waiting=waiting_reason(
+                conn, status=latest["status"], stop_reason=latest.get("stop_reason")
+            ),
+        )
         # Same population the funnel's ``relevant`` (Included) counts. Derived
         # per read and only once a run exists: before that, ``None`` says the
         # question has not been asked, which is not the same as a run that
@@ -928,6 +936,9 @@ def task_out(
                 walk_pauses(
                     conn, task_id=row["task_id"], walk_ids=[active["capability_run_id"]]
                 ).get(active["capability_run_id"], 0),
+                waiting_reason(
+                    conn, status=active["status"], stop_reason=active.get("stop_reason")
+                ),
             )
             if active is not None
             else None

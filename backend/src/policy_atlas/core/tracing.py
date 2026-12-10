@@ -63,6 +63,37 @@ WAITING_BUDGET_S = 20.0
 THROTTLE_WAIT_S = 2.0
 #: The highest ceiling of one random wait after a throttle.
 THROTTLE_WAIT_CAP_S = 30.0
+#: How often a call held by :func:`set_model_call_gate` asks the gate again.
+GATE_POLL_S = 1.0
+
+#: Each answers "may this process start a new model call now?". A worker that
+#: has lost touch with the database for longer than its lease says no, so a
+#: worker cut off from the database stops spending; calls already sent finish.
+_model_call_gates: dict[object, Callable[[], bool]] = {}
+_gate_sleep = time.sleep
+
+
+def set_model_call_gate(owner: object, gate: Callable[[], bool] | None) -> None:
+    """Add (or with ``None`` remove) a gate every new model call waits on.
+
+    Args:
+        owner: Who owns the gate (a worker); one gate for each owner.
+        gate: Returns ``True`` when new calls may start.
+    """
+    if gate is None:
+        _model_call_gates.pop(owner, None)
+    else:
+        _model_call_gates[owner] = gate
+
+
+def _await_model_call_gates(step: str) -> None:
+    """Hold a new model call until every gate opens."""
+    logged = False
+    while not all(gate() for gate in list(_model_call_gates.values())):
+        if not logged:
+            log.warning("model_call.held_no_database", step=step)
+            logged = True
+        _gate_sleep(GATE_POLL_S)
 
 
 def submit_with_context[T](
@@ -599,6 +630,7 @@ def traced_attempts[T](
     attempt = 0
     while True:
         attempt += 1
+        _await_model_call_gates(step)
         verb = _verb(step)
         if verb is not None:
             liveness.publish_verb(verb)

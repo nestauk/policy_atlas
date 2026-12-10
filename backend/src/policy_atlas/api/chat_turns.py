@@ -145,12 +145,9 @@ def _phase_one_turn(
     Three findings moved it:
 
     - *What the task lock was thought to protect, it did not.* The chat
-      turn's ``run_active`` fence reads ``capability_run`` under the lock, but
-      ``runs.create_run`` **commits and releases** its own task lock before
-      its executor thread inserts the ``running`` row (``runs.py``, the
-      ``_await_new_run`` poll). The run row therefore appears outside any
-      lock this function could hold, so the fence was already a best-effort
-      read and stays exactly as good as it was.
+      turn's ``run_active`` fence reads ``capability_run`` under the lock, and
+      a start stores its ``queued`` row under the task row's lock, which this
+      function does not hold, so the fence is a best-effort read.
     - *What it actually protected is the reservation itself* — the
       per-conversation "one pending turn" check, the ``client_turn_id``
       idempotency branch, the ``max(turn_index)`` read and the title write.

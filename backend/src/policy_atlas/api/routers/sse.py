@@ -388,6 +388,7 @@ def _frames_for_row(
         else _uuid(payload.get("capability_run_id"))
     )
     if event_type in {
+        "run.queued",
         "run.opened",
         "run.parked",
         "run.interrupted",
@@ -399,6 +400,7 @@ def _frames_for_row(
     }:
         capability_run_id = _uuid(payload.get("capability_run_id"))
         status = {
+            "run.queued": "queued",
             "run.opened": "running",
             "run.parked": "paused",
             "run.interrupted": "interrupted",

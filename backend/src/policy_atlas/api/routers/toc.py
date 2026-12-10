@@ -764,16 +764,12 @@ class _CheckRunner:
     """What starting a check walk needs besides the engine."""
 
     settings: Settings
-    executor: ThreadPoolExecutor
-    backends: RunnerBackends
 
 
 def _check_runner(
     settings: Annotated[Settings, Depends(get_settings)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
 ) -> _CheckRunner:
-    return _CheckRunner(settings, executor, backends)
+    return _CheckRunner(settings)
 
 
 def _start_check(
@@ -793,8 +789,6 @@ def _start_check(
         link_ids=link_ids,
         user_id=user_id,
         settings=runner.settings,
-        executor=runner.executor,
-        backends=runner.backends,
         mode=mode,
         studies=studies,
     )

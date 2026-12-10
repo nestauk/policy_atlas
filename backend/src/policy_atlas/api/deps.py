@@ -229,13 +229,16 @@ def get_conn(request: Request) -> Generator[Connection, None, None]:
 
 
 def get_executor(request: Request) -> ThreadPoolExecutor:
-    """Return the bounded executor used exclusively for walk execution.
+    """Return the API process's small pool for work off the request that is not a walk.
+
+    Walks run on the worker (:mod:`policy_atlas.runtime.worker`); this pool
+    runs the Theory of change review.
 
     Args:
         request: Incoming request whose application owns the executor.
 
     Returns:
-        The lifespan-owned walk executor.
+        The lifespan-owned pool.
     """
     return cast(ThreadPoolExecutor, request.app.state.run_executor)
 

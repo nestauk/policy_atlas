@@ -13,9 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.contract import RunOut
 from policy_atlas.api.deps import get_task_agent_backend
-from policy_atlas.api.routers import runs as runs_router
 from policy_atlas.api.routers import task_agent
 from policy_atlas.api.stage_vocabulary import stage_for_payload
 from policy_atlas.core.schema import (
@@ -601,19 +599,6 @@ def test_newer_turn_demotes_approved_plan_and_reapproval_clears_start_fence(
             ).scalar_one()
         assert refreshed_payload["source_turn_index"] == 3
 
-        monkeypatch.setattr(runs_router, "_dispatch_run", lambda *args, **kwargs: None)
-        monkeypatch.setattr(
-            runs_router,
-            "_await_new_run",
-            lambda _engine, *, task_id, **_kwargs: RunOut(
-                capability_run_id=uuid.uuid4(),
-                task_id=task_id,
-                plan_id=uuid.uuid4(),
-                plan_version=2,
-                status="running",
-                started_at=datetime.now(UTC),
-            ),
-        )
         restarted = client.post(f"/api/v1/tasks/{task_id}/runs", headers=owner, json={})
         assert restarted.status_code == 201
 
@@ -673,19 +658,6 @@ def test_legacy_approved_plan_without_a_source_turn_index_stays_startable(
             )
         plan = client.get(f"/api/v1/tasks/{task_id}/plan", headers=owner).json()
         assert plan["status"] == "approved"
-        monkeypatch.setattr(runs_router, "_dispatch_run", lambda *args, **kwargs: None)
-        monkeypatch.setattr(
-            runs_router,
-            "_await_new_run",
-            lambda _engine, *, task_id, **_kwargs: RunOut(
-                capability_run_id=uuid.uuid4(),
-                task_id=task_id,
-                plan_id=uuid.uuid4(),
-                plan_version=1,
-                status="running",
-                started_at=datetime.now(UTC),
-            ),
-        )
         started = client.post(f"/api/v1/tasks/{task_id}/runs", headers=owner, json={})
         assert started.status_code == 201
 

@@ -8,7 +8,6 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.routers import runs as runs_router
 from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
 from policy_atlas.core.schema import (
     chunk,
@@ -25,7 +24,7 @@ from policy_atlas.runtime.agent import persist_approved_plan
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.task_plan import ComponentStep
-from tests.helpers import now, oa_record
+from tests.helpers import now, oa_record, start_and_run
 from tests.runtime.test_option_search import _await_children_ended, _longlist_plan
 from tests.runtime.test_runner import _base_plan, _cleanup, _seed_task
 
@@ -100,10 +99,9 @@ def _scoping_task_through_its_walks(engine: Engine) -> uuid.UUID:
             .mappings()
             .one()
         )
-    runs_router._dispatch_run(
+    start_and_run(
         engine,
         task_id=task_id,
-        capability=OPTIONS_SCOPING,
         plan_row=plan_row,
         backends=RunnerBackends(search_backends=[_SameRecords()]),
         user_id="user-1",

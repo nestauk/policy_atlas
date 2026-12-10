@@ -35,6 +35,7 @@ import boto3
 import structlog
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core import limits
@@ -114,11 +115,15 @@ class SendResult:
 class QueueClient(Protocol):
     """Where the full-text stage sends its messages."""
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
         """Hand the messages over.
 
         Args:
             messages: One message per document, in eligible-set order.
+            group_id: The run the documents are for (the parentless walk's
+                id), so one run's backlog does not hold up another's.
 
         Returns:
             Which messages were sent and which failed.
@@ -204,11 +209,14 @@ class LocalQueueClient:
         """The number of threads (0 when inline)."""
         return self._workers
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
         """Ingest every message's document, then return.
 
         Args:
             messages: One message per document.
+            group_id: Not used in process.
 
         Returns:
             Every message as sent, with the outcomes in message order.
@@ -299,11 +307,15 @@ class SqsQueueClient:
         self.queue_url = queue_url
         self._client = client if client is not None else sqs_client()
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
         """Put the messages on the queue, 10 per call.
 
         Args:
             messages: One message per document.
+            group_id: The message group (``MessageGroupId``): the id of the
+                run the documents are for, so the queue serves runs fairly.
 
         Returns:
             The link row ids the queue accepted, and the refused ones with the
@@ -322,6 +334,7 @@ class SqsQueueClient:
                 {
                     "Id": str(i),
                     "MessageBody": json.dumps(dict(message), separators=(",", ":")),
+                    **({"MessageGroupId": group_id} if group_id is not None else {}),
                 }
                 for i, message in enumerate(group)
             ]
@@ -416,3 +429,30 @@ def build_queue_client(
             )
         return SqsQueueClient(queue_url, client=sqs)
     raise ValueError(f"unknown ingest mode {mode!r}")
+
+
+def run_group_id(conn: Connection, run_id: uuid.UUID) -> str | None:
+    """The id of the run (the parentless walk) a step belongs to, as a message group.
+
+    Args:
+        conn: Open database connection.
+        run_id: The step's ``runs.run_id``.
+
+    Returns:
+        The parentless walk's id as text, or ``None`` when the step has no walk.
+    """
+    from policy_atlas.core.schema import capability_run, runs
+
+    walk_id = conn.execute(
+        select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
+    ).scalar_one_or_none()
+    while walk_id is not None:
+        parent = conn.execute(
+            select(capability_run.c.parent_capability_run_id).where(
+                capability_run.c.capability_run_id == walk_id
+            )
+        ).scalar_one_or_none()
+        if parent is None:
+            return str(walk_id)
+        walk_id = parent
+    return None

@@ -8,8 +8,7 @@ stored ``scoping_report`` row, the writer's messages or the report routes.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.deps import get_executor, get_runner_backends
+from policy_atlas.api.deps import get_runner_backends
 from policy_atlas.core.schema import (
     annotation,
     capability_run,
@@ -47,6 +46,7 @@ from tests.helpers import seed_baseline
 from tests.options_scoping.test_assessment_walks import (
     _assess,
     _failing_for,
+    _run_on_worker,
     _shortlist,
     _wait_for_walk,
 )
@@ -64,20 +64,11 @@ _CELLS = {
 }
 
 
-@pytest.fixture
-def walk_executor() -> Iterator[ThreadPoolExecutor]:
-    """A real walk executor: the parent walk runs on it, as in the product."""
-    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-walks")
-    yield executor
-    executor.shutdown(wait=True)
-
-
-def _client(tmp_path: Path, executor: Any, reads: StubReadsBackend, **kwargs: Any) -> Any:
+def _client(tmp_path: Path, reads: StubReadsBackend, **kwargs: Any) -> Any:
     def backends() -> RunnerBackends:
         return RunnerBackends(search_backends=[], reads=reads, **kwargs)
 
     overrides: dict[Callable[..., object], Callable[..., object]] = {
-        get_executor: lambda: executor,
         get_runner_backends: backends,
     }
     return tenancy_client(tmp_path, overrides=overrides)
@@ -118,10 +109,10 @@ def _set(engine: Engine, option_id: uuid.UUID, **values: Any) -> None:
 
 
 def test_the_report_covers_the_assessed_options_with_current_policy_first_then_shortlist_order(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         ids = _shortlist(engine, built, *_THREE)
         assert _assess(client, engine, built, owner)["status"] == "succeeded"
@@ -147,10 +138,10 @@ def test_the_report_covers_the_assessed_options_with_current_policy_first_then_s
 
 
 def test_the_stored_report_has_no_order_rank_or_score_and_its_rows_only_the_cells(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, *_THREE)
         _assess(client, engine, built, owner)
@@ -201,7 +192,6 @@ def test_the_scope_line_states_the_options_compared_and_those_that_could_not_be_
 def test_the_report_title_is_the_writers_title_or_else_the_plan_question(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     title: str,
     from_question: bool,
 ) -> None:
@@ -211,7 +201,7 @@ def test_the_report_title_is_the_writers_title_or_else_the_plan_question(
         return reply.model_copy(update={"title": title})
 
     reads = StubReadsBackend(answers={"scoping_report": titled})
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, *_THREE)
         _assess(client, engine, built, owner)
@@ -233,7 +223,6 @@ def test_the_report_title_is_the_writers_title_or_else_the_plan_question(
 def test_an_answer_whose_comparison_rows_are_wrong_is_refused(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     rows: Callable[[list[str]], list[str]],
 ) -> None:
     def wrong(messages: list[EasyInputMessageParam]) -> BaseModel:
@@ -243,7 +232,7 @@ def test_an_answer_whose_comparison_rows_are_wrong_is_refused(
         return stub_scoping_report(messages, rows=rows(ids))
 
     reads = StubReadsBackend(answers={"scoping_report": wrong})
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, *_THREE)
         run = _assess(client, engine, built, owner)
@@ -257,10 +246,10 @@ def test_an_answer_whose_comparison_rows_are_wrong_is_refused(
 
 
 def test_with_one_assessed_option_there_is_no_report_and_the_read_names_that_option(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         (guarantee,) = _shortlist(engine, built, "Youth guarantee")
         _assess(client, engine, built, owner)
@@ -277,10 +266,10 @@ def test_with_one_assessed_option_there_is_no_report_and_the_read_names_that_opt
 
 
 def test_a_stored_report_is_not_shown_once_fewer_than_two_shortlisted_options_are_assessed(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         package, _, _ = _shortlist(engine, built, *_THREE)
         assert _assess(client, engine, built, owner)["status"] == "succeeded"
@@ -299,11 +288,10 @@ def test_a_stored_report_is_not_shown_once_fewer_than_two_shortlisted_options_ar
 def test_a_failed_option_is_sent_as_not_assessed_and_has_no_comparison_row(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         package, mentoring, guarantee = _shortlist(engine, built, *_THREE)
         monkeypatch.setitem(
@@ -328,11 +316,10 @@ def test_a_failed_option_is_sent_as_not_assessed_and_has_no_comparison_row(
 def test_a_failed_shortlisted_option_leaves_the_report_up_to_date_and_counts_as_to_assess(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _, mentoring, _ = _shortlist(engine, built, *_THREE)
         monkeypatch.setitem(
@@ -349,14 +336,13 @@ def test_a_failed_shortlisted_option_leaves_the_report_up_to_date_and_counts_as_
 def test_the_report_is_out_of_date_once_an_option_is_assessed_after_it(
     engine: Engine,
     tmp_path: Path,
-    walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def no_report(*_: Any, **__: Any) -> dict[str, Any]:
         raise RuntimeError("the report could not be written")
 
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Guarantee package", "Mentoring")
         _assess(client, engine, built, owner)
@@ -379,10 +365,10 @@ def test_the_report_is_out_of_date_once_an_option_is_assessed_after_it(
     ],
 )
 def test_the_report_is_out_of_date_when_a_covered_option_leaves_or_changes(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor, change: dict[str, Any]
+    engine: Engine, tmp_path: Path, change: dict[str, Any]
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         package, _, _ = _shortlist(engine, built, *_THREE)
         _assess(client, engine, built, owner)
@@ -394,10 +380,10 @@ def test_the_report_is_out_of_date_when_a_covered_option_leaves_or_changes(
 
 
 def test_a_rewrite_is_refused_while_a_shortlisted_option_is_not_assessed(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _shortlist(engine, built, "Guarantee package")
         too_few = _rewrite(client, built, owner)
@@ -415,10 +401,10 @@ def test_a_rewrite_is_refused_while_a_shortlisted_option_is_not_assessed(
 
 
 def test_a_rewrite_writes_a_new_generation_with_no_search_screen_read_analyst_or_page_call(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         package, mentoring = _shortlist(engine, built, "Guarantee package", "Mentoring")
         _assess(client, engine, built, owner)
@@ -429,6 +415,7 @@ def test_a_rewrite_writes_a_new_generation_with_no_search_screen_read_analyst_or
         started = _rewrite(client, built, owner)
         assert started.status_code == 202, started.text
         walk_id = uuid.UUID(started.json()["capability_run_id"])
+        _run_on_worker(client, built.task_id)
         status = _wait_for_walk(engine, walk_id)
 
     assert status == "succeeded"
@@ -447,11 +434,11 @@ def test_a_rewrite_writes_a_new_generation_with_no_search_screen_read_analyst_or
 
 
 def test_a_flagged_page_sentence_reaches_the_report_writer_as_one_not_to_restate(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     flagged = "Mentoring halved youth unemployment by 2025."
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         _package, mentoring = _shortlist(engine, built, "Guarantee package", "Mentoring")
         _assess(client, engine, built, owner)
@@ -464,6 +451,7 @@ def test_a_flagged_page_sentence_reaches_the_report_writer_as_one_not_to_restate
             store_sentence(conn, uuid.UUID(sections[0]["block_id"]), flagged, flagged=True)
         started = _rewrite(client, built, owner)
         assert started.status_code == 202, started.text
+        _run_on_worker(client, built.task_id)
         _wait_for_walk(engine, uuid.UUID(started.json()["capability_run_id"]))
 
     first, second = _report_messages(reads)
@@ -475,10 +463,10 @@ def test_a_flagged_page_sentence_reaches_the_report_writer_as_one_not_to_restate
 
 
 def test_the_report_writes_no_synthesis_result_and_the_artefact_read_stays_the_baseline(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         with engine.begin() as conn:
             seed_baseline(conn, task_id=built.task_id, scope_id=built.scope_id,
@@ -503,11 +491,11 @@ def test_the_report_writes_no_synthesis_result_and_the_artefact_read_stays_the_b
 
 
 def test_the_whole_baseline_text_reaches_the_writer_uncut(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     long_text = " ".join(f"Sentence {index} of the baseline." for index in range(6000))
     reads = StubReadsBackend()
-    with _client(tmp_path, walk_executor, reads) as (client, (owner, colleague, _)):
+    with _client(tmp_path, reads) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         with engine.begin() as conn:
             seed_baseline(
@@ -539,7 +527,7 @@ class _RecordingJudge(StubGroundingJudgeBackend):
 
 
 def test_an_own_sentence_that_states_a_fact_gets_no_flag(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     fact = "Youth unemployment rose by 99 percent last year."
 
@@ -551,7 +539,7 @@ def test_an_own_sentence_that_states_a_fact_gets_no_flag(
 
     judge = _RecordingJudge()
     reads = StubReadsBackend(answers={"scoping_report": report})
-    with _client(tmp_path, walk_executor, reads, grounding_judge=judge) as (
+    with _client(tmp_path, reads, grounding_judge=judge) as (
         client,
         (owner, colleague, _),
     ):

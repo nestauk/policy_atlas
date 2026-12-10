@@ -7,15 +7,12 @@ compiled from the plan by :func:`compile_longlist_intent`). Three surfaces
 open it:
 
 - the chat gate (``_dispatch_gate_turn``, after the decision's commit; the
-  opened walk rides the decision) and the check-in card (``204``, not awaited);
-- ``POST /plan/confirm-baseline`` (after its own transaction has committed —
-  the lock order is the task-row transaction closed, then ``_dispatch_lock``,
-  as ``create_run`` takes them);
-- the unattended follow-on, inline on the worker that ran the baseline
-  (``runs._run_follow_on_longlist``).
+  opened walk rides the decision) and the check-in card (``204``);
+- ``POST /plan/confirm-baseline`` (after its own transaction has committed);
+- the unattended follow-on, queued by the worker that ran the baseline.
 
-Every surface takes the admission ``POST /runs`` takes — the dispatch lock,
-no ``running | paused`` parentless walk, the pre-insert reservation — so two
+Every surface stores the walk as a ``queued`` run under the task row's lock,
+and the database allows one active parentless walk for each task, so two
 walks can never race into existence.
 
 The shortlist walk takes the same admission through
@@ -26,7 +23,6 @@ and composes the one ``shortlist`` step.
 from __future__ import annotations
 
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -40,14 +36,12 @@ from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.contract import LatestRun
 from policy_atlas.api.locks import task_lock
 from policy_atlas.api.routers.common import ACTIVE_WALK_STATUSES, active_parentless_walk
-from policy_atlas.api.routers.runs import (
-    _await_new_run,
-    _dispatch_lock,
-    _dispatch_run,
-    _dispatching_tasks,
-    executor_full,
-    release_when_open,
-    user_at_run_cap,
+from policy_atlas.api.run_queue import (
+    RunRefused,
+    check_user_capacity,
+    queue_run,
+    waiting_reason,
+    wake,
 )
 from policy_atlas.core.schema import (
     capability_run,
@@ -63,7 +57,6 @@ from policy_atlas.runtime.capability_registry import (
     latest_approved_plan_row,
     validate_plan,
 )
-from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.scoping_plan import (
     LONGLIST_PURPOSE,
     SHORTLIST_PURPOSE,
@@ -76,17 +69,11 @@ from policy_atlas.runtime.scoping_plan import (
 
 log = structlog.get_logger()
 
-#: When this process started. A longlist intent record with no walk row yet is
-#: a walk still queued on this process's executor only if it was minted after
-#: this moment: a queue does not survive a restart.
-_PROCESS_STARTED = datetime.now(UTC)
-
-
 class LonglistRefused(Exception):
     """The longlist walk could not be opened, or a longlist action is not allowed.
 
     Args:
-        reason: ``not_scoping`` · ``run_active`` · ``capacity`` ·
+        reason: ``not_scoping`` · ``run_active`` ·
             ``user_capacity`` · ``plan_stale`` · ``plan_too_long`` · ``no_plan``; for a shortlist
             walk also ``no_longlist`` and ``nothing_to_propose``, and for the
             shortlist button ``not_included``.
@@ -107,14 +94,13 @@ def http_error(refusal: LonglistRefused) -> Exception:
 
     Returns:
         ``ApiConflict`` for a state the user can wait out or refresh past
-        (``run_active``, ``capacity``, ``user_capacity``, ``plan_stale``, and for the shortlist
+        (``run_active``, ``user_capacity``, ``plan_stale``, and for the shortlist
         ``nothing_to_propose`` and ``not_included``); a ``404`` for
         ``no_longlist``; a ``422`` for a plan the longlist cannot be built from
         (``plan_too_long``, ``not_scoping``, ``no_plan``).
     """
     if refusal.reason in {
         "run_active",
-        "capacity",
         "user_capacity",
         "plan_stale",
         "nothing_to_propose",
@@ -128,10 +114,10 @@ def http_error(refusal: LonglistRefused) -> Exception:
 
 @dataclass(frozen=True)
 class AdmittedLonglist:
-    """A longlist walk admitted and minted, not yet running.
+    """A longlist walk admitted and stored ``queued``.
 
     Args:
-        capability_run_id: The walk's identity, minted here.
+        capability_run_id: The walk's id.
         evidence_scope_id: Its longlist intent record.
         plan_row: The confirmed plan version it runs.
     """
@@ -146,23 +132,18 @@ def admit_and_mint(
     *,
     task_id: uuid.UUID,
     plan_row: dict[str, Any] | None = None,
-    check_capacity: bool = True,
-    capacity: int | None = None,
+    follow_on: bool = False,
     user_cap: int | None = None,
-    executor: ThreadPoolExecutor | None = None,
-    backends: RunnerBackends | None = None,
-    user_id: str | None = None,
+    started_by: str | None = None,
+    start_surface: str = "confirm_baseline",
     shortlist_suggest: bool | None = None,
 ) -> AdmittedLonglist:
-    """Admit a longlist walk and mint its intent record, under the dispatch lock.
+    """Admit a longlist (or shortlist) walk, mint its intent record and store it ``queued``.
 
-    The admission ``create_run`` makes: no ``running | paused`` parentless walk
-    and no reservation for the task, and (unless ``check_capacity`` is false)
-    fewer running parentless walks plus reservations than the executor's
-    width, and fewer than ``user_cap`` for the person. Then,
-    in the same transaction, the longlist intent record is
-    inserted and the reservation taken. With ``executor``, the walk is
-    submitted under the lock too, exactly as ``create_run`` submits.
+    One transaction under the task row's lock: no active parentless walk,
+    the limit for each person (unless the walk follows another), the plan
+    checks, the intent record and the ``queued`` row. Wakes this process's
+    workers after the commit.
 
     Args:
         engine: Database engine.
@@ -170,15 +151,11 @@ def admit_and_mint(
         plan_row: The confirmed plan version, re-read by the caller after its
             own commit; ``None`` takes the current approved version. It must
             still be the current approved version.
-        check_capacity: ``False`` for the unattended follow-on, which runs on
-            the worker the baseline already held.
-        capacity: The executor's width; required when ``check_capacity``.
-        user_cap: The resolved per-person limit, counted
-            for the task's owner; required when ``check_capacity``.
-        executor: The walk executor to submit to, or ``None`` to submit nothing
-            (the follow-on runs the walk inline).
-        backends: The runner backend bundle (with ``executor``).
-        user_id: The user traces are attributed to (with ``executor``).
+        follow_on: ``True`` for the unattended follow-on of a baseline,
+            which the limit for each person never refuses.
+        user_cap: The task owner's resolved limit; ``None`` is no limit.
+        started_by: Who started it.
+        start_surface: Where it was started (``run_queue.START_SURFACES``).
         shortlist_suggest: ``None`` for a longlist walk. ``True`` or
             ``False`` mints a shortlist walk's intent record instead:
             Suggest more, or a re-proposal after an appetite change.
@@ -189,93 +166,76 @@ def admit_and_mint(
     Raises:
         LonglistRefused: If the admission or the plan refuses.
     """
-    # ``user_cap`` None means no cap (an administrator, or an override of 0),
-    # not a wiring error: a guard that raised here would give an
-    # administrator a 500 on every longlist start.
-    with _dispatch_lock:
-        with engine.begin() as conn:
-            task_row = task_lock(conn, task_id)
-            if task_row["capability"] != OPTIONS_SCOPING:
-                raise LonglistRefused(
-                    "not_scoping", "a longlist is built for options-scoping tasks only"
-                )
-            if active_parentless_walk(conn, task_id) is not None or task_id in _dispatching_tasks:
-                raise LonglistRefused("run_active", "the task already has an active run")
-            if check_capacity and executor_full(conn, capacity):
-                raise LonglistRefused("capacity", "the walk executor is at capacity")
-            if check_capacity and user_at_run_cap(
-                conn, user_id=task_row["owner_user_id"], cap=user_cap
-            ):
-                raise LonglistRefused(
-                    "user_capacity", f"you already have {user_cap} runs in progress"
-                )
-            current = latest_approved_plan_row(conn, task_id)
-            if current is None:
-                raise LonglistRefused("no_plan", "the task has no approved plan")
-            if plan_row is not None and current["plan_id"] != plan_row["plan_id"]:
-                raise LonglistRefused(
-                    "plan_stale",
-                    "the plan moved on since it was confirmed — review it, then confirm",
-                )
-            plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, current["payload"]))
-            if shortlist_suggest is None:
-                try:
-                    compose_longlist_screen_intent(plan)
-                except ValueError as exc:
-                    raise LonglistRefused(
-                        "plan_too_long",
-                        "the plan's outcomes and requirements are too long to screen a "
-                        f"longlist against — shorten them, then confirm ({exc})",
-                    ) from exc
-                purpose, intent = LONGLIST_PURPOSE, compile_longlist_intent(plan)
-                context: dict[str, Any] = {"capability": OPTIONS_SCOPING}
-            else:
-                keep_places = _refuse_shortlist(
-                    conn, task_id=task_id, plan=plan, suggest=shortlist_suggest
-                )
-                purpose, intent = SHORTLIST_PURPOSE, "shortlist"
-                context = {"capability": OPTIONS_SCOPING}
-                if keep_places:
-                    context["suggest"] = True
-            scope_id = uuid.uuid4()
-            conn.execute(
-                evidence_scope.insert().values(
-                    evidence_scope_id=scope_id,
-                    task_id=task_id,
-                    intent=intent,
-                    context=scoping_scope_context(context),
-                    created_at=datetime.now(UTC),
-                    purpose=purpose,
-                    plan_id=current["plan_id"],
-                )
+    with engine.begin() as conn:
+        task_row = task_lock(conn, task_id)
+        if task_row["capability"] != OPTIONS_SCOPING:
+            raise LonglistRefused(
+                "not_scoping", "a longlist is built for options-scoping tasks only"
             )
-            _dispatching_tasks.add(task_id)
-        admitted = AdmittedLonglist(
-            capability_run_id=uuid.uuid4(),
-            evidence_scope_id=scope_id,
-            plan_row=dict(current),
-        )
-        if executor is not None:
-            if backends is None or user_id is None:
-                _dispatching_tasks.discard(task_id)
-                raise ValueError("submitting a walk needs its backends and user")
+        if active_parentless_walk(conn, task_id) is not None:
+            raise LonglistRefused("run_active", "the task already has an active run")
+        if not follow_on:
             try:
-                executor.submit(
-                    _dispatch_run,
-                    engine,
-                    task_id=task_id,
-                    capability=OPTIONS_SCOPING,
-                    plan_row=admitted.plan_row,
-                    backends=backends,
-                    user_id=user_id,
-                    evidence_scope_id=admitted.evidence_scope_id,
-                    capability_run_id=admitted.capability_run_id,
-                    executor=executor,
-                    user_cap=user_cap,
-                )
-            except BaseException:
-                _dispatching_tasks.discard(task_id)
-                raise
+                check_user_capacity(conn, owner_user_id=task_row["owner_user_id"], cap=user_cap)
+            except RunRefused as exc:
+                raise LonglistRefused(exc.reason, exc.message) from None
+        current = latest_approved_plan_row(conn, task_id)
+        if current is None:
+            raise LonglistRefused("no_plan", "the task has no approved plan")
+        if plan_row is not None and current["plan_id"] != plan_row["plan_id"]:
+            raise LonglistRefused(
+                "plan_stale",
+                "the plan moved on since it was confirmed — review it, then confirm",
+            )
+        plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, current["payload"]))
+        if shortlist_suggest is None:
+            try:
+                compose_longlist_screen_intent(plan)
+            except ValueError as exc:
+                raise LonglistRefused(
+                    "plan_too_long",
+                    "the plan's outcomes and requirements are too long to screen a "
+                    f"longlist against — shorten them, then confirm ({exc})",
+                ) from exc
+            purpose, intent = LONGLIST_PURPOSE, compile_longlist_intent(plan)
+            context: dict[str, Any] = {"capability": OPTIONS_SCOPING}
+        else:
+            keep_places = _refuse_shortlist(
+                conn, task_id=task_id, plan=plan, suggest=shortlist_suggest
+            )
+            purpose, intent = SHORTLIST_PURPOSE, "shortlist"
+            context = {"capability": OPTIONS_SCOPING}
+            if keep_places:
+                context["suggest"] = True
+        scope_id = uuid.uuid4()
+        conn.execute(
+            evidence_scope.insert().values(
+                evidence_scope_id=scope_id,
+                task_id=task_id,
+                intent=intent,
+                context=scoping_scope_context(context),
+                created_at=datetime.now(UTC),
+                purpose=purpose,
+                plan_id=current["plan_id"],
+            )
+        )
+        try:
+            walk_id = queue_run(
+                conn,
+                task_id=task_id,
+                evidence_scope_id=scope_id,
+                plan_row=current,
+                started_by=started_by,
+                start_surface="follow_on" if follow_on else start_surface,
+                # The longlist and shortlist walks do not pause.
+                unattended=True,
+            )
+        except RunRefused as exc:
+            raise LonglistRefused(exc.reason, exc.message) from None
+    wake()
+    admitted = AdmittedLonglist(
+        capability_run_id=walk_id, evidence_scope_id=scope_id, plan_row=dict(current)
+    )
     log.info(
         "longlist.opened" if shortlist_suggest is None else "shortlist.opened",
         task_id=str(task_id),
@@ -290,64 +250,37 @@ def open_longlist_walk(
     *,
     task_id: uuid.UUID,
     plan_row: dict[str, Any] | None,
-    backends: RunnerBackends,
-    executor: ThreadPoolExecutor,
     user_id: str,
     user_cap: int | None,
-    await_run: bool = True,
+    start_surface: str = "confirm_baseline",
 ) -> uuid.UUID:
-    """Open the longlist walk on the confirmed plan version.
+    """Store the longlist walk on the confirmed plan version as a ``queued`` run.
 
-    Called outside any transaction. Admits and mints under the dispatch lock
-    (:func:`admit_and_mint`), submits the walk to the walk executor, and then
-    either waits for the walk's row (``await_run``, so the caller can return
-    it) or hands the reservation's release to a short waiter (the card path
-    answers ``204`` at once).
+    Called outside any transaction (:func:`admit_and_mint`).
 
     Args:
         engine: Database engine.
         task_id: The options-scoping task.
         plan_row: The confirmed version as the caller re-read it, or ``None``
             for the current approved version.
-        backends: The runner backend bundle.
-        executor: The walk executor.
-        user_id: The user traces are attributed to.
+        user_id: Who started it.
         user_cap: The resolved per-person limit for the task's owner.
-        await_run: Whether to wait for the walk's row before returning.
+        start_surface: Where it was started.
 
     Returns:
-        The opened walk's ``capability_run_id``.
+        The walk's ``capability_run_id``.
 
     Raises:
         LonglistRefused: If the admission or the plan refuses.
     """
-    admitted = admit_and_mint(
+    return admit_and_mint(
         engine,
         task_id=task_id,
         plan_row=plan_row,
-        # The executor's own width: the number ``settings.run_executor_max``
-        # built it with, the one ``create_run`` compares against.
-        capacity=executor._max_workers,
         user_cap=user_cap,
-        executor=executor,
-        backends=backends,
-        user_id=user_id,
-    )
-    if not await_run:
-        release_when_open(engine, task_id=task_id, capability_run_id=admitted.capability_run_id)
-        return admitted.capability_run_id
-    try:
-        _await_new_run(
-            engine,
-            task_id=task_id,
-            existing_ids=set(),
-            capability_run_id=admitted.capability_run_id,
-        )
-    finally:
-        # Once the row exists the database's ``running`` count owns capacity.
-        with _dispatch_lock:
-            _dispatching_tasks.discard(task_id)
-    return admitted.capability_run_id
+        started_by=user_id,
+        start_surface=start_surface,
+    ).capability_run_id
 
 
 def longlist_pinned_plan(
@@ -455,59 +388,43 @@ def open_shortlist_walk(
     engine: Engine,
     *,
     task_id: uuid.UUID,
-    backends: RunnerBackends,
-    executor: ThreadPoolExecutor,
     user_id: str,
     user_cap: int | None,
     suggest: bool,
+    start_surface: str = "shortlist",
 ) -> uuid.UUID:
-    """Open a shortlist walk on the current approved plan.
+    """Store a shortlist walk on the current approved plan as a ``queued`` run.
 
-    The longlist walk's shape (:func:`open_longlist_walk`): the same
-    admission under the dispatch lock, then a wait for the walk's row. The
-    intent record has ``purpose = 'shortlist'`` and, for Suggest more, the
-    context ``{"suggest": true}``.
+    The longlist walk's admission (:func:`admit_and_mint`). The intent record
+    has ``purpose = 'shortlist'`` and, for Suggest more, the context
+    ``{"suggest": true}``.
 
     Args:
         engine: Database engine.
         task_id: The options-scoping task.
-        backends: The runner backend bundle.
-        executor: The walk executor.
-        user_id: The user traces are attributed to.
+        user_id: Who started it.
         user_cap: The resolved per-person limit for the task's owner.
         suggest: ``True`` for Suggest more (keep the places, fill up to five
             or one more), which re-proposes instead when the stored
             proposal is stale; ``False`` to release Policy Atlas's picks and
             propose again (an appetite change).
+        start_surface: Where it was started.
 
     Returns:
-        The opened walk's ``capability_run_id``.
+        The walk's ``capability_run_id``.
 
     Raises:
-        LonglistRefused: ``run_active``, ``capacity``, ``user_capacity``, ``no_plan``,
+        LonglistRefused: ``run_active``, ``user_capacity``, ``no_plan``,
             ``no_longlist``, ``plan_stale`` or ``nothing_to_propose``.
     """
-    admitted = admit_and_mint(
+    return admit_and_mint(
         engine,
         task_id=task_id,
-        capacity=executor._max_workers,
         user_cap=user_cap,
-        executor=executor,
-        backends=backends,
-        user_id=user_id,
+        started_by=user_id,
+        start_surface=start_surface,
         shortlist_suggest=suggest,
-    )
-    try:
-        _await_new_run(
-            engine,
-            task_id=task_id,
-            existing_ids=set(),
-            capability_run_id=admitted.capability_run_id,
-        )
-    finally:
-        with _dispatch_lock:
-            _dispatching_tasks.discard(task_id)
-    return admitted.capability_run_id
+    ).capability_run_id
 
 
 def opened_run(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UUID) -> LatestRun:
@@ -527,23 +444,22 @@ def opened_run(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UU
             .where(capability_run.c.task_id == task_id)
             .where(capability_run.c.capability_run_id == capability_run_id)
         ).mappings().one()
+        waiting = waiting_reason(conn, status=row["status"], stop_reason=row["stop_reason"])
     return LatestRun(
         capability_run_id=row["capability_run_id"],
         status=row["status"],
         started_at=row["started_at"],
         first_claimed_at=row["first_claimed_at"],
         ended_at=row["ended_at"],
+        waiting_reason=waiting,
     )
 
 
 def longlist_walk_exists(engine: Engine, *, task_id: uuid.UUID, plan_id: uuid.UUID) -> bool:
     """Whether a longlist exists, or is on its way, for one plan version.
 
-    Read from the longlist intent records of that version, not from walk rows:
-    a walk still queued on the executor has its record but no row yet, and a
-    retried confirm must not mint a second walk beside it. A record counts
-    when its walk is running or paused, when it has no walk row yet and was
-    minted by this process (still queued), or when a longlist result was
+    Read from the longlist intent records of that version. A record counts
+    when its walk is queued, running or paused, or when a longlist result was
     written under it. A walk that failed or was interrupted without a result
     does not count, so *Build longlist* opens a fresh one.
 
@@ -568,10 +484,6 @@ def longlist_walk_exists(engine: Engine, *, task_id: uuid.UUID, plan_id: uuid.UU
             .where(evidence_scope.c.plan_id == plan_id)
             .where(
                 walk_row.where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES)).exists()
-                | (
-                    ~walk_row.exists()
-                    & (evidence_scope.c.created_at >= _PROCESS_STARTED)
-                )
                 | select(longlist_result.c.longlist_result_id)
                 .where(longlist_result.c.task_id == evidence_scope.c.task_id)
                 .where(longlist_result.c.evidence_scope_id == evidence_scope.c.evidence_scope_id)

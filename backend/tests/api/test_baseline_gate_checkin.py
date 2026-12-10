@@ -22,7 +22,6 @@ from policy_atlas.api.continuation import (
     AlreadyAnsweredError,
     InvalidResponseError,
     answer_check_in,
-    claim_continuation,
 )
 from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, task, task_plan
@@ -126,9 +125,6 @@ def test_confirm_plan_ends_the_walk_and_asks_for_the_longlist(engine: Engine) ->
         )
         assert answer.continuation_requested is False
         assert answer.follow_on == "longlist"
-        assert claim_continuation(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        ) is None
         with engine.connect() as conn:
             assert (
                 conn.execute(

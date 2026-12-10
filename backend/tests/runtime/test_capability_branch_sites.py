@@ -37,7 +37,7 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/runner.py", "_run_plan_impl"): (
         1, "done 1.4: toc item searches dispatch and join in their own branch beside it"
     ),
-    ("api/routers/runs.py", "_dispatch_run"): (
+    ("api/run_queue.py", "_queue_follow_ons"): (
         2,
         "done 1.3: the draft → check follow-on (S4); the longlist and assessment "
         "follow-ons stay OS-only",

@@ -17176,7 +17176,7 @@
     },
     "/api/v1/tasks/{task_id}/assessments": {
       "post": {
-        "description": "Assess the shortlisted options not yet assessed at their current design.\n\nOne run: one walk for each option, a few at a time, then the report. The\naccess check runs in its own short transaction, then the opener takes the\ndispatch lock and the task row. Refused with 409 ``run_active`` (another\nwalk runs on the task), ``too_many_options`` (the shortlist holds more\nthan the run takes), ``nothing_to_assess``, ``capacity`` or\n``user_capacity``.",
+        "description": "Assess the shortlisted options not yet assessed at their current design.\n\nOne run: one walk for each option, a few at a time, then the report. The\naccess check runs in its own short transaction, then the opener takes the\ntask row and stores the run ``queued``. Refused with 409 ``run_active`` (another\nwalk runs on the task), ``too_many_options`` (the shortlist holds more\nthan the run takes), ``nothing_to_assess`` or ``user_capacity``.",
         "operationId": "post_assessments_api_v1_tasks__task_id__assessments_post",
         "parameters": [
           {
@@ -17538,7 +17538,7 @@
     },
     "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response": {
       "post": {
-        "description": "Compile or durably answer one check-in, dispatching continuations after commit.",
+        "description": "Compile or durably answer one check-in; an answer queues the paused run again.",
         "operationId": "respond_to_check_in_api_v1_tasks__task_id__check_ins__check_in_id__response_post",
         "parameters": [
           {
@@ -19553,7 +19553,7 @@
     },
     "/api/v1/tasks/{task_id}/report/rewrite": {
       "post": {
-        "description": "Write the report again over the shortlisted options, with no new assessment.\n\nOne walk with the report step only (no search, screen, read, analyst or\npage call), through the same admission as Assess. Refused with 409\n``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted\noptions), ``options_not_assessed`` (a shortlisted option still needs\nassessing: Assess is the action then), ``too_many_options``,\n``capacity`` or ``user_capacity``.",
+        "description": "Write the report again over the shortlisted options, with no new assessment.\n\nOne walk with the report step only (no search, screen, read, analyst or\npage call), through the same admission as Assess. Refused with 409\n``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted\noptions), ``options_not_assessed`` (a shortlisted option still needs\nassessing: Assess is the action then), ``too_many_options``\nor ``user_capacity``.",
         "operationId": "post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post",
         "parameters": [
           {
@@ -19682,7 +19682,7 @@
         ]
       },
       "post": {
-        "description": "Dispatch an approved plan off the request path and return its walk row.\n\nStarting a theory of change also names the task from the plan's question,\nunless the user has named it (task 058, round 14, as Evidence search and\noptions scoping name theirs when the question part is confirmed). Its\nTask Agent has no question part: Start is where the user confirms the\nquestion, and the plan is fixed once the draft exists (S7).",
+        "description": "Store the approved plan's walk as a ``queued`` run and return it.\n\nA worker takes the run from the queue; the answer is the stored row, so\nwhat it says and what is stored agree.\n\nStarting a theory of change also names the task from the plan's question,\nunless the user has named it (task 058, round 14, as Evidence search and\noptions scoping name theirs when the question part is confirmed). Its\nTask Agent has no question part: Start is where the user confirms the\nquestion, and the plan is fixed once the draft exists (S7).",
         "operationId": "create_run_api_v1_tasks__task_id__runs_post",
         "parameters": [
           {
@@ -19849,7 +19849,7 @@
     },
     "/api/v1/tasks/{task_id}/shortlist/suggest": {
       "post": {
-        "description": "Open a shortlist walk that fills the open places (Suggest more; task 055).\n\nThe access check runs in its own short transaction, then the opener takes\nthe dispatch lock and the task row itself (the order ``create_run``\nuses). Refused with 409 ``run_active``, ``capacity``, ``user_capacity``, ``plan_stale`` or\n``nothing_to_propose``, and 404 when the task has no longlist.",
+        "description": "Open a shortlist walk that fills the open places (Suggest more; task 055).\n\nThe access check runs in its own short transaction, then the opener takes\nthe task row itself and stores the walk ``queued``. Refused with 409\n``run_active``, ``user_capacity``, ``plan_stale`` or ``nothing_to_propose``,\nand 404 when the task has no longlist.",
         "operationId": "post_suggest_more_api_v1_tasks__task_id__shortlist_suggest_post",
         "parameters": [
           {
