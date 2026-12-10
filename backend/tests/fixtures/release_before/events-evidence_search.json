@@ -1,0 +1,2887 @@
+[
+  {
+    "sequence": 1,
+    "event_type": "run.opened",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "plan_version": 1,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec"
+    }
+  },
+  {
+    "sequence": 2,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "acquire",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "acquire"
+    }
+  },
+  {
+    "sequence": 3,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "acquire",
+      "plan_version": 1,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "acquire"
+    }
+  },
+  {
+    "sequence": 4,
+    "event_type": "component.started",
+    "payload": {
+      "component": "acquire"
+    }
+  },
+  {
+    "sequence": 5,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 6,
+    "event_type": "component.completed",
+    "payload": {
+      "embed": {
+        "failed": 0,
+        "deferred": 0,
+        "embedded": 0,
+        "units_embedded": 0,
+        "budget_exceeded": 0,
+        "already_embedded": 5,
+        "skipped_no_units": 0
+      },
+      "search": {
+        "depth": "standard",
+        "seeds": 0,
+        "landmarks": 0,
+        "pool_sizes": {},
+        "round_index": 1,
+        "reformulated": false,
+        "wall_clock_s": 0.1481453329906799,
+        "planned_queries": 0,
+        "queries_dropped": 0,
+        "backward_targets": 0,
+        "duplicate_papers": 0,
+        "generation_calls": 1,
+        "queries_executed": {},
+        "forward_candidates": 0,
+        "queries_zero_result": {},
+        "fallback_to_verbatim": {},
+        "semantic_local_filters": []
+      },
+      "acquired": 0,
+      "component": "acquire",
+      "by_backend": {},
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.3375660839956254,
+      "stop_condition": "completed",
+      "adequacy_verdict": "inadequate",
+      "already_acquired": 0,
+      "dropped_over_cap": 0,
+      "results_returned": 0,
+      "skipped_unusable": 0,
+      "tags_materialised": 0,
+      "coverage_record_id": "0dc7c925-9f12-4d70-a56a-e4f2eaa75e8a",
+      "acquired_tss_by_verb": {}
+    }
+  },
+  {
+    "sequence": 7,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "acquire",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.40173966699512675,
+      "headline_counts": {
+        "acquired": 0,
+        "wall_clock_s": 0.3375660839956254,
+        "stop_condition": "completed",
+        "adequacy_verdict": "inadequate",
+        "already_acquired": 0,
+        "dropped_over_cap": 0,
+        "results_returned": 0,
+        "skipped_unusable": 0,
+        "tags_materialised": 0,
+        "coverage_record_id": "0dc7c925-9f12-4d70-a56a-e4f2eaa75e8a"
+      },
+      "registry_component": "acquire"
+    }
+  },
+  {
+    "sequence": 8,
+    "event_type": "steering.pause",
+    "payload": {
+      "kind": "steer_point",
+      "bundle": {
+        "queries": [],
+        "backends": [],
+        "sample_titles": [
+          "Synthetic review of housing affordability policies",
+          "Synthetic audit-trail review"
+        ],
+        "bundle_version": "v1"
+      },
+      "render": "Does this look right before I assess the sources?\nacquire: succeeded | wall_clock=0.402s | counts: acquired=0, adequacy_verdict=inadequate, already_acquired=0, coverage_record_id=0dc7c925-9f12-4d70-a56a-e4f2eaa75e8a, dropped_over_cap=0, results_returned=0, skipped_unusable=0, stop_condition=completed, tags_materialised=0, wall_clock_s=0.3375660839956254",
+      "options": [
+        {
+          "id": "continue",
+          "delta": {},
+          "label": "Continue with what came back",
+          "intent": "Looks right \u2014 assess these",
+          "description": "Proceed with the available results; the report will flag what was incomplete.",
+          "requires_user_input": false
+        },
+        {
+          "id": "deepen_search",
+          "delta": {
+            "acquire": {
+              "search": {
+                "depth": "deep"
+              }
+            }
+          },
+          "label": "Search harder",
+          "intent": "Search harder",
+          "description": "Widens and deepens the search across the same databases; new results are added.",
+          "requires_user_input": false
+        },
+        {
+          "id": "rescope_filters",
+          "delta": {
+            "acquire": {
+              "search": {
+                "filters": {
+                  "shared": {
+                    "published_after": "2015-01-01"
+                  }
+                }
+              }
+            }
+          },
+          "label": "Change the search scope",
+          "intent": "Change the search scope",
+          "description": "Set new date or geography limits; the search re-runs.",
+          "requires_user_input": true
+        },
+        {
+          "id": "guide_queries",
+          "delta": {
+            "acquire": {
+              "search": {
+                "guidance": [
+                  "Describe what to prioritise"
+                ]
+              }
+            }
+          },
+          "label": "Guide the queries",
+          "intent": "Guide the queries",
+          "description": "Describe what to look for; new results are added to what came back.",
+          "requires_user_input": true
+        },
+        {
+          "id": "abort",
+          "delta": {},
+          "label": "Stop the run",
+          "intent": "Stop the run",
+          "description": "Abort the remaining walk; prior component work is preserved.",
+          "requires_user_input": false
+        }
+      ],
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "after_component",
+      "triggers": [
+        {
+          "detail": {
+            "adequacy_verdict": "inadequate"
+          },
+          "trigger": "coverage_inadequate"
+        }
+      ],
+      "component": "acquire",
+      "steer_point": "search_review",
+      "plan_version": 1,
+      "rerun_component": null,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "segment_reentry_allowed": true
+    }
+  },
+  {
+    "sequence": 9,
+    "event_type": "steering.decision",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "after_component",
+      "response": "continue",
+      "component": "acquire",
+      "confirmed": true,
+      "user_text": null,
+      "decided_by": "user",
+      "rerun_mode": null,
+      "authored_by": "user",
+      "plan_version": 1,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "interpreted_action": null
+    }
+  },
+  {
+    "sequence": 10,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "screen_abstract",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "screen"
+    }
+  },
+  {
+    "sequence": 11,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "screen_abstract",
+      "plan_version": 1,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "screen"
+    }
+  },
+  {
+    "sequence": 12,
+    "event_type": "component.started",
+    "payload": {
+      "component": "screen"
+    }
+  },
+  {
+    "sequence": 13,
+    "event_type": "source.screened",
+    "payload": {
+      "reps": [
+        {
+          "reason": "Deterministic stub inclusion.",
+          "decision": "relevant",
+          "confidence": 0.9
+        }
+      ],
+      "status": "relevant",
+      "agreement": {
+        "agreeing": 1,
+        "survivors": 1
+      },
+      "screen_basis": "title_abstract",
+      "screen_stage": 1,
+      "aggregation_flags": [],
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "screen_generation": 0,
+      "source_snapshot_id": "f053a462-738b-4ca6-afa9-0fce00946323",
+      "task_source_snapshot_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+      "screen_decision_confidence": 0.9
+    }
+  },
+  {
+    "sequence": 14,
+    "event_type": "source.screened",
+    "payload": {
+      "reps": [
+        {
+          "reason": "Deterministic stub inclusion.",
+          "decision": "relevant",
+          "confidence": 0.9
+        }
+      ],
+      "status": "relevant",
+      "agreement": {
+        "agreeing": 1,
+        "survivors": 1
+      },
+      "screen_basis": "title_abstract",
+      "screen_stage": 1,
+      "aggregation_flags": [],
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "screen_generation": 0,
+      "source_snapshot_id": "6211c71f-ab0c-48d2-823a-8f85b7306cbd",
+      "task_source_snapshot_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+      "screen_decision_confidence": 0.9
+    }
+  },
+  {
+    "sequence": 15,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 16,
+    "event_type": "component.completed",
+    "payload": {
+      "failed": 0,
+      "retries": 0,
+      "relevant": 2,
+      "rescreen": false,
+      "screened": 2,
+      "component": "screen",
+      "title_only": 0,
+      "unsure_reps": 0,
+      "not_relevant": 0,
+      "rep_failures": 0,
+      "second_calls": 0,
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.409371874993667,
+      "title_abstract": 2,
+      "second_call_kept": 0,
+      "screen_generation": 0,
+      "excluded_retracted": 0,
+      "second_call_failed": 0
+    }
+  },
+  {
+    "sequence": 17,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "screen_abstract",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.45417554199229926,
+      "headline_counts": {
+        "failed": 0,
+        "retries": 0,
+        "relevant": 2,
+        "rescreen": false,
+        "screened": 2,
+        "title_only": 0,
+        "unsure_reps": 0,
+        "not_relevant": 0,
+        "rep_failures": 0,
+        "second_calls": 0,
+        "wall_clock_s": 0.409371874993667,
+        "title_abstract": 2,
+        "second_call_kept": 0,
+        "screen_generation": 0,
+        "excluded_retracted": 0,
+        "second_call_failed": 0
+      },
+      "registry_component": "screen"
+    }
+  },
+  {
+    "sequence": 18,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "classify",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "classify"
+    }
+  },
+  {
+    "sequence": 19,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "classify",
+      "plan_version": 1,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "classify"
+    }
+  },
+  {
+    "sequence": 20,
+    "event_type": "component.started",
+    "payload": {
+      "component": "classify"
+    }
+  },
+  {
+    "sequence": 21,
+    "event_type": "source.classified",
+    "payload": {
+      "tags": [
+        "audit trails"
+      ],
+      "reason": "Deterministic stub classification.",
+      "confidence": 0.9,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "source_snapshot_id": "f053a462-738b-4ca6-afa9-0fce00946323",
+      "primary_evidence_type": "Systematic Review and Meta-Analysis",
+      "task_source_snapshot_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c"
+    }
+  },
+  {
+    "sequence": 22,
+    "event_type": "source.classified",
+    "payload": {
+      "tags": [
+        "housing affordability"
+      ],
+      "reason": "Deterministic stub classification.",
+      "confidence": 0.9,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "source_snapshot_id": "6211c71f-ab0c-48d2-823a-8f85b7306cbd",
+      "primary_evidence_type": "Systematic Review and Meta-Analysis",
+      "task_source_snapshot_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4"
+    }
+  },
+  {
+    "sequence": 23,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 24,
+    "event_type": "component.completed",
+    "payload": {
+      "failed": 0,
+      "by_type": {
+        "Systematic Review and Meta-Analysis": 2
+      },
+      "retries": 0,
+      "skipped": 0,
+      "component": "classify",
+      "classified": 2,
+      "tags_written": 2,
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.7646010000025854,
+      "tags_rejected": 0,
+      "already_classified": 0
+    }
+  },
+  {
+    "sequence": 25,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "classify",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.858759166992968,
+      "headline_counts": {
+        "failed": 0,
+        "retries": 0,
+        "skipped": 0,
+        "classified": 2,
+        "tags_written": 2,
+        "wall_clock_s": 0.7646010000025854,
+        "tags_rejected": 0,
+        "already_classified": 0
+      },
+      "registry_component": "classify"
+    }
+  },
+  {
+    "sequence": 26,
+    "event_type": "steering.pause",
+    "payload": {
+      "kind": "check_in",
+      "render": "Does the categorising look right before I read the full texts?\nclassify: succeeded | wall_clock=0.859s | counts: already_classified=0, classified=2, failed=0, retries=0, skipped=0, tags_rejected=0, tags_written=2, wall_clock_s=0.7646010000025854",
+      "options": [
+        {
+          "id": "continue",
+          "delta": {},
+          "label": "Continue the run",
+          "intent": "Continue",
+          "description": "Proceed to the next component unchanged.",
+          "requires_user_input": false
+        },
+        {
+          "id": "change_mode",
+          "delta": {},
+          "label": "Change the steering mode",
+          "intent": "Change how often I am asked",
+          "description": "Change how often the run pauses for you; provide the new mode (frequent / moderate / minimal / unattended).",
+          "requires_user_input": true
+        },
+        {
+          "id": "abort",
+          "delta": {},
+          "label": "Stop the run here",
+          "intent": "Stop the run",
+          "description": "Abort the remaining walk; prior component work is preserved.",
+          "requires_user_input": false
+        }
+      ],
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "after_component",
+      "triggers": [
+        {
+          "detail": {
+            "count": 2,
+            "share": 1.0,
+            "total": 2,
+            "primary_evidence_type": "Systematic Review and Meta-Analysis"
+          },
+          "trigger": "classification_type_mix_collapse"
+        }
+      ],
+      "component": "classify",
+      "plan_version": 1,
+      "rerun_component": null,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "segment_reentry_allowed": true
+    }
+  },
+  {
+    "sequence": 27,
+    "event_type": "steering.decision",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "after_component",
+      "response": "continue",
+      "component": "classify",
+      "confirmed": true,
+      "user_text": null,
+      "decided_by": "user",
+      "rerun_mode": null,
+      "authored_by": "user",
+      "plan_version": 1,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "interpreted_action": null
+    }
+  },
+  {
+    "sequence": 28,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "appraise",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "appraise"
+    }
+  },
+  {
+    "sequence": 29,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "appraise",
+      "plan_version": 1,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "appraise"
+    }
+  },
+  {
+    "sequence": 30,
+    "event_type": "component.started",
+    "payload": {
+      "component": "appraise"
+    }
+  },
+  {
+    "sequence": 31,
+    "event_type": "source.appraised",
+    "payload": {
+      "quality_score": 5,
+      "rubric_version": "v2-hierarchy-v2",
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "source_snapshot_id": "f053a462-738b-4ca6-afa9-0fce00946323",
+      "task_source_snapshot_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c"
+    }
+  },
+  {
+    "sequence": 32,
+    "event_type": "source.appraised",
+    "payload": {
+      "quality_score": 5,
+      "rubric_version": "v2-hierarchy-v2",
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "source_snapshot_id": "6211c71f-ab0c-48d2-823a-8f85b7306cbd",
+      "task_source_snapshot_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4"
+    }
+  },
+  {
+    "sequence": 33,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 34,
+    "event_type": "component.completed",
+    "payload": {
+      "by_score": {
+        "5": 2
+      },
+      "appraised": 2,
+      "component": "appraise",
+      "unclassified": 0,
+      "wall_clock_s": 0.3109125420160126,
+      "skipped_demoted": 0,
+      "skipped_unknown": 0,
+      "already_appraised": 0,
+      "appraised_unrated": 0,
+      "skipped_non_evidence": 0
+    }
+  },
+  {
+    "sequence": 35,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "appraise",
+      "usage_totals": null,
+      "wall_clock_s": 0.3591614169999957,
+      "headline_counts": {
+        "appraised": 2,
+        "unclassified": 0,
+        "wall_clock_s": 0.3109125420160126,
+        "skipped_demoted": 0,
+        "skipped_unknown": 0,
+        "already_appraised": 0,
+        "appraised_unrated": 0,
+        "skipped_non_evidence": 0
+      },
+      "registry_component": "appraise"
+    }
+  },
+  {
+    "sequence": 36,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "ingest_full_text",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "ingest_full_text"
+    }
+  },
+  {
+    "sequence": 37,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "ingest_full_text",
+      "plan_version": 1,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "ingest_full_text"
+    }
+  },
+  {
+    "sequence": 38,
+    "event_type": "component.started",
+    "payload": {
+      "component": "ingest_full_text"
+    }
+  },
+  {
+    "sequence": 39,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 40,
+    "event_type": "component.completed",
+    "payload": {
+      "embed": {
+        "failed": 0,
+        "deferred": 0,
+        "embedded": 0,
+        "units_embedded": 0,
+        "budget_exceeded": 0,
+        "already_embedded": 0,
+        "skipped_no_units": 0
+      },
+      "by_route": {},
+      "eligible": 0,
+      "ingested": 0,
+      "attempted": 0,
+      "by_reason": {},
+      "component": "ingest_full_text",
+      "fetch_failed": 0,
+      "parse_failed": 0,
+      "wall_clock_s": 0.02,
+      "bytes_fetched": 0,
+      "lasting_failed": 0,
+      "already_in_store": 0,
+      "already_ingested": 0
+    }
+  },
+  {
+    "sequence": 41,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "ingest_full_text",
+      "usage_totals": null,
+      "wall_clock_s": 0.4363197500060778,
+      "headline_counts": {
+        "eligible": 0,
+        "ingested": 0,
+        "attempted": 0,
+        "fetch_failed": 0,
+        "parse_failed": 0,
+        "wall_clock_s": 0.02,
+        "bytes_fetched": 0,
+        "lasting_failed": 0,
+        "already_in_store": 0,
+        "already_ingested": 0
+      },
+      "registry_component": "ingest_full_text"
+    }
+  },
+  {
+    "sequence": 42,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "screen_full",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "screen"
+    }
+  },
+  {
+    "sequence": 43,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "screen_full",
+      "plan_version": 1,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "screen"
+    }
+  },
+  {
+    "sequence": 44,
+    "event_type": "component.started",
+    "payload": {
+      "component": "screen"
+    }
+  },
+  {
+    "sequence": 45,
+    "event_type": "source.screened",
+    "payload": {
+      "reps": [
+        {
+          "reason": "Deterministic stub stage-2 confirmation.",
+          "decision": "relevant",
+          "confidence": 0.9
+        }
+      ],
+      "status": "relevant",
+      "agreement": {
+        "agreeing": 1,
+        "survivors": 1
+      },
+      "screen_basis": "full_text",
+      "screen_stage": 2,
+      "aggregation_flags": [],
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "screen_generation": 0,
+      "source_snapshot_id": "f053a462-738b-4ca6-afa9-0fce00946323",
+      "task_source_snapshot_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+      "screen_decision_confidence": 0.9
+    }
+  },
+  {
+    "sequence": 46,
+    "event_type": "source.screened",
+    "payload": {
+      "reps": [
+        {
+          "reason": "Deterministic stub stage-2 confirmation.",
+          "decision": "relevant",
+          "confidence": 0.9
+        }
+      ],
+      "status": "relevant",
+      "agreement": {
+        "agreeing": 1,
+        "survivors": 1
+      },
+      "screen_basis": "full_text",
+      "screen_stage": 2,
+      "aggregation_flags": [],
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "screen_generation": 0,
+      "source_snapshot_id": "6211c71f-ab0c-48d2-823a-8f85b7306cbd",
+      "task_source_snapshot_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+      "screen_decision_confidence": 0.9
+    }
+  },
+  {
+    "sequence": 47,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 48,
+    "event_type": "component.completed",
+    "payload": {
+      "failed": 0,
+      "demoted": 0,
+      "retries": 0,
+      "rescreen": false,
+      "component": "screen",
+      "confirmed": 2,
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.4788587500224821,
+      "stage2_unsure": 0,
+      "stage2_screened": 2,
+      "skipped_no_fulltext": 0
+    }
+  },
+  {
+    "sequence": 49,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "screen_full",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.665176500013331,
+      "headline_counts": {
+        "failed": 0,
+        "demoted": 0,
+        "retries": 0,
+        "rescreen": false,
+        "confirmed": 2,
+        "wall_clock_s": 0.4788587500224821,
+        "stage2_unsure": 0,
+        "stage2_screened": 2,
+        "skipped_no_fulltext": 0
+      },
+      "registry_component": "screen"
+    }
+  },
+  {
+    "sequence": 50,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "characterise",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "characterise"
+    }
+  },
+  {
+    "sequence": 51,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "characterise",
+      "plan_version": 1,
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "characterise"
+    }
+  },
+  {
+    "sequence": 52,
+    "event_type": "component.started",
+    "payload": {
+      "component": "characterise"
+    }
+  },
+  {
+    "sequence": 53,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 54,
+    "event_type": "component.completed",
+    "payload": {
+      "flags": [],
+      "themes": [
+        {
+          "name": "audit trails",
+          "size": 1,
+          "description": "Documents grouped by stub key 'audit trails'"
+        },
+        {
+          "name": "housing affordability",
+          "size": 1,
+          "description": "Documents grouped by stub key 'housing affordability'"
+        }
+      ],
+      "coverage": {
+        "base": "screened",
+        "rates": {
+          "full_text_coverage": 0.0,
+          "failed_embedding_share": 0.0,
+          "unknown_classification_share": 0.0
+        },
+        "base_counts": {
+          "unscreened": 0,
+          "screened_in": 2,
+          "not_relevant": 0,
+          "screen_failed": 0,
+          "excluded_retracted": 0
+        },
+        "distributions": {
+          "tags": {
+            "methodological_structural/classify": {
+              "audit trails": 1,
+              "housing affordability": 1
+            }
+          },
+          "year": {
+            "unknown": 2
+          },
+          "origin": {
+            "uploaded": 2
+          },
+          "backend": {
+            "unknown": 2
+          },
+          "quality": {
+            "5 (v2-hierarchy-v2)": 2
+          },
+          "language": {
+            "unknown": 2
+          },
+          "text_basis": {
+            "full_text": 2
+          },
+          "screen_basis": {
+            "full_text": 2
+          },
+          "publisher_org": {
+            "unknown": 2
+          },
+          "full_text_status": {
+            "not_attempted": 2
+          },
+          "primary_evidence_type": {
+            "Systematic Review and Meta-Analysis": 2
+          },
+          "full_text_error_reasons": {},
+          "screen_confidence_bands": {
+            ">=0.8": 2
+          }
+        }
+      },
+      "component": "characterise",
+      "provenance": {
+        "themes": "standard",
+        "guidance": null,
+        "batch_size": 40,
+        "backend_mode": "stub",
+        "prompt_version": "characterise_grouping_v1",
+        "discovery_model": "stub",
+        "assignment_model": "stub",
+        "repair_calls_used": 0,
+        "discovery_retry_cap": 1,
+        "discovery_rejections": [],
+        "assignment_repair_cap": 1,
+        "discovery_retries_used": 0
+      },
+      "theme_count": 2,
+      "unclustered": {
+        "count": 0,
+        "share": 0.0
+      },
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.22380237499601208
+    }
+  },
+  {
+    "sequence": 55,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "characterise",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.30977533300756477,
+      "headline_counts": {
+        "theme_count": 2,
+        "wall_clock_s": 0.22380237499601208
+      },
+      "registry_component": "characterise"
+    }
+  },
+  {
+    "sequence": 56,
+    "event_type": "steering.pause",
+    "payload": {
+      "kind": "steer_point",
+      "bundle": {
+        "themes": [
+          {
+            "name": "audit trails",
+            "size": 1,
+            "theme_id": "ffeb9d09-2df9-5444-9c1e-f37418ec319a"
+          },
+          {
+            "name": "housing affordability",
+            "size": 1,
+            "theme_id": "8d8d213b-ccdc-56c1-a337-dbd8e91cfada"
+          }
+        ],
+        "coverage": {
+          "base": "screened",
+          "rates": {
+            "full_text_coverage": 0.0,
+            "failed_embedding_share": 0.0,
+            "unknown_classification_share": 0.0
+          },
+          "base_counts": {
+            "unscreened": 0,
+            "screened_in": 2,
+            "not_relevant": 0,
+            "screen_failed": 0,
+            "excluded_retracted": 0
+          },
+          "distributions": {
+            "tags": {
+              "methodological_structural/classify": {
+                "audit trails": 1,
+                "housing affordability": 1
+              }
+            },
+            "year": {
+              "unknown": 2
+            },
+            "origin": {
+              "uploaded": 2
+            },
+            "backend": {
+              "unknown": 2
+            },
+            "quality": {
+              "5 (v2-hierarchy-v2)": 2
+            },
+            "language": {
+              "unknown": 2
+            },
+            "text_basis": {
+              "full_text": 2
+            },
+            "screen_basis": {
+              "full_text": 2
+            },
+            "publisher_org": {
+              "unknown": 2
+            },
+            "full_text_status": {
+              "not_attempted": 2
+            },
+            "primary_evidence_type": {
+              "Systematic Review and Meta-Analysis": 2
+            },
+            "full_text_error_reasons": {},
+            "screen_confidence_bands": {
+              ">=0.8": 2
+            }
+          }
+        },
+        "screen_counts": [
+          {
+            "count": 2,
+            "status": "relevant",
+            "screen_stage": 2,
+            "screen_generation": 0
+          }
+        ],
+        "bundle_version": "v1",
+        "search_coverage": [
+          {
+            "backends": [],
+            "stop_condition": "completed",
+            "adequacy_verdict": "inadequate",
+            "acquired_by_run_id": "75981c4b-011f-4664-b3da-9766e35757ff"
+          }
+        ],
+        "executed_queries": [],
+        "unclustered_count": 0,
+        "zero_result_queries": [],
+        "screened_event_counts": {
+          "relevant": 4
+        }
+      },
+      "render": "Does the map look right before I shortlist?\ncharacterise: succeeded | wall_clock=0.310s | counts: theme_count=2, wall_clock_s=0.22380237499601208",
+      "options": [
+        {
+          "id": "continue",
+          "delta": {},
+          "label": "Looks right \u2014 go on to choose the reading list",
+          "intent": "The evidence base looks right",
+          "description": "Nothing changes; the run continues.",
+          "requires_user_input": false
+        },
+        {
+          "id": "search_more",
+          "delta": {
+            "acquire": {
+              "search": {
+                "guidance": [
+                  "Describe what to prioritise"
+                ]
+              }
+            }
+          },
+          "label": "Search for more on a subtopic",
+          "intent": "Search more on a subtopic",
+          "description": "You say what to look for; new documents are added \u2014 nothing already assessed is redone.",
+          "requires_user_input": true
+        },
+        {
+          "id": "adjust_criteria_rescreen",
+          "delta": {
+            "screen_abstract": {
+              "screening": {
+                "criteria": [
+                  "Describe the new inclusion criterion"
+                ],
+                "rescreen": true
+              }
+            }
+          },
+          "label": "Change the inclusion criteria and re-assess",
+          "intent": "Change the screening criteria and re-screen",
+          "description": "You set new criteria; every document is re-assessed against them, replacing today's decisions.",
+          "requires_user_input": true
+        },
+        {
+          "id": "recharacterise",
+          "delta": {
+            "characterise": {
+              "characterise": {
+                "themes": "standard",
+                "guidance": [
+                  "Describe what to prioritise"
+                ]
+              }
+            }
+          },
+          "label": "Re-map the themes",
+          "intent": "Re-map the themes",
+          "description": "Regenerate the theme map \u2014 plain regenerate, or guided by your instructions. The current map is replaced.",
+          "requires_user_input": true
+        },
+        {
+          "id": "scope_strata",
+          "delta": {
+            "select": {
+              "selection": {
+                "strata_scope": {
+                  "only": [
+                    "theme or stratum name"
+                  ]
+                }
+              }
+            }
+          },
+          "label": "Keep only the themes I name",
+          "intent": "Keep only named themes",
+          "description": "Name the themes; only their documents go forward to reading.",
+          "requires_user_input": true
+        },
+        {
+          "id": "exclude_docs",
+          "delta": {
+            "select": {
+              "selection": {
+                "exclude_ids": []
+              }
+            }
+          },
+          "label": "Leave out documents I name",
+          "intent": "Leave out named documents",
+          "description": "Name documents to exclude from everything that follows.",
+          "requires_user_input": true
+        }
+      ],
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "before_component",
+      "triggers": [
+        {
+          "detail": {
+            "floor": 5,
+            "relevant_count": 2
+          },
+          "trigger": "screened_relevant_below_floor"
+        },
+        {
+          "detail": {
+            "count": 2,
+            "share": 1.0,
+            "total": 2,
+            "primary_evidence_type": "Systematic Review and Meta-Analysis"
+          },
+          "trigger": "classification_type_mix_collapse"
+        }
+      ],
+      "component": "select",
+      "steer_point": "evidence_search_coverage",
+      "plan_version": 1,
+      "rerun_component": "characterise",
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "segment_reentry_allowed": true
+    }
+  },
+  {
+    "sequence": 57,
+    "event_type": "steering.decision",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "before_component",
+      "response": "continue",
+      "component": "select",
+      "confirmed": true,
+      "user_text": null,
+      "decided_by": "user",
+      "rerun_mode": null,
+      "authored_by": "user",
+      "plan_version": 1,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "interpreted_action": null
+    }
+  },
+  {
+    "sequence": 58,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "select",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "select"
+    }
+  },
+  {
+    "sequence": 59,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "select",
+      "plan_version": 1,
+      "reference_rule": "characterisation_run_id <- characterise",
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "select",
+      "characterisation_run_id": "6275b35e-6bdf-4b62-9635-3b29a7ab3a61"
+    }
+  },
+  {
+    "sequence": 60,
+    "event_type": "component.started",
+    "payload": {
+      "component": "select"
+    }
+  },
+  {
+    "sequence": 61,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 62,
+    "event_type": "component.completed",
+    "payload": {
+      "base": {
+        "eligible": 2,
+        "screened_in": 2,
+        "non_evidence": 0,
+        "excluded_by_directive": 0
+      },
+      "flags": {
+        "thin_base": {
+          "floor": 10,
+          "sufficiently_confident": 2
+        }
+      },
+      "strata": [
+        {
+          "name": "audit trails",
+          "selected_ids": [
+            "6898b87c-c013-4e54-912e-7fc9ba398e6c"
+          ],
+          "selected_count": 1,
+          "allocated_count": 1,
+          "candidate_count": 1,
+          "full_text_share_selected": 1.0,
+          "full_text_share_candidates": 1.0
+        },
+        {
+          "name": "housing affordability",
+          "selected_ids": [
+            "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4"
+          ],
+          "selected_count": 1,
+          "allocated_count": 1,
+          "candidate_count": 1,
+          "full_text_share_selected": 1.0,
+          "full_text_share_candidates": 1.0
+        },
+        {
+          "name": "unclustered",
+          "selected_ids": [],
+          "selected_count": 0,
+          "allocated_count": 0,
+          "candidate_count": 0,
+          "full_text_share_selected": 0.0,
+          "full_text_share_candidates": 0.0
+        }
+      ],
+      "excluded": {
+        "notable": [],
+        "by_stratum_reason_counts": {}
+      },
+      "selected": {
+        "count": 2,
+        "by_reason": {
+          "breadth_floor": 2
+        }
+      },
+      "component": "select",
+      "provenance": {
+        "directive": {
+          "boosts": [],
+          "budget": 25,
+          "exclude_ids": [],
+          "strata_scope": null,
+          "priority_strata": [],
+          "weight_emphasis": {},
+          "must_include_ids": []
+        },
+        "backend_mode": "none",
+        "directive_source": "scope_context",
+        "strategy_version": "coverage_stratified_v1",
+        "unmatched_boosts": [],
+        "effective_weights": {
+          "origin": 0.15,
+          "quality": 0.25,
+          "recency": 0.25,
+          "text_basis": 0.2,
+          "screen_confidence": 0.15
+        },
+        "signal_availability": {
+          "origin": 0,
+          "quality": 0,
+          "recency": 2,
+          "text_basis": 0,
+          "screen_confidence": 0
+        },
+        "recency_reference_year": 2026,
+        "unmatched_strata_scope": [],
+        "characterisation_run_id": "6275b35e-6bdf-4b62-9635-3b29a7ab3a61",
+        "unmatched_priority_patterns": []
+      },
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.43063845901633613,
+      "selected_count": 2,
+      "characterisation_run_id": "6275b35e-6bdf-4b62-9635-3b29a7ab3a61"
+    }
+  },
+  {
+    "sequence": 63,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "select",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.5460700840048958,
+      "headline_counts": {
+        "wall_clock_s": 0.43063845901633613,
+        "selected_count": 2,
+        "characterisation_run_id": "6275b35e-6bdf-4b62-9635-3b29a7ab3a61"
+      },
+      "registry_component": "select"
+    }
+  },
+  {
+    "sequence": 64,
+    "event_type": "steering.pause",
+    "payload": {
+      "kind": "steer_point",
+      "bundle": {
+        "flags": {
+          "thin_base": {
+            "floor": 10,
+            "sufficiently_confident": 2
+          }
+        },
+        "budget": 25,
+        "strategy": "coverage_stratified_v1",
+        "ranking_trust": {
+          "backend_mode": "none",
+          "unmatched_boosts": [],
+          "effective_weights": {
+            "origin": 0.15,
+            "quality": 0.25,
+            "recency": 0.25,
+            "text_basis": 0.2,
+            "screen_confidence": 0.15
+          },
+          "signal_availability": {
+            "origin": 0,
+            "quality": 0,
+            "recency": 2,
+            "text_basis": 0,
+            "screen_confidence": 0
+          }
+        },
+        "budget_picture": {
+          "audit trails": {
+            "budget_exhausted": 0,
+            "ranked_below_cut": 0
+          },
+          "housing affordability": {
+            "budget_exhausted": 0,
+            "ranked_below_cut": 0
+          }
+        },
+        "bundle_version": "v1",
+        "dropped_strata": [],
+        "selection_preview": [
+          {
+            "title": "Synthetic audit-trail review",
+            "reason": "breadth_floor",
+            "tss_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+            "stratum": "audit trails",
+            "text_basis": "full_text",
+            "quality_tier": "5",
+            "evidence_type": "Systematic Review and Meta-Analysis"
+          },
+          {
+            "title": "Synthetic review of housing affordability policies",
+            "reason": "breadth_floor",
+            "tss_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+            "stratum": "housing affordability",
+            "text_basis": "full_text",
+            "quality_tier": "5",
+            "evidence_type": "Systematic Review and Meta-Analysis"
+          }
+        ],
+        "notable_exclusions": [],
+        "composition_by_stratum": {
+          "audit trails": {
+            "excluded": {},
+            "selected": 1
+          },
+          "housing affordability": {
+            "excluded": {},
+            "selected": 1
+          }
+        },
+        "full_text_availability": {
+          "not_attempted": 2
+        }
+      },
+      "render": "Does the shortlist look right before I write?\nselect: succeeded | wall_clock=0.546s | counts: characterisation_run_id=6275b35e-6bdf-4b62-9635-3b29a7ab3a61, selected_count=2, wall_clock_s=0.43063845901633613",
+      "options": [
+        {
+          "id": "deepen_clusters",
+          "delta": {
+            "selection": {
+              "priority_strata": [],
+              "must_include_ids": []
+            }
+          },
+          "label": "Make sure these are read",
+          "intent": "Make sure these are read",
+          "description": "Name themes or documents that must be on the list; it is re-picked around them.",
+          "requires_user_input": true
+        },
+        {
+          "id": "strongest_evidence",
+          "delta": {
+            "selection": {
+              "weight_emphasis": {
+                "quality": 2.0
+              }
+            }
+          },
+          "label": "Prefer the strongest evidence",
+          "intent": "Just the strongest evidence",
+          "description": "Re-picks the list, weighting study quality more heavily. Replaces this list.",
+          "requires_user_input": false
+        },
+        {
+          "id": "most_relevant",
+          "delta": {
+            "selection": {
+              "weight_emphasis": {
+                "screen_confidence": 2.5
+              }
+            }
+          },
+          "label": "Prefer the most relevant",
+          "intent": "Most relevant to my question",
+          "description": "Re-picks the list using how directly each document meets your question. Replaces this list.",
+          "requires_user_input": false
+        },
+        {
+          "id": "adjust_budget",
+          "delta": {
+            "selection": {
+              "budget": 25
+            }
+          },
+          "label": "Read more (or fewer) documents",
+          "intent": "Adjust the budget",
+          "description": "Set the number; the list is re-picked.",
+          "requires_user_input": true
+        },
+        {
+          "id": "as_proposed",
+          "delta": {},
+          "label": "Read these 25",
+          "intent": "As proposed",
+          "description": "The run continues into full-text reading.",
+          "requires_user_input": false
+        }
+      ],
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "after_component",
+      "triggers": [
+        {
+          "detail": {
+            "floor": 10,
+            "sufficiently_confident": 2
+          },
+          "trigger": "thin_base"
+        }
+      ],
+      "component": "select",
+      "steer_point": "deepening_selection",
+      "plan_version": 1,
+      "rerun_component": "select",
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "segment_reentry_allowed": true
+    }
+  },
+  {
+    "sequence": 65,
+    "event_type": "steering.decision",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "after_component",
+      "response": "continue",
+      "component": "select",
+      "confirmed": true,
+      "user_text": null,
+      "decided_by": "user",
+      "rerun_mode": null,
+      "authored_by": "user",
+      "plan_version": 1,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "interpreted_action": null
+    }
+  },
+  {
+    "sequence": 66,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "extract",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "extract"
+    }
+  },
+  {
+    "sequence": 67,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "extract",
+      "plan_version": 1,
+      "reference_rule": "selection_run_id <- select",
+      "selection_run_id": "2b6d39f0-aa40-4934-b13a-e74e2e445c42",
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "extract"
+    }
+  },
+  {
+    "sequence": 68,
+    "event_type": "component.started",
+    "payload": {
+      "component": "extract"
+    }
+  },
+  {
+    "sequence": 69,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 70,
+    "event_type": "component.completed",
+    "payload": {
+      "docs": [
+        {
+          "basis": "full_text",
+          "tss_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+          "profiles": {
+            "eb_icf_base_v1": {
+              "error": null,
+              "reused": false,
+              "status": "no_findings",
+              "finding_count": 0,
+              "extraction_record_id": "a7f81058-d22c-4c32-88cc-03a4c4f36ee8"
+            },
+            "eb_iof_base_v1": {
+              "error": null,
+              "reused": false,
+              "status": "extracted",
+              "finding_count": 1,
+              "extraction_record_id": "8cb2d3db-232b-40eb-a91c-5da255604456"
+            }
+          }
+        },
+        {
+          "basis": "full_text",
+          "tss_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "profiles": {
+            "eb_icf_base_v1": {
+              "error": null,
+              "reused": false,
+              "status": "no_findings",
+              "finding_count": 0,
+              "extraction_record_id": "dab346a8-1548-470c-a8b9-a8a87bf2c856"
+            },
+            "eb_iof_base_v1": {
+              "error": null,
+              "reused": false,
+              "status": "extracted",
+              "finding_count": 1,
+              "extraction_record_id": "57007ca3-1352-4bd1-a930-a73ce1f57fa0"
+            }
+          }
+        }
+      ],
+      "flags": [],
+      "counts": {
+        "basis": {
+          "shares": {
+            "full_text": 1.0,
+            "abstract_only": 0.0
+          },
+          "full_text": 2,
+          "abstract_only": 0
+        },
+        "profiles": {
+          "eb_icf_base_v1": {
+            "fresh": 2,
+            "failed": 0,
+            "reused": 0,
+            "findings": {
+              "total": 0,
+              "dedup_collapsed": 0,
+              "invalid_dropped": 0,
+              "quote_unverified": 0
+            },
+            "extracted": 0,
+            "no_findings": 2,
+            "field_coverage": {}
+          },
+          "eb_iof_base_v1": {
+            "fresh": 2,
+            "failed": 0,
+            "reused": 0,
+            "findings": {
+              "total": 2,
+              "dedup_collapsed": 0,
+              "invalid_dropped": 0,
+              "quote_unverified": 0
+            },
+            "extracted": 2,
+            "no_findings": 0,
+            "field_coverage": {
+              "k": {
+                "not_applicable": 2
+              },
+              "n": {
+                "not_extracted": 2
+              },
+              "tau2": {
+                "not_applicable": 2
+              },
+              "p_value": {
+                "not_extracted": 2
+              },
+              "setting": {
+                "not_extracted": 2
+              },
+              "ci_lower": {
+                "not_extracted": 2
+              },
+              "ci_upper": {
+                "not_extracted": 2
+              },
+              "i_squared": {
+                "not_applicable": 2
+              },
+              "comparator": {
+                "not_extracted": 2
+              },
+              "effect_size": {
+                "not_extracted": 2
+              },
+              "effect_basis": {
+                "not_extracted": 2
+              },
+              "standard_error": {
+                "not_extracted": 2
+              },
+              "study_geography": {
+                "not_extracted": 2
+              },
+              "effect_size_type": {
+                "not_extracted": 2
+              },
+              "causality_by_design": {
+                "not_extracted": 2
+              }
+            }
+          }
+        },
+        "selected": 2
+      },
+      "profiles": {
+        "eb_icf_base_v1": {
+          "usage_totals": {
+            "total": 0,
+            "cached": 0,
+            "prompt": 0,
+            "reasoning": 0,
+            "completion": 0,
+            "cache_write": 0
+          }
+        },
+        "eb_iof_base_v1": {
+          "usage_totals": {
+            "total": 0,
+            "cached": 0,
+            "prompt": 0,
+            "reasoning": 0,
+            "completion": 0,
+            "cache_write": 0
+          }
+        }
+      },
+      "component": "extract",
+      "documents": 2,
+      "provenance": {
+        "refresh": null,
+        "profiles": {
+          "eb_icf_base_v1": {
+            "mode": "stub",
+            "model": "gpt-6-luna",
+            "prompt": "extract_icf_v2",
+            "schema": "icf_v2",
+            "window": {
+              "overlap": 1,
+              "char_budget": 150000,
+              "oversize_policy": "char_split_v1",
+              "oversize_overlap": 1000
+            },
+            "profile": "eb_icf_base_v1",
+            "verifier": "qv_v2",
+            "retry_cap": 1,
+            "call_budget": {
+              "used": 2,
+              "maximum": 4,
+              "baseline": 2
+            },
+            "field_rules": "icf_rules_v2",
+            "fingerprint": "642900d5796898e54dc290f977b5cec0f0d9a41876bc40ae0db9bb32cc968413",
+            "retry_count": 0,
+            "finding_vetter": null,
+            "max_output_tokens": 32768
+          },
+          "eb_iof_base_v1": {
+            "mode": "stub",
+            "model": "gpt-6-luna",
+            "prompt": "extract_iof_v7",
+            "schema": "iof_v3",
+            "window": {
+              "overlap": 1,
+              "char_budget": 150000,
+              "oversize_policy": "char_split_v1",
+              "oversize_overlap": 1000
+            },
+            "profile": "eb_iof_base_v1",
+            "verifier": "qv_v2",
+            "retry_cap": 1,
+            "call_budget": {
+              "used": 2,
+              "maximum": 4,
+              "baseline": 2
+            },
+            "field_rules": "iof_rules_v3",
+            "fingerprint": "76120948e3e55768b8080d35bab178d85352c530b5a60739d90a6296ab27be75",
+            "retry_count": 0,
+            "finding_vetter": null,
+            "max_output_tokens": 32768
+          }
+        },
+        "pass_count": 1
+      },
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.3498398750089109,
+      "finding_count": 2,
+      "selection_run_id": "2b6d39f0-aa40-4934-b13a-e74e2e445c42"
+    }
+  },
+  {
+    "sequence": 71,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "extract",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.38859679200686514,
+      "headline_counts": {
+        "documents": 2,
+        "wall_clock_s": 0.3498398750089109,
+        "finding_count": 2,
+        "selection_run_id": "2b6d39f0-aa40-4934-b13a-e74e2e445c42"
+      },
+      "registry_component": "extract"
+    }
+  },
+  {
+    "sequence": 72,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "group",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "group"
+    }
+  },
+  {
+    "sequence": 73,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "group",
+      "plan_version": 1,
+      "reference_rule": "extraction_run_id <- extract",
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "extraction_run_id": "77eba0f5-a895-4fc0-ba57-070d24bae5fc",
+      "registry_component": "group"
+    }
+  },
+  {
+    "sequence": 74,
+    "event_type": "component.started",
+    "payload": {
+      "component": "group"
+    }
+  },
+  {
+    "sequence": 75,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 76,
+    "event_type": "component.completed",
+    "payload": {
+      "facet": "outcome",
+      "flags": {
+        "outcome": {
+          "status": "succeeded",
+          "failure_class": null,
+          "groups_rejected": false,
+          "value_cap_exceeded": false
+        }
+      },
+      "counts": {
+        "outcome": {
+          "groups": 2,
+          "grouped": 2,
+          "no_value": 0,
+          "ungrouped": 0,
+          "eligible_base": 2,
+          "findings_total": 2,
+          "distinct_values": 2
+        }
+      },
+      "facets": [
+        "outcome"
+      ],
+      "groups": {
+        "outcome": [
+          {
+            "size": 1,
+            "facet": "outcome",
+            "label": "affordable",
+            "group_id": "outcome:g01",
+            "value_count": 1,
+            "direction_spread": {
+              "mixed": 0,
+              "unclear": 0,
+              "decrease": 0,
+              "increase": 1,
+              "no_effect": 0
+            }
+          },
+          {
+            "size": 1,
+            "facet": "outcome",
+            "label": "audit",
+            "group_id": "outcome:g02",
+            "value_count": 1,
+            "direction_spread": {
+              "mixed": 0,
+              "unclear": 0,
+              "decrease": 0,
+              "increase": 1,
+              "no_effect": 0
+            }
+          }
+        ]
+      },
+      "component": "group",
+      "residuals": {
+        "outcome": {
+          "no_value": {
+            "finding_count": 0,
+            "direction_spread": {
+              "mixed": 0,
+              "unclear": 0,
+              "decrease": 0,
+              "increase": 0,
+              "no_effect": 0
+            }
+          },
+          "ungrouped": {
+            "value_count": 0,
+            "finding_count": 0,
+            "direction_spread": {
+              "mixed": 0,
+              "unclear": 0,
+              "decrease": 0,
+              "increase": 0,
+              "no_effect": 0
+            }
+          },
+          "overall_direction_spread": {
+            "mixed": 0,
+            "unclear": 0,
+            "decrease": 0,
+            "increase": 2,
+            "no_effect": 0
+          }
+        }
+      },
+      "provenance": {
+        "mode": "stub",
+        "facet": "outcome",
+        "model": "stub",
+        "facets": [
+          "outcome"
+        ],
+        "guidance": null,
+        "value_cap": 400,
+        "call_count": 2,
+        "facet_runs": {
+          "outcome": {
+            "calls_used": 2,
+            "max_labels": 3,
+            "projection": "value",
+            "unit_count": 2,
+            "call_budget": 4,
+            "rejection_reasons": [],
+            "eligible_base_size": 2,
+            "discovery_retry_cap": 1,
+            "eligible_base_sha256": "93ee1c1fdbc10bb2d43e990bd1cc421f19a4300c704a2a68a85516f554ef29ff",
+            "assignment_batch_size": 50,
+            "assignment_repair_cap": 1,
+            "assignment_repair_calls_used": 0
+          }
+        },
+        "granularity": "standard",
+        "facet_source": "scope_context",
+        "repair_count": 0,
+        "prompt_version": "group_cluster_v1",
+        "extraction_base": {
+          "profiles": {
+            "eb_icf_base_v1": {
+              "counts": {
+                "failed": 0,
+                "selected": 2,
+                "extracted": 0,
+                "no_findings": 2,
+                "findings_total": 0
+              },
+              "extraction_fingerprint": "642900d5796898e54dc290f977b5cec0f0d9a41876bc40ae0db9bb32cc968413"
+            },
+            "eb_iof_base_v1": {
+              "counts": {
+                "failed": 0,
+                "selected": 2,
+                "extracted": 2,
+                "no_findings": 0,
+                "findings_total": 2
+              },
+              "extraction_fingerprint": "76120948e3e55768b8080d35bab178d85352c530b5a60739d90a6296ab27be75"
+            }
+          },
+          "finding_set": {
+            "size": 2,
+            "sha256": "bed5d30cd4b1f33788a35923509ec756b4c134db7879e7a6af06efc9b2eb1cbe"
+          }
+        },
+        "extraction_run_id": "77eba0f5-a895-4fc0-ba57-070d24bae5fc",
+        "rejection_reasons": [],
+        "distinct_value_count": 2
+      },
+      "group_count": 2,
+      "facet_source": "scope_context",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.39544887500233017,
+      "extraction_run_id": "77eba0f5-a895-4fc0-ba57-070d24bae5fc"
+    }
+  },
+  {
+    "sequence": 77,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "group",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 0.4681304160039872,
+      "headline_counts": {
+        "facet": "outcome",
+        "group_count": 2,
+        "facet_source": "scope_context",
+        "wall_clock_s": 0.39544887500233017,
+        "extraction_run_id": "77eba0f5-a895-4fc0-ba57-070d24bae5fc"
+      },
+      "registry_component": "group"
+    }
+  },
+  {
+    "sequence": 78,
+    "event_type": "steering.pause",
+    "payload": {
+      "kind": "steer_point",
+      "bundle": {
+        "proposal": {
+          "boostable": {
+            "evidence_types": [
+              "Expert Opinion and Commentary",
+              "Modelling & Simulation",
+              "Observational Research Studies",
+              "Other (Non-evidence documents)",
+              "Policy Syntheses & Guidance Documents",
+              "Qualitative & Contextual Evidence",
+              "RCTs and Quasi-Experimental Studies",
+              "Systematic Review and Meta-Analysis",
+              "Unknown / Insufficient information"
+            ],
+            "appraisal_tiers": [
+              "1",
+              "2",
+              "3",
+              "4",
+              "5"
+            ],
+            "screen_confidence": {
+              "hi_bounds": [
+                0.5,
+                4.0
+              ],
+              "lo_bounds": [
+                0.5,
+                4.0
+              ]
+            }
+          },
+          "available_groups": [
+            {
+              "size": 1,
+              "facet": "outcome",
+              "label": "affordable",
+              "group_id": "outcome:g01"
+            },
+            {
+              "size": 1,
+              "facet": "outcome",
+              "label": "audit",
+              "group_id": "outcome:g02"
+            }
+          ],
+          "proposed_sections": [
+            {
+              "focus": "What the assembled evidence says about: What policies address housing affordability?",
+              "title": "Evidence on: What policies address housing affordability?",
+              "group_ids": [
+                "outcome:g01",
+                "outcome:g02"
+              ]
+            },
+            {
+              "focus": "The corpus's shape, spread and absences.",
+              "title": "Coverage and gaps in the assembled evidence"
+            }
+          ]
+        },
+        "bundle_version": "v1",
+        "grouping_flags": {
+          "outcome": {
+            "status": "succeeded",
+            "failure_class": null,
+            "groups_rejected": false,
+            "value_cap_exceeded": false
+          }
+        },
+        "priority_counts": null
+      },
+      "render": "Do the groups look right before I write?\ngroup: succeeded | wall_clock=0.468s | counts: extraction_run_id=77eba0f5-a895-4fc0-ba57-070d24bae5fc, facet=outcome, facet_source=scope_context, group_count=2, wall_clock_s=0.39544887500233017",
+      "options": [
+        {
+          "id": "as_proposed",
+          "delta": {
+            "synthesise": {
+              "synthesis": {
+                "sections": [
+                  {
+                    "focus": "What the assembled evidence says about: What policies address housing affordability?",
+                    "title": "Evidence on: What policies address housing affordability?",
+                    "group_ids": [
+                      "outcome:g01",
+                      "outcome:g02"
+                    ]
+                  },
+                  {
+                    "focus": "The corpus's shape, spread and absences.",
+                    "title": "Coverage and gaps in the assembled evidence"
+                  }
+                ]
+              }
+            }
+          },
+          "label": "Write the report with these sections",
+          "intent": "As proposed",
+          "description": "The displayed plan is used to write the report.",
+          "requires_user_input": false
+        },
+        {
+          "id": "emphasis_boosts",
+          "delta": {
+            "synthesis": {
+              "retrieval_boosts": {
+                "appraisal_tier": {
+                  "5": 2.0
+                }
+              }
+            }
+          },
+          "label": "Lean on the strongest evidence",
+          "intent": "Emphasise stronger evidence",
+          "description": "The writing draws more heavily on the highest-quality studies.",
+          "requires_user_input": false
+        },
+        {
+          "id": "edit_sections",
+          "delta": {
+            "synthesis": {
+              "sections": [
+                {
+                  "focus": "Describe what to prioritise",
+                  "title": "Describe what to prioritise"
+                }
+              ]
+            }
+          },
+          "label": "Write the report with the edited sections",
+          "intent": "Write the report with the edited sections",
+          "description": "The sections as you edited them are used to write the report.",
+          "requires_user_input": true
+        }
+      ],
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "before_component",
+      "triggers": [],
+      "component": "synthesise",
+      "steer_point": "synthesis_shape",
+      "plan_version": 1,
+      "rerun_component": "group",
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "segment_reentry_allowed": false
+    }
+  },
+  {
+    "sequence": 79,
+    "event_type": "steering.decision",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "boundary": "before_component",
+      "response": "continue",
+      "component": "synthesise",
+      "confirmed": true,
+      "user_text": null,
+      "decided_by": "user",
+      "rerun_mode": null,
+      "authored_by": "user",
+      "plan_version": 1,
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec",
+      "interpreted_action": null
+    }
+  },
+  {
+    "sequence": 80,
+    "event_type": "run.started",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "synthesise",
+      "session_id": "e6ec1fa4-8165-472c-88b3-ca8bc6345016",
+      "plan_version": 1,
+      "registry_component": "synthesise"
+    }
+  },
+  {
+    "sequence": 81,
+    "event_type": "plan.compiled",
+    "payload": {
+      "plan_id": "03e8a4ea-9427-47c5-8975-d6120fcc1499",
+      "component": "synthesise",
+      "plan_version": 1,
+      "reference_rule": "deepest_successful_reference",
+      "grouping_run_id": "c5aa4bd7-28df-4ef7-a8c7-78e3a11f2132",
+      "evidence_scope_id": "46e86b16-b528-41fb-9975-1d9160e90ac5",
+      "registry_component": "synthesise"
+    }
+  },
+  {
+    "sequence": 82,
+    "event_type": "component.started",
+    "payload": {
+      "component": "synthesise"
+    }
+  },
+  {
+    "sequence": 83,
+    "event_type": "artefact.skeleton",
+    "payload": {
+      "sections": [
+        {
+          "role": "key_findings",
+          "focus": "The report's headline claims.",
+          "index": 0,
+          "title": "Key findings"
+        },
+        {
+          "role": "body",
+          "focus": "What the assembled evidence says about: What policies address housing affordability?",
+          "index": 1,
+          "title": "Evidence on: What policies address housing affordability?"
+        },
+        {
+          "role": "body",
+          "focus": "The corpus's shape, spread and absences.",
+          "index": 2,
+          "title": "Coverage and gaps in the assembled evidence"
+        },
+        {
+          "role": "body",
+          "focus": "What the evidence amounts to on: What policies address housing affordability?. Weigh strength, conflict and what remains unanswered \u2014 descriptively, never as a recommendation.",
+          "index": 3,
+          "title": "Conclusions"
+        },
+        {
+          "role": "case_studies",
+          "focus": "Relevant examples from the cited evidence.",
+          "index": 4,
+          "title": "Case studies"
+        },
+        {
+          "role": "intro",
+          "focus": "",
+          "index": 5,
+          "title": "Full report"
+        }
+      ]
+    }
+  },
+  {
+    "sequence": 84,
+    "event_type": "artefact.section_started",
+    "payload": {
+      "index": 1
+    }
+  },
+  {
+    "sequence": 85,
+    "event_type": "artefact.section_completed",
+    "payload": {
+      "index": 1,
+      "prose": "The corpus states this directly (stub). On this the section observes the following. Extracted findings report on this (stub). On this the section observes the following. Reworded down: The extracted direction spread is computed directly (stub). On this the section observes the following. The substrate clustering identifies this theme (stub). On this the section observes the following. Evidence on adjacent questions is thin here (stub inference). On this the section observes the following. Background context, labelled as reasoning (stub).",
+      "title": "Evidence on: What policies address housing affordability?",
+      "claims": [
+        {
+          "end": 39,
+          "tier": "tier_1",
+          "start": 0,
+          "claim_id": "2d65d325-dbde-4e51-a33f-1c374f0d0b5d",
+          "rationale": "Stub verdict for s0c0."
+        },
+        {
+          "end": 125,
+          "tier": "tier_1",
+          "start": 84,
+          "claim_id": "d85eafde-52d1-41c8-9f71-53758a9eca62",
+          "rationale": "Stub verdict for s0c1."
+        }
+      ],
+      "citations": [
+        {
+          "n": 1,
+          "end": 39,
+          "quote": "Synthetic review of housing affordability policies. Across the reviewed programmes, inclusionary zoning requirements wer",
+          "start": 0,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "620569d5-bfa6-4edc-b44f-b5270f9c09b6",
+          "claim_id": "2d65d325-dbde-4e51-a33f-1c374f0d0b5d",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "d722399d-a876-42bb-942b-01c91aebcff8"
+        },
+        {
+          "n": 1,
+          "end": 125,
+          "quote": "inclusionary zoning requirements were associated with modest increases",
+          "start": 84,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "620569d5-bfa6-4edc-b44f-b5270f9c09b6",
+          "claim_id": "d85eafde-52d1-41c8-9f71-53758a9eca62",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "f0106c67-4018-401e-a743-d37620b79e12"
+        },
+        {
+          "n": 2,
+          "end": 125,
+          "quote": "structured provenance tracking improves audit trail quality",
+          "start": 84,
+          "title": "Synthetic audit-trail review",
+          "chunk_id": "aa539cc9-c3f9-40b4-bb5b-15ce5b3b5876",
+          "claim_id": "d85eafde-52d1-41c8-9f71-53758a9eca62",
+          "source_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+          "citation_id": "897cb1b9-302b-460d-93fd-41f38755ce4f"
+        }
+      ]
+    }
+  },
+  {
+    "sequence": 86,
+    "event_type": "artefact.section_started",
+    "payload": {
+      "index": 2
+    }
+  },
+  {
+    "sequence": 87,
+    "event_type": "artefact.section_completed",
+    "payload": {
+      "index": 2,
+      "prose": "The corpus states this directly (stub). On this the section observes the following. Extracted findings report on this (stub). On this the section observes the following. Reworded down: The extracted direction spread is computed directly (stub). On this the section observes the following. The substrate clustering identifies this theme (stub). On this the section observes the following. Evidence on adjacent questions is thin here (stub inference). On this the section observes the following. Background context, labelled as reasoning (stub).",
+      "title": "Coverage and gaps in the assembled evidence",
+      "claims": [
+        {
+          "end": 39,
+          "tier": "tier_1",
+          "start": 0,
+          "claim_id": "cd9e8a1c-ded1-41d7-a667-72c12e266ac5",
+          "rationale": "Stub verdict for s1c0."
+        },
+        {
+          "end": 125,
+          "tier": "tier_1",
+          "start": 84,
+          "claim_id": "13ce5339-47d5-4ece-919d-277c0c67e938",
+          "rationale": "Stub verdict for s1c1."
+        }
+      ],
+      "citations": [
+        {
+          "n": 1,
+          "end": 39,
+          "quote": "Evidence on rent stabilisation measures was divided: short-term affordability gains for sitting tenants were reported al",
+          "start": 0,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "dbaa17be-8466-4620-8c17-dfec8999a1c8",
+          "claim_id": "cd9e8a1c-ded1-41d7-a667-72c12e266ac5",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "56b3c5e7-5486-4155-afa6-6c0d192ed702"
+        },
+        {
+          "n": 1,
+          "end": 125,
+          "quote": "inclusionary zoning requirements were associated with modest increases",
+          "start": 84,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "620569d5-bfa6-4edc-b44f-b5270f9c09b6",
+          "claim_id": "13ce5339-47d5-4ece-919d-277c0c67e938",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "80666983-337c-4cce-a1d6-99149eef4b1f"
+        },
+        {
+          "n": 2,
+          "end": 125,
+          "quote": "structured provenance tracking improves audit trail quality",
+          "start": 84,
+          "title": "Synthetic audit-trail review",
+          "chunk_id": "aa539cc9-c3f9-40b4-bb5b-15ce5b3b5876",
+          "claim_id": "13ce5339-47d5-4ece-919d-277c0c67e938",
+          "source_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+          "citation_id": "f407ec70-9bae-43ef-82c0-f9ac099761e6"
+        }
+      ]
+    }
+  },
+  {
+    "sequence": 88,
+    "event_type": "artefact.section_started",
+    "payload": {
+      "index": 3
+    }
+  },
+  {
+    "sequence": 89,
+    "event_type": "artefact.section_completed",
+    "payload": {
+      "index": 3,
+      "prose": "The corpus states this directly (stub). On this the section observes the following. Extracted findings report on this (stub). On this the section observes the following. Reworded down: The extracted direction spread is computed directly (stub). On this the section observes the following. The substrate clustering identifies this theme (stub). On this the section observes the following. Evidence on adjacent questions is thin here (stub inference). On this the section observes the following. Background context, labelled as reasoning (stub).",
+      "title": "Conclusions",
+      "claims": [
+        {
+          "end": 39,
+          "tier": "tier_1",
+          "start": 0,
+          "claim_id": "8a8df79d-e44c-49af-991c-18acafdb984e",
+          "rationale": "Stub verdict for s2c0."
+        },
+        {
+          "end": 125,
+          "tier": "tier_1",
+          "start": 84,
+          "claim_id": "f99abbfc-7208-4fec-ae2a-35e8bc055bb6",
+          "rationale": "Stub verdict for s2c1."
+        }
+      ],
+      "citations": [
+        {
+          "n": 1,
+          "end": 39,
+          "quote": "Evidence on rent stabilisation measures was divided: short-term affordability gains for sitting tenants were reported al",
+          "start": 0,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "dbaa17be-8466-4620-8c17-dfec8999a1c8",
+          "claim_id": "8a8df79d-e44c-49af-991c-18acafdb984e",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "db5aa2dd-665d-46ca-b8dc-246020e927e4"
+        },
+        {
+          "n": 1,
+          "end": 125,
+          "quote": "inclusionary zoning requirements were associated with modest increases",
+          "start": 84,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "620569d5-bfa6-4edc-b44f-b5270f9c09b6",
+          "claim_id": "f99abbfc-7208-4fec-ae2a-35e8bc055bb6",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "c0ada3b0-a7f6-46a2-b739-529d8dee4aaa"
+        },
+        {
+          "n": 2,
+          "end": 125,
+          "quote": "structured provenance tracking improves audit trail quality",
+          "start": 84,
+          "title": "Synthetic audit-trail review",
+          "chunk_id": "aa539cc9-c3f9-40b4-bb5b-15ce5b3b5876",
+          "claim_id": "f99abbfc-7208-4fec-ae2a-35e8bc055bb6",
+          "source_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+          "citation_id": "afd9fb44-e99d-4ee9-8995-51f5c72094fc"
+        }
+      ]
+    }
+  },
+  {
+    "sequence": 90,
+    "event_type": "artefact.section_started",
+    "payload": {
+      "index": 0
+    }
+  },
+  {
+    "sequence": 91,
+    "event_type": "artefact.section_completed",
+    "payload": {
+      "index": 0,
+      "prose": "Headline: the corpus states this directly (stub). On this the section observes the following. Headline: extracted findings report on this (stub).",
+      "title": "Key findings",
+      "claims": [
+        {
+          "end": 49,
+          "tier": "tier_1",
+          "start": 0,
+          "claim_id": "c0af3bea-9718-48e8-8436-83984c6d5599",
+          "rationale": "Stub verdict for s3c0."
+        },
+        {
+          "end": 145,
+          "tier": "tier_1",
+          "start": 94,
+          "claim_id": "e2f1ff06-9199-47ad-91fb-76b068b6979b",
+          "rationale": "Stub verdict for s3c1."
+        }
+      ],
+      "citations": [
+        {
+          "n": 1,
+          "end": 49,
+          "quote": "Synthetic review of housing affordability policies. Across the reviewed programmes, inclusionary zoning requirements wer",
+          "start": 0,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "620569d5-bfa6-4edc-b44f-b5270f9c09b6",
+          "claim_id": "c0af3bea-9718-48e8-8436-83984c6d5599",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "a67c8721-75ae-4f0d-9774-648899bef35d"
+        },
+        {
+          "n": 1,
+          "end": 145,
+          "quote": "inclusionary zoning requirements were associated with modest increases",
+          "start": 94,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "620569d5-bfa6-4edc-b44f-b5270f9c09b6",
+          "claim_id": "e2f1ff06-9199-47ad-91fb-76b068b6979b",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "bf204eb1-32cf-4ba6-a6c8-9a441b350fa3"
+        },
+        {
+          "n": 2,
+          "end": 145,
+          "quote": "structured provenance tracking improves audit trail quality",
+          "start": 94,
+          "title": "Synthetic audit-trail review",
+          "chunk_id": "aa539cc9-c3f9-40b4-bb5b-15ce5b3b5876",
+          "claim_id": "e2f1ff06-9199-47ad-91fb-76b068b6979b",
+          "source_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+          "citation_id": "2d0a541b-2fe5-4bb6-b588-1ab81dac32d2"
+        }
+      ]
+    }
+  },
+  {
+    "sequence": 92,
+    "event_type": "artefact.section_started",
+    "payload": {
+      "index": 4
+    }
+  },
+  {
+    "sequence": 93,
+    "event_type": "artefact.section_completed",
+    "payload": {
+      "index": 4,
+      "prose": "**Finland \u2014 Universal school meals**\nFinland introduced universal school meals in 1948. Uptake is near-universal (stub).\n\n**Sweden \u2014 Free school lunches**\nSweden provides free school lunches to all pupils. Evaluations report nutritional gains (stub).",
+      "title": "Case studies",
+      "claims": [
+        {
+          "end": 120,
+          "tier": "tier_1",
+          "start": 88,
+          "claim_id": "2d66b28c-239c-4efc-bb8d-3ec5e33321d3",
+          "rationale": "Stub verdict for s4c0."
+        },
+        {
+          "end": 250,
+          "tier": "tier_1",
+          "start": 206,
+          "claim_id": "88b79a83-c0c3-4209-a400-b91029ff063a",
+          "rationale": "Stub verdict for s4c1."
+        }
+      ],
+      "citations": [
+        {
+          "n": 1,
+          "end": 120,
+          "quote": "inclusionary zoning requirements were associated with modest increases",
+          "start": 88,
+          "title": "Synthetic review of housing affordability policies",
+          "chunk_id": "620569d5-bfa6-4edc-b44f-b5270f9c09b6",
+          "claim_id": "2d66b28c-239c-4efc-bb8d-3ec5e33321d3",
+          "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4",
+          "citation_id": "fc6f715e-4b04-48c6-a660-7022ed065776"
+        },
+        {
+          "n": 2,
+          "end": 250,
+          "quote": "structured provenance tracking improves audit trail quality",
+          "start": 206,
+          "title": "Synthetic audit-trail review",
+          "chunk_id": "aa539cc9-c3f9-40b4-bb5b-15ce5b3b5876",
+          "claim_id": "88b79a83-c0c3-4209-a400-b91029ff063a",
+          "source_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c",
+          "citation_id": "032054fd-52f3-4ae8-bdc5-e0e71284c751"
+        }
+      ]
+    }
+  },
+  {
+    "sequence": 94,
+    "event_type": "artefact.section_started",
+    "payload": {
+      "index": 5
+    }
+  },
+  {
+    "sequence": 95,
+    "event_type": "artefact.section_completed",
+    "payload": {
+      "index": 5,
+      "prose": "The sections below examine the main themes in the evidence, then draw together the overall conclusions.",
+      "title": "Full report",
+      "claims": [],
+      "citations": []
+    }
+  },
+  {
+    "sequence": 96,
+    "event_type": "run.completed",
+    "payload": {}
+  },
+  {
+    "sequence": 97,
+    "event_type": "component.completed",
+    "payload": {
+      "flags": {
+        "repair_path_taken": true,
+        "claims_rejected_structural": true
+      },
+      "counts": {
+        "case_studies": {
+          "present": true
+        },
+        "claims_total": {
+          "gap": 3,
+          "chunk": 4,
+          "theme": 3,
+          "finding": 6,
+          "pattern": 0,
+          "reasoning": 3
+        },
+        "groups_total": 2,
+        "key_findings": {
+          "present": true
+        },
+        "blocks_written": 5,
+        "findings_total": 2,
+        "sections_total": 3,
+        "anchors_verified": 14,
+        "stream_fallbacks": 0,
+        "tool_calls_total": 9,
+        "full_report_intro": "The sections below examine the main themes in the evidence, then draw together the overall conclusions.",
+        "anchors_unverified": 0,
+        "citations_verified": 14,
+        "groups_unsectioned": 0,
+        "span_bind_failures": 0,
+        "gap_claims_degraded": 0,
+        "most_relevant_notes": [
+          {
+            "note": "Cited for evidence on the intervention (Synthetic review of housing affordability policies).",
+            "source_id": "bf3d5c96-d1f7-4e0b-973f-38c90b0e23d4"
+          },
+          {
+            "note": "Cited for evidence on the intervention (Synthetic audit-trail review).",
+            "source_id": "6898b87c-c013-4e54-912e-7fc9ba398e6c"
+          }
+        ],
+        "unspanned_unlocated": 0,
+        "citations_unverified": 0,
+        "unspanned_assertions": 0,
+        "chunk_claims_rejected": 0,
+        "claims_by_verdict_lane": {
+          "tier_1": 10,
+          "tier_4": 3
+        },
+        "findings_cited_distinct": 2,
+        "citations_from_unselected": 0,
+        "unspanned_duplicate_stale": 0,
+        "claims_rejected_structural": 3,
+        "unspanned_overlap_filtered": 0,
+        "groups_unsectioned_by_facet": {
+          "outcome": 0
+        }
+      },
+      "component": "synthesise",
+      "artefact_id": "0b82417a-974e-401f-9b75-aebd232b74ad",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 1.9515678750176448,
+      "section_count": 3,
+      "substrate_profile": {
+        "grouping": true,
+        "selection": true,
+        "extraction": true,
+        "ingested_docs": 2,
+        "screened_docs": 2,
+        "appraised_docs": 2,
+        "grouping_run_id": "c5aa4bd7-28df-4ef7-a8c7-78e3a11f2132",
+        "characterisation": true,
+        "selection_run_id": "2b6d39f0-aa40-4934-b13a-e74e2e445c42",
+        "extraction_run_id": "77eba0f5-a895-4fc0-ba57-070d24bae5fc",
+        "characterisation_run_id": "6275b35e-6bdf-4b62-9635-3b29a7ab3a61"
+      },
+      "summary_usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      }
+    }
+  },
+  {
+    "sequence": 98,
+    "event_type": "component.timing",
+    "payload": {
+      "status": "succeeded",
+      "component": "synthesise",
+      "usage_totals": {
+        "total": 0,
+        "cached": 0,
+        "prompt": 0,
+        "reasoning": 0,
+        "completion": 0,
+        "cache_write": 0
+      },
+      "wall_clock_s": 1.978774458024418,
+      "headline_counts": {
+        "artefact_id": "0b82417a-974e-401f-9b75-aebd232b74ad",
+        "wall_clock_s": 1.9515678750176448,
+        "section_count": 3
+      },
+      "registry_component": "synthesise"
+    }
+  },
+  {
+    "sequence": 99,
+    "event_type": "run.finished",
+    "payload": {
+      "status": "succeeded",
+      "capability_run_id": "4da7a0eb-1b2e-443a-94c1-67e4c76f62ec"
+    }
+  }
+]

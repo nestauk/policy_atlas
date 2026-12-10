@@ -27,11 +27,12 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as SqlPoolTimeout
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
-from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.gzip import GZipMiddleware, GZipResponder
 from starlette.staticfiles import StaticFiles
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from policy_atlas.api.auth import JwtAuthenticator
 from policy_atlas.api.body_limit import BodyLimitMiddleware
@@ -298,6 +299,35 @@ def _before_send(event: dict[str, Any]) -> dict[str, Any]:
     return _remove_exception_messages(event)
 
 
+class _JsonOnlyGZipResponder(GZipResponder):
+    """Compresses a JSON answer and passes every other answer through unchanged.
+
+    A streamed answer (the event stream, a chat turn's lines) must reach the
+    browser line by line; compressing it would hold lines back.
+    """
+
+    async def send_with_compression(self, message: Message) -> None:
+        if message["type"] == "http.response.start":
+            content_type = Headers(raw=message["headers"]).get("content-type", "")
+            await super().send_with_compression(message)
+            self.content_type_is_excluded = not content_type.startswith("application/json")
+            return
+        await super().send_with_compression(message)
+
+
+class _JsonGZip(GZipMiddleware):
+    """Starlette's gzip middleware, for JSON answers only (see :class:`_JsonOnlyGZipResponder`)."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and "gzip" in Headers(scope=scope).get("Accept-Encoding", ""):
+            responder = _JsonOnlyGZipResponder(
+                self.app, self.minimum_size, compresslevel=self.compresslevel
+            )
+            await responder(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
 class _NoClientIpMiddleware:
     """Take the caller's IP address out of what PostHog knows about a request.
 
@@ -430,9 +460,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         # The browser keeps the permission answer for 2 hours (its own cap may be lower).
         max_age=7200,
     )
-    # JSON answers are compressed; the event streams (text/event-stream) are not:
-    # Starlette leaves that content type alone.
-    app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
+    # JSON answers are compressed; streams (events, chat lines) are not.
+    app.add_middleware(_JsonGZip, minimum_size=500, compresslevel=6)
     _install_exception_handlers(app)
 
     @app.middleware("http")

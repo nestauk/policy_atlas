@@ -597,6 +597,7 @@ def test_sse_backlog_to_tail_has_no_duplicate_or_missing_mapped_sequences(
 
     async def exercise() -> None:
         task_id: uuid.UUID | None = None
+        walk: asyncio.Task[Any] | None = None
         original = runner_module._run_step_attempt
         entered = threading.Event()
 
@@ -634,6 +635,11 @@ def test_sse_backlog_to_tail_has_no_duplicate_or_missing_mapped_sequences(
                 assert len(observed_ids) == len(set(observed_ids))
                 assert set(observed_ids) == set(expected)
         finally:
+            # A walk still running holds its step's transaction; removing its
+            # rows under it would wait on that transaction for ever.
+            if walk is not None:
+                with suppress(BaseException):
+                    await walk
             _cleanup(engine, task_id)
 
     asyncio.run(exercise())
