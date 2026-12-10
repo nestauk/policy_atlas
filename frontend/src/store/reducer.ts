@@ -240,7 +240,9 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
             : [...base.childRunIds, frame.capability_run_id],
         };
       }
-      const isNewRun = frame.status === "running" && frame.capability_run_id !== current?.id;
+      // A new parentless run (children returned above), whether it starts
+      // queued or running: its timeline starts empty.
+      const isNewRun = frame.capability_run_id !== current?.id;
       const sameRun = current !== null && current.id === frame.capability_run_id;
       const isTerminal =
         frame.status === "succeeded" ||

@@ -287,3 +287,12 @@ describe("sourcesLanding (annex, owner round after the trace, item 8)", () => {
     expect(items[1]).toEqual({ tab: "sources", to: "/tasks/t/sources/all?chat=c1", activePrefix: "/tasks/t/sources" });
   });
 });
+
+describe("tabs for a run status this build does not know", () => {
+  it("opens the tabs of a run in progress, with no error", () => {
+    const unknown = "a_newer_status" as unknown as Parameters<typeof isTabOpen>[1];
+    expect(() => isTabOpen("result", unknown)).not.toThrow();
+    expect(isTabOpen("sources", unknown)).toBe(isTabOpen("sources", "running"));
+    expect(isTabOpen("result", unknown)).toBe(isTabOpen("result", "running"));
+  });
+});

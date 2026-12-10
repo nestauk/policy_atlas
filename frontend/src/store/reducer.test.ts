@@ -1592,3 +1592,23 @@ describe("reduceRunStreamFrame — section text that says where it sits", () => 
     expect(draftOf([delta(3, "The evidence "), delta(3, "supports")])).toBe("The evidence supports");
   });
 });
+
+describe("reduceRunStreamFrame — a new run that starts queued", () => {
+  it("starts an empty timeline at its queued frame, and keeps it when it starts running", () => {
+    const first = "bbbbbbbb-0000-0000-0000-000000000001";
+    const second = "bbbbbbbb-0000-0000-0000-000000000002";
+    const after = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: first, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "stage.started", capability_run_id: first, stage: "acquire", label: "Searching", blurb: "", occurred_at: "2026-07-28T10:00:01Z", sequence: 2 },
+      { type: "run.status", capability_run_id: first, status: "interrupted", occurred_at: "2026-07-28T10:00:02Z", sequence: 3 },
+      { type: "run.status", capability_run_id: second, status: "queued", occurred_at: "2026-07-28T10:01:00Z", sequence: 4 },
+    ]);
+    expect(after.run).toMatchObject({ id: second, status: "queued" });
+    expect(after.stages).toEqual([]);
+    const running = fold(after, [
+      { type: "stage.started", capability_run_id: second, stage: "acquire", label: "Searching", blurb: "", occurred_at: "2026-07-28T10:01:02Z", sequence: 5 },
+      { type: "run.status", capability_run_id: second, status: "running", occurred_at: "2026-07-28T10:01:03Z", sequence: 6 },
+    ]);
+    expect(running.stages).toHaveLength(1);
+  });
+});

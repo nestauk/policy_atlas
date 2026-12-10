@@ -26,6 +26,7 @@ import { ErrorBoundary } from "../ui/feedback/ErrorBoundary";
 import { RunStreamProvider } from "../store";
 import { useTaskStreamConnected } from "../store/streamPresence";
 import { useUserStream } from "../store/userStream";
+import { useReloadForNewRelease } from "../lib/release";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/radix/Popover";
 import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
 import { iconButtonClass } from "../ui/brand/icons";
@@ -323,6 +324,8 @@ export function AppShell() {
   // a public Task briefly opened the run stream and mounted the chat panel
   // before access was known. Both gate on the query having resolved.
   const taskResolved = task.data !== undefined;
+  // A tab left open reloads for a newer release at a moment that loses nothing.
+  useReloadForNewRelease(location.pathname);
   // The user's own stream keeps the task lists and the finish alerts current.
   useUserStream(auth.status === "authenticated");
   // Browser alerts when a task's work finishes, on any page.

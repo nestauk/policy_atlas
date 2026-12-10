@@ -73,6 +73,9 @@ function baseTabs(status: RunStatus | null | undefined): readonly LifecycleTab[]
     case "aborted":
     case "interrupted":
       return ["agent", "sources", "share", "history"];
+    default:
+      // A status this build does not know (a newer server's) is in progress.
+      return LIFECYCLE_TABS;
   }
 }
 

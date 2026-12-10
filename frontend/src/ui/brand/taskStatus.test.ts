@@ -104,3 +104,14 @@ describe("READY_WORDS", () => {
     expect(READY_WORDS.longlist).toBe("The longlist is ready");
   });
 });
+
+describe("a run status this build does not know", () => {
+  it("shows as in progress, with the running word and tone, as a waiting run does", () => {
+    for (const status of ["queued", "a_newer_status"]) {
+      expect(taskStatusWord(status)).toBe("Running");
+      expect(taskStatusTone(status)).toBe("running");
+    }
+    expect(taskStatusWord(null)).toBe("Not started");
+    expect(taskStatusTone("aborted")).toBe("idle");
+  });
+});
