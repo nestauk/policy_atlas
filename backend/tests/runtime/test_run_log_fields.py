@@ -109,3 +109,55 @@ def test_every_line_names_the_release_environment_and_service(
     field = {"RELEASE": "release", "METRICS_ENVIRONMENT": "environment",
              "OTEL_SERVICE_NAME": "service"}[name]
     assert f'"{field}": "x-7"' in capsys.readouterr().out
+
+
+def test_the_lines_that_start_and_end_a_run_name_the_run_task_user_capability_and_entry_point(
+    engine: Engine,
+) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.status.in_(("queued", "running")))
+            .values(status="interrupted", ended_at=now())
+        )
+        conn.execute(worker.delete())
+        conn.execute(deploy_state.delete())
+    task_id, scope_id = _seed_task(engine)
+    plan_id = _insert_plan_row(
+        engine,
+        task_id=task_id,
+        scope_id=scope_id,
+        plan=_base_plan(steering_mode="unattended", steer_point_defaults=[]),
+    )
+    walker = Worker(engine, WorkerConfig(cap=1, ceiling=2), execute=lambda *_: None,
+                    heartbeat_engine=engine)
+    walker.register()
+    try:
+        with engine.begin() as conn:
+            run_id = queue_run(
+                conn,
+                task_id=task_id,
+                evidence_scope_id=scope_id,
+                plan_row={"plan_id": plan_id, "version": 1},
+                started_by="sub-7f3a",
+                start_surface="start",
+            )
+        with capture_logs() as logs:
+            claim = walker.claim()
+            assert claim is not None
+            with fencing.holding(claim.held):
+                execute_claim(walker, claim, backends=_runner_backends(), run_resume=False)
+    finally:
+        walker.stop()
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+    (started,) = [line for line in logs if line["event"] == "run.claimed"]
+    (ended,) = [line for line in logs if line["event"] == "run.ended"]
+    for line in (started, ended):
+        assert line["capability_run_id"] == str(run_id)
+        assert line["task_id"] == str(task_id)
+        assert line["user_id"] == "sub-7f3a"
+        assert line["capability"] == "evidence_search"
+        assert line["entry_point"] == "start"
+    assert ended["outcome"] in ("succeeded", "degraded")

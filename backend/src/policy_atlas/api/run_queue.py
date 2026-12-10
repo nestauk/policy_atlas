@@ -27,6 +27,7 @@ from policy_atlas.runtime.continuation_state import ContinuationState
 from policy_atlas.runtime.runner import WalkEnd
 from policy_atlas.runtime.worker import (
     QUEUE_PAYLOAD_VERSION,
+    RESUME_KEY,
     Claim,
     Worker,
     wake_local_workers,
@@ -494,11 +495,6 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
             _interrupt_tree(engine, claim, children=False)
     # A run this one queued (a follow-on, a check that waited) is taken now.
     wake()
-
-
-#: ``queue_payload`` key: the run was handed back by a deploy and goes on from
-#: its last finished step when it is claimed again.
-RESUME_KEY = "resume"
 
 
 def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> None:

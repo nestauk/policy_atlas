@@ -128,6 +128,11 @@ _LIVE_RUNS = text(
 )
 
 
+#: ``queue_payload`` key: the run was handed back by a deploy and goes on from
+#: its last finished step when it is claimed again.
+RESUME_KEY = "resume"
+
+
 @dataclass(frozen=True)
 class Claim:
     """A run a worker has just taken.
@@ -161,6 +166,19 @@ class Claim:
     worker_id: uuid.UUID
     stop_reason: str | None = None
     queue_wait_s: float | None = None
+
+    @property
+    def entry_point(self) -> str | None:
+        """How this claim's work began: ``resume``, ``check_in``, else where the run was started.
+
+        A run taken again after a lost worker or a deploy is a resume; a run
+        queued again by a check-in answer is a check-in.
+        """
+        if self.lease_ran_out or self.queue_payload.get(RESUME_KEY):
+            return "resume"
+        if "continuation" in self.queue_payload:
+            return "check_in"
+        return self.start_surface
 
     @property
     def held(self) -> fencing.Fence:
@@ -489,6 +507,8 @@ class Worker:
             task_id=str(claim.task_id),
             capability=claim.capability,
             start_surface=claim.start_surface,
+            entry_point=claim.entry_point,
+            user_id=claim.started_by,
             worker_id=str(self.worker_id),
             fence=claim.fence,
             lease_ran_out=lease_ran_out,
