@@ -13,7 +13,8 @@ import { usePublicView } from "../publicView";
 import { OutputActions } from "./OutputActions";
 import { RATING_REASONS } from "./questions";
 
-type RatedType = keyof typeof RATING_REASONS;
+// A claim has its own row (`ClaimFlag`), so it has no entry here.
+type RatedType = Exclude<keyof typeof RATING_REASONS, "claim">;
 
 const ROWS = {
   chat_answer: { element: "rating_chat", surface: "chat_answer", noun: "answer", quiet: true },
