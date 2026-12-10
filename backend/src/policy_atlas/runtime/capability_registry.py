@@ -81,11 +81,11 @@ class TaskAgentProfile:
     Args:
         capability: The capability key.
         wire: The structured-output turn model the model fills.
-        build_messages: ``(turns, previous_draft, inputs)`` → chat messages,
+        build_messages: ``(turns, previous_draft, inputs)`` → input messages,
             from the capability's hash-pinned prompt module.
         step: The model route file step this profile's turn call uses (it
             names the model and the reasoning effort).
-        max_output_tokens: Completion token cap.
+        max_output_tokens: Output token cap.
         prompt_version: Recorded on every trace.
         trace_name: Static Langfuse observation name.
         usage_event: structlog event name for usage logging.

@@ -60,6 +60,7 @@ from policy_atlas.core.openai_client import (
     ModelRefusal,
     ModelTurn,
     ToolCall,
+    chat_style,
     openai_kwargs,
     parse_structured,
     require_single_tool_call,
@@ -161,12 +162,11 @@ def _step_kwargs(step: str) -> dict[str, Any]:
         step: A step name from the route file's ``[steps]`` table.
 
     Returns:
-        Chat-style keyword arguments, which the model-call module translates for
-        the provider's endpoint.
+        Request keyword arguments for the model-call module.
     """
     return openai_kwargs(
         route().model_for(step),
-        reasoning_effort=route().effort_for(step),
+        effort=route().effort_for(step),
         prompt_cache=cache_mode_for(step),
         timeout_s=route().timeout_for(step),
     )
@@ -181,7 +181,7 @@ def _cache_messages(step: str, messages: list[Any]) -> list[Any]:
 
     Args:
         step: A step name from the route file's ``[steps]`` table.
-        messages: The chat messages built for the call.
+        messages: The input messages built for the call.
 
     Returns:
         The messages to send.
@@ -195,7 +195,7 @@ def _parse_step[T: BaseModel](
     client: Any,
     step: str,
     messages: list[Any],
-    response_format: type[T],
+    text_format: type[T],
     *,
     usage_event: str,
     label: str,
@@ -208,8 +208,8 @@ def _parse_step[T: BaseModel](
     Args:
         client: The OpenAI client.
         step: A step name from the route file's ``[steps]`` table.
-        messages: The chat messages built for the call.
-        response_format: The pydantic wire type to parse into.
+        messages: The input messages built for the call.
+        text_format: The pydantic wire type to parse into.
         usage_event: structlog event name for usage logging.
         label: Call label used in error messages.
 
@@ -218,12 +218,12 @@ def _parse_step[T: BaseModel](
     """
     return parse_structured(
         client,
-        messages=messages,
-        response_format=response_format,
+        input=messages,
+        text_format=text_format,
         usage_event=usage_event,
         label=label,
         model=route().model_for(step),
-        reasoning_effort=route().effort_for(step),
+        effort=route().effort_for(step),
         prompt_cache=cache_mode_for(step),
         timeout_s=route().timeout_for(step),
     )
@@ -1253,7 +1253,7 @@ class OpenAISynthesisBackend:
             usage_event="synthesis.section_turn.usage",
             label="synthesis section turn",
             **_step_kwargs("synthesise_section_turn"),
-            messages=messages,
+            input=messages,
             tools=tools if tools is not None else section_request_tools({}),
             parallel_tool_calls=True,
             tool_choice=(
@@ -1395,7 +1395,7 @@ class OpenAISynthesisBackend:
             turn, usage = result
             span.update(
                 usage_details=usage_details(usage),
-                input={"messages": traced_messages},
+                input={"messages": chat_style(traced_messages)},
                 output=_turn_output(turn),
                 model=route().model_for("synthesise_section_turn"),
                 metadata={
@@ -1495,15 +1495,14 @@ class OpenAISynthesisBackend:
 
         def _stream(span: Any | None = None) -> UsageResult[SectionTurn]:
             if span is not None:
-                span.update(input={"messages": traced_messages}, metadata=metadata)
+                span.update(input={"messages": chat_style(traced_messages)}, metadata=metadata)
             stream = stream_turn(
                 self._client,
                 label="synthesis section emit",
                 **_step_kwargs(step),
-                messages=_cache_messages(step, messages),
+                input=_cache_messages(step, messages),
                 tools=tools,
                 tool_choice="none",
-                stream_options={"include_usage": True},
             )
             decoder = JsonStringFieldDecoder("prose")
             markers = StreamedClaimMarker(index, seed, transcript)
@@ -1581,7 +1580,7 @@ class OpenAISynthesisBackend:
             usage_event="synthesis.repair.usage",
             label="synthesis repair",
             **_step_kwargs("synthesise_section_turn"),
-            messages=messages,
+            input=messages,
             tools=tools if tools is not None else section_request_tools({}),
             parallel_tool_calls=True,
             tool_choice=FORCE_EMIT_REPAIRS_TOOL_CHOICE,
@@ -1629,7 +1628,7 @@ class OpenAISynthesisBackend:
             repairs, usage, ignored = result
             span.update(
                 usage_details=usage_details(usage),
-                input={"messages": messages},
+                input={"messages": chat_style(messages)},
                 output=repairs.model_dump(),
                 model=route().model_for("synthesise_section_turn"),
                 metadata={
@@ -1658,9 +1657,9 @@ class OpenAISynthesisBackend:
                 self._client,
                 label="synthesis key findings",
                 **_step_kwargs("synthesise_write_key_findings"),
-                messages=_cache_messages("synthesise_write_key_findings", messages),
+                input=_cache_messages("synthesise_write_key_findings", messages),
                 tools=[EMIT_SECTION_TOOL_SCHEMA],
-                tool_choice={"type": "function", "function": {"name": "emit_section"}},
+                tool_choice={"type": "function", "name": "emit_section"},
             )
         except (AnswerCutOff, ModelRefusal) as exc:
             # A malformed emission, so the absence path below (empty emission).
@@ -1773,16 +1772,15 @@ class OpenAISynthesisBackend:
                 self._client,
                 label="synthesis key findings",
                 **_step_kwargs(step),
-                messages=_cache_messages(step, messages),
-                response_format={
-                    "type": "json_schema",
-                    "json_schema": {
+                input=_cache_messages(step, messages),
+                text={
+                    "format": {
+                        "type": "json_schema",
                         "name": "emit_section",
-                        "schema": EMIT_SECTION_TOOL_SCHEMA["function"]["parameters"],
+                        "schema": EMIT_SECTION_TOOL_SCHEMA["parameters"],
                         "strict": True,
                     },
                 },
-                stream_options={"include_usage": True},
             )
             decoder = JsonStringFieldDecoder("prose")
             markers = StreamedClaimMarker(
@@ -1925,17 +1923,16 @@ class OpenAISynthesisBackend:
                 self._client,
                 label="synthesis case studies",
                 **_step_kwargs(step),
-                messages=_cache_messages(step, messages),
+                input=_cache_messages(step, messages),
                 # The schema ``parse`` sends for the same wire.
-                response_format={
-                    "type": "json_schema",
-                    "json_schema": {
+                text={
+                    "format": {
+                        "type": "json_schema",
                         "schema": to_strict_json_schema(CaseStudyWire),
                         "name": CaseStudyWire.__name__,
                         "strict": True,
                     },
                 },
-                stream_options={"include_usage": True},
             )
             cards = StreamedCardPublisher(index)
             text = ""
@@ -2144,17 +2141,16 @@ class OpenAISynthesisBackend:
                 client,
                 label="full report intro",
                 **_step_kwargs(step),
-                messages=_cache_messages(step, messages),
+                input=_cache_messages(step, messages),
                 # The schema ``parse`` sends for the same wire.
-                response_format={
-                    "type": "json_schema",
-                    "json_schema": {
+                text={
+                    "format": {
+                        "type": "json_schema",
                         "schema": to_strict_json_schema(IntroWire),
                         "name": IntroWire.__name__,
                         "strict": True,
                     },
                 },
-                stream_options={"include_usage": True},
             )
             decoder = JsonStringFieldDecoder("intro")
             text = ""

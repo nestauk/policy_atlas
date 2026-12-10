@@ -57,7 +57,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol, cast
 
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 
 from policy_atlas.core.model_routes import route
@@ -441,7 +441,7 @@ class LonglistBackend(Protocol):
         ...
 
     def propose_shortlist(
-        self, *, messages: list[ChatCompletionMessageParam]
+        self, *, messages: list[EasyInputMessageParam]
     ) -> UsageResult[ShortlistWire]:
         """Propose the shortlist's places over the assembled messages.
 
@@ -506,9 +506,9 @@ class OpenAILonglistBackend:
 
     def _call[T: BaseModel](
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         *,
-        response_format: type[T],
+        text_format: type[T],
         max_output_tokens: int,
         name: str,
         prompt_version: str,
@@ -520,11 +520,11 @@ class OpenAILonglistBackend:
         return traced_parse(
             self._client,
             self._langfuse_client,
-            messages=messages,
-            response_format=response_format,
+            input=messages,
+            text_format=text_format,
             model=route().model_for(step),
             step=step,
-            reasoning_effort=route().effort_for(step),
+            effort=route().effort_for(step),
             timeout_s=route().timeout_for(step),
             prompt_cache=cache_mode_for(step),
             max_output_tokens=max_output_tokens,
@@ -558,7 +558,7 @@ class OpenAILonglistBackend:
                 max_new=max_new,
                 residual=residual,
             ),
-            response_format=OptionDiscoveryResponse,
+            text_format=OptionDiscoveryResponse,
             max_output_tokens=DISCOVERY_MAX_OUTPUT_TOKENS,
             name="longlist:discover",
             prompt_version=LONGLIST_CLUSTER_PROMPT_VERSION,
@@ -570,7 +570,7 @@ class OpenAILonglistBackend:
         """One assignment batch on the mini model (see :class:`LonglistBackend`)."""
         return self._call(
             build_longlist_assignment_messages(options=options, records=records),
-            response_format=OptionAssignmentsResponse,
+            text_format=OptionAssignmentsResponse,
             max_output_tokens=ASSIGNMENT_MAX_OUTPUT_TOKENS,
             name="longlist:assign",
             prompt_version=LONGLIST_CLUSTER_PROMPT_VERSION,
@@ -584,7 +584,7 @@ class OpenAILonglistBackend:
             build_theme_discovery_messages(
                 question=question, records=records, max_labels=max_labels
             ),
-            response_format=ThemeDiscoveryResponse,
+            text_format=ThemeDiscoveryResponse,
             max_output_tokens=THEME_MAX_OUTPUT_TOKENS,
             name="longlist:themes",
             prompt_version=LONGLIST_THEME_PROMPT_VERSION,
@@ -596,7 +596,7 @@ class OpenAILonglistBackend:
         """One theme assignment batch on the judgment model (see :class:`LonglistBackend`)."""
         return self._call(
             build_theme_assignment_messages(themes=themes, records=records),
-            response_format=ThemeAssignmentsResponse,
+            text_format=ThemeAssignmentsResponse,
             max_output_tokens=THEME_MAX_OUTPUT_TOKENS,
             name="longlist:assign_themes",
             prompt_version=LONGLIST_THEME_PROMPT_VERSION,
@@ -614,7 +614,7 @@ class OpenAILonglistBackend:
             build_lever_typing_messages(
                 options=options, plan=plan, baseline=baseline
             ),
-            response_format=LeverTypingResponse,
+            text_format=LeverTypingResponse,
             max_output_tokens=LEVER_TYPING_MAX_OUTPUT_TOKENS,
             name="longlist:type",
             prompt_version=LEVER_TYPING_PROMPT_VERSION,
@@ -649,8 +649,8 @@ class OpenAILonglistBackend:
             "metadata": {"line_key": line_key},
         }
         if line_is_marked(line_key):
-            return self._call(messages, response_format=MarkedLineResponse, **settings)
-        return self._call(messages, response_format=PlainLineResponse, **settings)
+            return self._call(messages, text_format=MarkedLineResponse, **settings)
+        return self._call(messages, text_format=PlainLineResponse, **settings)
 
     def profile_potential_impact(
         self,
@@ -664,7 +664,7 @@ class OpenAILonglistBackend:
             build_potential_impact_messages(
                 plan=plan, baseline=baseline, options=options
             ),
-            response_format=PotentialImpactResponse,
+            text_format=PotentialImpactResponse,
             max_output_tokens=OPTION_PROFILE_MAX_OUTPUT_TOKENS,
             name="option_profile:potential_impact",
             prompt_version=OPTION_PROFILE_PROMPT_VERSION,
@@ -682,7 +682,7 @@ class OpenAILonglistBackend:
             build_ambition_messages(
                 plan=plan, baseline=baseline, options=options
             ),
-            response_format=AmbitionResponse,
+            text_format=AmbitionResponse,
             max_output_tokens=OPTION_PROFILE_MAX_OUTPUT_TOKENS,
             name="option_profile:ambition",
             prompt_version=OPTION_PROFILE_PROMPT_VERSION,
@@ -694,7 +694,7 @@ class OpenAILonglistBackend:
         """The setting call on the judgment model (see :class:`LonglistBackend`)."""
         return self._call(
             build_setting_messages(plan=plan, options=options),
-            response_format=SettingResponse,
+            text_format=SettingResponse,
             max_output_tokens=OPTION_PROFILE_MAX_OUTPUT_TOKENS,
             name="option_profile:setting",
             prompt_version=OPTION_PROFILE_PROMPT_VERSION,
@@ -709,7 +709,7 @@ class OpenAILonglistBackend:
         """
         return self._call(
             build_folding_messages(facet=facet, plan=plan, words=words),
-            response_format=FoldingResponse,
+            text_format=FoldingResponse,
             max_output_tokens=FOLDING_MAX_OUTPUT_TOKENS,
             name="option_profile:fold",
             prompt_version=FOLDING_PROMPT_VERSION,
@@ -729,7 +729,7 @@ class OpenAILonglistBackend:
             build_place_sentences_messages(
                 option=option, plan=plan, vocabulary=vocabulary, places=places
             ),
-            response_format=PlaceSentencesResponse,
+            text_format=PlaceSentencesResponse,
             max_output_tokens=PLACE_SENTENCES_MAX_OUTPUT_TOKENS,
             name="option_profile:place_sentences",
             prompt_version=PLACE_SENTENCES_PROMPT_VERSION,
@@ -753,7 +753,7 @@ class OpenAILonglistBackend:
                 preferences=preferences,
                 options=options,
             ),
-            response_format=ConstrainResponse,
+            text_format=ConstrainResponse,
             max_output_tokens=CONSTRAIN_MAX_OUTPUT_TOKENS,
             name="longlist:constrain",
             prompt_version=CONSTRAIN_PROMPT_VERSION,
@@ -763,7 +763,7 @@ class OpenAILonglistBackend:
         """The distinct call on the judgment model (see :class:`LonglistBackend`)."""
         return self._call(
             build_distinct_messages(options=options),
-            response_format=DistinctResponse,
+            text_format=DistinctResponse,
             max_output_tokens=DISTINCT_MAX_OUTPUT_TOKENS,
             name="longlist:distinct",
             prompt_version=CONSTRAIN_PROMPT_VERSION,
@@ -775,14 +775,14 @@ class OpenAILonglistBackend:
         """The authority call on the judgment model (see :class:`LonglistBackend`)."""
         return self._call(
             build_authority_messages(considerations=considerations, options=options),
-            response_format=AuthorityResponse,
+            text_format=AuthorityResponse,
             max_output_tokens=AUTHORITY_MAX_OUTPUT_TOKENS,
             name="longlist:authority",
             prompt_version=CONSTRAIN_PROMPT_VERSION,
         )
 
     def propose_shortlist(
-        self, *, messages: list[ChatCompletionMessageParam]
+        self, *, messages: list[EasyInputMessageParam]
     ) -> UsageResult[ShortlistWire]:
         """The proposal call on the judgment model (see :class:`LonglistBackend`).
 
@@ -791,7 +791,7 @@ class OpenAILonglistBackend:
         """
         return self._call(
             messages,
-            response_format=ShortlistWire,
+            text_format=ShortlistWire,
             max_output_tokens=SHORTLIST_MAX_OUTPUT_TOKENS,
             name="longlist:shortlist",
             prompt_version=SHORTLIST_PROMPT_VERSION,
@@ -810,7 +810,7 @@ class OpenAILonglistBackend:
             build_shortlist_note_messages(
                 outcomes=outcomes, options=options, places=places, changes=changes
             ),
-            response_format=ShortlistNoteWire,
+            text_format=ShortlistNoteWire,
             max_output_tokens=SHORTLIST_NOTE_MAX_OUTPUT_TOKENS,
             name="shortlist:note",
             prompt_version=SHORTLIST_NOTE_PROMPT_VERSION,
@@ -1229,7 +1229,7 @@ class StubLonglistBackend:
         return response, None
 
     def propose_shortlist(
-        self, *, messages: list[ChatCompletionMessageParam]
+        self, *, messages: list[EasyInputMessageParam]
     ) -> UsageResult[ShortlistWire]:
         """Answer from the queue (an exception is raised), else the first N candidates."""
         response: Any = self._answer(
@@ -1263,7 +1263,7 @@ _STUB_TO_FILL = re.compile(r"^Places to fill \(data\): (\d+)$", re.MULTILINE)
 _STUB_CANDIDATE_ID = re.compile(r"^id: (o\d+)$", re.MULTILINE)
 
 
-def _stub_shortlist(messages: list[ChatCompletionMessageParam]) -> ShortlistWire:
+def _stub_shortlist(messages: list[EasyInputMessageParam]) -> ShortlistWire:
     """The first N candidate ids of the first user message, in listed order."""
     text = next(
         str(message.get("content", "")) for message in messages if message["role"] == "user"

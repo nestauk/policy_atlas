@@ -618,13 +618,13 @@ def test_streamed_turn_sends_a_strict_schema_stream_and_deltas_join_to_the_reply
     (sent,) = client.calls
     assert sent["stream"] is True
     (request,) = stream_calls
-    assert request["stream_options"] == {"include_usage": True}
-    schema = request["response_format"]
+    assert "stream_options" not in request
+    schema = request["text"]["format"]
     assert schema["type"] == "json_schema"
-    assert schema["json_schema"]["name"] == "turn"
-    assert schema["json_schema"]["strict"] is True
-    assert list(schema["json_schema"]["schema"]["properties"])[0] == "reply"
-    assert "timeout" in request and "reasoning_effort" in request
+    assert schema["name"] == "turn"
+    assert schema["strict"] is True
+    assert list(schema["schema"]["properties"])[0] == "reply"
+    assert "timeout" in request and "reasoning" in request
 
 
 def test_streamed_turn_retries_once_on_a_connection_error_before_the_first_piece(

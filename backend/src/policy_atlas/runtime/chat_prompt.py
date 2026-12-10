@@ -187,7 +187,7 @@ def build_chat_messages(
             here, labelled as data).
 
     Returns:
-        Chat-completions style message dicts for the provider call.
+        Input messages for the provider call.
     """
     messages: list[dict[str, str]] = [
         {"role": "system", "content": CHAT_SYSTEM_PROMPT},

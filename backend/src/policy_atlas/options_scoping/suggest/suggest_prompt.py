@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -281,7 +281,7 @@ def build_suggest_messages(
     baseline: str,
     linked_reports: list[LinkedReportContext],
     bound: int = SUGGEST_BOUND,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the suggest prompt as a message array.
 
     Args:
@@ -292,7 +292,7 @@ def build_suggest_messages(
         bound: The suggestion bound.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     plan_json = json.dumps(
         {

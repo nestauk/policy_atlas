@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -282,7 +282,7 @@ def build_judge_messages(
     year: int | None,
     text: str,
     neighbours: str = "",
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one judge call's messages.
 
     Args:
@@ -298,7 +298,7 @@ def build_judge_messages(
             evidence apart.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     item_text = _tidy(item_text)
     return [

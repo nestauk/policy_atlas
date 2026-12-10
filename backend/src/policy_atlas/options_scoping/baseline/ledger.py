@@ -33,7 +33,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
@@ -413,7 +413,7 @@ def _calls[W: BaseModel](
     backend: ReadsBackend,
     step: str,
     wire: type[W],
-    jobs: Sequence[list[ChatCompletionMessageParam]],
+    jobs: Sequence[list[EasyInputMessageParam]],
     usage: UsageAccumulator,
     on_done: Callable[[int, W], None] | None = None,
 ) -> list[W]:
@@ -423,7 +423,7 @@ def _calls[W: BaseModel](
     so a finished answer can be kept before another call fails.
     """
 
-    def one(index: int, messages: list[ChatCompletionMessageParam]) -> Any:
+    def one(index: int, messages: list[EasyInputMessageParam]) -> Any:
         outcome = call_with_retry(
             step,
             lambda: backend.structured(

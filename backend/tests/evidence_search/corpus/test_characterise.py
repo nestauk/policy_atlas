@@ -1608,7 +1608,7 @@ def test_discover_absent_guidance_is_byte_identical_to_as_built(
     backend.discover(docs, intent="Housing policy", min_themes=1, max_themes=5)
 
     [kwargs] = calls
-    messages = kwargs["messages"]
+    messages = kwargs["input"]
     assert _system_text(messages[0]["content"]) == theme_grouping.DISCOVERY_SYSTEM_PROMPT
     assert messages[1]["content"] == theme_grouping.DISCOVERY_USER_TEMPLATE.format(
         intent="Housing policy",
@@ -1635,7 +1635,7 @@ def test_discover_with_guidance_splices_system_and_user(
     )
 
     [kwargs] = calls
-    messages = kwargs["messages"]
+    messages = kwargs["input"]
     system = _system_text(messages[0]["content"])
     user = str(messages[1]["content"])
     assert theme_grouping.DISCOVERY_GUIDANCE_SYSTEM_PARAGRAPH in system

@@ -38,5 +38,5 @@ def test_the_judge_call_carries_the_step_s_effort_and_timeout(
     )
     [kwargs] = calls
     assert kwargs["model"] == route().model_for("toc_judge")
-    assert kwargs["reasoning_effort"] == route().effort_for("toc_judge")
+    assert kwargs["effort"] == route().effort_for("toc_judge")
     assert kwargs["timeout_s"] == route().timeout_for("toc_judge")

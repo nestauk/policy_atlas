@@ -46,7 +46,7 @@ from policy_atlas.evidence_search.synthesis.cache_modes import cache_mode_for
 
 # Model from the route file; see core/model_routes.py.
 RELEVANCE_ANNOTATOR_MODEL = route().model_for("extract_annotate_relevance")
-# Effort per the vetter precedent (xhigh exhausts completion caps on 5.4-mini
+# Effort per the vetter precedent (xhigh exhausts output-token caps on 5.4-mini
 # judgment calls); the route file says high for this step.
 RELEVANCE_ANNOTATOR_EFFORT = route().effort_for("extract_annotate_relevance")
 
@@ -153,15 +153,15 @@ class OpenAIRelevanceAnnotatorBackend:
         def _annotate_once() -> UsageResult[RelevanceAnnotationWire]:
             return parse_structured(
                 self._client,
-                messages=messages,
-                response_format=RelevanceAnnotationWire,
+                input=messages,
+                text_format=RelevanceAnnotationWire,
                 usage_event="relevance_annotator.annotate.usage",
                 label="relevance annotator",
                 model=RELEVANCE_ANNOTATOR_MODEL,
-                reasoning_effort=RELEVANCE_ANNOTATOR_EFFORT,
+                effort=RELEVANCE_ANNOTATOR_EFFORT,
                 prompt_cache=cache_mode_for("extract_annotate_relevance"),
                 timeout_s=route().timeout_for("extract_annotate_relevance"),
-                max_completion_tokens=RELEVANCE_ANNOTATOR_MAX_OUTPUT_TOKENS,
+                max_output_tokens=RELEVANCE_ANNOTATOR_MAX_OUTPUT_TOKENS,
             )
 
         def _update(span: Any, result: UsageResult[RelevanceAnnotationWire]) -> None:

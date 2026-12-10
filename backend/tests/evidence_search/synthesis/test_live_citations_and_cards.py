@@ -352,9 +352,9 @@ def test_each_card_is_published_as_it_closes_and_the_parse_is_unchanged(
     [sent] = client.calls
     assert sent["stream"] is True
     [call] = calls
-    assert call["response_format"]["type"] == "json_schema"
-    assert call["response_format"]["json_schema"]["name"] == "CaseStudyWire"
-    assert call["response_format"]["json_schema"]["strict"] is True
+    assert call["text"]["format"]["type"] == "json_schema"
+    assert call["text"]["format"]["name"] == "CaseStudyWire"
+    assert call["text"]["format"]["strict"] is True
 
 
 def test_a_card_without_a_title_or_text_is_not_published(

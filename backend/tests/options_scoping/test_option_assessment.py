@@ -20,8 +20,8 @@ from typing import Any
 import httpx
 import openai
 import pytest
-from openai.lib._parsing._completions import type_to_response_format_param
-from openai.types.chat import ChatCompletionMessageParam
+from openai.lib._parsing._responses import type_to_text_format_param
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
@@ -130,7 +130,7 @@ class _PerQuery:
         raise NotImplementedError
 
 
-def _screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _screen(messages: list[EasyInputMessageParam]) -> BaseModel:
     """Keep every document but the one titled "Dropped paper"."""
     documents = _data_after(messages, "the lane\nthat found it):")
     return OptionScreenWire.model_validate(
@@ -149,7 +149,7 @@ def _screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
     )
 
 
-def _ledger(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _ledger(messages: list[EasyInputMessageParam]) -> BaseModel:
     """One scheme named by every record, and one handle no document has."""
     records = _data_after(messages, "start and state):")
     return SchemeLedgerWire.model_validate(
@@ -174,7 +174,7 @@ def _ledger(messages: list[ChatCompletionMessageParam]) -> BaseModel:
     )
 
 
-def _map(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _map(messages: list[EasyInputMessageParam]) -> BaseModel:
     """One theme over every document, and a core document no document has."""
     catalogue = _data_after(messages, "notes cover):")
     return OptionMapWire.model_validate(
@@ -526,7 +526,7 @@ def test_a_screened_out_document_gets_no_first_read(
 def test_a_failed_screen_batch_keeps_its_documents(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def broken(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def broken(messages: list[EasyInputMessageParam]) -> BaseModel:
         raise RuntimeError("the screen call failed")
 
     built, option_id = _run(
@@ -591,7 +591,7 @@ def _baseline_documents(
     return before
 
 
-def _screen_drops_dropped(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _screen_drops_dropped(messages: list[EasyInputMessageParam]) -> BaseModel:
     """Keep every document whose title does not start with "Dropped"."""
     documents = _data_after(messages, "the lane\nthat found it):")
     return OptionScreenWire.model_validate(
@@ -666,7 +666,7 @@ def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_o
 def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def broken(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def broken(messages: list[EasyInputMessageParam]) -> BaseModel:
         raise RuntimeError("the screen call failed")
 
     built, option_id = _run(
@@ -694,7 +694,7 @@ def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
 ) -> None:
     screened = threading.Event()
 
-    def screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def screen(messages: list[EasyInputMessageParam]) -> BaseModel:
         screened.set()
         return _screen(messages)
 
@@ -745,11 +745,11 @@ def test_the_map_is_stored_without_handles_no_document_has(
 # --- the papers ---------------------------------------------------------------------
 
 
-def test_the_here_and_impact_papers_share_the_status_papers_response_format() -> None:
-    status = type_to_response_format_param(option_paper_wire("status"))
+def test_the_here_and_impact_papers_share_the_status_papers_answer_format() -> None:
+    status = type_to_text_format_param(option_paper_wire("status"))
 
     for kind in ("here", "impact"):
-        assert type_to_response_format_param(option_paper_wire(kind)) == status
+        assert type_to_text_format_param(option_paper_wire(kind)) == status
     assert "rows" not in OPTION_PAPER_QUESTIONS["here"]
 
 
@@ -893,7 +893,7 @@ def test_a_leader_that_fails_still_frees_its_followers(
     assert {"views", "takes"} <= set(_papers(engine, row.option_assessment_id))
 
 
-def _map_with_every_document_core(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _map_with_every_document_core(messages: list[EasyInputMessageParam]) -> BaseModel:
     mapped = _map(messages).model_dump()
     catalogue = _data_after(messages, "notes cover):")
     mapped["core"] = [{"id": entry["id"], "why": "Stub."} for entry in catalogue]

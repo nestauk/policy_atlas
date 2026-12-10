@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 SCHEME_LEDGER_PROMPT_VERSION = "scheme_ledger_v1"
@@ -111,7 +111,7 @@ relative, and the schemes it names with place, start and state):
 
 def build_scheme_ledger_messages(
     *, option: str, mechanism: str, relatives_json: str, records_json: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the scheme ledger call's prompt.
 
     Args:
@@ -121,7 +121,7 @@ def build_scheme_ledger_messages(
         records_json: One record for each held document, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": SCHEME_LEDGER_SYSTEM_PROMPT},

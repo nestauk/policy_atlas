@@ -25,7 +25,7 @@ from policy_atlas.core import liveness, tracing
 from policy_atlas.core.openai_client import send_turn, stream_turn
 from tests.helpers import text_response, text_stream_events
 
-_REQUEST = httpx.Request("POST", "https://provider.test/v1/chat/completions")
+_REQUEST = httpx.Request("POST", "https://provider.test/v1/responses")
 
 
 class _FakeSpan:
@@ -432,7 +432,7 @@ def test_each_attempt_records_its_own_request_id_or_its_start_time() -> None:
     )
 
     def _call() -> str:
-        return send_turn(client, label="test turn", model="gpt-test", messages=[]).text
+        return send_turn(client, label="test turn", model="gpt-test", input=[]).text
 
     result, _waits = _run(_call, langfuse)  # type: ignore[arg-type]
 
@@ -459,7 +459,7 @@ def test_a_streamed_call_records_the_request_id_of_its_response_headers() -> Non
     )
 
     with tracing.request_id_scope() as holder:
-        assert list(stream_turn(client, label="test stream", model="gpt-test", messages=[])) == [
+        assert list(stream_turn(client, label="test stream", model="gpt-test", input=[])) == [
             "hi"
         ]
 

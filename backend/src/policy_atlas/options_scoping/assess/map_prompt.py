@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 OPTION_MAP_PROMPT_VERSION = "option_map_v1"
@@ -115,7 +115,7 @@ notes cover):
 
 def build_option_map_messages(
     *, question: str, where: str, option: str, catalogue_json: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the map call's prompt.
 
     Args:
@@ -125,7 +125,7 @@ def build_option_map_messages(
         catalogue_json: One entry for each held document, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": OPTION_MAP_SYSTEM_PROMPT},

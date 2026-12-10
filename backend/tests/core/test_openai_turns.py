@@ -45,11 +45,10 @@ _PARAMETERS = {"type": "object", "properties": {"q": {"type": "string"}}}
 _TOOLS = [
     {
         "type": "function",
-        "function": {
-            "name": "lookup",
-            "description": "Look a thing up.",
-            "parameters": _PARAMETERS,
-        },
+        "name": "lookup",
+        "description": "Look a thing up.",
+        "parameters": _PARAMETERS,
+        "strict": False,
     }
 ]
 
@@ -104,10 +103,10 @@ def _streaming(events: list[Any]) -> Callable[[], httpx.Response]:
 
 def _stream(events: list[Any]) -> Any:
     client, _sent = _client(_streaming(events))
-    return stream_turn(client, label="test stream", model="gpt-test", messages=[])
+    return stream_turn(client, label="test stream", model="gpt-test", input=[])
 
 
-def test_send_turn_translates_the_request_and_reads_text_tool_calls_and_usage() -> None:
+def test_send_turn_sends_the_request_and_reads_text_tool_calls_and_usage() -> None:
     answer = tool_call_response(("lookup", {"q": "x"}), text="thinking aloud", usage=_USAGE)
     client, sent = _client(lambda: httpx.Response(200, json=answer.to_dict()))
 
@@ -115,17 +114,17 @@ def test_send_turn_translates_the_request_and_reads_text_tool_calls_and_usage() 
         client,
         label="test turn",
         model="gpt-test",
-        messages=[
+        input=[
             {"role": "system", "content": "be brief"},
             {"role": "user", "content": "find x"},
         ],
-        reasoning_effort="low",
+        reasoning={"effort": "low"},
         timeout=30,
         extra_body={"prompt_cache_options": {"mode": "explicit"}},
         tools=_TOOLS,
         tool_choice="required",
         parallel_tool_calls=True,
-        max_completion_tokens=500,
+        max_output_tokens=500,
     )
 
     assert turn == ModelTurn(
@@ -174,15 +173,15 @@ def test_parse_structured_sends_the_class_schema_and_parses_the_answer_text() ->
 
     parsed, usage = parse_structured(
         client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
-        max_completion_tokens=100,
+        max_output_tokens=100,
     )
 
     assert parsed == _Answer(text="hi")
@@ -203,12 +202,12 @@ def test_parse_structured_with_no_answer_text_is_not_parsed() -> None:
     with pytest.raises(RuntimeError, match="test parse response was not parsed"):
         parse_structured(
             client,
-            messages=[{"role": "user", "content": "say hi"}],
-            response_format=_Answer,
+            input=[{"role": "user", "content": "say hi"}],
+            text_format=_Answer,
             usage_event="test.usage",
             label="test parse",
             model="gpt-test",
-            reasoning_effort="none",
+            effort="none",
             prompt_cache="auto",
             timeout_s=20,
         )
@@ -221,10 +220,9 @@ def test_a_completed_stream_yields_text_pieces_in_order_and_usage_after_the_loop
         client,
         label="test stream",
         model="gpt-test",
-        messages=[{"role": "user", "content": "hi"}],
-        reasoning_effort="low",
+        input=[{"role": "user", "content": "hi"}],
+        reasoning={"effort": "low"},
         timeout=30,
-        stream_options={"include_usage": True},
     )
 
     assert list(stream) == ["Hel", "lo"]
@@ -259,12 +257,12 @@ def test_a_refused_stream_raises_model_refusal_when_the_loop_ends() -> None:
 def _parse(client: openai.OpenAI) -> Any:
     return parse_structured(
         client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
     )
@@ -293,16 +291,16 @@ def test_parse_structured_refusal_raises_model_refusal() -> None:
 def _parse_streamed(client: openai.OpenAI) -> Any:
     return parse_structured(
         client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
         stream=True,
-        max_completion_tokens=100,
+        max_output_tokens=100,
     )
 
 
@@ -319,15 +317,15 @@ def test_a_streamed_structured_call_gathers_its_pieces_into_the_same_answer() ->
 
     plain, _usage = parse_structured(
         plain_client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
-        max_completion_tokens=100,
+        max_output_tokens=100,
     )
     assert parsed == plain == _Answer(text="hi there")
     assert usage == _TOKENS
@@ -381,7 +379,7 @@ def test_send_turn_cut_off_raises_answer_cut_off() -> None:
     )
 
     with pytest.raises(AnswerCutOff) as caught:
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
+        send_turn(client, label="test turn", model="gpt-test", input=[])
     assert (caught.value.label, caught.value.usage) == ("test turn", _TOKENS)
 
 
@@ -389,7 +387,7 @@ def test_send_turn_refusal_raises_model_refusal() -> None:
     client, _sent = _client(lambda: httpx.Response(200, json=refusal_response().to_dict()))
 
     with pytest.raises(ModelRefusal) as caught:
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
+        send_turn(client, label="test turn", model="gpt-test", input=[])
     assert caught.value.label == "test turn"
 
 
@@ -425,7 +423,7 @@ def test_an_unknown_request_key_raises_type_error(call: Callable[..., Any]) -> N
     client, sent = _client(lambda: httpx.Response(500))
 
     with pytest.raises(TypeError, match="temperature"):
-        call(client, label="test", model="gpt-test", messages=[], temperature=0)
+        call(client, label="test", model="gpt-test", input=[], temperature=0)
     assert sent == []
 
 
@@ -443,7 +441,7 @@ def test_a_failed_answer_raises_a_provider_error_with_its_message() -> None:
     client, _sent = _client(lambda: httpx.Response(200, json=failed.to_dict()))
 
     with pytest.raises(openai.APIError, match="The model failed") as caught:
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
+        send_turn(client, label="test turn", model="gpt-test", input=[])
     assert tracing.failure_kind(caught.value) is None
 
 
@@ -454,12 +452,21 @@ def test_an_answer_stopped_by_the_content_filter_raises_model_refusal() -> None:
     client, _sent = _client(lambda: httpx.Response(200, json=answer.to_dict()))
 
     with pytest.raises(ModelRefusal, match="content_filter"):
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
+        send_turn(client, label="test turn", model="gpt-test", input=[])
 
 
 def test_extra_body_keys_other_than_the_prompt_cache_options_raise_type_error() -> None:
     client, sent = _client(lambda: httpx.Response(500))
 
     with pytest.raises(TypeError, match="store"):
-        send_turn(client, label="test", model="gpt-test", messages=[], extra_body={"store": True})
+        send_turn(client, label="test", model="gpt-test", input=[], extra_body={"store": True})
+    assert sent == []
+
+
+def test_a_tool_that_does_not_state_strict_raises_type_error() -> None:
+    client, sent = _client(lambda: httpx.Response(500))
+    tool = {key: value for key, value in _TOOLS[0].items() if key != "strict"}
+
+    with pytest.raises(TypeError, match="strict"):
+        send_turn(client, label="test", model="gpt-test", input=[], tools=[tool])
     assert sent == []

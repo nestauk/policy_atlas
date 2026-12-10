@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 MEASURES_LEDGER_PROMPT_VERSION = "measures_ledger_v4"
@@ -242,7 +242,7 @@ applies, state, dated events, newest support):
 
 def build_ledger_part_messages(
     *, question: str, where: str, today: str, notes_json: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the prompt of one batch's ledger call.
 
     Args:
@@ -252,7 +252,7 @@ def build_ledger_part_messages(
         notes_json: The batch's documents and their notes, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": MEASURES_LEDGER_PART_SYSTEM_PROMPT},
@@ -267,7 +267,7 @@ def build_ledger_part_messages(
 
 def build_ledger_merge_messages(
     *, question: str, where: str, today: str, rows_json: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the merge call's prompt.
 
     Args:
@@ -277,7 +277,7 @@ def build_ledger_merge_messages(
         rows_json: Every part's rows with their ids, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": MEASURES_LEDGER_MERGE_SYSTEM_PROMPT},

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy.engine import Connection
 
@@ -40,7 +40,7 @@ def _run(walk: _Walk, backend: StubReadsBackend) -> dict[str, Any]:
     )
 
 
-def _options_sent(messages: list[ChatCompletionMessageParam]) -> list[dict[str, Any]]:
+def _options_sent(messages: list[EasyInputMessageParam]) -> list[dict[str, Any]]:
     text = str(messages[-1]["content"])
     return list(json.loads(text.split("THE LONGLIST (data; id, name, description):", 1)[1]))
 
@@ -59,7 +59,7 @@ def test_every_option_gets_a_status_and_an_in_place_one_keeps_its_measure_and_da
     walk.option("A youth guarantee")
     walk.option("Wage subsidies")
 
-    def answer(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def answer(messages: list[EasyInputMessageParam]) -> BaseModel:
         first, second = _options_sent(messages)
         return LonglistStatusWire.model_validate(
             {
@@ -110,7 +110,7 @@ def test_an_option_the_answer_omits_is_asked_once_more_then_stays_unmarked_and_c
     walk.option("A youth guarantee")
     walk.option("Wage subsidies")
 
-    def only_the_first(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def only_the_first(messages: list[EasyInputMessageParam]) -> BaseModel:
         first = _options_sent(messages)[0]
         return LonglistStatusWire.model_validate({"options": [_status(id=first["id"])]})
 
@@ -120,7 +120,7 @@ def test_an_option_the_answer_omits_is_asked_once_more_then_stays_unmarked_and_c
     assert (summary["marked"], summary["unmarked"]) == (1, 1)
     assert walk.options()["Wage subsidies"].status is None
 
-    def down(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def down(messages: list[EasyInputMessageParam]) -> BaseModel:
         raise RuntimeError("provider down")
 
     summary = _run(walk, StubReadsBackend(answers={"longlist_status": down}))

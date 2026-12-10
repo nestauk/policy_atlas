@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 LONGLIST_CLUSTER_PROMPT_VERSION = "longlist_cluster_v4"
@@ -340,7 +340,7 @@ def build_longlist_discovery_messages(
     target_size: int,
     max_new: int,
     residual: bool = False,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the seeded discovery prompt.
 
     Args:
@@ -359,7 +359,7 @@ def build_longlist_discovery_messages(
             unclustered units only and whose seeds cannot be folded.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": DISCOVERY_SYSTEM_PROMPT},
@@ -383,7 +383,7 @@ def build_longlist_assignment_messages(
     *,
     options: list[dict[str, object]],
     records: list[dict[str, object]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one assignment batch's prompt.
 
     Args:
@@ -393,7 +393,7 @@ def build_longlist_assignment_messages(
             ``unit_id`` of this call.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": ASSIGNMENT_SYSTEM_PROMPT},

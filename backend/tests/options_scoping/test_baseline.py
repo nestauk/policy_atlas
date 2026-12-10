@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import openai
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
@@ -446,7 +446,7 @@ def test_a_sentence_the_repair_makes_own_while_it_states_a_figure_stays_flagged(
     doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
     text = "Fares rose by 15 percent."
 
-    def repair(_messages: list[ChatCompletionMessageParam]) -> WrittenRepairWire:
+    def repair(_messages: list[EasyInputMessageParam]) -> WrittenRepairWire:
         return WrittenRepairWire.model_validate(
             {"repaired": [{"id": "S2", "sentence": {"text": text, "kind": "own", "cites": []}}]}
         )
@@ -532,7 +532,7 @@ def test_a_sentence_repaired_to_empty_text_is_removed_and_counted(conn: Connecti
     cite = f"{document_handle(doc)} L1"
     failing = "Fares stubunsupported tripled."
 
-    def repair(messages: list[ChatCompletionMessageParam]) -> WrittenRepairWire:
+    def repair(messages: list[EasyInputMessageParam]) -> WrittenRepairWire:
         del messages
         return WrittenRepairWire.model_validate(
             {
@@ -584,7 +584,7 @@ _OVERSTATED = f"The {_HEADING} in brief."
 
 
 def _summary_repair(text: str) -> Any:
-    def answer(_messages: list[ChatCompletionMessageParam]) -> SummaryRepairWire:
+    def answer(_messages: list[EasyInputMessageParam]) -> SummaryRepairWire:
         return SummaryRepairWire.model_validate({"repaired": [{"key": _KEY, "summary": text}]})
 
     return answer
@@ -661,7 +661,7 @@ def test_a_summary_repair_call_that_errors_leaves_the_summary_failed_and_the_wri
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
 
-    def broken(_messages: list[ChatCompletionMessageParam]) -> SummaryRepairWire:
+    def broken(_messages: list[EasyInputMessageParam]) -> SummaryRepairWire:
         raise openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
 
     backend = StubReadsBackend(
@@ -684,7 +684,7 @@ def test_a_writer_call_that_fails_in_transport_is_not_sent_again_by_the_step(
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
 
-    def timeout(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+    def timeout(_messages: list[EasyInputMessageParam]) -> BaselineWire:
         raise openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
 
     backend = StubReadsBackend(answers={"baseline_write": timeout})
@@ -701,7 +701,7 @@ def test_a_writer_call_that_fails_with_a_programming_error_is_not_sent_again(
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
 
-    def broken(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+    def broken(_messages: list[EasyInputMessageParam]) -> BaselineWire:
         raise TypeError("a bug, not a stalled stream")
 
     backend = StubReadsBackend(answers={"baseline_write": broken})
@@ -715,7 +715,7 @@ def test_a_writer_call_that_fails_with_a_programming_error_is_not_sent_again(
 def _stalls_then(answers: list[BaselineWire | None]) -> Any:
     """A writer answer that goes silent mid-stream (``None``) or answers, in turn."""
 
-    def answer(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+    def answer(_messages: list[EasyInputMessageParam]) -> BaselineWire:
         reply = answers.pop(0)
         if reply is None:
             raise httpx.ReadTimeout("no piece within the step's timeout")
@@ -952,7 +952,7 @@ def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
 def test_the_stored_search_plan_names_its_departments_and_tiers(conn: Connection) -> None:
     task_id, walk = _walk(conn)
 
-    def plan(_messages: list[ChatCompletionMessageParam]) -> BaselineSearchPlanWire:
+    def plan(_messages: list[EasyInputMessageParam]) -> BaselineSearchPlanWire:
         query = {
             "source": "overton",
             "query": "youth guarantee",
@@ -992,7 +992,7 @@ def test_a_planned_query_the_runner_would_refuse_is_dropped_and_counted(
 ) -> None:
     task_id, walk = _walk(conn)
 
-    def plan(_messages: list[ChatCompletionMessageParam]) -> BaselineSearchPlanWire:
+    def plan(_messages: list[EasyInputMessageParam]) -> BaselineSearchPlanWire:
         good = {"source": "overton", "query": "youth guarantee",
                 "government_sources_only": True, "from_year": 2020}
         return BaselineSearchPlanWire.model_validate(
@@ -1139,7 +1139,7 @@ def test_the_ledger_call_gets_a_first_read_notes_quote_taken_from_its_lines(
     task_id, walk = _walk(conn)
     _document(conn, task_id, walk, ["Intro.", "The fare cap started", "in April 2024."])
 
-    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+    def read(messages: list[EasyInputMessageParam]) -> Any:
         wire, _ = StubReadsBackend().first_read(messages)
         note = wire.notes[0].model_copy(update={"topic": "measures", "line_from": 2, "line_to": 3})
         return wire.model_copy(update={"notes": [note]})

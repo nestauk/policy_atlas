@@ -301,10 +301,9 @@ def test_the_streamed_draft_request_is_todays_request_streamed(
     assert streamed == parsed == DRAFT
     assert "".join(pieces) == DRAFT.model_dump_json()
     assert usage is not None and usage.completion == 40
-    # The site asks for usage on the stream; the module drops the option, as the
-    # Responses endpoint always sends usage on its last event.
+    # No option asks for usage: the Responses endpoint always sends it on its last event.
     [streamed_request] = stream_calls
-    assert streamed_request["stream_options"] == {"include_usage": True}
+    assert "stream_options" not in streamed_request
     today, sent = (dict(request) for request in client.calls)
     assert sent.pop("stream") is True
     assert sent == today

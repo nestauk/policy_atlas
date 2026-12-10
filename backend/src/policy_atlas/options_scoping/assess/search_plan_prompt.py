@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.baseline.search_plan_prompt import PlannedQuery
@@ -160,7 +160,7 @@ def build_option_search_plan_messages(
     status: str,
     longlist_findings: str,
     baseline: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the option search plan call's prompt.
 
     Args:
@@ -173,7 +173,7 @@ def build_option_search_plan_messages(
         baseline: The whole baseline text, then its drivers and measures.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": OPTION_SEARCH_PLAN_SYSTEM_PROMPT},

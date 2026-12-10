@@ -7,7 +7,7 @@ tool descriptions and JSON schemas, the key-findings, case-studies, source-note
 and full-report-intro prompts, the prompt version strings, and the response
 models whose JSON schemas the models fill in (a model's docstring becomes its
 schema description). It also holds the text-only message builders, which only
-assemble chat messages from these constants and the run's data.
+assemble input messages from these constants and the run's data.
 
 Why it is a separate file: the prompt hash guard (``scripts/prompt_hash_guard.py``)
 pins every file with "prompt" in its name. Keeping this text out of
@@ -295,187 +295,184 @@ class SectionRepairWire(BaseModel):
 
 SEARCH_CHUNKS_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
-    "function": {
-        "name": "search_chunks",
-        "description": (
-            "Retrieve the most relevant frozen text chunks from the screened-in "
-            "corpus for a query. Returns id-keyed chunk records with verbatim "
-            "frozen content — the only text you may quote (a repeat read of a "
-            "record already returned this section comes back as an "
-            "already_returned reference; a very long chunk returns the matched "
-            "window). Each record carries its origin (selected | "
-            "unselected_screened) and whether its document is appraised (only "
-            "appraised chunks are citable). Optional scope filters narrow the "
-            "search; every filter value is validated and an unknown value is an "
-            "error, so scope only to ids and vocabulary you have read on this "
-            "run."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "What evidence to look for, phrased as content.",
-                },
-                "doc_ids": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": (
-                        "Restrict to these documents (pss ids read from this "
-                        "run's records). Unknown or foreign ids are an error."
-                    ),
-                },
-                "group_ids": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": (
-                        "Restrict to documents carrying findings in these facet "
-                        "groups — facet-qualified ids copied exactly from the "
-                        "grouping records (e.g. 'intervention:g03')."
-                    ),
-                },
-                "evidence_types": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": (
-                        "Restrict to documents classified as these evidence "
-                        "types (the classification vocabulary as shown in the "
-                        "substrate summaries)."
-                    ),
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": (
-                        "Restrict to documents carrying these tags (tag labels "
-                        "that exist in this task's tag set)."
-                    ),
-                },
+    "name": "search_chunks",
+    "description": (
+        "Retrieve the most relevant frozen text chunks from the screened-in "
+        "corpus for a query. Returns id-keyed chunk records with verbatim "
+        "frozen content — the only text you may quote (a repeat read of a "
+        "record already returned this section comes back as an "
+        "already_returned reference; a very long chunk returns the matched "
+        "window). Each record carries its origin (selected | "
+        "unselected_screened) and whether its document is appraised (only "
+        "appraised chunks are citable). Optional scope filters narrow the "
+        "search; every filter value is validated and an unknown value is an "
+        "error, so scope only to ids and vocabulary you have read on this "
+        "run."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "What evidence to look for, phrased as content.",
             },
-            "required": ["query"],
-            "additionalProperties": False,
+            "doc_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Restrict to these documents (pss ids read from this "
+                    "run's records). Unknown or foreign ids are an error."
+                ),
+            },
+            "group_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Restrict to documents carrying findings in these facet "
+                    "groups — facet-qualified ids copied exactly from the "
+                    "grouping records (e.g. 'intervention:g03')."
+                ),
+            },
+            "evidence_types": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Restrict to documents classified as these evidence "
+                    "types (the classification vocabulary as shown in the "
+                    "substrate summaries)."
+                ),
+            },
+            "tags": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Restrict to documents carrying these tags (tag labels "
+                    "that exist in this task's tag set)."
+                ),
+            },
         },
+        "required": ["query"],
+        "additionalProperties": False,
     },
+    "strict": False,
 }
 
 QUERY_FINDINGS_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
-    "function": {
-        "name": "query_findings",
-        "description": (
-            "Read extracted findings from the referenced extraction — both kinds in "
-            "one call, returned in separate typed sections: iof_findings "
-            "(intervention–outcome effect findings) and icf_findings "
-            "(implementation-context findings: mechanisms, barriers, enablers, "
-            "conditions, delivery processes, adaptations, fidelity). Records are "
-            "id-keyed with extract-verified anchors; the two kinds are never blended "
-            "into one list. When a kind was not extracted in this run, its section "
-            "reports that as a coverage fact. Filters combine with AND; a "
-            "kind-specific filter (effect_direction, context_type) requires kinds to "
-            "name exactly its own kind — any other kinds value, including the "
-            "omitted-kinds default, is an error; omit all filters to list findings "
-            "(capped per kind)."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "kinds": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": ["iof", "icf"]},
-                    "description": (
-                        "Which finding kinds to return: 'iof' "
-                        "(intervention–outcome effect findings) and/or 'icf' "
-                        "(implementation-context findings). Omit for all kinds "
-                        "present in the referenced extraction."
-                    ),
-                },
-                "finding_ids": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Specific finding ids to fetch (either kind).",
-                },
-                "group_id": {
-                    "type": "string",
-                    "description": (
-                        "Restrict to one facet group's member findings (members may "
-                        "span both kinds). Must be a facet-qualified id copied "
-                        "exactly from the grouping records, e.g. "
-                        "'intervention:g03' or 'barrier_theme:g01' — bare labels "
-                        "or unqualified ids are rejected."
-                    ),
-                },
-                "effect_direction": {
-                    "type": "string",
-                    "enum": list(EFFECT_DIRECTIONS),
-                    "description": (
-                        "Restrict IOF findings to those whose outcome measure moved "
-                        "this way (observed movement, not desirability). IOF-only: "
-                        "an error when 'iof' is not among the requested kinds."
-                    ),
-                },
-                "context_type": {
-                    "type": "string",
-                    "enum": list(CONTEXT_TYPES),
-                    "description": (
-                        "Restrict ICF findings to one implementation-context type. "
-                        "ICF-only: an error when 'icf' is not among the requested "
-                        "kinds."
-                    ),
-                },
+    "name": "query_findings",
+    "description": (
+        "Read extracted findings from the referenced extraction — both kinds in "
+        "one call, returned in separate typed sections: iof_findings "
+        "(intervention–outcome effect findings) and icf_findings "
+        "(implementation-context findings: mechanisms, barriers, enablers, "
+        "conditions, delivery processes, adaptations, fidelity). Records are "
+        "id-keyed with extract-verified anchors; the two kinds are never blended "
+        "into one list. When a kind was not extracted in this run, its section "
+        "reports that as a coverage fact. Filters combine with AND; a "
+        "kind-specific filter (effect_direction, context_type) requires kinds to "
+        "name exactly its own kind — any other kinds value, including the "
+        "omitted-kinds default, is an error; omit all filters to list findings "
+        "(capped per kind)."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "kinds": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["iof", "icf"]},
+                "description": (
+                    "Which finding kinds to return: 'iof' "
+                    "(intervention–outcome effect findings) and/or 'icf' "
+                    "(implementation-context findings). Omit for all kinds "
+                    "present in the referenced extraction."
+                ),
             },
-            "required": [],
-            "additionalProperties": False,
+            "finding_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Specific finding ids to fetch (either kind).",
+            },
+            "group_id": {
+                "type": "string",
+                "description": (
+                    "Restrict to one facet group's member findings (members may "
+                    "span both kinds). Must be a facet-qualified id copied "
+                    "exactly from the grouping records, e.g. "
+                    "'intervention:g03' or 'barrier_theme:g01' — bare labels "
+                    "or unqualified ids are rejected."
+                ),
+            },
+            "effect_direction": {
+                "type": "string",
+                "enum": list(EFFECT_DIRECTIONS),
+                "description": (
+                    "Restrict IOF findings to those whose outcome measure moved "
+                    "this way (observed movement, not desirability). IOF-only: "
+                    "an error when 'iof' is not among the requested kinds."
+                ),
+            },
+            "context_type": {
+                "type": "string",
+                "enum": list(CONTEXT_TYPES),
+                "description": (
+                    "Restrict ICF findings to one implementation-context type. "
+                    "ICF-only: an error when 'icf' is not among the requested "
+                    "kinds."
+                ),
+            },
         },
+        "required": [],
+        "additionalProperties": False,
     },
+    "strict": False,
 }
 
 LOOKUP_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
-    "function": {
-        "name": "lookup",
-        "description": (
-            "Deterministic read of canonical task state (closed vocabulary; "
-            "side-effect-free; scoped to this task and the referenced runs): "
-            "appraisals, classifications, selection rationale, search coverage "
-            "records, the characterisation summary, grouping groups, and the "
-            "tag layer."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "kind": {
-                    "type": "string",
-                    "enum": [
-                        "appraisal_by_doc",
-                        "classification_by_doc",
-                        "selection_rationale",
-                        "coverage_records",
-                        "characterisation_summary",
-                        "grouping_groups",
-                        "tags_by_doc",
-                        "docs_by_tag",
-                        "tag_aggregate",
-                    ],
-                    "description": "Which canonical read to run.",
-                },
-                "doc_id": {
-                    "type": "string",
-                    "description": "Document id, for the *_by_doc kinds.",
-                },
-                "tag": {
-                    "type": "string",
-                    "description": "Tag value, for docs_by_tag.",
-                },
-                "by": {
-                    "type": "string",
-                    "enum": ["type", "asserter"],
-                    "description": "Aggregation axis, for tag_aggregate.",
-                },
+    "name": "lookup",
+    "description": (
+        "Deterministic read of canonical task state (closed vocabulary; "
+        "side-effect-free; scoped to this task and the referenced runs): "
+        "appraisals, classifications, selection rationale, search coverage "
+        "records, the characterisation summary, grouping groups, and the "
+        "tag layer."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": [
+                    "appraisal_by_doc",
+                    "classification_by_doc",
+                    "selection_rationale",
+                    "coverage_records",
+                    "characterisation_summary",
+                    "grouping_groups",
+                    "tags_by_doc",
+                    "docs_by_tag",
+                    "tag_aggregate",
+                ],
+                "description": "Which canonical read to run.",
             },
-            "required": ["kind"],
-            "additionalProperties": False,
+            "doc_id": {
+                "type": "string",
+                "description": "Document id, for the *_by_doc kinds.",
+            },
+            "tag": {
+                "type": "string",
+                "description": "Tag value, for docs_by_tag.",
+            },
+            "by": {
+                "type": "string",
+                "enum": ["type", "asserter"],
+                "description": "Aggregation axis, for tag_aggregate.",
+            },
         },
+        "required": ["kind"],
+        "additionalProperties": False,
     },
+    "strict": False,
 }
 
 # Note on strict-mode constrained decoding: rejected — OpenAI strict tool
@@ -485,28 +482,26 @@ LOOKUP_TOOL_SCHEMA: dict[str, Any] = {
 # exchange the model reads as data and corrects), inside the turn budget.
 EMIT_SECTION_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
-    "function": {
-        "name": "emit_section",
-        "description": (
-            "Emit this section: its prose and the typed claims that anchor into "
-            "it. This ends the section: call it once, when you have gathered "
-            "enough evidence (or when instructed that it is your final turn). "
-            "Emission channel only — executes nothing."
-        ),
-        "parameters": SectionProseWire.model_json_schema(),
-    },
+    "name": "emit_section",
+    "description": (
+        "Emit this section: its prose and the typed claims that anchor into "
+        "it. This ends the section: call it once, when you have gathered "
+        "enough evidence (or when instructed that it is your final turn). "
+        "Emission channel only — executes nothing."
+    ),
+    "parameters": SectionProseWire.model_json_schema(),
+    "strict": False,
 }
 
 EMIT_REPAIRS_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
-    "function": {
-        "name": "emit_repairs",
-        "description": (
-            "Emit rewritten prose segments for the failing claims, each carrying "
-            "the matching claim_id. Emission channel only — executes nothing."
-        ),
-        "parameters": SectionRepairWire.model_json_schema(),
-    },
+    "name": "emit_repairs",
+    "description": (
+        "Emit rewritten prose segments for the failing claims, each carrying "
+        "the matching claim_id. Emission channel only — executes nothing."
+    ),
+    "parameters": SectionRepairWire.model_json_schema(),
+    "strict": False,
 }
 
 #: The writer's "I have enough" signal: it ends the
@@ -516,15 +511,14 @@ EMIT_REPAIRS_TOOL_SCHEMA: dict[str, Any] = {
 #: was done.
 WRITE_SECTION_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
-    "function": {
-        "name": "write_section",
-        "description": (
-            "Say that you have gathered enough and are ready to write this "
-            "section. Call it on a turn of its own, with no other call; the "
-            "next turn asks you to write. Executes nothing."
-        ),
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
+    "name": "write_section",
+    "description": (
+        "Say that you have gathered enough and are ready to write this "
+        "section. Call it on a turn of its own, with no other call; the "
+        "next turn asks you to write. Executes nothing."
+    ),
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    "strict": False,
 }
 
 SECTION_TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -538,7 +532,7 @@ SECTION_TOOL_SCHEMAS: list[dict[str, Any]] = [
 #: Every ``lookup`` kind the section writer can be offered, in canonical order
 #: (the order of the full schema's enum above).
 LOOKUP_TOOL_KINDS: tuple[str, ...] = tuple(
-    LOOKUP_TOOL_SCHEMA["function"]["parameters"]["properties"]["kind"]["enum"]
+    LOOKUP_TOOL_SCHEMA["parameters"]["properties"]["kind"]["enum"]
 )
 
 # Appended to the lookup description when the tool is offered for one run.
@@ -569,20 +563,16 @@ def lookup_tool_schema(available_kinds: Sequence[str]) -> dict[str, Any]:
     kinds = [kind for kind in LOOKUP_TOOL_KINDS if kind in wanted]
     if not kinds:
         raise ValueError("lookup_tool_schema needs at least one known lookup kind")
-    function = LOOKUP_TOOL_SCHEMA["function"]
-    parameters = function["parameters"]
+    parameters = LOOKUP_TOOL_SCHEMA["parameters"]
     properties = parameters["properties"]
     return {
-        "type": LOOKUP_TOOL_SCHEMA["type"],
-        "function": {
-            **function,
-            "description": function["description"] + LOOKUP_RUN_KINDS_SENTENCE,
-            "parameters": {
-                **parameters,
-                "properties": {
-                    **properties,
-                    "kind": {**properties["kind"], "enum": kinds},
-                },
+        **LOOKUP_TOOL_SCHEMA,
+        "description": LOOKUP_TOOL_SCHEMA["description"] + LOOKUP_RUN_KINDS_SENTENCE,
+        "parameters": {
+            **parameters,
+            "properties": {
+                **properties,
+                "kind": {**properties["kind"], "enum": kinds},
             },
         },
     }
@@ -602,25 +592,20 @@ SECTION_TURN_TOOL_NAMES: tuple[str, ...] = (
 #: Normal section turns: a read tool or the ready signal, at least one call.
 SECTION_TURN_TOOL_CHOICE: dict[str, Any] = {
     "type": "allowed_tools",
-    "allowed_tools": {
-        "mode": "required",
-        "tools": [
-            {"type": "function", "function": {"name": name}}
-            for name in SECTION_TURN_TOOL_NAMES
-        ],
-    },
+    "mode": "required",
+    "tools": [{"type": "function", "name": name} for name in SECTION_TURN_TOOL_NAMES],
 }
 
 #: The forced final section turn: ``emit_section`` by name.
 FORCE_EMIT_SECTION_TOOL_CHOICE: dict[str, Any] = {
     "type": "function",
-    "function": {"name": "emit_section"},
+    "name": "emit_section",
 }
 
 #: The repair: ``emit_repairs`` by name.
 FORCE_EMIT_REPAIRS_TOOL_CHOICE: dict[str, Any] = {
     "type": "function",
-    "function": {"name": "emit_repairs"},
+    "name": "emit_repairs",
 }
 
 
@@ -1274,7 +1259,7 @@ def build_sections_messages(
             plan. ``None`` preserves the historical prompt byte-for-byte.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     user = SECTIONS_USER_TEMPLATE.format(
         intent_json=json.dumps({"intent": intent}, ensure_ascii=False),
@@ -1376,7 +1361,7 @@ def build_section_prefix(seed: dict[str, Any]) -> list[dict[str, Any]]:
             "role": "user",
             "content": [
                 {
-                    "type": "text",
+                    "type": "input_text",
                     "text": SECTION_RUN_TEMPLATE.format(
                         run_json=json.dumps(
                             _section_run_payload(seed), ensure_ascii=False, sort_keys=True
@@ -1401,19 +1386,19 @@ def build_section_prefix(seed: dict[str, Any]) -> list[dict[str, Any]]:
 NOT_USED_TOOL_RESULT = "Not used: this call was not run in this turn. If it is still needed, make it again."  # noqa: E501
 
 
-def tool_history_messages(
+def tool_history_items(
     transcript: Sequence[ToolExchange],
     carried: Sequence[CarriedCall | None] | None = None,
 ) -> list[Any]:
-    """The tool exchanges so far, as request messages, in order.
+    """The tool exchanges so far, as request input items, in order.
 
-    An exchange with no carried entry is rebuilt: an assistant message holding
-    its one tool call (with a stable made-up call id) and a tool message holding
-    its result as JSON (JSON keeps control characters inert). The exchanges a
-    carried model turn produced (next to each other, the same ``turn``) are
-    instead sent as that turn itself, through
+    An exchange with no carried entry is rebuilt: a ``function_call`` item
+    holding its one tool call (with a stable made-up call id) and a
+    ``function_call_output`` item holding its result as JSON (JSON keeps control
+    characters inert). The exchanges a carried model turn produced (next to each
+    other, the same ``turn``) are instead sent as that turn itself, through
     :meth:`~policy_atlas.core.openai_client.CarriedTurn.with_results`: each call
-    the loop ran gets the same JSON text the rebuilt tool message would carry,
+    the loop ran gets the same JSON text the rebuilt result item would carry,
     and every call it did not run (``write_section`` or ``emit_section`` beside
     reads, an ignored extra) gets :data:`NOT_USED_TOOL_RESULT`.
 
@@ -1423,7 +1408,7 @@ def tool_history_messages(
             ``None`` to rebuild every exchange.
 
     Returns:
-        The messages, rebuilt ones as dicts and carried turns as entries the
+        The items, rebuilt ones as dicts and carried turns as entries the
         model-call module expands.
 
     Raises:
@@ -1432,35 +1417,28 @@ def tool_history_messages(
     links = list(carried) if carried is not None else [None] * len(transcript)
     if len(links) != len(transcript):
         raise ValueError("carried must hold one entry per transcript exchange")
-    messages: list[Any] = []
+    items: list[Any] = []
     index = 0
     while index < len(transcript):
         link = links[index]
         if link is None:
             call_id = f"call_{index}"
             exchange = transcript[index]
-            messages.append(
+            items.append(
                 {
-                    "role": "assistant",
-                    "tool_calls": [
-                        {
-                            "id": call_id,
-                            "type": "function",
-                            "function": {
-                                "name": exchange["tool"],
-                                "arguments": json.dumps(
-                                    exchange["arguments"], ensure_ascii=False, sort_keys=True
-                                ),
-                            },
-                        }
-                    ],
+                    "type": "function_call",
+                    "call_id": call_id,
+                    "name": exchange["tool"],
+                    "arguments": json.dumps(
+                        exchange["arguments"], ensure_ascii=False, sort_keys=True
+                    ),
                 }
             )
-            messages.append(
+            items.append(
                 {
-                    "role": "tool",
-                    "tool_call_id": call_id,
-                    "content": json.dumps(exchange["result"], ensure_ascii=False, sort_keys=True),
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": json.dumps(exchange["result"], ensure_ascii=False, sort_keys=True),
                 }
             )
             index += 1
@@ -1473,8 +1451,8 @@ def tool_history_messages(
                 transcript[index]["result"], ensure_ascii=False, sort_keys=True
             )
             index += 1
-        messages.append(link.turn.with_results(results))
-    return messages
+        items.append(link.turn.with_results(results))
+    return items
 
 
 def build_section_messages(
@@ -1488,7 +1466,7 @@ def build_section_messages(
     """Assemble the section-loop conversation for one turn.
 
     The conversation is rebuilt deterministically from the seed and the
-    executed tool exchanges (assistant tool-call + tool-result message pairs
+    executed tool exchanges (function-call + function-call-output item pairs
     with stable synthetic call ids), so backends stay stateless.
 
     Args:
@@ -1501,15 +1479,14 @@ def build_section_messages(
             final turn. Appends the write-turn message instead.
         carried: One entry per exchange: the model turn it came from, sent
             back in place of the rebuilt messages (see
-            :func:`tool_history_messages`). ``None`` rebuilds every exchange.
+            :func:`tool_history_items`). ``None`` rebuilds every exchange.
 
     Returns:
-        Chat messages ready for the completion: the prefix, then the
-        transcript exchanges, then (when writing) the write-turn or final-turn
-        message.
+        Input items ready for the request: the prefix, then the transcript
+        exchanges, then (when writing) the write-turn or final-turn message.
     """
     messages: list[Any] = build_section_prefix(seed)
-    messages.extend(tool_history_messages(transcript, carried))
+    messages.extend(tool_history_items(transcript, carried))
     if streamed:
         messages.append({"role": "user", "content": SECTION_WRITE_TURN_MESSAGE})
     elif force_emit:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 OPTION_SCREEN_PROMPT_VERSION = "option_screen_v1"
@@ -92,7 +92,7 @@ def build_option_screen_messages(
     mechanism: str,
     relatives_json: str,
     documents_json: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one batch's screen prompt.
 
     Args:
@@ -104,7 +104,7 @@ def build_option_screen_messages(
         documents_json: The batch's documents, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": OPTION_SCREEN_SYSTEM_PROMPT},

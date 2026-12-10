@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
@@ -140,7 +140,7 @@ class _Chained(_Analysts):
 def _place(bad_quote_for: str | None = None) -> StructuredResponder:
     """Each document with notes is placed ``strong`` on its first note's quote."""
 
-    def answer(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def answer(messages: list[EasyInputMessageParam]) -> BaseModel:
         documents = _data_after(messages, "and its notes with quotes and line numbers):")
         return OptionPlacementWire.model_validate(
             {
@@ -224,7 +224,7 @@ def test_a_chain_that_fails_its_check_gets_one_repair_and_failing_again_fails_th
     broken = _chain([])
     broken["links"][1]["target"] = "b9"  # a box the chain does not have
 
-    def still_broken(_messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def still_broken(_messages: list[EasyInputMessageParam]) -> BaseModel:
         return OptionChainRepairWire.model_validate(
             {"boxes": broken["boxes"], "links": broken["links"], "leap": "s3"}
         )
@@ -250,7 +250,7 @@ def test_a_repair_that_moves_the_critical_link_stores_no_reason_for_it(
     broken["links"][1]["target"] = "b9"  # a box the chain does not have
     fixed = _chain([])
 
-    def moved(_messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def moved(_messages: list[EasyInputMessageParam]) -> BaseModel:
         return OptionChainRepairWire.model_validate(
             {"boxes": fixed["boxes"], "links": fixed["links"], "leap": "s2"}
         )
@@ -271,7 +271,7 @@ def test_a_chain_left_with_only_form_problems_is_stored_with_them(
     skips["links"] = [{**skips["links"][0], "target": "b5", "documents": []}]
     skips["leap"] = "s1"
 
-    def unchanged(_messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def unchanged(_messages: list[EasyInputMessageParam]) -> BaseModel:
         return OptionChainRepairWire.model_validate(
             {"boxes": skips["boxes"], "links": skips["links"], "leap": "s1"}
         )
@@ -288,7 +288,7 @@ def test_a_chain_left_with_only_form_problems_is_stored_with_them(
 def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def placer(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def placer(messages: list[EasyInputMessageParam]) -> BaseModel:
         first = _data_after(messages, "and its notes with quotes and line numbers):")[0]["id"]
         return _place(bad_quote_for=first)(messages)
 
@@ -308,7 +308,7 @@ def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
 def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+    def read(messages: list[EasyInputMessageParam]) -> Any:
         """One note over the first two lines (or the one line) of the text sent."""
         wire, _ = StubReadsBackend().first_read(messages)
         text = str(messages[-1]["content"]).split("THE TEXT, with line numbers (data):", 1)[-1]
@@ -379,7 +379,7 @@ def test_every_chain_step_has_an_evidence_paragraph_that_stores_its_step(
 def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_their_steps(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def page(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = stub_option_page(messages)
         assert isinstance(wire, OptionPageWire)
         (evidence,) = [section for section in wire.sections if section.key == "evidence"]
@@ -387,7 +387,7 @@ def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_t
         failing.sentences[0].kind = "sourced"  # no citation: it fails and goes to repair
         return wire
 
-    def repair(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def repair(messages: list[EasyInputMessageParam]) -> BaseModel:
         return WrittenRepairWire.model_validate(
             {
                 "repaired": [
@@ -416,7 +416,7 @@ def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_t
 def test_a_page_that_misses_a_step_is_refused(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def misses(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def misses(messages: list[EasyInputMessageParam]) -> BaseModel:
         return stub_option_page(messages, skip_step="s2")
 
     backend = _Chained(answers={"page_write": misses})
@@ -564,7 +564,7 @@ class _HeadlineJudge(StubSynthesisBackend):
 def test_a_headline_that_fails_as_a_summary_of_the_key_findings_after_repair_is_not_shown(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def repair(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def repair(messages: list[EasyInputMessageParam]) -> BaseModel:
         items = _data_after(messages, "the section's sentences):")
         return SummaryRepairWire.model_validate(
             {
@@ -621,7 +621,7 @@ def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
 ) -> None:
     fact = "Youth unemployment rose by 99 percent last year."
 
-    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def page(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = stub_option_page(messages)
         assert isinstance(wire, OptionPageWire)
         wire.sections[1].paragraphs[0].sentences[0].text = fact
@@ -685,7 +685,7 @@ def test_a_preference_never_excludes_an_option(
 ) -> None:
     sent: list[dict[str, Any]] = []
 
-    def not_met(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def not_met(messages: list[EasyInputMessageParam]) -> BaseModel:
         sent.extend(
             json.loads(
                 _user_message(messages).split("the preference in the user's words):", 1)[1]
@@ -725,7 +725,7 @@ def test_the_default_transferability_preference_is_checked_at_assessment(
 ) -> None:
     sent: list[dict[str, Any]] = []
 
-    def record(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def record(messages: list[EasyInputMessageParam]) -> BaseModel:
         sent.extend(
             json.loads(
                 _user_message(messages).split("the preference in the user's words):", 1)[1]
@@ -747,7 +747,7 @@ def test_the_default_transferability_preference_is_checked_at_assessment(
 # --- the route ------------------------------------------------------------------------
 
 
-def _page_with_a_scheme(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _page_with_a_scheme(messages: list[EasyInputMessageParam]) -> BaseModel:
     """The stub page (no sentence cites anything) with one scheme row citing a held document."""
     wire = stub_option_page(messages)
     handle = sorted(set(_HANDLE.findall(_user_message(messages))))[0]
@@ -928,7 +928,7 @@ def test_the_option_screen_excludes_a_retracted_document_without_a_call(
 def test_a_planned_query_the_runner_would_refuse_is_dropped_and_its_lane_kept_empty(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
-    def plan(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def plan(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = _stub_option_step("option_search_plan", messages)
         assert isinstance(wire, OptionSearchPlanWire)
         dumped = wire.model_dump(mode="json")
@@ -1014,7 +1014,7 @@ def test_a_page_sentence_citing_a_held_baseline_document_passes_the_citation_che
 ) -> None:
     seeded: dict[str, uuid.UUID] = {}
 
-    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def page(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = stub_option_page(messages)
         assert isinstance(wire, OptionPageWire)
         sentence = wire.sections[1].paragraphs[0].sentences[0]

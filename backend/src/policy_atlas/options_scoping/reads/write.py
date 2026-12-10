@@ -62,7 +62,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol, cast
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
@@ -1116,7 +1116,7 @@ def write_sections[W: BaseModel](
     title: str,
     intent: str,
     sections: Sequence[tuple[str, str]],
-    messages: list[ChatCompletionMessageParam],
+    messages: list[EasyInputMessageParam],
     wire: type[W],
     step: str,
     repair_step: str,

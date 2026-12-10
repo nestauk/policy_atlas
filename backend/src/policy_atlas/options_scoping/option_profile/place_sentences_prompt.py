@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 PLACE_SENTENCES_PROMPT_VERSION = "place_sentences_v5"
@@ -205,7 +205,7 @@ def build_place_sentences_messages(
     plan: dict[str, Any],
     vocabulary: dict[str, list[str]],
     places: list[dict[str, Any]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one option's place-sentence call.
 
     Args:

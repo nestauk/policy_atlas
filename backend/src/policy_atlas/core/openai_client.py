@@ -6,13 +6,12 @@ answer (:func:`stream_turn`). The requests go to the OpenAI Responses endpoint
 (``client.responses``) on the route's address (Amazon Bedrock's OpenAI-compatible
 host on the Bedrock routes).
 
-In plain terms, call sites still write their requests in the older "chat
-completions" vocabulary (a list of ``messages``, ``tools`` in a nested
-``function`` block, ``response_format``, ``max_completion_tokens``). This module
-translates each request into the Responses vocabulary at the last moment, and
-reads the Responses answer back into the small result types below, so no call
-site needs to know which endpoint is used. Every request says ``store=False``:
-the provider keeps no copy of the input or the answer.
+In plain terms, call sites write their requests in the Responses vocabulary
+(``input`` items, ``reasoning``, ``text.format``, flat ``tools``,
+``max_output_tokens``). This module checks each request, adds the settings
+every request shares, and reads the Responses answer back into the small result
+types below. Every request says ``store=False``: the provider keeps no copy of
+the input or the answer.
 
 It also holds client construction from an explicit or environment API key, the
 request keyword arguments shared across call sites, and the stream decoders that
@@ -29,7 +28,7 @@ from typing import Any, Literal
 
 import openai
 from openai import OpenAI
-from openai.lib._parsing._completions import type_to_response_format_param
+from openai.lib._parsing._responses import type_to_text_format_param
 from posthog.ai.openai import OpenAI as PostHogOpenAI
 from pydantic import BaseModel
 
@@ -248,7 +247,7 @@ def resolve_openai_client(api_key: str | None, *, backend_name: str) -> OpenAI:
 
 
 def openai_kwargs(
-    model: str, *, reasoning_effort: str, prompt_cache: PromptCache, timeout_s: float
+    model: str, *, effort: str, prompt_cache: PromptCache, timeout_s: float
 ) -> dict[str, Any]:
     """Request keyword arguments shared by every model call site.
 
@@ -259,22 +258,22 @@ def openai_kwargs(
 
     Args:
         model: The model id for this call site's route step.
-        reasoning_effort: One of the route file's effort values.
+        effort: One of the route file's effort values, sent as
+            ``reasoning.effort``.
         prompt_cache: The step's prompt-cache mode (:data:`PromptCache`).
             ``"off"`` and ``"breakpoint"`` add the request body that turns
             automatic storing off (``"breakpoint"`` then stores only at the
-            breakpoint set on the messages, see :func:`with_system_breakpoint`);
+            breakpoint set on the input, see :func:`with_system_breakpoint`);
             ``"auto"`` adds nothing.
         timeout_s: Seconds this one request may take before the SDK gives up
             on it (sent as the SDK's per-request ``timeout`` option).
 
     Returns:
-        Chat-style keyword arguments for :func:`send_turn` / :func:`stream_turn`
-        (this module translates them for the Responses endpoint).
+        Request keyword arguments for :func:`send_turn` / :func:`stream_turn`.
     """
     kwargs: dict[str, Any] = {
         "model": model,
-        "reasoning_effort": reasoning_effort,
+        "reasoning": {"effort": effort},
         "timeout": timeout_s,
     }
     if prompt_cache in ("off", "breakpoint"):
@@ -288,24 +287,24 @@ def openai_kwargs(
     return kwargs
 
 
-def with_system_breakpoint(messages: list[Any]) -> list[Any]:
-    """Return the messages with a cache breakpoint on the first system message.
+def with_system_breakpoint(input: list[Any]) -> list[Any]:
+    """Return the input items with a cache breakpoint on the first system message.
 
     The breakpoint tells the provider to store and read only the prompt up to the
     end of the system message (the ``"breakpoint"`` mode). The first system
     message is rewritten into the content-part shape carrying the breakpoint;
-    every other message is passed through untouched. The caller's list and
-    message objects are never changed: a new list is returned.
+    every other item is passed through untouched. The caller's list and item
+    objects are never changed: a new list is returned.
 
     Args:
-        messages: Chat messages; the first ``system`` message must hold its text
-            as a plain string.
+        input: Input items; the first ``system`` message must hold its text as a
+            plain string.
 
     Returns:
         A new list with the first system message rewritten (or an unchanged copy
         when there is no system message).
     """
-    rewritten = list(messages)
+    rewritten = list(input)
     for index, message in enumerate(rewritten):
         if isinstance(message, Mapping) and message.get("role") == "system":
             if not isinstance(message.get("content"), str):
@@ -317,7 +316,7 @@ def with_system_breakpoint(messages: list[Any]) -> list[Any]:
                 "role": "system",
                 "content": [
                     {
-                        "type": "text",
+                        "type": "input_text",
                         "text": message["content"],
                         "prompt_cache_breakpoint": {"mode": "explicit"},
                     }
@@ -330,12 +329,12 @@ def with_system_breakpoint(messages: list[Any]) -> list[Any]:
 def parse_structured[T: BaseModel](
     client: Any,
     *,
-    messages: list[Any],
-    response_format: type[T],
+    input: list[Any],
+    text_format: type[T],
     usage_event: str,
     label: str,
     model: str,
-    reasoning_effort: str,
+    effort: str,
     prompt_cache: PromptCache,
     timeout_s: float,
     stream: bool = False,
@@ -346,19 +345,20 @@ def parse_structured[T: BaseModel](
     Shared by every live backend that asks for a structured answer: the
     request, usage logging and the no-answer / not-parsed raises are identical
     across call sites; only the model, extra request keyword arguments, answer
-    schema and error label vary. The answer schema sent is the strict JSON schema
-    the OpenAI SDK derives from ``response_format`` (same name, same body, strict).
+    schema and error label vary. The answer schema sent (``text.format``) is the
+    strict JSON schema the OpenAI SDK derives from ``text_format`` (same name,
+    same body, strict).
 
     Args:
         client: The OpenAI client.
-        messages: Chat messages for the call.
-        response_format: The pydantic wire type to parse into.
+        input: Input items for the call.
+        text_format: The pydantic wire type to parse into.
         usage_event: structlog event name for usage logging.
         label: Human-readable call label used in guard error messages.
         model: The model id for this call site's route step.
-        reasoning_effort: The step's effort (``route().effort_for(step)``).
+        effort: The step's effort (``route().effort_for(step)``).
         prompt_cache: The step's prompt-cache mode (:data:`PromptCache`);
-            ``"breakpoint"`` sends the messages through
+            ``"breakpoint"`` sends the input through
             :func:`with_system_breakpoint`.
         timeout_s: The step's request timeout (``route().timeout_for(step)``).
             On a streamed call it bounds the wait between two pieces of the
@@ -368,8 +368,8 @@ def parse_structured[T: BaseModel](
             keeps the connection busy while it is written, and a request that
             goes silent is given up after ``timeout_s`` instead of holding the
             call for the whole answer's time. The request is otherwise the same.
-        **parse_kwargs: Additional chat-style request keyword arguments
-            (``max_completion_tokens``, ...).
+        **parse_kwargs: Additional request keyword arguments
+            (``max_output_tokens``, ...).
 
     Returns:
         The parsed structured output plus provider-neutral token usage.
@@ -390,12 +390,12 @@ def parse_structured[T: BaseModel](
             text to parse.
         pydantic.ValidationError: If the answer text does not fit the class.
     """
-    request = _responses_request(
-        messages=with_system_breakpoint(messages) if prompt_cache == "breakpoint" else messages,
-        response_format=type_to_response_format_param(response_format),
+    request = _provider_request(
+        input=with_system_breakpoint(input) if prompt_cache == "breakpoint" else input,
+        text={"format": type_to_text_format_param(text_format)},
         **openai_kwargs(
             model,
-            reasoning_effort=reasoning_effort,
+            effort=effort,
             prompt_cache=prompt_cache,
             timeout_s=timeout_s,
         ),
@@ -405,7 +405,7 @@ def parse_structured[T: BaseModel](
         text, usage = _streamed_text(client, request, usage_event=usage_event, label=label)
         if not text:
             raise RuntimeError(f"OpenAI {label} response was not parsed.")
-        return response_format.model_validate_json(text), usage
+        return text_format.model_validate_json(text), usage
     response = _create(client, **request)
     usage = token_usage_from_provider(getattr(response, "usage", None))
     log_usage(usage_event, usage)
@@ -415,7 +415,7 @@ def parse_structured[T: BaseModel](
     text = _output_text(response)
     if not text:
         raise RuntimeError(f"OpenAI {label} response was not parsed.")
-    return response_format.model_validate_json(text), usage
+    return text_format.model_validate_json(text), usage
 
 
 def _streamed_text(
@@ -442,11 +442,11 @@ def traced_parse[T: BaseModel](
     client: Any,
     langfuse_client: Any,
     *,
-    messages: list[Any],
-    response_format: type[T],
+    input: list[Any],
+    text_format: type[T],
     model: str,
     step: str,
-    reasoning_effort: str,
+    effort: str,
     timeout_s: float,
     max_output_tokens: int,
     usage_event: str,
@@ -465,20 +465,20 @@ def traced_parse[T: BaseModel](
     timeout or a passing provider failure is tried again, up to
     ``MODEL_CALL_ATTEMPTS`` attempts (three today),
     and each attempt is its own generation carrying the step, the attempt number and a shared
-    call id. The successful attempt's span records the messages, the parsed
+    call id. The successful attempt's span records the input messages, the parsed
     output, the model, the prompt version, any extra metadata and the token
     usage (``usage_details``, so Langfuse can price the call).
 
     Args:
         client: The OpenAI client.
         langfuse_client: Langfuse client, or ``None`` for no tracing.
-        messages: Chat messages for the call.
-        response_format: The pydantic wire type to parse into.
+        input: Input items for the call.
+        text_format: The pydantic wire type to parse into.
         model: Model id.
         step: The route step name (recorded on every attempt's generation).
-        reasoning_effort: The step's effort (``route().effort_for(step)``).
+        effort: The step's effort (``route().effort_for(step)``).
         timeout_s: The step's request timeout (``route().timeout_for(step)``).
-        max_output_tokens: Completion token cap.
+        max_output_tokens: Output token cap.
         usage_event: structlog event name for usage logging.
         label: Call label used in guard error messages.
         name: Static Langfuse observation name.
@@ -508,16 +508,16 @@ def traced_parse[T: BaseModel](
     def _call() -> UsageResult[T]:
         parsed, usage = parse_structured(
             client,
-            messages=messages,
-            response_format=response_format,
+            input=input,
+            text_format=text_format,
             usage_event=usage_event,
             label=label,
             model=model,
-            reasoning_effort=reasoning_effort,
+            effort=effort,
             prompt_cache=prompt_cache,
             timeout_s=timeout_s,
             stream=stream,
-            max_completion_tokens=max_output_tokens,
+            max_output_tokens=max_output_tokens,
         )
         return (clean(parsed) if clean is not None else parsed), usage
 
@@ -528,7 +528,7 @@ def traced_parse[T: BaseModel](
             output=parsed.model_dump(),
             metadata={
                 "prompt_version": prompt_version,
-                "reasoning_effort": reasoning_effort,
+                "reasoning_effort": effort,
                 "prompt_cache": prompt_cache,
                 **({"streamed": True} if stream else {}),
                 **(metadata or {}),
@@ -542,26 +542,24 @@ def traced_parse[T: BaseModel](
         step=step,
         call=_call,
         session_id=session_id,
-        before=lambda span: span.update(input={"messages": messages}, model=model),
+        before=lambda span: span.update(input={"messages": chat_style(input)}, model=model),
         update=_update,
     )
 
 
-#: The request keys a call site may pass to :func:`send_turn` and :func:`stream_turn`:
-#: exactly the chat-style keyword arguments the sites build.
+#: The request keys a call site may pass to :func:`send_turn` and :func:`stream_turn`.
 _REQUEST_KEYS = frozenset(
     {
         "model",
-        "messages",
-        "reasoning_effort",
+        "input",
+        "reasoning",
         "timeout",
         "extra_body",
         "tools",
         "tool_choice",
         "parallel_tool_calls",
-        "response_format",
-        "max_completion_tokens",
-        "stream_options",
+        "text",
+        "max_output_tokens",
         # Added by :func:`openai_kwargs` only when PostHog is configured, and read
         # (then removed) by the PostHog client wrapper; the provider never sees them.
         "posthog_distinct_id",
@@ -580,59 +578,40 @@ def _check_request(request: Mapping[str, Any]) -> None:
     unknown_extra = sorted(set(request.get("extra_body") or {}) - {"prompt_cache_options"})
     if unknown_extra:
         raise TypeError(f"Unknown model request extra_body key(s): {', '.join(unknown_extra)}")
+    for tool in request.get("tools") or ():
+        # The endpoint reads a missing ``strict`` as true, so every tool states it.
+        if "strict" not in tool:
+            raise TypeError(f"Model request tool {tool.get('name')!r} does not state strict")
 
 
-def _responses_request(**request: Any) -> dict[str, Any]:
-    """Translate one chat-style request into ``client.responses.create`` arguments.
+def _provider_request(**request: Any) -> dict[str, Any]:
+    """Check one request and add what every ``client.responses.create`` call sends.
 
-    In plain terms: the call sites speak the chat-completions vocabulary; the
-    provider is asked through the Responses endpoint. Each key maps one to one
-    (``messages`` to ``input``, ``reasoning_effort`` to ``reasoning.effort``,
-    ``max_completion_tokens`` to ``max_output_tokens``, ``response_format`` to
-    ``text.format``; tools and tool choices are flattened). ``extra_body`` (the
-    prompt-cache options) and ``timeout`` pass through unchanged and
-    ``stream_options`` is dropped (Responses always sends usage on its last
-    event). ``store=False`` is always added, so the provider keeps no copy.
-
-    A :class:`CarriedTurn` in ``messages`` (from :meth:`CarriedTurn.with_results`)
+    ``store=False`` is always added, so the provider keeps no copy. A
+    :class:`CarriedTurn` in ``input`` (from :meth:`CarriedTurn.with_results`)
     becomes its items in place: an earlier turn's own output items followed by
     one ``function_call_output`` per tool call. A request with tools and an
     effort above ``"none"`` also asks for the model's reasoning back
     (``include=["reasoning.encrypted_content"]``), so a later turn can carry it.
+    Every other key goes out as the call site wrote it.
 
     Raises:
         TypeError: If the request holds an unknown key (in ``extra_body``, any
-            key but ``prompt_cache_options``), or a message, content part, tool
-            or tool choice of a kind this translation does not know.
-        ValueError: If a carried turn in ``messages`` has a tool call with no
+            key but ``prompt_cache_options``), or a tool that does not state
+            ``strict``.
+        ValueError: If a carried turn in ``input`` has a tool call with no
             result (it did not go through :meth:`CarriedTurn.with_results`).
     """
     _check_request(request)
-    out: dict[str, Any] = {"store": False}
-    for key, value in request.items():
-        if key == "messages":
-            out["input"] = [
-                item
-                for message in value
-                for item in (
-                    _answered_items(message)
-                    if isinstance(message, CarriedTurn)
-                    else _input_items(message)
-                )
-            ]
-        elif key == "reasoning_effort":
-            out["reasoning"] = {"effort": value}
-        elif key == "max_completion_tokens":
-            out["max_output_tokens"] = value
-        elif key == "tools":
-            out["tools"] = [_flat_tool(tool) for tool in value]
-        elif key == "tool_choice":
-            out["tool_choice"] = _flat_tool_choice(value)
-        elif key == "response_format":
-            out["text"] = {"format": _text_format(value)}
-        elif key != "stream_options":
-            out[key] = value
-    if request.get("tools") and request.get("reasoning_effort") not in (None, "none"):
+    out: dict[str, Any] = {**request, "store": False}
+    if "input" in request:
+        out["input"] = [
+            item
+            for entry in request["input"]
+            for item in (_answered_items(entry) if isinstance(entry, CarriedTurn) else (entry,))
+        ]
+    effort = (request.get("reasoning") or {}).get("effort")
+    if request.get("tools") and effort not in (None, "none"):
         # The provider hands back the model's reasoning (encrypted) only when
         # asked, and with ``store=False`` it is the only way to carry it on.
         out["include"] = ["reasoning.encrypted_content"]
@@ -650,94 +629,65 @@ def _answered_items(turn: CarriedTurn) -> tuple[dict[str, Any], ...]:
     return turn.items
 
 
-def _input_items(message: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """One chat message as Responses input items (a message, tool calls, a tool result)."""
-    role = message.get("role")
-    if role == "tool":
-        return [
-            {
-                "type": "function_call_output",
-                "call_id": message["tool_call_id"],
-                "output": _require_str(message.get("content"), "a tool message's content"),
-            }
-        ]
-    if role not in ("system", "user", "assistant"):
-        raise TypeError(f"Unknown message role for the Responses endpoint: {role!r}")
-    items: list[dict[str, Any]] = []
-    content = message.get("content")
-    if content is not None:
-        if not isinstance(content, str):
-            content = [_content_part(part, role=role) for part in content]
-        items.append({"role": role, "content": content})
-    for call in message.get("tool_calls") or ():
-        function = call["function"]
-        items.append(
-            {
-                "type": "function_call",
-                "call_id": call["id"],
-                "name": function["name"],
-                "arguments": function["arguments"],
-            }
-        )
-    return items
+def chat_style(input: list[Any]) -> list[Any]:
+    """Input items as the chat-style messages Langfuse traces have always recorded.
+
+    In plain terms: requests are written in the Responses vocabulary, but a
+    trace's ``messages`` keep their older shape so traces stay comparable over
+    time. A ``function_call`` item becomes an assistant message holding that one
+    tool call, a ``function_call_output`` item becomes a ``tool`` message, an
+    ``input_text`` / ``output_text`` content part becomes a ``text`` part (its
+    other keys kept) and an ``input_image`` part an ``image_url`` part. Every
+    other item is passed through unchanged.
+
+    Args:
+        input: Input items as sent (never carried turns: traces record the
+            rebuilt copy).
+
+    Returns:
+        A new list of chat-style messages.
+    """
+    messages: list[Any] = []
+    for item in input:
+        kind = item.get("type") if isinstance(item, Mapping) else None
+        if kind == "function_call":
+            messages.append(
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "id": item["call_id"],
+                            "type": "function",
+                            "function": {"name": item["name"], "arguments": item["arguments"]},
+                        }
+                    ],
+                }
+            )
+        elif kind == "function_call_output":
+            messages.append(
+                {"role": "tool", "tool_call_id": item["call_id"], "content": item["output"]}
+            )
+        elif isinstance(item, Mapping) and isinstance(item.get("content"), list):
+            messages.append(
+                {
+                    **item,
+                    "content": [_chat_style_part(part) for part in item["content"]],
+                }
+            )
+        else:
+            messages.append(item)
+    return messages
 
 
-def _content_part(part: Mapping[str, Any], *, role: str) -> dict[str, Any]:
+def _chat_style_part(part: Mapping[str, Any]) -> Any:
     kind = part.get("type")
-    if kind == "text":
-        # Every other key (the prompt-cache breakpoint) stays on the same part.
-        return {**part, "type": "output_text" if role == "assistant" else "input_text"}
-    if kind == "image_url":
-        image = part["image_url"]
-        # "auto" is the chat-completions default detail when a part names none.
-        detail = image.get("detail", "auto")
-        return {"type": "input_image", "image_url": image["url"], "detail": detail}
-    raise TypeError(f"Unknown message content part for the Responses endpoint: {kind!r}")
-
-
-def _flat_tool(tool: Mapping[str, Any]) -> dict[str, Any]:
-    if tool.get("type") != "function":
-        raise TypeError(f"Unknown tool type for the Responses endpoint: {tool.get('type')!r}")
-    function = tool["function"]
-    flat: dict[str, Any] = {"type": "function", "name": function["name"]}
-    if "description" in function:
-        flat["description"] = function["description"]
-    flat["parameters"] = function.get("parameters")
-    # Stated every time: the endpoint reads a missing ``strict`` as true.
-    flat["strict"] = bool(function.get("strict", False))
-    return flat
-
-
-def _flat_tool_choice(choice: Any) -> Any:
-    if isinstance(choice, str):
-        return choice
-    kind = choice.get("type")
-    if kind == "function":
-        return {"type": "function", "name": choice["function"]["name"]}
-    if kind == "allowed_tools":
-        allowed = choice["allowed_tools"]
-        return {
-            "type": "allowed_tools",
-            "mode": allowed["mode"],
-            "tools": [
-                {"type": "function", "name": tool["function"]["name"]} for tool in allowed["tools"]
-            ],
-        }
-    raise TypeError(f"Unknown tool choice for the Responses endpoint: {kind!r}")
-
-
-def _text_format(response_format: Any) -> dict[str, Any]:
-    if response_format.get("type") != "json_schema":
-        raise TypeError(
-            f"Unknown response format for the Responses endpoint: {response_format.get('type')!r}"
-        )
-    return {"type": "json_schema", **response_format["json_schema"]}
-
-
-def _require_str(value: Any, what: str) -> str:
-    if not isinstance(value, str):
-        raise TypeError(f"{what} must be text, not {type(value).__name__}")
-    return value
+    if kind in ("input_text", "output_text"):
+        return {**part, "type": "text"}
+    if kind == "input_image":
+        # A chat-style part that named no detail was sent as "auto".
+        detail = {} if part.get("detail") == "auto" else {"detail": part.get("detail")}
+        return {"type": "image_url", "image_url": {"url": part["image_url"], **detail}}
+    return part
 
 
 def _output_text(response: Any) -> str:
@@ -804,8 +754,8 @@ class CarriedTurn:
 
         Returns:
             The turn's items followed by one ``function_call_output`` per call,
-            to put in a later request's ``messages`` list where the rebuilt
-            messages of this turn would have gone. A turn whose calls have no
+            to put in a later request's ``input`` list where the rebuilt
+            items of this turn would have gone. A turn whose calls have no
             results cannot be sent.
 
         Raises:
@@ -955,18 +905,17 @@ class TextStream:
 def send_turn(client: Any, *, label: str, **request: Any) -> ModelTurn:
     """Send one model request and read its text, tool calls and token usage.
 
-    The request is translated for the Responses endpoint (see the module
-    docstring) and otherwise goes out as the call site built it; the site
-    applies any prompt-cache breakpoint itself.
+    The request goes out as the call site built it, plus ``store=False`` and
+    the other settings :func:`_provider_request` adds; the site applies any
+    prompt-cache breakpoint itself.
 
     Args:
         client: The OpenAI client.
         label: Human-readable call label.
-        **request: The chat-style keyword arguments the site builds
-            (``model``, ``messages``, ``reasoning_effort``, ``timeout``,
-            ``extra_body``, and where used ``tools``, ``tool_choice``,
-            ``parallel_tool_calls``, ``response_format``,
-            ``max_completion_tokens``, ``stream_options``).
+        **request: The Responses keyword arguments the site builds
+            (``model``, ``input``, ``reasoning``, ``timeout``, ``extra_body``,
+            and where used ``tools``, ``tool_choice``, ``parallel_tool_calls``,
+            ``text``, ``max_output_tokens``).
 
     Returns:
         The answer's text, tool calls and token usage.
@@ -980,7 +929,7 @@ def send_turn(client: Any, *, label: str, **request: Any) -> ModelTurn:
         openai.APIError: If the provider failed the answer.
         RuntimeError: If the response holds no output at all.
     """
-    response = _create(client, **_responses_request(**request))
+    response = _create(client, **_provider_request(**request))
     usage = token_usage_from_provider(getattr(response, "usage", None))
     output = getattr(response, "output", None) or ()
     turn = ModelTurn(
@@ -1006,7 +955,7 @@ def send_turn(client: Any, *, label: str, **request: Any) -> ModelTurn:
 def stream_turn(client: Any, *, label: str, **request: Any) -> TextStream:
     """Send one model request as a stream.
 
-    The request is translated as in :func:`send_turn`, plus ``stream=True``.
+    The request is completed as in :func:`send_turn`, plus ``stream=True``.
 
     Args:
         client: The OpenAI client.
@@ -1019,7 +968,7 @@ def stream_turn(client: Any, *, label: str, **request: Any) -> TextStream:
     Raises:
         TypeError: If the request holds an unknown key (``stream`` included).
     """
-    return TextStream(_create(client, stream=True, **_responses_request(**request)), label=label)
+    return TextStream(_create(client, stream=True, **_provider_request(**request)), label=label)
 
 
 _SIMPLE_ESCAPES = {

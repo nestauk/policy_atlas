@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
@@ -93,7 +93,7 @@ class _Job:
     title: str
     document: DocumentText
     sent: int
-    messages: list[ChatCompletionMessageParam]
+    messages: list[EasyInputMessageParam]
 
 
 @dataclass
@@ -186,7 +186,7 @@ def _text(value: Any, absent: str) -> str:
 
 
 def _call(
-    backend: ReadsBackend, messages: list[ChatCompletionMessageParam]
+    backend: ReadsBackend, messages: list[EasyInputMessageParam]
 ) -> CallOutcome[FirstReadWire]:
     def once() -> UsageResult[FirstReadWire]:
         with limits.slots("read"):

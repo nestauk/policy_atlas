@@ -348,7 +348,7 @@ def test_scoping_chat_answers_from_a_document_with_no_vectors(engine: Engine) ->
         assert payload.stripped == []
         # The model was offered the document tools, not the passage search,
         # and told how to read with them.
-        offered = {tool["function"]["name"] for tool in backend.offered[0]}
+        offered = {tool["name"] for tool in backend.offered[0]}
         assert {"catalogue", "document_notes", "search_text", "read_lines"} <= offered
         assert "search_chunks" not in offered
         assert backend.system[0].endswith(CHAT_SCOPING_TOOLS_NOTE)

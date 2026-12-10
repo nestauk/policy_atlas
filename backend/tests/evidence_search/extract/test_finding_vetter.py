@@ -770,5 +770,5 @@ def test_openai_junk_judge_backend_passes_model_and_reasoning_effort(
     assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
     [kwargs] = calls
     assert kwargs["model"] == FINDING_VETTER_MODEL
-    assert kwargs["reasoning_effort"] == "medium"  # task 056 P5: medium
-    assert kwargs["reasoning_effort"] == FINDING_VETTER_EFFORT
+    assert kwargs["effort"] == "medium"  # task 056 P5: medium
+    assert kwargs["effort"] == FINDING_VETTER_EFFORT

@@ -66,7 +66,7 @@ def test_generate_queries_passes_model_and_returns_parsed_wire(
     [kwargs] = calls
     assert kwargs["model"] == SEARCH_QUERIES_MODEL
     assert kwargs["model"] == "gpt-6-luna"
-    assert kwargs["response_format"] is SearchQueriesWire
+    assert kwargs["text_format"] is SearchQueriesWire
 
 
 def test_generate_queries_raises_on_no_choices() -> None:

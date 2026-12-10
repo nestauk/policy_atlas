@@ -112,7 +112,7 @@ def use_settings(
 
     Args:
         model: OpenAI model id.
-        effort: Optional ``reasoning_effort``. None leaves the call as in production.
+        effort: Optional ``effort``. None leaves the call as in production.
         system_prompt: Optional file holding a replacement stage-1 system
             prompt. None keeps the production ``screen_v4`` text.
 
@@ -132,7 +132,7 @@ def use_settings(
     product_backend.parse_structured = _PRODUCTION["parse"]
     if effort is not None:
         product_backend.parse_structured = functools.partial(
-            _PRODUCTION["parse"], reasoning_effort=effort
+            _PRODUCTION["parse"], effort=effort
         )
     return label
 
