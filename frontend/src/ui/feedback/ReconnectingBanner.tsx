@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 
+import { useNetworkBlocked } from "../../api/networkBlocked";
 import { cn } from "../brand/cn";
 import type { RunStreamState } from "../../store/types";
+
+/** The connection notice while the firewall blocks this browser. */
+export const BLOCKED_CONNECTION_LINE = "Too many requests from your network. Policy Atlas will reconnect by itself.";
 
 /** Live-stream disconnect signal, with a stale-data warning after 30
  *  seconds. Only a lapsed connection (`"reconnecting"`) shows the banner —
@@ -14,7 +18,8 @@ export function ReconnectingBanner({
   connectionStatus: RunStreamState["connectionStatus"];
   className?: string;
 }) {
-  if (connectionStatus !== "reconnecting") return null;
+  const blocked = useNetworkBlocked();
+  if (connectionStatus !== "reconnecting" && !blocked) return null;
   return <ReconnectingContent className={className} />;
 }
 
@@ -28,6 +33,8 @@ export function ReconnectingBanner({
  */
 export function ReconnectingContent({ className }: { className?: string }) {
   const [stale, setStale] = useState(false);
+  // One notice at a time: a block first, then the reconnect.
+  const blocked = useNetworkBlocked();
 
   useEffect(() => {
     const timer = window.setTimeout(() => setStale(true), 30_000);
@@ -42,7 +49,9 @@ export function ReconnectingContent({ className }: { className?: string }) {
         className,
       )}
     >
-      Reconnecting to live updates…{stale ? " Updates may be stale." : ""}
+      {blocked
+        ? BLOCKED_CONNECTION_LINE
+        : `Reconnecting to live updates…${stale ? " Updates may be stale." : ""}`}
     </div>
   );
 }

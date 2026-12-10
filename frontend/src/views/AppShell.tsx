@@ -41,6 +41,7 @@ import { ToastProvider, useToast } from "../ui/radix/Toast";
 import { TooltipProvider } from "../ui/radix/Tooltip";
 import { NameMenu, useAddToProjectStep } from "./NameMenu";
 import { useForgetReportExpandOnLeave } from "./ArtefactOutline";
+import { runInProgress } from "../ui/brand/taskStatus";
 
 /**
  * The task header's left side: the name at
@@ -292,7 +293,7 @@ function ShellPlanPanel({ taskId }: { taskId: string }) {
         placement="side"
         readOnly
         closing={plan.closing}
-        runActive={status === "running" || status === "paused"}
+        runActive={runInProgress(status)}
         onClose={plan.closePlan}
         overlay={{}}
         onOverlayChange={() => undefined}

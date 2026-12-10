@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceView } from "./WorkspaceView";
 
@@ -21,7 +21,7 @@ import { WorkspaceView } from "./WorkspaceView";
  * each is covered thoroughly in its own file — so this proves the wiring:
  * which pane is mounted, and what ownership it is handed.
  */
-const taskState = vi.hoisted(() => ({ isOwner: true, runStatus: "succeeded" as string | undefined }));
+const taskState = vi.hoisted(() => ({ isOwner: true, runStatus: "succeeded" as string | undefined, gone: false }));
 const state = vi.hoisted(() => ({
   create: vi.fn(async () => ({ id: "c-new" })),
   archive: vi.fn(),
@@ -52,8 +52,9 @@ vi.mock("../api/queries", () => ({
       is_owner: taskState.isOwner,
       latest_run: null,
     },
-    isError: false,
-    error: null,
+    // Access ended on the stream: the task's read, read again, answers 404.
+    isError: taskState.gone,
+    error: taskState.gone ? { status: 404 } : null,
   }),
   useConversations: (_taskId: string, query: { status?: string; kind?: string }) => ({
     data: {
@@ -320,5 +321,17 @@ describe("WorkspaceView — the Agent tab is two columns (038 V8, owner ruling 2
     expect(screen.getByTestId("task_agent-pane-is-owner")).toHaveTextContent("false");
     await user.click(screen.getByRole("button", { name: "Open plan (test)" }));
     expect(screen.getByTestId("plan-document-read-only")).toHaveTextContent("true");
+  });
+});
+
+describe("WorkspaceView when access to the task ends", () => {
+  afterEach(() => {
+    taskState.gone = false;
+  });
+
+  it("shows what a reload would: the task is unavailable", () => {
+    taskState.gone = true;
+    renderAtAgentTab();
+    expect(screen.getByRole("heading", { name: "This task is unavailable" })).toBeInTheDocument();
   });
 });

@@ -275,6 +275,9 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
               : {}),
           ...(pausedAt !== undefined ? { pausedAt } : {}),
           ...(pausedMs > 0 ? { pausedMs } : {}),
+          ...(frame.status === "queued"
+            ? { queuedAt: sameRun && current.status === "queued" && current.queuedAt !== undefined ? current.queuedAt : frame.occurred_at }
+            : {}),
         },
         runs: { ...base.runs, [frame.capability_run_id]: frame.status },
         stages: isNewRun ? [] : base.stages,
@@ -299,7 +302,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
       // A run whose worker was lost goes on: it is running again.
       const runs = { ...base.runs, [frame.capability_run_id]: "running" as const };
       if (base.run?.id !== frame.capability_run_id) return { ...base, runs };
-      const run = { ...base.run, status: "running" as const };
+      const run = { ...base.run, status: "running" as const, resumes: [...(base.run.resumes ?? []), frame.stage ?? null] };
       delete run.endedAt;
       return { ...base, run, runs };
     }

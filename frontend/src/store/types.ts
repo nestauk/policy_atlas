@@ -37,6 +37,13 @@ interface RunRef {
   /** Milliseconds this run has spent paused in earlier check-ins. The timer
    *  leaves them out: it counts the time the run worked. */
   pausedMs?: number;
+  /** When the run last began to wait to start (`queued`): set only while it
+   *  waits, so a wait that started before a reload is still measured from
+   *  its start. */
+  queuedAt?: string;
+  /** The step each resume of this run continued from (`run.resumed`), in
+   *  order; `null` when the server did not name it. */
+  resumes?: (string | null)[];
 }
 
 /** One entry in the resolved-decisions log (a `checkin.resolved` frame,

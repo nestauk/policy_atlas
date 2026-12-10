@@ -2,7 +2,7 @@ import { PaperclipIcon } from "../../ui/brand/icons";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { UPLOAD_MESSAGE, uploadMessage, useTocUpload, useTocUploading } from "../../api/mutations";
+import { UPLOAD_MESSAGE, uploadMessage, useCancelRun, useStopsAsked, useTocUpload, useTocUploading } from "../../api/mutations";
 import { useCheckIns, useDecisions, useFunnel, usePlan, useRuns, useTask, useToc, useTocUploadFile, useTocUploads } from "../../api/queries";
 import { useComposerSeed } from "../../lib/composerSeed";
 import { scrub } from "../../lib/scrub";
@@ -29,7 +29,7 @@ import type {
 } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
-import { conflictSentences, errorCode, isConflictCode } from "../../lib/errors";
+import { actionFailedNotice, errorCode } from "../../lib/errors";
 import { ReauthRedirect, ReconnectingBanner } from "../../ui/feedback";
 import { Arrival, ArrivalProvider, useFirstPaintDone } from "../../ui/motion/arrivals";
 import { prefersReducedMotion } from "../../ui/motion/motion";
@@ -59,6 +59,7 @@ import { TocCodeText } from "../toc/codeLinks";
 import { CitationMarker } from "../toc/Documents";
 import { AttachFileButton, UploadPreview } from "../toc/uploads";
 import { ExternalLink } from "../../ui/brand/ExternalLink";
+import { runInProgress } from "../../ui/brand/taskStatus";
 
 /** The server page-size cap; one task_agent conversation fits comfortably. */
 const TRANSCRIPT_PAGE_SIZE = 200;
@@ -217,7 +218,7 @@ export function taskAgentComposerPlaceholder(
   if (atScopingGate) {
     return "Question the baseline…";
   }
-  if (runStatus === "running" || runStatus === "paused") {
+  if (runInProgress(runStatus)) {
     return "Replanning unlocks when this run finishes.";
   }
   // With a longlist and nothing running, the thread takes the
@@ -726,9 +727,10 @@ function InFlightTurn({
       {turn.status === "failed" && (
         <Arrival arrivalId={`failed:${turn.clientTurnId}`} className="mr-8 border border-line bg-paper px-3.5 py-2.5">
           <p className="text-body text-ink">
-            {isConflictCode(turn.errorCode)
-              ? conflictSentences[turn.errorCode]
-              : "That turn couldn't be processed. Your draft so far is unchanged."}
+            {actionFailedNotice(
+              { code: turn.errorCode, status: turn.errorStatus },
+              "That turn couldn't be processed. Your draft so far is unchanged.",
+            )}
           </p>
           {turn.errorCode === "stale_turn" || turn.errorCode === "already_answered" ? (
             // Retrying the same client_turn_id can never clear a
@@ -955,7 +957,7 @@ export function TaskAgentPane({
   );
   const streaming = transcript.isSubmitting;
 
-  const runActive = runStatus === "running" || runStatus === "paused";
+  const runActive = runInProgress(runStatus);
   // A scoping walk parked on the baseline gate keeps the
   // thread open — the turn route accepts a question or a decision at exactly
   // this pause. The fence stays for every Evidence search check-in and for a
@@ -1032,6 +1034,20 @@ export function TaskAgentPane({
     isToc &&
     waitsForCheck(stream.run, stream.stages, liveRead?.toc_walk, liveRunId !== undefined && tocChain.joined.has(liveRunId), nowMs);
 
+  // Stop, for the owner, until a stop is asked: a running run then finishes
+  // its step, and the run status bar says so.
+  const cancel = useCancelRun(taskId);
+  const stopsAsked = useStopsAsked(taskId);
+  const stopAsked = liveRunId !== undefined && stopsAsked.has(liveRunId);
+  const stop =
+    isOwner && liveRunId !== undefined && runInProgress(stream.run?.status) && !stopAsked
+      ? {
+          onStop: () => cancel.mutate(liveRunId),
+          busy: cancel.isPending,
+          notice: cancel.isError ? actionFailedNotice(cancel.error, "The run could not be stopped. Try again.") : null,
+        }
+      : undefined;
+
   // The run trace: the one place the live run
   // shows, in the Agent tab and the sidebar alike.
   const liveTrace =
@@ -1056,6 +1072,9 @@ export function TaskAgentPane({
         onSeePlan={onReviewPlan}
         streamOpen={stream.connectionStatus === "connected"}
         awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
+        stop={stop}
+        stoppedByYou={stopAsked}
+        resumes={stream.run.resumes}
       />
     );
   // The thread's block the live card stands in: its own walk's, or, for a
@@ -1297,7 +1316,9 @@ export function TaskAgentPane({
         )}
         {upload.isError && (
           <p role="alert" className="mr-8 text-lead text-red">
-            {(upload.error as Error | null)?.message ?? "The file couldn't be read. Try again."}
+            {actionFailedNotice(upload.error, (upload.error as Error | null)?.message ?? "The file couldn't be read. Try again.", {
+              lost: "The diagram could not be read. Upload it again.",
+            })}
           </p>
         )}
 

@@ -70,6 +70,7 @@ import { formatCount } from "../lib/format";
 import { LIST_CONTROL_CLASS, ListEmpty, ListError } from "../ui/brand/list/ListStates";
 import { ListFootRow, Pagination } from "../ui/brand/list/ListFoot";
 import { ExternalLink } from "../ui/brand/ExternalLink";
+import { runInProgress } from "../ui/brand/taskStatus";
 
 const STATUS_FILTERS = [
   { key: "all", label: "All" },
@@ -104,7 +105,7 @@ export function SourcesView() {
   const screened = stream.run !== null
     ? isFinished(stream.run.status) ||
       stream.stages.some((entry) => entry.stage === "screen" && entry.status === "completed")
-    : task.data?.latest_run?.status !== "running" && task.data?.latest_run?.status !== "paused";
+    : !runInProgress(task.data?.latest_run?.status);
   const statusFilter =
     STATUS_FILTERS.find((filter) => filter.key === requestedStatus)?.key ??
     (screened || isScoping(task.data) ? "Included" : "all");

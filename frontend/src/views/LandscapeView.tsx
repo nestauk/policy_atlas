@@ -21,6 +21,7 @@ import {
   singleTypeSentence,
 } from "./LandscapeViewCharts";
 import { normaliseGeographies } from "../ui/charts/EvidenceDistributionChart";
+import { runInProgress } from "../ui/brand/taskStatus";
 
 /** The publisher map, loaded only when the reader asks for it,
  *  so the Landscape page does not carry the atlas. */
@@ -74,7 +75,7 @@ export function LandscapeView() {
   // 5 s and the rows it will fill breathe a placeholder.
   const stream = useRunStream(taskId);
   const live = liveStages(stream);
-  const runLive = stream.run?.status === "running" || stream.run?.status === "paused";
+  const runLive = runInProgress(stream.run?.status);
   const classifying = live.has("classify") || live.has("appraise");
   // The stream's ticks refresh these while it is connected.
   useLiveRefetch(feedsSources(live) && stream.connectionStatus !== "connected", () => {

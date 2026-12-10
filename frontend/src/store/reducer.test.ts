@@ -1629,6 +1629,7 @@ describe("reduceRunStreamFrame — a run that lost its worker", () => {
     expect(after.run).toMatchObject({ id: RUN, status: "running", startedAt: "2026-07-28T10:00:00Z" });
     expect(after.run?.endedAt).toBeUndefined();
     expect(after.runs[RUN]).toBe("running");
+    expect(after.run?.resumes).toEqual(["screen"]);
   });
 
   it("a restarted stage drops its live progress and shows once, fresh, when it starts again", () => {
@@ -1663,5 +1664,20 @@ describe("reduceRunStreamFrame — a run that lost its worker", () => {
     expect(again.stages).toEqual([
       { stage: "synthesise", label: "Writing", status: "started", blurb: "", startedAt: "2026-07-28T10:00:11Z" },
     ]);
+  });
+});
+
+describe("reduceRunStreamFrame — when a run began to wait", () => {
+  it("keeps the time a run went back to waiting, and drops it once the run starts", () => {
+    const frames = [
+      { type: "run.status", capability_run_id: "r1", status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "run.status", capability_run_id: "r1", status: "queued", occurred_at: "2026-07-28T10:05:00Z", sequence: 2 },
+      { type: "run.status", capability_run_id: "r1", status: "queued", occurred_at: "2026-07-28T10:06:00Z", sequence: 3 },
+    ] as const;
+    let state = createInitialRunStreamState();
+    for (const frame of frames) state = reduceRunStreamFrame(state, frame);
+    expect(state.run).toMatchObject({ startedAt: "2026-07-28T10:00:00Z", queuedAt: "2026-07-28T10:05:00Z" });
+    state = reduceRunStreamFrame(state, { type: "run.status", capability_run_id: "r1", status: "running", occurred_at: "2026-07-28T10:07:00Z", sequence: 4 });
+    expect(state.run?.queuedAt).toBeUndefined();
   });
 });

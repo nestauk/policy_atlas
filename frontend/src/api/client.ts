@@ -3,6 +3,7 @@ import createClient from "openapi-fetch";
 import type { AuthApi } from "../auth/types";
 import { noteServerRelease } from "../lib/release";
 import { createAuthMiddleware } from "./authMiddleware";
+import { noteResponse } from "./networkBlocked";
 import type { paths } from "./gen/types";
 
 /** Default API base: same-origin. The generated `paths` already carry the
@@ -39,6 +40,20 @@ export function createAuthedApiClient(
   client.use({
     onResponse({ response }) {
       noteServerRelease(response.headers.get("X-Release"));
+      if (response.status !== 429) {
+        noteResponse(response.status, undefined);
+        return undefined;
+      }
+      // A 429's body says whether it is the API's own refusal or the firewall's block.
+      return response
+        .clone()
+        .json()
+        .then((body: { error?: { code?: unknown } } | null) => body?.error?.code)
+        .catch(() => undefined)
+        .then((code) => {
+          noteResponse(429, typeof code === "string" ? code : undefined);
+          return undefined;
+        });
     },
   });
   return client;

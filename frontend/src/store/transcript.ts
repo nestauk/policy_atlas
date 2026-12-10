@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer } from "react";
 
 import { useTaskAgentTurn } from "../api/mutations";
 import { useTaskAgentTurns } from "../api/queries";
-import { errorCode } from "../lib/errors";
+import { apiErrorInfo, errorCode } from "../lib/errors";
 import type { components } from "../api/gen/types";
 
 export type TaskAgentTranscriptTurn = components["schemas"]["TaskAgentTranscriptTurnOut"];
@@ -22,6 +22,8 @@ export interface OptimisticTaskAgentTurn {
   errorMessage?: string;
   /** The API's machine-readable conflict code, when the failure carried one. */
   errorCode?: string;
+  /** The failure's HTTP status, when it had one (busy and blocked are told apart by it). */
+  errorStatus?: number;
 }
 
 interface OptimisticTranscriptState {
@@ -33,7 +35,7 @@ type OptimisticTranscriptAction =
   | { type: "progress"; clientTurnId: string; label: string }
   | { type: "delta"; clientTurnId: string; text: string }
   | { type: "reconciled"; clientTurnId: string }
-  | { type: "failed"; clientTurnId: string; errorMessage: string; errorCode?: string }
+  | { type: "failed"; clientTurnId: string; errorMessage: string; errorCode?: string; errorStatus?: number }
   | { type: "discarded"; clientTurnId: string };
 
 export const initialOptimisticTranscriptState: OptimisticTranscriptState = { turns: [] };
@@ -84,6 +86,7 @@ export function reduceOptimisticTranscript(
                 status: "failed",
                 errorMessage: action.errorMessage,
                 errorCode: action.errorCode,
+                errorStatus: action.errorStatus,
               }
             : turn,
         ),
@@ -189,6 +192,7 @@ export function useTaskAgentTranscript(
           clientTurnId: input.clientTurnId,
           errorMessage: error instanceof Error ? error.message : "That turn couldn't be processed.",
           errorCode: errorCode(error),
+          errorStatus: apiErrorInfo(error).status,
         });
         throw error;
       }

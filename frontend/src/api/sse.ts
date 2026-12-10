@@ -1,6 +1,7 @@
 import { retryAfterMs } from "../lib/errors";
 import { narrowSseFrame, type SseFrame } from "./sseFrame";
 import { REPLAY_DONE_COMMENT } from "./streamFrames";
+import { noteResponse } from "./networkBlocked";
 
 /** Default API base: same-origin — the events path below already carries
  * the full /api/v1 prefix (matches the REST client convention). */
@@ -57,9 +58,12 @@ interface ConnectEventStreamOptions {
   onCursor?: (cursor: number) => void;
   /** Called once per connection when the server says its backlog is sent. */
   onReplayDone?: () => void;
-  /** Called when the server answers 429: the client is blocked for a while.
+  /** Called when the firewall answers 429: the client is blocked for a while.
    *  The client backs off by `Retry-After` and reconnects by itself. */
   onBlocked?: () => void;
+  /** Called when the API refuses the stream because the user holds too many
+   *  (429 `stream_limit`). The client tries again after `Retry-After`. */
+  onStreamLimit?: () => void;
   /** Called once if a 401 survives a forced-refresh retry — the stream stops. */
   onUnauthenticated?: () => void;
   /** Called once if a connect or reconnect attempt gets a 403 or 404 — e.g.
@@ -130,6 +134,7 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
     onReplayDone,
     onCursor,
     onBlocked,
+    onStreamLimit,
     onUnauthenticated,
     onAccessEnded,
     onError,
@@ -190,11 +195,20 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
       if (response.status === 403 || response.status === 404) return "access-ended";
 
       if (!response.ok || !response.body) {
-        if (response.status === 429) onBlocked?.();
+        if (response.status === 429) {
+          const code = await response
+            .json()
+            .then((body: { error?: { code?: unknown } } | null) => body?.error?.code)
+            .catch(() => undefined);
+          noteResponse(429, typeof code === "string" ? code : undefined);
+          if (code === "stream_limit") onStreamLimit?.();
+          else onBlocked?.();
+        }
         throw new StreamRefused(response.status, retryAfterMs(response.headers.get("Retry-After")));
       }
 
       connectedAt = now();
+      noteResponse(response.status, undefined);
       onConnected?.();
       // The place is kept frame by frame, so a read that throws midway
       // reconnects after the last frame seen, not where this connection began.

@@ -21,6 +21,8 @@ interface StreamCallbacks {
   onReplayDone?: () => void;
   onAccessEnded?: () => void;
   onConnected?: () => void;
+  onStreamLimit?: () => void;
+  onError?: (error: unknown) => void;
 }
 
 const sseState = vi.hoisted(() => ({
@@ -336,6 +338,29 @@ describe("RunStreamProvider / useRunStream", () => {
     });
     act(() => sseState.options?.onAccessEnded?.());
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["tasks", TASK_ID, "detail"] });
+  });
+
+  it("over the stream limit, says nothing and reads on its timers, not reconnecting", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRunStream(TASK_ID), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
+        </QueryClientProvider>
+      ),
+    });
+    act(() => {
+      sseState.options?.onStreamLimit?.();
+      sseState.options?.onError?.(new Error("SSE connect failed with status 429"));
+    });
+    expect(result.current.connectionStatus).toBe("connecting");
+    act(() => sseState.options?.onError?.(new Error("network")));
+    expect(result.current.connectionStatus).toBe("connecting");
+    act(() => {
+      sseState.options?.onConnected?.();
+      sseState.options?.onError?.(new Error("network"));
+    });
+    expect(result.current.connectionStatus).toBe("reconnecting");
   });
 
   describe("in a hidden tab", () => {

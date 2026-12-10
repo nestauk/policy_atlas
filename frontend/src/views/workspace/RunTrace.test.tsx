@@ -642,3 +642,26 @@ describe("RunTrace — a separator never starts a line (lead, 2026-11-05)", () =
     for (const item of within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem")) check(item);
   });
 });
+
+describe("RunTrace for a run that waits to start", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says it waits, with a still square and no clock", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(trace({ status: "queued", stages: [], liveness: {} }));
+    expect(flat(header().textContent)).toContain("Waiting to start");
+    expect(liveMark()).toBeNull();
+    expect(screen.queryByTestId("trace-time")).toBeNull();
+  });
+});
+
+describe("RunTrace for a run that was cut and continued", () => {
+  it("says so once, just before the step it continued from, with that step's label", () => {
+    render(trace({ resumes: ["classify"] }));
+    const steps = within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem");
+    const at = steps.findIndex((item) => item.textContent === "The run was interrupted and continued from Classifying.");
+    expect(at).toBeGreaterThan(-1);
+    expect(steps[at + 1]).toHaveTextContent(/^Classifying/);
+    expect(screen.getAllByText(/was interrupted/)).toHaveLength(1);
+  });
+});

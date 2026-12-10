@@ -268,6 +268,9 @@ function useRunStreamConnection(
     // The place in the task's history, kept so a stream closed while the tab
     // was hidden reopens where it stopped.
     let cursor = 0;
+    // Over the user's stream limit the tab reads on its timers and says
+    // nothing: the stream is not reconnecting, it waits its turn.
+    let limited = false;
     const open = () => connectEventStream({
       taskId,
       cursor,
@@ -287,8 +290,12 @@ function useRunStreamConnection(
         endBacklog();
         setState((previous) => (previous.backlogDone ? previous : { ...previous, backlogDone: true }));
       },
+      onStreamLimit: () => {
+        limited = true;
+      },
       onConnected: () => {
         if (closed) return;
+        limited = false;
         if (!firstConnection) connectionStart = Date.now();
         firstConnection = false;
         inBacklog = true;
@@ -307,7 +314,7 @@ function useRunStreamConnection(
         if (closed) return;
         endBacklog();
         setTaskStreamConnected(taskId, false);
-        setState((previous) => ({ ...previous, connectionStatus: "reconnecting" }));
+        setState((previous) => ({ ...previous, connectionStatus: limited ? "connecting" : "reconnecting" }));
       },
       onFrame: (frame) => {
         if (closed) return;

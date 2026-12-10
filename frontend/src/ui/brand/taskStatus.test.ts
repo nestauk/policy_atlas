@@ -106,12 +106,17 @@ describe("READY_WORDS", () => {
 });
 
 describe("a run status this build does not know", () => {
-  it("shows as in progress, with the running word and tone, as a waiting run does", () => {
-    for (const status of ["queued", "a_newer_status"]) {
-      expect(taskStatusWord(status)).toBe("Running");
-      expect(taskStatusTone(status)).toBe("running");
-    }
+  it("shows as in progress, with the running tone", () => {
+    expect(taskStatusWord("a_newer_status")).toBe("In progress");
+    expect(taskStatusTone("a_newer_status")).toBe("running");
     expect(taskStatusWord(null)).toBe("Not started");
     expect(taskStatusTone("aborted")).toBe("idle");
+  });
+});
+
+describe("a run that waits to start", () => {
+  it("says so, with the running tone", () => {
+    expect(taskStatusWord("queued")).toBe("Waiting to start");
+    expect(taskStatusTone("queued")).toBe("running");
   });
 });

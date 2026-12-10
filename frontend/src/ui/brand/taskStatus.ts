@@ -37,6 +37,12 @@ export type StatusContext = {
 /** A live run, before the caller adds its step. */
 export const RUNNING_WORD = "Running";
 
+/** A run that waits for its turn to start. */
+export const WAITING_WORD = "Waiting to start";
+
+/** A run status this build does not know (a newer server's). */
+export const UNKNOWN_STATUS_WORD = "In progress";
+
 /** The first word of a display name ("Grace Hopper" → "Grace"). */
 function firstName(name: string | null | undefined): string {
   return name?.trim().split(/\s+/)[0] ?? "";
@@ -65,15 +71,17 @@ export function shownStatus(status: RunStatusLike, awaitingShortlistReview: bool
  *   context: Whose task it is, whether it is archived, whether it is stale.
  *
  * Returns:
- *   "Running", "Paused · waiting on you", "Paused · waiting on <first
+ *   "Waiting to start", "Running", "Paused · waiting on you", "Paused · waiting on <first
  *   name>", "Paused", "Complete", "Complete · with gaps", "Stale", "Failed",
- *   "Stopped", "Archived" or "Not started".
+ *   "Stopped", "Archived", "Not started", or "In progress" for a status this
+ *   build does not know.
  */
 export function taskStatusWord(status: RunStatusLike, context: StatusContext = {}): string {
   if (context.archived === true) return "Archived";
   if (status === null || status === undefined) return "Not started";
   switch (status) {
     case "queued":
+      return WAITING_WORD;
     case "running":
       return RUNNING_WORD;
     case "paused": {
@@ -91,9 +99,24 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
     case "aborted":
       return "Stopped";
     default:
-      // A status this build does not know (a newer server's) is in progress.
-      return RUNNING_WORD;
+      return UNKNOWN_STATUS_WORD;
   }
+}
+
+const ENDED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "degraded", "failed", "aborted", "interrupted"]);
+
+/**
+ * Whether a run is in progress: it waits to start, runs or waits on a
+ * person. A status this build does not know counts as in progress.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run has not ended.
+ */
+export function runInProgress(status: RunStatusLike): boolean {
+  return status !== null && status !== undefined && !ENDED_STATUSES.has(status);
 }
 
 /**

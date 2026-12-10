@@ -119,6 +119,84 @@ let mockRunCancelled = false;
 /** Free-text compile results, by job id, for the caller's read. */
 let mockCompiles = new Map<string, { render: string; confirm_token: string }>();
 
+/**
+ * A demo switch for the states a run and a request can be in, read from the
+ * page's `?mockState=` in the browser, so each can be seen without a backend:
+ * - `queued`, `queued-deploy`, `queued-token`: a started run waits to start
+ *   (no reason, an update, the day's limit) and stays waiting;
+ * - `stopping`: a cancel of a running run answers while the run finishes its
+ *   step, and the run ends `aborted` a few seconds later;
+ * - `resumed`: the run is cut while screening and continues from that step;
+ * - `lost`: every request whose result arrives on the stream is lost;
+ * - `busy`: every action answers 503 `busy`;
+ * - `blocked`: the firewall answers every action and stream with 429;
+ * - `stream-limit`: the task's stream answers 429 `stream_limit`;
+ * - `access-ended`: the task's stream answers 404, and the task's read then does;
+ * - `unknown-status`: the task's last run has a status this build does not know.
+ */
+export type MockState =
+  | "queued"
+  | "queued-deploy"
+  | "queued-token"
+  | "stopping"
+  | "resumed"
+  | "lost"
+  | "busy"
+  | "blocked"
+  | "stream-limit"
+  | "access-ended"
+  | "unknown-status";
+const MOCK_STATES: readonly MockState[] = [
+  "queued",
+  "queued-deploy",
+  "queued-token",
+  "stopping",
+  "resumed",
+  "lost",
+  "busy",
+  "blocked",
+  "stream-limit",
+  "access-ended",
+  "unknown-status",
+];
+let mockState: MockState | null = null;
+/** Under `stopping`: a stop was asked, so the walk sends nothing more until it ends. */
+let mockStopAsked = false;
+/** Under `blocked`: once a stream was refused, every request is (as the firewall's block is). */
+let mockBlockAll = false;
+/** True once the task's stream was refused under `access-ended`. */
+let mockAccessEnded = false;
+
+/** Test and demo switch: the state the mock shows (`MockState`). */
+export function setMockState(state: MockState | null) {
+  mockState = state;
+  mockAccessEnded = false;
+  mockStopAsked = false;
+  mockBlockAll = false;
+  if (state === "unknown-status") {
+    mockTask.latest_run = {
+      capability_run_id: MOCK_RUN_ID,
+      status: "suspended" as never,
+      started_at: "2026-07-21T09:00:00Z",
+      ended_at: null,
+      first_claimed_at: "2026-07-21T09:00:01Z",
+      stage: null,
+      stage_label: null,
+      waiting_reason: null,
+    };
+  }
+}
+
+/** The waiting reason a `queued*` state gives a started run. */
+function mockWaitingReason(): RunOut["waiting_reason"] {
+  return mockState === "queued-deploy" ? "deploy" : mockState === "queued-token" ? "token_limit" : null;
+}
+
+/** The firewall's block: 429 with no JSON body. */
+function blockedResponse(): Response {
+  return new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "60" } });
+}
+
 /** Test and demo switch: every API request answers 503 `busy` or 429 `rate_limited`. */
 export function setMockFault(status: 503 | 429 | null) {
   mockFault = status;
@@ -129,9 +207,29 @@ export function setMockRelease(release: string | null) {
   mockRelease = release;
 }
 
+/** Under `lost`, a job's result frame becomes its failure frame with the code `lost`. */
+function lostFrame(frame: MockFrame): MockFrame {
+  const failed = { code: "lost", message: null, occurred_at: "occurred_at" in frame ? frame.occurred_at : frameTime() };
+  switch (frame.type) {
+    case "agent_turn.completed":
+      return { ...failed, type: "agent_turn.failed", client_turn_id: frame.client_turn_id, turn_index: frame.turn_index, sequence: frame.sequence };
+    case "checkin.compiled":
+      return { ...failed, type: "checkin.compile_failed", check_in_id: frame.check_in_id, job_id: frame.job_id, sequence: frame.sequence };
+    case "toc.upload_read":
+      return { ...failed, type: "toc.upload_failed", job_id: frame.job_id, upload_id: frame.upload_id, sequence: frame.sequence };
+    case "option.designed":
+      return { ...failed, type: "option.design_failed", job_id: frame.job_id, sequence: frame.sequence };
+    default:
+      return frame;
+  }
+}
+
 /** Send a frame to every open task stream; `build` takes a sequence only for a stored frame. */
 function broadcastTask(build: (nextSequence: () => number) => MockFrame) {
-  for (const stream of mockTaskStreams) stream.send(build(stream.nextSequence));
+  for (const stream of mockTaskStreams) {
+    const frame = build(stream.nextSequence);
+    stream.send(mockState === "lost" ? lostFrame(frame) : frame);
+  }
 }
 
 /** Tell every open user stream where the mock task's run stands. */
@@ -450,6 +548,10 @@ export function resetMockScenario() {
   resetMockShortlist();
   mockFault = null;
   mockRelease = null;
+  mockState = null;
+  mockAccessEnded = false;
+  mockStopAsked = false;
+  mockBlockAll = false;
   mockRunCancelled = false;
   mockCompiles = new Map();
   mockWalkStages = {};
@@ -469,6 +571,27 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const path = url.pathname;
   applyMockAssessedScene();
   if (mockFault !== null && path.includes("/api/v1/")) return faultResponse(mockFault);
+  const isAction = method !== "GET";
+  const isStream = method === "GET" && path.endsWith("/events");
+  if (mockState === "busy" && isAction) return faultResponse(503);
+  if (mockState === "blocked" && (isAction || isStream || mockBlockAll)) {
+    // The page has loaded by then: the block then takes every request.
+    if (isStream) void pace(3000).then(() => (mockBlockAll = true));
+    return blockedResponse();
+  }
+  if (mockState === "stream-limit" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {
+    return new Response(JSON.stringify({ error: { code: "stream_limit", message: "too many open event streams" } }), {
+      status: 429,
+      headers: { "Content-Type": "application/json", "Retry-After": "60" },
+    });
+  }
+  if (mockState === "access-ended" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {
+    mockAccessEnded = true;
+    return json({ detail: "resource not found" }, 404);
+  }
+  if (mockAccessEnded && method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}`)) {
+    return json({ detail: "resource not found" }, 404);
+  }
   if (method === "GET" && path.endsWith("/api/v1/me/events")) {
     return new Response(createMockUserStream(), {
       headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
@@ -909,10 +1032,11 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       task_id: MOCK_TASK_ID,
       plan_id: MOCK_PLAN_ID,
       plan_version: 1,
-      status: "running",
+      status: mockState?.startsWith("queued") === true ? "queued" : "running",
       started_at: now,
       ended_at: null,
       artefact_id: null,
+      waiting_reason: mockWaitingReason(),
     };
     mockTask.latest_run = latestRunOf(currentRun);
     mockTask.active_run = latestRunOf(currentRun);
@@ -926,12 +1050,20 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       return json({ detail: "resource not found" }, 404);
     }
     // A repeated cancel, or one of an ended run, answers with the run as it is.
-    if (["queued", "running", "paused"].includes(currentRun.status)) {
+    const stopNow = () => {
       finishRun("aborted");
       mockRunCancelled = true;
-      const runId = currentRun.capability_run_id;
+      const runId = currentRun?.capability_run_id ?? MOCK_RUN_ID;
       broadcastTask((nextSequence) => runStatus("aborted", nextSequence(), runId));
+    };
+    if (mockState === "stopping" && currentRun.status === "running") {
+      // A running run finishes its step first: the answer still says running.
+      const answer = json(currentRun, 202);
+      mockStopAsked = true;
+      void pace(8000).then(stopNow);
+      return answer;
     }
+    if (["queued", "running", "paused"].includes(currentRun.status)) stopNow();
     return json(currentRun, 202);
   }
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/runs`)) {
@@ -1750,7 +1882,7 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       await runStarted.promise;
       const emit = (frame: SseFrame) => {
         // A cancelled run's walk stops at once; the cancel sent its own frame.
-        if (mockRunCancelled) return;
+        if (mockRunCancelled || mockStopAsked) return;
         recordWalkStage(frame);
         send(frame);
       };
@@ -1779,6 +1911,12 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
 
       // A new run waits in the queue until a worker takes it.
       emit(runStatus("queued", nextSequence()));
+      if (mockState?.startsWith("queued") === true) {
+        // The `queued*` demo states: the run waits for good.
+        emit({ type: "plan.updated", job_id: null, plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
+        await new Promise<void>(() => {});
+        return;
+      }
       emit(runStatus("running", nextSequence()));
       // The approved plan's steps give the card its rows to come.
       emit({ type: "plan.updated", job_id: null, plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
@@ -1816,6 +1954,14 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         emitTick(tick("acquire", `searching · ${withCommas(found)} found`, { done: found, unit: "documents" }));
       }
       emit(stageCompleted("acquire", { acquired: found }, nextSequence()));
+      if (mockState === "resumed") {
+        // The worker is lost while screening: the step is cut and runs again.
+        emit(stageStarted("screen", nextSequence()));
+        emitTick(tick("screen", "screening 87 abstracts · 104 relevant"));
+        await wait(MOCK_TICK_MS * 3);
+        emit({ type: "stage.restarted", capability_run_id: MOCK_RUN_ID, stage: "screen", occurred_at: frameTime(), sequence: nextSequence() });
+        emit({ type: "run.resumed", capability_run_id: MOCK_RUN_ID, stage: "screen", occurred_at: frameTime(), sequence: nextSequence() });
+      }
       await walkStage(emit, emitTick, nextSequence, "screen", wait, [
         { activity: "screening 87 abstracts · 104 relevant" },
         { activity: "screening 61 abstracts · 107 relevant" },
@@ -3040,6 +3186,8 @@ let mockTocDraft: { redraw: boolean; drafted: boolean } | null = null;
  */
 function startMockTocDraftFromPage() {
   const params = new URLSearchParams(globalThis.location?.search ?? "");
+  const state = MOCK_STATES.find((value) => value === params.get("mockState"));
+  if (state !== undefined) setMockState(state);
   const pace = Number(params.get("mockPace"));
   if (Number.isFinite(pace) && pace > 0) setMockPace(pace);
   const kind = params.get("mockToc");

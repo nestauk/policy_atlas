@@ -440,6 +440,26 @@ describe("connectEventStream — keeping its place and its wait", () => {
     expect(onAccessEnded).not.toHaveBeenCalled();
   });
 
+  it("on a 429 stream_limit is over the limit, not blocked: it waits the Retry-After and tries again", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: "stream_limit", message: "too many open event streams" } }), {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      }),
+    );
+    fetchMock.mockImplementation(async () => openStream().response);
+    const onBlocked = vi.fn();
+    const onStreamLimit = vi.fn();
+    const { connection, delays } = start(fetchMock, { onBlocked, onStreamLimit });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    connection.close();
+    expect(onStreamLimit).toHaveBeenCalledTimes(1);
+    expect(onBlocked).not.toHaveBeenCalled();
+    expect(delays[0]).toBe(60_000);
+  });
+
   it("treats a blocked permission request, which the browser cannot read, as a network failure", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
