@@ -10,7 +10,8 @@ deploy.sh runs this file inside the new image's migration task (as
 * 20: the database has no ``deploy_state`` table, so the running release
   predates the run queue: the first deploy (infra/DEPLOYMENT.md).
 
-Run from the folder that holds alembic.ini, with DATABASE_URL set.
+Needs DATABASE_URL, and ALEMBIC_CONFIG where the Alembic settings file is
+not the image's /app/alembic.ini.
 """
 import os
 import sys
@@ -19,7 +20,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
-script = ScriptDirectory.from_config(Config("alembic.ini"))
+script = ScriptDirectory.from_config(Config(os.environ.get("ALEMBIC_CONFIG", "/app/alembic.ini")))
 with create_engine(os.environ["DATABASE_URL"]).connect() as connection:
     if not inspect(connection).has_table("deploy_state"):
         print("deploy path: first (no deploy_state table)")

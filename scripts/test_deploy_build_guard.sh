@@ -417,11 +417,11 @@ echo "deploy-order-test: PASS"
 # The path check itself, against a throwaway migration folder and database
 # (SQLite here; a deploy runs it against Postgres in the new image).
 check_dir="$work_dir/path-check"
-mkdir -p "$check_dir/alembic/versions"
-printf '[alembic]\nscript_location = %%(here)s/alembic\n' >"$check_dir/alembic.ini"
+mkdir -p "$check_dir/migrations/versions"
+printf '[alembic]\nscript_location = %%(here)s/migrations\n' >"$check_dir/settings.ini"
 write_revision() {  # write_revision ID DOWN_REVISION STATEMENT
   printf 'revision = "%s"\ndown_revision = %s\n%s\n' "$1" "$2" "$3" \
-    >"$check_dir/alembic/versions/$1.py"
+    >"$check_dir/migrations/versions/$1.py"
 }
 run_check() {  # run_check SQL... ; sets check_status to the path check's exit code
   rm -f "$check_dir/db.sqlite"
@@ -433,8 +433,8 @@ for statement in sys.argv[2:]:
 connection.commit()
 ' "$check_dir/db.sqlite" "$@"
   set +e
-  (cd "$check_dir" && DATABASE_URL="sqlite:///$check_dir/db.sqlite" \
-    uv run --quiet --project "$repo_root/backend" python "$repo_root/scripts/deploy_path_check.py" >/dev/null)
+  DATABASE_URL="sqlite:///$check_dir/db.sqlite" ALEMBIC_CONFIG="$check_dir/settings.ini" \
+    uv run --quiet --project "$repo_root/backend" python "$repo_root/scripts/deploy_path_check.py" >/dev/null
   check_status=$?
   set -e
 }
