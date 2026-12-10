@@ -21,6 +21,8 @@ from typing import Any
 import structlog
 from posthog import Posthog
 
+from policy_atlas.core.posthog_logs import POSTHOG_FLUSH_TIMEOUT_MS
+
 log = structlog.get_logger()
 
 
@@ -43,14 +45,23 @@ _bedrock_provider: Any | None = None
 
 
 def configure_posthog_client(client: Posthog | None) -> None:
-    """Reuse the process-scoped PostHog client created by the application factory."""
+    """Reuse the process-scoped PostHog client created by the application factory.
+
+    Args:
+        client: The API's client, or ``None`` to leave the current one in place.
+    """
     global _client
     if client is not None:
         _client = client
 
 
 def configured_client() -> Posthog | None:
-    """Return the shared client, creating a CLI/worker client only when configured."""
+    """Return the shared client, creating a CLI/worker client only when configured.
+
+    Returns:
+        The client, or ``None`` when ``POSTHOG_PROJECT_TOKEN`` or ``POSTHOG_HOST``
+        is unset and the API gave no client.
+    """
     global _client, _fallback_client_created
     if _client is not None:
         return _client
@@ -68,7 +79,12 @@ def configured_client() -> Posthog | None:
 
 
 def _default_context() -> AIContext:
-    """Return a process-scoped session for work without a product conversation."""
+    """Return a process-scoped session for work without a product conversation.
+
+    Returns:
+        The current context, or a new one (then kept as the current context)
+        whose session is named after the process.
+    """
     context = _context.get()
     if context is not None:
         return context
@@ -83,7 +99,20 @@ def _default_context() -> AIContext:
 
 @contextmanager
 def context(*, session_id: uuid.UUID | str | None, user_id: str | None) -> Iterator[None]:
-    """Set a stable AI session and one trace for the enclosing product operation."""
+    """Set a stable AI session and one trace for the enclosing product operation.
+
+    The PostHog context does not capture the exceptions that pass through it:
+    a model call that fails and is tried again, or a refusal that the caller
+    handles, is not an error to report. An exception that nothing handles still
+    reaches the request's own PostHog context.
+
+    Args:
+        session_id: The AI session, or ``None`` to keep the enclosing one.
+        user_id: The authenticated subject, or ``None`` to keep the enclosing one.
+
+    Yields:
+        Nothing. The context is set while the block runs.
+    """
     parent = _context.get()
     resolved_session = str(session_id) if session_id is not None else (
         parent.session_id if parent is not None else f"process-{os.getpid()}"
@@ -100,7 +129,7 @@ def context(*, session_id: uuid.UUID | str | None, user_id: str | None) -> Itera
         if client is None:
             yield
         else:
-            with client.new_context():
+            with client.new_context(capture_exceptions=False):
                 if state.distinct_id is not None:
                     client.identify_context(state.distinct_id)
                 client.tag("$ai_session_id", state.session_id)
@@ -110,7 +139,12 @@ def context(*, session_id: uuid.UUID | str | None, user_id: str | None) -> Itera
 
 
 def call_kwargs() -> dict[str, Any]:
-    """Return wrapper-only arguments for the current AI operation."""
+    """Return wrapper-only arguments for the current AI operation.
+
+    Returns:
+        The ``posthog_*`` keyword arguments that the PostHog client wrapper
+        reads and removes, or an empty dict when PostHog is not configured.
+    """
     if configured_client() is None:
         return {}
     state = _default_context()
@@ -157,7 +191,11 @@ def capture_tool_span(name: str, latency_s: float) -> None:
 
 
 def configure_bedrock_observability() -> None:
-    """Instrument Bedrock before its boto3 client is constructed when available."""
+    """Instrument Bedrock before its boto3 client is constructed when available.
+
+    Does nothing when PostHog is not configured, when the instrumentation is
+    already on, or when the OpenTelemetry packages are not installed.
+    """
     global _bedrock_instrumented, _bedrock_provider
     if _bedrock_instrumented or configured_client() is None:
         return
@@ -190,10 +228,13 @@ def configure_bedrock_observability() -> None:
 
 
 def flush_bedrock_observability() -> None:
-    """Flush buffered Bedrock spans during the application's normal shutdown."""
+    """Flush buffered Bedrock spans during the application's normal shutdown.
+
+    Waits up to :data:`POSTHOG_FLUSH_TIMEOUT_MS`. Never raises.
+    """
     if _bedrock_provider is None:
         return
     try:
-        _bedrock_provider.force_flush(timeout_millis=5_000)
+        _bedrock_provider.force_flush(timeout_millis=POSTHOG_FLUSH_TIMEOUT_MS)
     except Exception:
         log.warning("posthog.bedrock_flush_failed")

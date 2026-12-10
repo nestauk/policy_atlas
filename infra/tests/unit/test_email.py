@@ -1,8 +1,8 @@
-"""Assertions for announcement email: send permission, picture hosting and DMARC.
+"""Assertions for announcement and problem report email: send permission, pictures, DMARC.
 
-ANNOUNCEMENTS_APP_TEMPLATE has sending and pictures on, as the committed config does;
-PICTURES_ONLY_APP_TEMPLATE has pictures on and sending off; EMAIL_SWITCHES_OFF_APP_TEMPLATE
-has both off.
+ANNOUNCEMENTS_APP_TEMPLATE has sending, problem reports and pictures on, as the committed
+config does; PICTURES_ONLY_APP_TEMPLATE has pictures on and both kinds of sending off;
+EMAIL_SWITCHES_OFF_APP_TEMPLATE has all three off.
 """
 import json
 
@@ -49,11 +49,14 @@ def _ses_statements(statements: list[dict]) -> list[dict]:
     return [s for s in statements if "ses:" in json.dumps(s["Action"])]
 
 
-def test_ops_role_may_send_only_as_updates_and_read_suppressions_and_the_api_role_has_no_ses():
+def test_ops_role_may_send_only_as_updates_and_read_suppressions_and_the_api_role_may_only_send():
     for template in (TEMPLATES["app"], ANNOUNCEMENTS_APP_TEMPLATE):
         ops = _ses_statements(_role_statements(template, "policy-atlas-v3-ops"))
         assert ops == [SEND_STATEMENT, SUPPRESSION_STATEMENT]
-        assert not _ses_statements(_role_statements(template, "policy-atlas-v3-api"))
+        # Problem report email (ADR 0051, amendment of 2026-12-03): the same one
+        # From address, and no read of the suppression list.
+        api = _ses_statements(_role_statements(template, "policy-atlas-v3-api"))
+        assert api == [SEND_STATEMENT]
     # Switched off: neither statement.
     for family in ("policy-atlas-v3-ops", "policy-atlas-v3-api"):
         assert not _ses_statements(_role_statements(EMAIL_SWITCHES_OFF_APP_TEMPLATE, family))

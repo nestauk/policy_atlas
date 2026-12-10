@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { components } from "../../api/gen/types";
 import { MOCK_BOILER_ASSESSMENT, MOCK_LICENSING_ASSESSMENT } from "../../mock/assessmentFixtures";
@@ -11,6 +11,17 @@ import { AssessmentPage } from "./AssessmentPage";
 import { assessmentMarkdown } from "./assessmentPresentation";
 
 type AssessmentOut = components["schemas"]["OptionAssessmentOut"];
+
+// In-app feedback: the thumbs at the foot of the page. Off in each test but its own.
+const feedback = vi.hoisted(() => ({ elements: [] as string[], submit: vi.fn() }));
+vi.mock("../../lib/feedback", () => ({
+  feedbackEnabled: (element: string) => feedback.elements.includes(element),
+}));
+vi.mock("../../api/feedback", () => ({
+  useFeedback: () => ({ data: [] }),
+  useSubmitFeedback: () => ({ mutate: feedback.submit, isPending: false, isError: false }),
+  useRetractFeedback: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
+}));
 
 function LocationProbe() {
   return <p data-testid="location">{useLocation().search}</p>;
@@ -221,5 +232,26 @@ describe("AssessmentPage", () => {
     expect(text).toContain("140 documents: 38 read in full");
     expect(text).toMatch(/\[\d+(,\d+)*\]/);
     expect(text).toContain("## References");
+  });
+
+  it("has one action row at its foot, about the whole assessment, when the flag is on", () => {
+    renderPage(MOCK_BOILER_ASSESSMENT);
+    expect(screen.queryByRole("button", { name: "Bad assessment" })).not.toBeInTheDocument();
+
+    feedback.elements = ["rating_assessment"];
+    try {
+      renderPage(MOCK_BOILER_ASSESSMENT);
+      screen.getByRole("button", { name: "Bad assessment" }).click();
+    } finally {
+      feedback.elements = [];
+    }
+
+    expect(screen.getAllByRole("button", { name: "Bad assessment" })).toHaveLength(1);
+    expect(feedback.submit.mock.calls[0][0]).toMatchObject({
+      surface: "scoping_assessment",
+      target_type: "assessment",
+      target_id: MOCK_BOILER_ASSESSMENT.option_assessment_id,
+    });
+    expect(screen.queryByRole("button", { name: "Report assessment" })).not.toBeInTheDocument();
   });
 });

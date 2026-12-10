@@ -63,6 +63,9 @@ vi.mock("./workspace/chat/conversationState", async (importOriginal) => {
 
 vi.mock("../lib/title", () => ({ useDocumentTitle: vi.fn() }));
 
+// The use question has its own tests; this file only checks where it mounts.
+vi.mock("./feedback/OutputQuestion", () => ({ OutputQuestion: () => <div>Use question</div> }));
+
 // The report view has its own tests; the switch only has to mount it.
 vi.mock("./longlist/ReportView", () => ({
   ReportView: ({ taskId }: { taskId: string }) => <div>Report view for {taskId}</div>,
@@ -460,6 +463,14 @@ describe("ArtefactView — the options-scoping baseline", () => {
     renderBaseline({ artefact: { ...mockBaselineArtefact, template: null } });
     expect(screen.getByRole("heading", { level: 1 })).not.toHaveAttribute("tabindex");
     expect(screen.getByRole("heading", { name: "Executive summary" })).toBeInTheDocument();
+  });
+
+  it("asks no use question on a baseline, and asks it on a report", () => {
+    const view = renderBaseline();
+    expect(screen.queryByText("Use question")).not.toBeInTheDocument();
+    view.unmount();
+    renderBaseline({ artefact: { ...mockBaselineArtefact, template: null } });
+    expect(screen.getByText("Use question")).toBeInTheDocument();
   });
 
   it("states the basis at the foot", () => {

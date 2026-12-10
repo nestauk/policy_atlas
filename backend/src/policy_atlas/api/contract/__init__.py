@@ -86,6 +86,13 @@ from .ops import (
     RequestsOut,
     SelfSignupOut,
 )
+from .profile import (
+    ProfileJob,
+    ProfileProfession,
+    ProfileSource,
+    UserProfileIn,
+    UserProfileOut,
+)
 from .projects import (
     PROJECT_NAME_MAX,
     ProjectArchiveOut,
@@ -545,6 +552,11 @@ __all__ = [
     "SketchBox",
     "SketchLink",
     "Visibility",
+    "UserProfileIn",
+    "ProfileJob",
+    "ProfileProfession",
+    "UserProfileOut",
+    "ProfileSource",
     "WAITLIST_EMAIL_MAX",
     "WAITLIST_NAME_MAX",
     "WAITLIST_ORG_MAX",

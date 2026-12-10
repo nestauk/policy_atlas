@@ -989,12 +989,20 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
     lock = threading.Lock()
     live = 0
     peak = 0
+    full = threading.Event()
 
     def counted_child(*args: Any, **kwargs: Any) -> None:
         nonlocal live, peak
         with lock:
             live += 1
             peak = max(peak, live)
+            if live == OPTION_SEARCH_WIDTH:
+                full.set()
+        # Hold each child until the pool is full: the dispatch loop writes rows between
+        # submits, so under the eight-worker suite a fixed sleep alone can end the first
+        # child before the last one starts. The sleep after it still gives a too-wide
+        # pool time to show a peak above the width.
+        full.wait(timeout=10)
         time.sleep(0.2)
         with lock:
             live -= 1

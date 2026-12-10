@@ -29,6 +29,7 @@ import { ReferenceUrl } from "../ui/brand/ReferenceUrl";
 import type { SidebarEntry } from "./ArtefactOutline";
 import { ArtefactDownload } from "./ArtefactDownload";
 import { BaselineMeasures } from "./baseline/BaselineMeasures";
+import { OutputRating } from "./feedback/OutputRating";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
 import { SearchPlan } from "./SearchPlan";
@@ -83,6 +84,12 @@ import {
   type ReportFact,
 } from "./reportPage";
 import { usePublicView } from "./publicView";
+import { CitationFlag } from "./feedback/CitationFlag";
+import { ClaimActions, ClaimHoverActions } from "./feedback/ClaimFlag";
+import { ReferencesMissingPaper } from "./feedback/MissingPaper";
+import { OutputQuestion } from "./feedback/OutputQuestion";
+import { REPORT_QUESTIONS } from "./feedback/questions";
+import { feedbackEnabled } from "../lib/feedback";
 import {
   DisclosureHeading,
   FullReportExpandAllButton,
@@ -152,6 +159,9 @@ interface ClaimLike {
    *  (the span, the tier, each citation's id, quote and title) and leaves out
    *  what only the committed report has. */
   live?: boolean;
+  /** In-app feedback, element D: the sheet opens scrolled to the thumbs-down
+   *  panel (the thumbs-down in the claim's hover preview was pressed). */
+  openAtPanel?: boolean;
 }
 interface BlockLike {
   block_id: string;
@@ -798,6 +808,74 @@ function claimJudgement(claim: ClaimLike): CitationJudgement | null {
   return citationJudgement(claim.grounding_tier, claim.grounding_rationale);
 }
 
+/**
+ * A claim as Copy puts it on the clipboard: the claim, then "Source:" (or
+ * "Sources:") over each cited source, which is its quotes and then its full
+ * reference with the address in square brackets.
+ *
+ * Args:
+ *   claim: The claim.
+ *   references: The report's reference list. A citation finds its reference
+ *     by number. Without one, the title of the source is used.
+ *
+ * Returns:
+ *   The text. A claim with no citations gives the claim alone.
+ */
+export function claimCopyText(claim: ClaimLike, references: readonly ReferenceRow[]): string {
+  const groups = citationsBySource(claim.citations ?? []);
+  if (groups.length === 0) return scrub(claim.text);
+  const sources = groups.flatMap((group) => {
+    const reference = references.find((candidate) => candidate.n === group[0].n);
+    const parts = reference !== undefined ? referenceParts(reference) : null;
+    return [
+      group.map((citation) => `“${citation.quote}”`).join("\n"),
+      parts === null ? group[0].source_title : referenceLine(parts),
+    ];
+  });
+  const label = groups.length === 1 ? "Source:" : "Sources:";
+  return scrub(`${claim.text}\n\n${label}\n${sources.join("\n\n")}`);
+}
+
+/** One reference as a line of copied text: the names, the title, the venue, the address. */
+function referenceLine(parts: NonNullable<ReturnType<typeof referenceParts>>): string {
+  return [
+    `${parts.lead ?? ""}${parts.title}${parts.afterTitle}`,
+    parts.venue,
+    parts.url !== null ? `[${parts.url}]` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" ");
+}
+
+/**
+ * The text that Copy puts on the clipboard for one report section: its
+ * prose, then the references that its claims cite, in the claim's format.
+ *
+ * Args:
+ *   blocks: The blocks of the section.
+ *   references: The report's reference list.
+ *
+ * Returns:
+ *   The text. A section with no citations gives the prose alone.
+ */
+export function sectionCopyText(
+  blocks: readonly BlockLike[],
+  references: readonly ReferenceRow[],
+): string {
+  const prose = blocks.map((block) => block.prose).join("\n\n");
+  const cited = new Set(
+    blocks.flatMap((block) =>
+      (block.claims ?? []).flatMap((claim) => (claim.citations ?? []).map((citation) => citation.n)),
+    ),
+  );
+  const sources = references
+    .filter((reference) => cited.has(reference.n))
+    .map((reference) => referenceLine(referenceParts(reference)));
+  if (sources.length === 0) return scrub(prose);
+  const label = sources.length === 1 ? "Source:" : "Sources:";
+  return scrub(`${prose}\n\n${label}\n${sources.join("\n")}`);
+}
+
 function nonEmpty(value: string | null | undefined): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
@@ -819,11 +897,14 @@ export function ProvenanceSheet({
   extras,
   judgement = null,
   onClose,
+  footer,
   children,
 }: {
   description?: string;
   claimTexts: string[];
   extras?: ReactNode;
+  /** A block at the foot of the sheet (in-app feedback: the claim flag). */
+  footer?: ReactNode;
   /** The claim's one verdict, shown once under the Claim. */
   judgement?: CitationJudgement | null;
   onClose: () => void;
@@ -867,6 +948,7 @@ export function ProvenanceSheet({
               {children}
             </div>
           )}
+          {footer}
         </div>
       </SheetContent>
     </Sheet>
@@ -881,11 +963,18 @@ export function ClaimPanel({
   claim,
   onClose,
   onOpenDossier,
+  flagArtefactId,
+  references = [],
 }: {
   taskId: string;
   claim: ClaimLike | null;
   onClose: () => void;
   onOpenDossier: (title: string) => void;
+  /** The report's reference list, for the full references that Copy gives. */
+  references?: readonly ReferenceRow[];
+  /** In-app feedback, element D: the report whose claims can be flagged.
+   *  Absent, the sheet has no flag (flag off, public view, live report). */
+  flagArtefactId?: string;
 }) {
   if (claim === null) return null;
   const openDossier = (sourceRef: string) => {
@@ -974,6 +1063,15 @@ export function ClaimPanel({
       )}
     </>
   );
+  const sourceBlock = (group: CitationOut[]) => (
+    <SourceGroupBlock
+      key={group[0].citation_id}
+      taskId={taskId}
+      citations={group}
+      onOpenDossier={openDossier}
+      live={claim.live === true}
+    />
+  );
   return (
     <ProvenanceSheet
       description="Claim provenance"
@@ -981,16 +1079,22 @@ export function ClaimPanel({
       extras={extras}
       judgement={claimJudgement(claim)}
       onClose={onClose}
+      footer={
+        // A claim of the report while it is written has no stored id to flag.
+        flagArtefactId !== undefined && claim.live !== true ? (
+          <ClaimActions
+            // A sheet that stays open for another claim starts again.
+            key={claim.claim_id}
+            taskId={taskId}
+            artefactId={flagArtefactId}
+            claimId={claim.claim_id}
+            copyText={claimCopyText(claim, references)}
+            openAtPanel={claim.openAtPanel === true}
+          />
+        ) : undefined
+      }
     >
-      {citationsBySource(claim.citations ?? []).map((group) => (
-        <SourceGroupBlock
-          key={group[0].citation_id}
-          taskId={taskId}
-          citations={group}
-          onOpenDossier={openDossier}
-          live={claim.live === true}
-        />
-      ))}
+      {citationsBySource(claim.citations ?? []).map(sourceBlock)}
     </ProvenanceSheet>
   );
 }
@@ -1005,10 +1109,13 @@ export function CitationTooltipBody({
   sourceTitle,
   quote,
   statusLine,
+  actions,
 }: {
   sourceTitle: string;
   quote: string;
   statusLine?: string | null;
+  /** In-app feedback: the action row of a claim, in place of the click hint. */
+  actions?: ReactNode;
 }) {
   // statusLine is a plain string by design: the hover's content policy is
   // title · quote · ONE short status (tier label or unchecked wording) ·
@@ -1025,7 +1132,7 @@ export function CitationTooltipBody({
         </p>
       )}
       {statusLine != null && statusLine !== "" && <p className="text-grey">{statusLine}</p>}
-      <p className="text-meta text-grey">Click to view in context</p>
+      {actions ?? <p className="text-meta text-grey">Click to view in context</p>}
     </div>
   );
 }
@@ -1079,6 +1186,7 @@ function ClaimSpan({
   live?: boolean;
 }) {
   const swap = useContext(ReportSwapContext);
+  const feedback = useContext(ClaimFeedbackContext);
   const { taskId } = useParams();
   // Dev-facing markings (source-check flags, connective reasoning) carry no
   // user-facing detail: their prose renders unmarked.
@@ -1114,12 +1222,25 @@ function ClaimSpan({
     track("claim_opened", { task_id: taskId, claim_id: claim.claim_id, claim_type: claim.claim_type });
     onOpen(claim);
   };
-  const tip =
+  // In-app feedback, element D: a claim of the committed report has the
+  // action row in its hover preview. Its thumbs-down opens the sheet at the panel.
+  const actions =
+    feedback !== null && taskId !== undefined && !live && claim.live !== true ? (
+      <ClaimHoverActions
+        taskId={taskId}
+        artefactId={feedback.artefactId}
+        claimId={claim.claim_id}
+        copyText={claimCopyText(claim, feedback.references)}
+        onDown={() => onOpen({ ...claim, openAtPanel: true })}
+      />
+    ) : undefined;
+  const hint =
     first !== undefined ? (
       <CitationTooltipBody
         sourceTitle={first.source_title}
         quote={first.quote}
         statusLine={tier !== null ? TIER_LABEL[tier] : null}
+        actions={actions}
       />
     ) : (claim.claim_type === "theme" || claim.claim_type === "pattern") &&
       (claim.theme?.items?.length ?? 0) > 0 ? (
@@ -1149,16 +1270,31 @@ function ClaimSpan({
     ) : (
       <span className="text-meta">{TYPE_HINT[claim.claim_type] ?? "Claim"}</span>
     );
+  // The citation preview has the row inside it; each other preview gets it below.
+  const tip =
+    actions === undefined || first !== undefined ? (
+      hint
+    ) : (
+      <div className="max-w-[260px]">
+        {hint}
+        {actions}
+      </div>
+    );
+  // With the row, the preview has buttons. Radix keeps a hidden copy of a
+  // preview for a screen reader: the label makes that copy plain words, so
+  // the buttons are not there a second time.
+  const tipLabel = actions === undefined ? undefined : "Select the claim to see its evidence";
   const typeLabel = TYPE_LABEL[claim.claim_type];
   return (
-    <span>
+    // `data-claim-id` makes the claim addressable in the page.
+    <span data-claim-id={claim.claim_id}>
       {/* The words are a pointer target only: hover tints them and shows the
           preview, a click opens the panel. The marker after them is the one
           control a keyboard and a screen reader meet,
           so a claim is one tab stop and the sentence is not read as a
           button. A real <button> around the words would be an atomic inline
           block that could never wrap mid-line. */}
-      <Tooltip content={tip}>
+      <Tooltip content={tip} aria-label={tipLabel}>
         {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; the marker button after the words is the keyboard and screen reader control */}
         <span
           onClick={open}
@@ -1172,7 +1308,7 @@ function ClaimSpan({
         </span>
       </Tooltip>
       {claim.claim_type === "citation" && citationNumbers.length > 0 && showCitationMarker && (
-        <Tooltip content={tip}>
+        <Tooltip content={tip} aria-label={tipLabel}>
           <button
             type="button"
             aria-label={markerName(claim.citations ?? [])}
@@ -1199,7 +1335,7 @@ function ClaimSpan({
         </Tooltip>
       )}
       {claim.claim_type !== "citation" && typeLabel !== undefined && (
-        <Tooltip content={tip}>
+        <Tooltip content={tip} aria-label={tipLabel}>
           <button
             type="button"
             onClick={open}
@@ -1622,6 +1758,16 @@ export function SourceDossier({
             source={dossier.data}
             findings={findings.data?.data}
             findingsPending={findings.isPending}
+          />
+        )}
+        {/* In-app feedback: the thumbs are about the source as this pane shows it. */}
+        {dossier.data && (
+          <OutputRating
+            taskId={taskId}
+            type="source"
+            id={dossier.data.source_id}
+            copyText={scrub([dossier.data.title, dossier.data.url].filter(Boolean).join("\n"))}
+            className="mt-6"
           />
         )}
         {!byId && evidence.data !== undefined && source === undefined && (
@@ -2766,6 +2912,16 @@ type ReportSwap = {
 };
 const ReportSwapContext = createContext<ReportSwap>({ arriving: false, liveNumbers: new Map() });
 
+/**
+ * In-app feedback, element D: the report whose claims have the action row in
+ * their hover preview, and its reference list for Copy. Null: no row (the
+ * flag is off, a public view, or a page that is not the committed report).
+ */
+const ClaimFeedbackContext = createContext<{
+  artefactId: string;
+  references: readonly ReferenceRow[];
+} | null>(null);
+
 /** The class for an element that arrives with the committed report. */
 function useArrivingClass(): string {
   return useContext(ReportSwapContext).arriving ? "anim-swap-in" : "";
@@ -3745,6 +3901,10 @@ function ArtefactReport() {
       taskId={taskId}
       claim={shownClaim}
       onClose={closeClaim}
+      references={artefact.data?.references ?? []}
+      flagArtefactId={
+        feedbackEnabled("claim_flag") && !isPublicView ? artefact.data?.artefact_id : undefined
+      }
       onOpenDossier={(sourceRef) =>
         shownClaim !== null && shownClaim.live !== true
           ? openDossierFromClaim(sourceRef, shownClaim.claim_id)
@@ -3805,9 +3965,13 @@ function ArtefactReport() {
   const baselineTitle = useRef<HTMLHeadingElement>(null);
   useOpenAtTop(baselineTitle, "baseline");
   const liveBody = (
+    // The same wrapper as the committed report below, so that React keeps the
+    // page at the swap. A claim of the live report has no action row.
+    <ClaimFeedbackContext.Provider value={null}>
     <ReportSwapContext.Provider value={swapValue}>
       <ReportPage entries={live.entries}>{live.children}</ReportPage>
     </ReportSwapContext.Provider>
+    </ClaimFeedbackContext.Provider>
   );
   // A new run over an existing report: not the replay of the run that made it.
   const rerunLive =
@@ -3919,6 +4083,8 @@ function ArtefactReport() {
   );
   const frontSections =
     firstBodyIndex === -1 ? sections.map((section, index) => ({ section, index })) : sections.slice(0, firstBodyIndex).map((section, index) => ({ section, index }));
+  const conclusionsAt = sections.findIndex((section) => section.role === "conclusions");
+  const useIntentTriggerAt = conclusionsAt === -1 ? sections.length - 1 : conclusionsAt;
   const bodySections =
     firstBodyIndex === -1
       ? []
@@ -4024,15 +4190,34 @@ function ArtefactReport() {
         arrivingClass={arriving}
         level={level}
       >
-        {sectionBlocks(section)}
-        {/* The baseline's measures and changes are drawn from its stored
-            list, after the section's prose. */}
-        {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
+        {/* `group`: the section's action row shows on hover or focus of the section. */}
+        <div className="group">
+          {sectionBlocks(section)}
+          {/* The baseline's measures and changes are drawn from its stored
+              list, after the section's prose. */}
+          {list !== null && <BaselineMeasures taskId={taskId} list={list} onOpenSource={openDossier} />}
+          {!baseline && (
+            <OutputRating
+              taskId={taskId}
+              type="section"
+              id={section.blocks?.[0]?.block_id}
+              copyText={sectionCopyText(section.blocks ?? [], data.references ?? [])}
+              className="mt-2"
+            />
+          )}
+        </div>
       </SectionDisclosure>
     );
   };
 
   return (
+    <ClaimFeedbackContext.Provider
+      value={
+        feedbackEnabled("claim_flag") && !isPublicView
+          ? { artefactId: data.artefact_id, references: data.references ?? [] }
+          : null
+      }
+    >
     <ReportSwapContext.Provider value={swapValue}>
       <ReportPage entries={outlineEntries}>
         {[
@@ -4120,6 +4305,24 @@ function ArtefactReport() {
 
           ...frontSections.map(renderSection),
 
+          // In-app feedback, element C: the use-intent question, or its
+          // follow-up when one is due, opens in front of the report when the
+          // reader reaches the conclusions (the last section, when a report
+          // has no conclusions). Not on the baseline of an options task: the
+          // question is about a report. The component checks the flags.
+          !isPublicView && !baseline && sections.length > 0 ? (
+            <OutputQuestion
+              key="use-intent"
+              taskId={taskId}
+              artefactId={data.artefact_id}
+              questions={REPORT_QUESTIONS}
+              triggerId={sectionAnchor(
+                sections[useIntentTriggerAt].title,
+                useIntentTriggerAt,
+              )}
+            />
+          ) : null,
+
           /* The executive summary's last part, above the Full report.
              A baseline writes no
              most-relevant-source notes and cites few sources per section,
@@ -4181,7 +4384,28 @@ function ArtefactReport() {
             )}
 
             {(data.references ?? []).length > 0 && (
-              <ReferencesSection references={data.references ?? []} onOpenReference={openDossier} />
+              <ReferencesSection
+                references={data.references ?? []}
+                onOpenReference={openDossier}
+                // In-app feedback, element A: for signed-in readers only.
+                rowExtra={
+                  feedbackEnabled("citation_flag") && !isPublicView
+                    ? (reference) =>
+                        reference.source_id != null && (
+                          <CitationFlag
+                            taskId={taskId}
+                            artefactId={data.artefact_id}
+                            sourceId={reference.source_id}
+                            title={reference.title}
+                            surface="report_references"
+                            beside
+                          />
+                        )
+                    : undefined
+                }
+                // In-app feedback, element B: under the open reference list.
+                foot={<ReferencesMissingPaper taskId={taskId} artefactId={data.artefact_id} />}
+              />
             )}
 
             <div className={arriving}>
@@ -4204,8 +4428,21 @@ function ArtefactReport() {
         ]}
       </ReportPage>
     </ReportSwapContext.Provider>
+    </ClaimFeedbackContext.Provider>
   );
 }
+
+/** One row of the reference list. */
+type ReferenceRow = {
+  n: number;
+  title: string;
+  year?: number | null;
+  venue?: string | null;
+  url?: string | null;
+  authorships?: components["schemas"]["AuthorshipOut"][];
+  /** The cited document's task source identity, when it has one. */
+  source_id?: string | null;
+};
 
 /** References as a collapsible entry with an always-visible summary line —
  *  it is the ArtefactOut.references collection, not a synthesis section
@@ -4223,18 +4460,18 @@ export function ReferencesSection({
   references,
   onOpenReference,
   defaultOpen = false,
+  rowExtra,
+  foot,
 }: {
-  references: Array<{
-    n: number;
-    title: string;
-    year?: number | null;
-    venue?: string | null;
-    url?: string | null;
-    authorships?: components["schemas"]["AuthorshipOut"][];
-  }>;
+  references: ReferenceRow[];
   /** Absent while the report is live: the titles are not links yet. */
   onOpenReference?: (title: string) => void;
   defaultOpen?: boolean;
+  /** A block to the right of each reference (in-app feedback: the citation flag). */
+  rowExtra?: (reference: ReferenceRow) => ReactNode;
+  /** A block under the list, shown only while the list is open (in-app
+   *  feedback: the missing-paper prompt). */
+  foot?: ReactNode;
 }) {
   const [open, setOpen] = useRememberedOpen("references", defaultOpen);
   const arriving = useArrivingClass();
@@ -4272,11 +4509,21 @@ export function ReferencesSection({
               ) : (
                 <span className="w-9 shrink-0 text-right font-semibold tabular-nums text-grey">[{reference.n}]</span>
               )}
-              <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+              {rowExtra === undefined ? (
+                <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+              ) : (
+                <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3">
+                  <div className="min-w-0 flex-1">
+                    <ReferenceEntry reference={reference} onOpen={onOpenReference} arrivingClass={arriving} />
+                  </div>
+                  {rowExtra(reference)}
+                </div>
+              )}
             </li>
           ))}
         </ol>
       )}
+      {open && foot}
       {open && <MobileDisclosureToggle expanded onToggle={() => setOpen(false)} />}
     </section>
   );

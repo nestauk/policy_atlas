@@ -85,6 +85,29 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   [data-model.md](specs/system/data-model.md). Condition: as the spec says.
 - Formal sign-off (clearance) workflow and full role-based access control: see
   [product.md](specs/product.md) § In / out of scope. Condition: as the spec says.
+- In-app feedback, an email for the three-week follow-up: the question "Did you use this in your
+  work?" is asked only in the app (`api/follow_up.py`: no scheduler, a follow-up is due when a read
+  says so), so it reaches only owners who come back between 21 and 60 days. Condition: the response
+  rate (`follow_up_shown` against the eligible outputs) shows that too few owners come back.
+- In-app feedback, a use-intent question on the Options scoping longlist: the question is asked on
+  an Evidence search report, a theory of change and an Options scoping comparison report only.
+  Condition: the owner wants a use signal before the assessment.
+- In-app feedback, a rating row on search queries, themes and a source's appraisal: the action row
+  (`views/feedback/OutputRating.tsx`, `RATING_RULES` in `api/routers/feedback.py`) is on a claim, a
+  chat answer, a report section, a finding, a theory-of-change link, an assessment and a source's pane (one rating of the whole
+  pane) only.
+  Condition: the owner wants a rating of one of these three outputs.
+- In-app feedback, a rating row on a Task Agent answer: the Task Agent stores no trace id with its
+  answer, so its rating would join to no trace. Condition: the Task Agent stores its trace id.
+- In-app feedback, a copy score in Langfuse: Copy sends the PostHog event `output_copied` only.
+  Condition: a copy is wanted as a quality signal beside the ratings on a trace.
+- In-app feedback, PostHog clipboard capture (`capture_copied_text`): it sends the copied text, and
+  no setting removes the text. Parked by Rosie on 2026-12-09. Condition: the owner approves it and
+  the privacy notice covers it.
+- In-app feedback, correction scores without a stored trace: a suggested edit from the review or
+  from chat, and a baseline measure that the analysts step changed after the ledger step
+  (`api/correction_scores.py`, `PROPOSAL_STEPS` and the `ponytail:` comment in
+  `_baseline_measure`). Condition: these steps store which run wrote the row.
 
 ## Evidence search: search and acquisition
 

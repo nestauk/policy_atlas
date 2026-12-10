@@ -82,7 +82,9 @@ def test_screen_table_count(conn: Connection) -> None:
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
     # then the two invite-link tables.
-    assert len(metadata.tables) == 70
+    # In-app feedback adds `feedback_event`, `follow_up_shown`,
+    # `missing_paper_resolution` and `user_profile`.
+    assert len(metadata.tables) == 74
 
 
 def test_tss_has_composite_unique(conn: Connection) -> None:

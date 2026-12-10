@@ -539,7 +539,14 @@ def create_run(
 
         # Only once the walk's row exists: a Start that fails names nothing.
         in_background(_name_task, name=f"policy-atlas-task-title-{task_id}")
-    capture_event(request, "run_started", properties={"capability": access.row["capability"]})
+    # Only once the run exists. The app has no separate approval step: "Start
+    # the search" approves the plan and starts the run, so the two go together.
+    for event in ("taskplan_approved", "run_started"):
+        capture_event(
+            request,
+            event,
+            properties={"capability": access.row["capability"], "task_id": str(task_id)},
+        )
     return created
 
 

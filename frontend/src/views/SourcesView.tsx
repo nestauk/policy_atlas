@@ -5,6 +5,7 @@ import { useApiClient, useCoverage, useLonglist, useEvidence, useFindings, useLa
 import type { components } from "../api/gen/types";
 import { track } from "../lib/analytics";
 import { errorCode } from "../lib/errors";
+import { feedbackEnabled } from "../lib/feedback";
 import { Figures } from "../lib/figures";
 import { safeHref } from "../lib/safeHref";
 import { scrub } from "../lib/scrub";
@@ -62,6 +63,10 @@ import { SortableColumnHeader } from "../ui/brand/SortableColumnHeader";
 import { csvCell, numberedAuthorships, triggerUrlDownload } from "./artefactPresentation";
 import { referenceParts } from "../ui/brand/reference";
 import { ReferenceUrl } from "../ui/brand/ReferenceUrl";
+import { CitationFlag } from "./feedback/CitationFlag";
+import { MissingPaperPrompt, ScreeningOverrideButton } from "./feedback/MissingPaper";
+import { StrengthFlag } from "./feedback/StrengthFlag";
+import { usePublicView } from "./publicView";
 import { isScoping } from "./scopingActivity";
 import { isFinished } from "./workspace/runProgress";
 import { normaliseGeographies } from "../ui/charts/EvidenceDistributionChart";
@@ -91,6 +96,19 @@ const SOURCES_FRAME_CLASS = "sources-frame";
 /** Sources: collection-true server filters and a URL-addressable source dossier. */
 export function SourcesView() {
   const { taskId = "" } = useParams();
+  const isPublicView = usePublicView();
+  // In-app feedback, elements A and B: for signed-in readers only.
+  const missingPaperOn = feedbackEnabled("missing_paper") && !isPublicView;
+  const citationFlagOn = feedbackEnabled("citation_flag") && !isPublicView;
+  // The value whose sidebar is open: a row's strength or its relevance.
+  const [valueSheet, setValueSheet] = useState<{ item: EvidenceItem; column: ValueColumn } | null>(null);
+  // A cell opens the sidebar only when the sidebar has a "Disagree" for it.
+  // On a relevant row that is the citation flag; on a row that screening
+  // removed it is "Should have been kept", which is part of element B.
+  const canDisagree = (item: EvidenceItem, column: ValueColumn) =>
+    column === "strength" || item.screen_status === "relevant" ? citationFlagOn : missingPaperOn;
+  const openValue = (item: EvidenceItem, column: ValueColumn) =>
+    canDisagree(item, column) ? () => setValueSheet({ item, column }) : undefined;
   const task = useTask(taskId);
   const landscape = useLandscape(taskId);
   const coverage = useCoverage(taskId);
@@ -509,6 +527,10 @@ export function SourcesView() {
                       landedRow={landing.rows.has(item.source_id)}
                       landedCells={landing.cells.get(item.source_id)}
                       onOpen={() => updateParams((next) => { next.set("source", item.source_id); next.delete("option"); })}
+                      // In-app feedback: the two values open a sidebar
+                      // with "Disagree", for signed-in readers only.
+                      onStrength={openValue(item, "strength")}
+                      onRelevant={openValue(item, "relevant")}
                     />
                   ))}
                 </tbody>
@@ -548,6 +570,10 @@ export function SourcesView() {
         {evidence.data !== undefined && rows.length === 0 && totalPages > 1 && (
           <ListFootRow start={<Pagination page={page} totalPages={totalPages} onPage={goToPage} />} />
         )}
+
+        {/* In-app feedback, element B: the missing-paper prompt, under the
+            table or its empty state, on every screening choice. */}
+        {missingPaperOn && !waiting && !evidence.isPending && <MissingPaperPrompt taskId={taskId} surface="sources_tab" />}
       </div>
 
       <SourceDossier
@@ -561,6 +587,9 @@ export function SourcesView() {
         findingsPending={findings.isPending}
         onClose={() => updateParams((next) => { next.delete("source"); next.delete("option"); })}
       />
+      {valueSheet !== null && (
+        <SourceValueSheet taskId={taskId} {...valueSheet} onClose={() => setValueSheet(null)} />
+      )}
     </main>
   );
 }
@@ -623,12 +652,18 @@ function SourceRow({
   landedRow,
   landedCells,
   onOpen,
+  onStrength,
+  onRelevant,
 }: {
   item: EvidenceItem;
   pulses: CellPulses;
   landedRow: boolean;
   landedCells: Partial<CellPulses> | undefined;
   onOpen: () => void;
+  /** Open the strength's sidebar, or the relevance's. Absent when the
+   *  sidebar has no feedback for this row: the cell is then a hover only. */
+  onStrength?: () => void;
+  onRelevant?: () => void;
 }) {
   const fade = (cell: keyof CellPulses) => (landedCells?.[cell] ? "anim-swap-in" : undefined);
   const depth = readDepthLabel(item);
@@ -661,7 +696,12 @@ function SourceRow({
         {item.appraisal_tier && (
           <span className={cn("sources-nowrap", fade("strength"))}>
             <Tooltip content={<p>{scrub(strengthHint(item.appraisal_tier, item.evidence_type))}</p>}>
-              <button type="button" tabIndex={-1} aria-label={`${item.appraisal_tier}: how strength is appraised`} className="sources-hint">
+              <button
+                type="button"
+                aria-label={`${item.appraisal_tier}: how strength is appraised`}
+                className="sources-hint"
+                {...sheetTrigger(onStrength)}
+              >
                 {/* The strength's tone square and word, the shared mark. */}
                 <StrengthMark tier={item.appraisal_tier} squareClassName="sources-tone" wordClassName="reason-word" />
               </button>
@@ -671,7 +711,7 @@ function SourceRow({
       </td>
       <td role="cell" className="sources-cell sources-value sources-cell-relevant">
         {pulses.relevant ? <CellPulse width="w-10" /> : (
-          item.screen_status != null && <span className={fade("relevant")}><RelevantCell item={item} /></span>
+          item.screen_status != null && <span className={fade("relevant")}><RelevantCell item={item} onOpen={onRelevant} /></span>
         )}
       </td>
       <td role="cell" className="sources-cell sources-value sources-cell-status">
@@ -1197,7 +1237,7 @@ function VerdictMark({ relevant }: { relevant: boolean }) {
  *  in tabular figures (the default sort key reads as a ranked figure); the
  *  LLM's reasoning on hover, out of the tab order. Its name carries the
  *  figure ("Relevant, 99% confidence: screening details"). */
-function RelevantCell({ item }: { item: Parameters<typeof screeningDetails>[0] }) {
+function RelevantCell({ item, onOpen }: { item: Parameters<typeof screeningDetails>[0]; onOpen?: () => void }) {
   if (item.screen_status === null || item.screen_status === undefined) return null;
   const retracted = item.screen_status === "excluded_retracted";
   const relevant = item.screen_status === "relevant";
@@ -1218,12 +1258,81 @@ function RelevantCell({ item }: { item: Parameters<typeof screeningDetails>[0] }
   );
   return (
     <Tooltip content={content}>
-      <button type="button" tabIndex={-1} aria-label={name} className="sources-hint">
+      <button type="button" aria-label={name} className="sources-hint" {...sheetTrigger(onOpen)}>
         <VerdictMark relevant={relevant} />
         {figure !== null && <span className="reason-word tabular-nums text-navy">{figure}</span>}
         {retracted && <span className="reason-word text-red">retracted</span>}
       </button>
     </Tooltip>
+  );
+}
+
+/** The two values of a row that open a sidebar with "Disagree". */
+type ValueColumn = "strength" | "relevant";
+
+/** What a value's hover button gets when a click opens the value's sidebar.
+ *  With no sidebar the button stays a hover only, out of the tab order. */
+function sheetTrigger(onOpen: (() => void) | undefined) {
+  return onOpen === undefined
+    ? { tabIndex: -1 }
+    : { onClick: onOpen, "aria-haspopup": "dialog" as const };
+}
+
+/**
+ * The sidebar of one value of a source (in-app feedback): the value, the
+ * reason that its hover shows, then "Disagree". The form opens only after
+ * the click on "Disagree".
+ */
+function SourceValueSheet({
+  taskId,
+  item,
+  column,
+  onClose,
+}: {
+  taskId: string;
+  item: EvidenceItem;
+  column: ValueColumn;
+  onClose: () => void;
+}) {
+  const relevant = item.screen_status === "relevant";
+  return (
+    <Sheet open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <SheetContent title={scrub(item.title)}>
+        <div className="space-y-6 text-meta text-ink">
+          {column === "strength" && item.appraisal_tier ? (
+            <>
+              <dl aria-label="Evidence strength" className="border-t border-line">
+                <DetailRow label="Strength">
+                  <StrengthMark tier={item.appraisal_tier} squareClassName="sources-tone" />
+                </DetailRow>
+                <DetailRow label="Why this strength" value={strengthHint(item.appraisal_tier, item.evidence_type)} prose />
+              </dl>
+              <StrengthFlag taskId={taskId} sourceId={item.source_id} />
+            </>
+          ) : (
+            <>
+              <dl aria-label="Relevance" className="border-t border-line">
+                <DetailRow
+                  label="Relevant"
+                  value={item.screen_status === "excluded_retracted" ? "Excluded — retracted" : relevant ? "Relevant" : "Not relevant"}
+                />
+                {screeningDetails(item).map(([label, value]) => (
+                  <DetailRow key={label} label={label} value={value} prose={label === "Reasoning" || label === "Reason"} />
+                ))}
+              </dl>
+              {relevant ? (
+                <CitationFlag taskId={taskId} sourceId={item.source_id} title={item.title} surface="sources_all" disagreeOnly />
+              ) : (
+                // A retracted paper was not a judgement of the screen, so there is nothing to disagree with.
+                item.screen_status === "not_relevant" && (
+                  <ScreeningOverrideButton taskId={taskId} sourceId={item.source_id} title={item.title} />
+                )
+              )}
+            </>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 

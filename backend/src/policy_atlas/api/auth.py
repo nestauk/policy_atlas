@@ -227,6 +227,10 @@ def _identify_posthog_user(request: Request, user: AuthenticatedUser) -> None:
     dependency. Identifying it here therefore attributes subsequent captures
     and uncaught exceptions for this request without repeating identity at
     individual event call sites.
+
+    Args:
+        request: The request, whose app holds the PostHog client.
+        user: The verified caller.
     """
     posthog_client = getattr(request.app.state, "posthog", None)
     if posthog_client is not None:

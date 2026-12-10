@@ -286,7 +286,15 @@ def _add_posthog_middleware(app: FastAPI, client: Posthog) -> None:
 
 
 def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
-    """Create and expose the process-scoped PostHog client when configured."""
+    """Create and expose the process-scoped PostHog client when configured.
+
+    Args:
+        app: The application. ``app.state.posthog`` gets the client, or ``None``.
+        settings: The application settings (the PostHog token and host).
+
+    Returns:
+        The client, or ``None`` when the token or the host is not set.
+    """
     app.state.posthog = None
     project_token = settings.posthog_project_token
     host = settings.posthog_host
@@ -490,8 +498,10 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     from policy_atlas.api.routers.email_preferences import (
         router as email_preferences_router,
     )
+    from policy_atlas.api.routers.feedback import router as feedback_router
     from policy_atlas.api.routers.longlist import router as longlist_router
     from policy_atlas.api.routers.me import router as me_router
+    from policy_atlas.api.routers.profile import router as profile_router
     from policy_atlas.api.routers.projects import router as projects_router
     from policy_atlas.api.routers.read_models import router as read_models_router
     from policy_atlas.api.routers.runs import router as runs_router
@@ -506,6 +516,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
 
     for router in (
         me_router,
+        profile_router,
+        feedback_router,
         tasks_router,
         tasks_public_read_router,
         projects_router,
@@ -618,6 +630,18 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.run_executor = executor
         app.state.http_client = http_client
         app.state.authenticator = JwtAuthenticator(settings, http_client)
+        # The problem report email (ADR 0051, amendment of 2026-12-03). Without
+        # the four sender settings there is no mailer, and a report is stored
+        # and not emailed.
+        app.state.mail_settings = mail_settings = mail_settings_from(settings)
+        app.state.mailer = None
+        if mail_settings is not None:
+            from policy_atlas.ops.mail import SesMailer, ses_client
+
+            # Credentials come from the task role; the region is the pool's.
+            app.state.mailer = SesMailer(
+                ses_client(identity_from_issuer(settings.oidc_issuer).region), mail_settings
+            )
         try:
             from policy_atlas.api.deps import warn_on_partial_live_keys
 

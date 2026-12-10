@@ -1298,7 +1298,8 @@ in the `email` block of `infra/pa_config.json` turn the parts on:
 | `enabled` | It exists already (Cognito's email through SES). It now also adds the DMARC record `_dmarc.<sender domain>` with `v=DMARC1; p=none`. DMARC is the DNS entry that tells other mail servers what to do with email that falsely claims to come from our domain; `p=none` only asks for reports and blocks nothing. |
 | `pictures` | A private bucket for announcement pictures. The site's CloudFront distribution serves it at `/email-images/*`. Anyone with a picture's link can open it. |
 | `announcements` | The ops server may send from `updates@<sender domain>` and read the SES suppression list (the addresses that bounced or marked our email as spam). The ops container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO` and `PUBLIC_API_URL` (it always has `PUBLIC_SITE_URL`, which invite links also use). With `pictures` also true it may add pictures and gets `ANNOUNCEMENT_IMAGE_BUCKET`. |
-| `reply_to` | Where a reply to an announcement goes. Every recipient sees this address. |
+| `problem_reports` | The public API may send from `updates@<sender domain>`, to email a copy of each "Report a problem" to the `reply_to` inbox and, on request, to the user who sent it. The API container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL`. It gets no access to the suppression list or to pictures. With this false, a report is stored and not emailed. (ADR 0051, amendment of 2026-12-03.) |
+| `reply_to` | Where a reply to an announcement goes. Every recipient sees this address. It is also the inbox that gets every problem report. |
 
 Both switches are true in both environments, so an environment can send from its first
 deploy of this code. With `announcements` false the send routes answer 503 and the ops

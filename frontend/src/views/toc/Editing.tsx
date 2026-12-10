@@ -255,7 +255,8 @@ export function tocDownloads(graph: TocGraph, onFailed?: (message: string) => vo
   const failed = () => onFailed?.("The download could not be made. Try again.");
   const image = (kind: "png" | "svg") => () => void canvasImage(graph, kind).catch(failed);
   return [
-    { group: "Read and share", label: "Report (PDF)", hint: "The whole canvas, then the report", onSelect: () => void printReport(graph) },
+    // `prints`: this item ends in the browser's print dialog, not in a file.
+    { group: "Read and share", label: "Report (PDF)", hint: "The whole canvas, then the report", prints: true, onSelect: () => void printReport(graph) },
     { label: "Image (PNG)", hint: "The whole canvas", onSelect: image("png") },
     { label: "Image (SVG)", hint: "The whole canvas, for web pages", onSelect: image("svg") },
     { group: "Keep working", label: "Diagram file (draw.io)", hint: "Opens in Miro, Lucidchart and diagrams.net", onSelect: () => downloadDrawio(graph) },
