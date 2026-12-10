@@ -19,6 +19,7 @@ from policy_atlas.api.routers import task_agent as task_agent_router
 from policy_atlas.core.schema import task_agent_transcript
 from policy_atlas.runtime.capability_registry import TaskAgentProfile
 from policy_atlas.runtime.task_agent import StubTaskAgentBackend, TaskAgentTurnWire
+from tests.api.org_support import make_org, make_task, ops_enrol, seeded
 from tests.api.resource_support import api_client, create_task, post_turn
 from tests.api.test_sse import _api_session, _caught_up, _cleanup
 
@@ -221,6 +222,7 @@ def test_a_planner_failure_is_one_failed_frame_and_the_row_is_failed(
         "client_turn_id": response.raw.json()["client_turn_id"],
         "turn_index": 0,
         "code": "task_agent_turn_failed",
+        "message": "Task Agent turn failed",
     }
     assert follow_up.status_code == 202
     with engine.connect() as conn:
@@ -290,3 +292,106 @@ def test_a_ready_turn_approves_the_plan(
     assert ready.json()["plan"]["ready"] is True
     assert ready.json()["question"] is None
     assert plan.json()["status"] == "approved"
+
+
+def test_a_turns_live_text_reaches_its_caller_and_not_a_colleague_on_the_same_task(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Two members hold the task's stream; only the one who sent the turn sees its text."""
+    agent = GatedTaskAgent()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path, overrides={get_task_agent_backend: lambda: agent}
+            ) as api:
+                with seeded(engine) as conn:
+                    org_id = make_org(conn)
+                    ops_enrol(conn, user_id=api.owner_id, org_id=org_id, display_name="Owner")
+                    ops_enrol(conn, user_id=api.other_id, org_id=org_id, display_name="Colleague")
+                    task_id = make_task(
+                        conn, owner_user_id=api.owner_id, org_id=org_id, visibility="org"
+                    )
+                mine = await api.open_stream(task_id)
+                theirs = await api.open_stream(task_id, headers=api.other_headers)
+                await _caught_up(mine)
+                await _caught_up(theirs)
+                accepted = await api.client.post(
+                    _url(str(task_id)), headers=api.owner_headers, json=_body()
+                )
+                assert accepted.status_code == 202, accepted.text
+                await mine.collect_until(lambda item: item.event == "agent_turn.delta")
+                agent.release.set()
+                seen = await theirs.collect_until(
+                    lambda item: item.event == "agent_turn.completed"
+                )
+                await mine.aclose()
+                await theirs.aclose()
+                assert [item for item in seen if item.event == "agent_turn.delta"] == []
+        finally:
+            agent.release.set()
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
+class _SlowStartTaskAgent(StubTaskAgentBackend):
+    """Waits for the test before writing any of its reply."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+
+    def turn(self, *args: Any, **kwargs: Any) -> TaskAgentTurnWire:
+        assert self.release.wait(timeout=10), "the test never released the planner"
+        on_delta = kwargs.pop("on_delta", None)
+        turn = super().turn(*args[:3])
+        if on_delta is not None:
+            on_delta(turn.reply)
+        return turn
+
+
+def test_the_reply_label_reaches_the_caller_before_any_text(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The first ``agent_turn.delta`` names what the Task Agent is doing, with no text yet."""
+    agent = _SlowStartTaskAgent()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path, overrides={get_task_agent_backend: lambda: agent}
+            ) as api:
+                created = await api.client.post(
+                    "/api/v1/tasks",
+                    headers=api.owner_headers,
+                    json={"name": "T", "question": "What works?"},
+                )
+                task_id = uuid.UUID(created.json()["task_id"])
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                accepted = await api.client.post(
+                    _url(str(task_id)), headers=api.owner_headers, json=_body()
+                )
+                assert accepted.status_code == 202, accepted.text
+                items = await stream.collect_until(lambda item: item.event == "agent_turn.delta")
+                assert items[-1].data is not None
+                assert (items[-1].data["text"], items[-1].data["label"]) == (
+                    "",
+                    "Drafting the plan",
+                )
+                agent.release.set()
+                items = await stream.collect_until(
+                    lambda item: item.event == "agent_turn.delta"
+                    and item.data is not None
+                    and item.data["text"] != ""
+                )
+                await stream.aclose()
+                assert items[-1].data is not None
+                assert items[-1].data["label"] == "Drafting the plan"
+        finally:
+            agent.release.set()
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())

@@ -986,31 +986,60 @@ def _install_exception_handlers(app: FastAPI) -> None:
             # Deliberately generic: cross-owner and absent must stay
             # byte-identical (BOLA pin) — never pass router detail through.
             return _error_response(404, "not_found", "resource not found")
-        # Router-authored 400/422 details are user-actionable ("change_mode
-        # requires a supported new_mode") — surfacing them is the point of
-        # raising with a message.
-        detail = exc.detail if isinstance(exc.detail, str) and exc.detail else None
-        if exc.status_code == 400:
-            return _error_response(400, "malformed", detail or "malformed request")
-        if exc.status_code == 403:
-            # This spends the 403 that web-api.md § Auth boundary
-            # pre-reserved: the row is readable, the action is not. Distinct
-            # from 404 by design — hiding a colleague's row from a colleague
-            # who can already see it would be theatre.
-            return _error_response(403, "forbidden", detail or "action is not permitted")
-        if exc.status_code == 422:
-            return _error_response(422, "validation_error", detail or "request validation failed")
-        if exc.status_code == 502:
-            # A service this one calls (the email service) refused or failed.
-            return _error_response(502, "upstream_failed", detail or "an outside service failed")
-        if exc.status_code == 503:
-            return _error_response(503, "unavailable", detail or "service unavailable")
-        return _error_response(exc.status_code, "internal", "internal server error")
+        # This spends the 403 that web-api.md § Auth boundary pre-reserved: the
+        # row is readable, the action is not. Distinct from 404 by design —
+        # hiding a colleague's row from a colleague who can already see it
+        # would be theatre. A 502 is a service this one calls (the email
+        # service) that refused or failed.
+        code = _HTTP_CODES.get(exc.status_code, "internal")
+        return _error_response(exc.status_code, code, http_error_message(exc))
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONResponse:
         log.exception("api.unhandled_exception", exception_type=type(exc).__name__)
         return _error_response(500, "internal", "internal server error")
+
+
+#: The error code the answer gives for each HTTP status a router raises.
+_HTTP_CODES = {
+    400: "malformed",
+    403: "forbidden",
+    422: "validation_error",
+    502: "upstream_failed",
+    503: "unavailable",
+}
+#: The message for each such status when the router gave no detail of its own.
+_HTTP_DEFAULT_MESSAGES = {
+    400: "malformed request",
+    403: "action is not permitted",
+    422: "request validation failed",
+    502: "an outside service failed",
+    503: "service unavailable",
+}
+
+
+def http_error_message(exc: StarletteHTTPException) -> str:
+    """The message the error answer shows for an HTTP exception a router raised.
+
+    Router-authored 400, 403, 422, 502 and 503 details are user-actionable
+    ("change_mode requires a supported new_mode"); surfacing them is the point
+    of raising with a message. A 401 and a 404 are fixed (a 404 must stay
+    byte-identical for a row that is absent and one that is hidden).
+
+    Args:
+        exc: The exception.
+
+    Returns:
+        The message.
+    """
+    if exc.status_code == 401:
+        return "authentication is required"
+    if exc.status_code == 404:
+        return "resource not found"
+    if exc.status_code not in _HTTP_DEFAULT_MESSAGES:
+        return "internal server error"
+    detail = exc.detail if isinstance(exc.detail, str) and exc.detail else None
+    return detail or _HTTP_DEFAULT_MESSAGES[exc.status_code]
 
 
 def _busy() -> JSONResponse:

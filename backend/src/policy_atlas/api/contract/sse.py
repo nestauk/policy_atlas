@@ -279,13 +279,18 @@ class CheckinResolvedFrame(_PersistedFrameBase):
 
 
 class PlanUpdatedFrame(_PersistedFrameBase):
-    """A plan row supersession (new draft turn, or approval)."""
+    """A plan row supersession (new draft turn, or approval).
+
+    ``job_id`` names the stored job of a plan edit that answered 202; null for
+    every other new version.
+    """
 
     type: Literal["plan.updated"]
     plan: PlanDraft | None = None
     scoping: ScopingPlanDraft | None = None
     toc: TocPlanDraft | None = None
     version: int
+    job_id: uuid.UUID | None = None
 
 
 class TaskUpdatedFrame(_PersistedFrameBase):
@@ -316,6 +321,8 @@ class AgentTurnFailedFrame(_PersistedFrameBase):
     client_turn_id: uuid.UUID
     turn_index: int
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class PlanPatchFailedFrame(_PersistedFrameBase):
@@ -324,6 +331,8 @@ class PlanPatchFailedFrame(_PersistedFrameBase):
     type: Literal["plan.patch_failed"]
     job_id: uuid.UUID
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class CheckinCompiledFrame(_PersistedFrameBase):
@@ -345,6 +354,71 @@ class CheckinCompileFailedFrame(_PersistedFrameBase):
     check_in_id: uuid.UUID
     job_id: uuid.UUID
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
+
+
+class OptionDesignedFrame(_PersistedFrameBase):
+    """An option added by hand has its design and is on the longlist.
+
+    Args:
+        job_id: The job the add route answered with.
+        option_id: The new option; its card is ``GET …/options/{option_id}``.
+    """
+
+    type: Literal["option.designed"]
+    job_id: uuid.UUID
+    option_id: uuid.UUID
+
+
+class OptionDesignFailedFrame(_PersistedFrameBase):
+    """An option added by hand was not added; ``code`` says why.
+
+    ``model_failed`` when no design came back, a refusal's code (such as
+    ``run_active``) when the longlist would not take it, ``lost`` when the
+    server that ran it stopped.
+    """
+
+    type: Literal["option.design_failed"]
+    job_id: uuid.UUID
+    code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
+
+
+class TocUploadReadFrame(_PersistedFrameBase):
+    """An uploaded theory diagram was read.
+
+    Args:
+        job_id: The job the upload route answered with.
+        upload_id: The upload.
+        answered: Whether the chat already has the message and its reply (an
+            upload after the draft).
+        counts: ``boxes``, ``drawn`` and ``inferred`` connections, ``groups``,
+            ``unconnected`` boxes.
+    """
+
+    type: Literal["toc.upload_read"]
+    job_id: uuid.UUID
+    upload_id: uuid.UUID
+    answered: bool
+    counts: dict[str, int]
+
+
+class TocUploadFailedFrame(_PersistedFrameBase):
+    """An uploaded theory diagram could not be read; ``code`` says why.
+
+    ``upload_not_theory`` when it is not a theory of change (the upload is
+    removed), ``model_failed`` when the read failed, ``lost`` when the server
+    that ran it stopped.
+    """
+
+    type: Literal["toc.upload_failed"]
+    job_id: uuid.UUID
+    upload_id: uuid.UUID
+    code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class TocReviewChangedFrame(_PersistedFrameBase):
@@ -358,14 +432,17 @@ class AgentTurnDeltaFrame(BaseModel):
     """Ephemeral: the newest text of a Task Agent reply while it is written.
 
     Sent only to the streams of the person who made the turn. ``text`` is the
-    reply so far, whole (each frame replaces the one before). Never persisted,
-    no ``id:`` line, no ``sequence``.
+    reply so far, whole (each frame replaces the one before). ``label`` says
+    what the Task Agent is doing (such as "Drafting the plan"); the first frame
+    of a reply carries it with empty text. Never persisted, no ``id:`` line, no
+    ``sequence``.
     """
 
     type: Literal["agent_turn.delta"]
     ephemeral: Literal[True] = True
     client_turn_id: uuid.UUID
     text: str
+    label: str | None = None
 
 
 class TickFrame(BaseModel):
@@ -680,6 +757,10 @@ SseFrame = Annotated[
     | PlanPatchFailedFrame
     | CheckinCompiledFrame
     | CheckinCompileFailedFrame
+    | OptionDesignedFrame
+    | OptionDesignFailedFrame
+    | TocUploadReadFrame
+    | TocUploadFailedFrame
     | TocReviewChangedFrame
     | AgentTurnDeltaFrame
     | TickFrame

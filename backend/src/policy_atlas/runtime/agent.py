@@ -939,6 +939,7 @@ def persist_approved_plan(
     task_id: uuid.UUID,
     plan: Any,
     conversation_id: uuid.UUID | None = None,
+    job_id: uuid.UUID | None = None,
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """Persist an approved plan and its execution scope for an existing task.
 
@@ -963,6 +964,8 @@ def persist_approved_plan(
         plan: Validated ``TaskPlan``, ``ScopingPlan`` or ``TocPlan`` approved
             by the caller.
         conversation_id: Task Agent conversation that owns this plan lineage.
+        job_id: The stored model job that made this version (a plan edit
+            answered with 202), named in the ``plan.approved`` event.
 
     Returns:
         The new ``(evidence_scope_id, plan_id)`` pair.
@@ -1032,7 +1035,11 @@ def persist_approved_plan(
         task_id=task_id,
         run_id=None,
         event_type="plan.approved",
-        payload={"plan_id": str(plan_id), "version": int(latest_version) + 1},
+        payload={
+            "plan_id": str(plan_id),
+            "version": int(latest_version) + 1,
+            **({"job_id": str(job_id)} if job_id is not None else {}),
+        },
     )
     return scope_id, plan_id
 

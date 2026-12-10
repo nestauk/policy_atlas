@@ -606,17 +606,20 @@ class TocUploadItemOut(BaseModel):
     file_name: str
 
 
-class TocUploadOut(BaseModel):
-    """What was read from an uploaded diagram, before the plan uses it."""
+class TocUploadAcceptedOut(BaseModel):
+    """The 202 body of an upload: the diagram is stored and a model reads it next.
+
+    Args:
+        job_id: The read's job. What was read arrives on the task's stream as
+            ``toc.upload_read``, a failure as ``toc.upload_failed``; both name
+            this id.
+        upload_id: The stored upload.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
+    job_id: uuid.UUID
     upload_id: uuid.UUID
-    file_name: str
-    #: ``boxes``, ``drawn`` and ``inferred`` connections, ``groups``, ``unconnected`` boxes.
-    counts: dict[str, int]
-    #: Whether the chat already has the message and its reply (an upload after the draft).
-    answered: bool = False
 
 
 class TocCheckOut(BaseModel):

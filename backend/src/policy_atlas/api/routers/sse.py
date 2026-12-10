@@ -59,10 +59,14 @@ from policy_atlas.api.contract.sse import (
     AgentTurnFailedFrame,
     CheckinCompiledFrame,
     CheckinCompileFailedFrame,
+    OptionDesignedFrame,
+    OptionDesignFailedFrame,
     PlanPatchFailedFrame,
     RunResumedFrame,
     StageRestartedFrame,
     TocReviewChangedFrame,
+    TocUploadFailedFrame,
+    TocUploadReadFrame,
     UserRunStatusFrame,
 )
 from policy_atlas.api.deps import get_current_user, get_engine, get_settings
@@ -168,7 +172,7 @@ class _Read:
     last_sequence: int
     frames: list[dict[str, Any]]
     ticks: list[StoredTick]
-    turn_texts: dict[uuid.UUID, str]
+    turn_texts: dict[uuid.UUID, tuple[str, str | None]]
 
 
 def _read(
@@ -603,6 +607,10 @@ _JOB_FRAMES: dict[str, type[BaseModel]] = {
     "plan.patch_failed": PlanPatchFailedFrame,
     "checkin.compiled": CheckinCompiledFrame,
     "checkin.compile_failed": CheckinCompileFailedFrame,
+    "option.designed": OptionDesignedFrame,
+    "option.design_failed": OptionDesignFailedFrame,
+    "toc.upload_read": TocUploadReadFrame,
+    "toc.upload_failed": TocUploadFailedFrame,
 }
 
 #: A run status event and the status it sets; ``run.finished`` carries its own.
@@ -825,7 +833,11 @@ def _plan_frame(
     # A scoping plan travels on its own field; the other is null.
     draft = spec_for(capability).task_agent.draft_from_plan(validated)
     return PlanUpdatedFrame(
-        type="plan.updated", **plan_slot(draft), version=version, **persisted
+        type="plan.updated",
+        **plan_slot(draft),
+        version=version,
+        job_id=_uuid(payload.get("job_id")),
+        **persisted,
     )
 
 
@@ -985,14 +997,14 @@ class _ReplyReader:
     def __init__(self) -> None:
         self._sent: dict[uuid.UUID, str] = {}
 
-    def lines(self, texts: dict[uuid.UUID, str]) -> Iterator[str]:
+    def lines(self, texts: dict[uuid.UUID, tuple[str, str | None]]) -> Iterator[str]:
         """Encoded ``agent_turn.delta`` frames for the replies that grew."""
-        for client_turn_id, text in texts.items():
+        for client_turn_id, (text, label) in texts.items():
             if self._sent.get(client_turn_id) == text:
                 continue
             self._sent[client_turn_id] = text
             frame = AgentTurnDeltaFrame(
-                type="agent_turn.delta", client_turn_id=client_turn_id, text=text
+                type="agent_turn.delta", client_turn_id=client_turn_id, text=text, label=label
             )
             yield f"event: agent_turn.delta\ndata: {frame.model_dump_json()}\n\n"
 

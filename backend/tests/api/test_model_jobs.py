@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -14,14 +16,27 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import continuation, model_jobs, turn_lock
-from policy_atlas.api.deps import get_agent_backend
+from policy_atlas.api.deps import get_agent_backend, get_runner_backends, get_upload_store
 from policy_atlas.core import events
-from policy_atlas.core.schema import FEATURE_KEYS, model_job, task, worker
+from policy_atlas.core.schema import FEATURE_KEYS, model_job, option, task, task_upload, worker
+from policy_atlas.core.uploads import LocalUploadStore
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.agent_prompt import RouterCompileWire
-from tests.api.resource_support import api_client, create_task, task_agent_turn
+from policy_atlas.runtime.option_design_prompt import OptionDesignWire
+from policy_atlas.runtime.runner import RunnerBackends
+from policy_atlas.theory_of_change.backend import StubTocBackend
+from tests.api.resource_support import (
+    api_client,
+    create_task,
+    delete_committed_tasks,
+    task_agent_turn,
+)
 from tests.api.test_continuation_protocol import _park_walk
+from tests.api.test_longlist_routes import _build, _design_backend
 from tests.api.test_sse import _api_session, _caught_up, _cleanup
+from tests.runtime.test_runner import _runner_backends
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
 class _HeldAgent(StubAgentBackend):
@@ -218,7 +233,12 @@ def test_the_sweep_fails_a_job_whose_process_lost_its_heartbeat(engine: Engine) 
             ]
         assert statuses == {lost: "failed", running: "pending"}
         assert failed == [
-            {"job_id": str(lost), "check_in_id": str(check_in_id), "code": model_jobs.LOST}
+            {
+                "job_id": str(lost),
+                "check_in_id": str(check_in_id),
+                "code": model_jobs.LOST,
+                "message": None,
+            }
         ]
     finally:
         with engine.begin() as conn:
@@ -277,3 +297,287 @@ def test_a_turn_is_refused_while_another_process_holds_the_tasks_turn_lock(
             held.release()
         assert refused.status_code == 409
         assert refused.json()["error"]["code"] == "task_agent_turn_in_progress"
+
+
+class _HeldDesign(StubAgentBackend):
+    """A stub agent whose option design waits until the test lets it go, or fails."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        super().__init__()
+        self.designer = _design_backend()
+        self.release = threading.Event()
+        self.fail = fail
+
+    def propose_option_design(self, words: str, **kwargs: Any) -> OptionDesignWire:
+        """Wait for the test, then design as the stub does (or fail)."""
+        assert self.release.wait(timeout=30)
+        if self.fail:
+            raise RuntimeError("the model gave no design")
+        return self.designer.propose_option_design(words, **kwargs)
+
+
+class _HeldToc(StubTocBackend):
+    """A stub Theory of change backend whose diagram read waits for the test."""
+
+    def __init__(self, *, theory: bool = True) -> None:
+        super().__init__()
+        self.release = threading.Event()
+        self.theory = theory
+
+    def import_theory(self, *, pages: list[str]) -> Any:
+        """Wait for the test, then read as the stub does (or see no theory)."""
+        assert self.release.wait(timeout=30)
+        response, usage = super().import_theory(pages=pages)
+        return response.model_copy(update={"is_theory_of_change": self.theory}), usage
+
+
+def test_an_option_add_answers_202_before_the_design_and_its_frame_names_the_option(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The add answers while the design is held; ``option.designed`` names the stored option."""
+    agent = _HeldDesign()
+    overrides: dict[Callable[..., object], Callable[..., object]] = {
+        get_agent_backend: lambda: agent,
+        get_runner_backends: _runner_backends,
+    }
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(tmp_path, overrides=overrides) as api:
+                built = await asyncio.to_thread(_build, engine, owner=api.owner_id, linked=False)
+                task_id = built.task_id
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/options",
+                    headers=api.owner_headers,
+                    json={"text": "pay employers to hire young people"},
+                )
+                assert answered.status_code == 202, answered.text
+                job_id = answered.json()["job_id"]
+                agent.release.set()
+                items = await stream.collect_until(lambda item: item.event == "option.designed")
+                await stream.aclose()
+                frame = items[-1].data
+                assert frame is not None and frame["job_id"] == job_id
+                with engine.connect() as conn:
+                    stored = conn.execute(
+                        select(option.c.name, option.c.origin).where(
+                            option.c.option_id == uuid.UUID(frame["option_id"])
+                        )
+                    ).one()
+                assert tuple(stored) == ("Wage subsidy", "added_by_you")
+        finally:
+            agent.release.set()
+            if task_id is not None:
+                delete_committed_tasks(engine, [task_id])
+
+    asyncio.run(exercise())
+
+
+def test_an_option_whose_design_fails_sends_the_failure_frame_and_adds_nothing(
+    engine: Engine, tmp_path: Path
+) -> None:
+    agent = _HeldDesign(fail=True)
+    agent.release.set()
+    overrides: dict[Callable[..., object], Callable[..., object]] = {
+        get_agent_backend: lambda: agent,
+        get_runner_backends: _runner_backends,
+    }
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(tmp_path, overrides=overrides) as api:
+                built = await asyncio.to_thread(_build, engine, owner=api.owner_id, linked=False)
+                task_id = built.task_id
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/options",
+                    headers=api.owner_headers,
+                    json={"text": "pay employers to hire young people"},
+                )
+                assert answered.status_code == 202, answered.text
+                items = await stream.collect_until(
+                    lambda item: item.event == "option.design_failed"
+                )
+                await stream.aclose()
+                assert items[-1].data is not None
+                assert items[-1].data["job_id"] == answered.json()["job_id"]
+                assert items[-1].data["code"] == "model_failed"
+                # The message the add's error answer gave before it answered 202.
+                assert items[-1].data["message"] == (
+                    "Policy Atlas could not read a design from those words; try again"
+                )
+                with engine.connect() as conn:
+                    names = set(
+                        conn.execute(
+                            select(option.c.name).where(option.c.task_id == task_id)
+                        ).scalars()
+                    )
+                assert names == set(built.options)
+        finally:
+            if task_id is not None:
+                delete_committed_tasks(engine, [task_id])
+
+    asyncio.run(exercise())
+
+
+async def _toc_upload(api: Any) -> tuple[uuid.UUID, Any, Any]:
+    created = await api.client.post(
+        "/api/v1/tasks",
+        headers=api.owner_headers,
+        json={"name": "Mine", "question": "My own theory", "capability": "theory_of_change"},
+    )
+    assert created.status_code == 201, created.text
+    task_id = uuid.UUID(created.json()["task_id"])
+    stream = await api.open_stream(task_id)
+    await _caught_up(stream)
+    answered = await api.client.post(
+        f"/api/v1/tasks/{task_id}/toc/uploads",
+        headers=api.owner_headers,
+        json={
+            "file_name": "theory.png",
+            "content_type": "image/png",
+            "data_base64": base64.b64encode(PNG).decode(),
+        },
+    )
+    return task_id, stream, answered
+
+
+def _toc_overrides(toc: StubTocBackend, folder: Path) -> dict[Any, Any]:
+    return {
+        get_runner_backends: lambda: RunnerBackends(toc=toc),
+        get_upload_store: lambda: LocalUploadStore(folder),
+    }
+
+
+def test_an_upload_answers_202_before_the_read_and_its_frame_carries_the_counts(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The upload answers while the read is held; ``toc.upload_read`` follows with the counts."""
+    toc = _HeldToc()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path,
+                overrides=_toc_overrides(toc, tmp_path / "store"),
+                features_on=frozenset(FEATURE_KEYS),
+            ) as api:
+                task_id, stream, answered = await _toc_upload(api)
+                assert answered.status_code == 202, answered.text
+                accepted = answered.json()
+                toc.release.set()
+                items = await stream.collect_until(lambda item: item.event == "toc.upload_read")
+                await stream.aclose()
+                assert items[-1].data is not None
+                frame = {key: items[-1].data[key] for key in ("job_id", "upload_id", "answered")}
+                assert frame == {**accepted, "answered": False}
+                assert items[-1].data["counts"]["boxes"] == 3
+                listed = await api.client.get(
+                    f"/api/v1/tasks/{task_id}/toc/uploads", headers=api.owner_headers
+                )
+                assert listed.json() == [
+                    {"upload_id": accepted["upload_id"], "file_name": "theory.png"}
+                ]
+        finally:
+            toc.release.set()
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
+def test_an_upload_that_is_not_a_theory_sends_the_failure_frame_and_is_removed(
+    engine: Engine, tmp_path: Path
+) -> None:
+    toc = _HeldToc(theory=False)
+    toc.release.set()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path,
+                overrides=_toc_overrides(toc, tmp_path / "store"),
+                features_on=frozenset(FEATURE_KEYS),
+            ) as api:
+                task_id, stream, answered = await _toc_upload(api)
+                assert answered.status_code == 202, answered.text
+                items = await stream.collect_until(lambda item: item.event == "toc.upload_failed")
+                await stream.aclose()
+                assert items[-1].data is not None
+                assert items[-1].data == {
+                    **answered.json(),
+                    "code": "upload_not_theory",
+                    "message": "This does not look like a theory of change diagram.",
+                    "sequence": items[-1].data["sequence"],
+                    "occurred_at": items[-1].data["occurred_at"],
+                    "type": "toc.upload_failed",
+                }
+                with engine.connect() as conn:
+                    left = conn.execute(
+                        select(task_upload.c.upload_id).where(task_upload.c.task_id == task_id)
+                    ).all()
+                assert left == []
+        finally:
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
+def test_the_sweep_fails_a_lost_option_design_and_a_lost_upload_read(engine: Engine) -> None:
+    """Each new kind ends ``lost`` with its own failure event, naming what the frame needs."""
+    task_id: uuid.UUID | None = None
+    dead = uuid.uuid4()
+    upload_id = uuid.uuid4()
+    try:
+        task_id, _scope, _run, _check_in = _park_walk(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(worker).values(
+                    worker_id=dead,
+                    kind="api",
+                    runs_walks=False,
+                    release=0,
+                    heartbeat_at=datetime.now(UTC) - timedelta(minutes=5),
+                )
+            )
+        design = model_jobs.create(
+            engine, task_id=task_id, kind="option_design", caller="user-1", owner_process=dead
+        )
+        read = model_jobs.create(
+            engine,
+            task_id=task_id,
+            kind="upload",
+            caller="user-1",
+            owner_process=dead,
+            subject_id=upload_id,
+        )
+        model_jobs.sweep_lost(engine, lease_s=60)
+        with engine.connect() as conn:
+            failed = {
+                event["event_type"]: event["payload"]
+                for event in events.read(conn, task_id)
+                if event["event_type"] in ("option.design_failed", "toc.upload_failed")
+            }
+        assert failed == {
+            "option.design_failed": {
+                "job_id": str(design),
+                "code": model_jobs.LOST,
+                "message": None,
+            },
+            "toc.upload_failed": {
+                "job_id": str(read),
+                "upload_id": str(upload_id),
+                "code": model_jobs.LOST,
+                "message": None,
+            },
+        }
+    finally:
+        with engine.begin() as conn:
+            conn.execute(worker.delete().where(worker.c.worker_id == dead))
+        _cleanup(engine, task_id)

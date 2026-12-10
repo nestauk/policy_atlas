@@ -33,7 +33,7 @@ from policy_atlas.theory_of_change.review import REVIEW_FINISHED
 
 log = structlog.get_logger()
 
-JobKind = Literal["compile", "plan_patch", "review"]
+JobKind = Literal["compile", "plan_patch", "review", "option_design", "upload"]
 
 #: Jobs one process runs at once. They wait on a model, not on this machine;
 #: more wait in the pool's queue.
@@ -47,13 +47,22 @@ _DONE_EVENT: dict[str, str | None] = {
     "compile": "checkin.compiled",
     "plan_patch": None,
     "review": REVIEW_FINISHED,
+    "option_design": "option.designed",
+    "upload": "toc.upload_read",
 }
 #: The event written when a job of each kind fails.
 _FAILED_EVENT: dict[str, str] = {
     "compile": "checkin.compile_failed",
     "plan_patch": "plan.patch_failed",
     "review": REVIEW_FINISHED,
+    "option_design": "option.design_failed",
+    "upload": "toc.upload_failed",
 }
+#: The payload field that names a job's ``subject_id``, for the kinds that have one.
+_SUBJECT_FIELD = {"compile": "check_in_id", "upload": "upload_id"}
+#: The kinds whose stored result is public to every reader of the task, so it
+#: goes in the success event (a compile's result is for its caller alone).
+_RESULT_IN_EVENT = frozenset({"option_design", "upload"})
 AGENT_TURN_COMPLETED = "agent_turn.completed"
 AGENT_TURN_FAILED = "agent_turn.failed"
 
@@ -66,11 +75,16 @@ def error_code(exc: BaseException) -> str:
 
     Returns:
         The exception's own ``code`` when it has one (the API's error classes
-        do), ``invalid`` for a refused input, else ``model_failed``.
+        do), ``not_found`` for a missing row, ``invalid`` for a refused input,
+        else ``model_failed``.
     """
     code = getattr(exc, "code", None)
     if isinstance(code, str) and code:
         return code
+    if isinstance(exc, HTTPException) and exc.status_code >= 500:
+        return "model_failed"
+    if isinstance(exc, HTTPException) and exc.status_code == 404:
+        return "not_found"
     if isinstance(exc, HTTPException | ValueError):
         return "invalid"
     if isinstance(exc, LookupError):
@@ -78,12 +92,41 @@ def error_code(exc: BaseException) -> str:
     return "model_failed"
 
 
-def _event_payload(row: Any, *, code: str | None) -> dict[str, Any]:
+def error_message(exc: BaseException) -> str:
+    """The message a failure frame carries: what the API's error answer said for it.
+
+    These failures were error answers before their routes answered 202, so
+    the frame keeps the message that answer gave.
+
+    Args:
+        exc: What the work raised.
+
+    Returns:
+        The exception's own ``message`` when it has one (the API's error
+        classes do), an HTTP exception's message as the error answer shows
+        it, else ``internal server error``.
+    """
+    from policy_atlas.api.app import http_error_message  # the app imports this module
+
+    message = getattr(exc, "message", None)
+    if isinstance(message, str) and message:
+        return message
+    if isinstance(exc, HTTPException):
+        return http_error_message(exc)
+    return "internal server error"
+
+
+def _event_payload(
+    row: Any, *, code: str | None, message: str | None, result: dict[str, Any] | None
+) -> dict[str, Any]:
     payload: dict[str, Any] = {"job_id": str(row.job_id)}
     if row.subject_id is not None:
-        payload["check_in_id"] = str(row.subject_id)
+        payload[_SUBJECT_FIELD[row.kind]] = str(row.subject_id)
     if code is not None:
         payload["code"] = code
+        payload["message"] = message
+    elif row.kind in _RESULT_IN_EVENT and result is not None:
+        payload.update(result)
     return payload
 
 
@@ -106,10 +149,10 @@ def create(
     Args:
         engine: Database engine.
         task_id: The task the job belongs to.
-        kind: ``compile``, ``plan_patch`` or ``review``.
+        kind: ``compile``, ``plan_patch``, ``review``, ``option_design`` or ``upload``.
         caller: The user id that asked.
         owner_process: The id of the process that will run it.
-        subject_id: The check-in a compile is for.
+        subject_id: The check-in a compile is for, or the upload a read is for.
 
     Returns:
         The new job's id.
@@ -136,6 +179,7 @@ def finish(
     *,
     result: dict[str, Any] | None = None,
     code: str | None = None,
+    message: str | None = None,
 ) -> bool:
     """End a pending job and write its event; a job already ended is left alone.
 
@@ -143,7 +187,10 @@ def finish(
         conn: A connection inside the caller's transaction.
         job_id: The job.
         result: What the work produced (stored on the row), for a success.
+            An option design's or an upload read's result also goes in the
+            success event, whose frame every reader of the task sees.
         code: The failure code; set means the job failed.
+        message: The failure's message for the person (none for a lost job).
 
     Returns:
         Whether this call ended the job.
@@ -170,7 +217,11 @@ def finish(
             task_id=row.task_id,
             run_id=None,
             event_type=event_type,
-            payload=_event_payload(row, code=code) if event_type != REVIEW_FINISHED else {},
+            payload=(
+                _event_payload(row, code=code, message=message, result=result)
+                if event_type != REVIEW_FINISHED
+                else {}
+            ),
         )
     return True
 
@@ -189,7 +240,7 @@ def run(engine: Engine, job_id: uuid.UUID, work: Callable[[], dict[str, Any] | N
         code = error_code(exc)
         log.warning("model_job.failed", job_id=str(job_id), code=code, error=type(exc).__name__)
         with engine.begin() as conn:
-            finish(conn, job_id, code=code)
+            finish(conn, job_id, code=code, message=error_message(exc))
         return
     with engine.begin() as conn:
         finish(conn, job_id, result=result)
@@ -265,6 +316,7 @@ def sweep_lost(engine: Engine, *, lease_s: float) -> int:
                     "client_turn_id": str(turn.client_turn_id),
                     "turn_index": turn.turn_index,
                     "code": LOST,
+                    "message": None,
                 },
             )
     ended += len(lost_turns)

@@ -1078,11 +1078,14 @@ export interface paths {
          * Post Option
          * @description Add an option by hand: propose its design, mint it, open its option search.
          *
-         *     The design is proposed back from the user's words (``option_design_v1``)
-         *     outside any transaction; the option is minted *added by you* and its
-         *     option search opened as a walk with no parent (:func:`add_option`). The
-         *     fence is read twice: before the model call, so a refused add costs no
-         *     call, and again under the lock.
+         *     Answers 202 with a job id once the add is allowed; the model call runs
+         *     after the answer. The design is proposed back from the user's words
+         *     (``option_design_v1``) outside any transaction; then the option is minted
+         *     *added by you* and its option search opened as a walk with no parent
+         *     (:func:`add_option`). The result arrives on the task's stream as
+         *     ``option.designed`` (with the new option's id) or ``option.design_failed``.
+         *     The fence is read twice: here, so a refused add costs no call and answers
+         *     its usual error, and again under the lock when the option is minted.
          */
         post: operations["post_option_api_v1_tasks__task_id__options_post"];
         delete?: never;
@@ -2087,10 +2090,13 @@ export interface paths {
          * Upload Toc Theory
          * @description Store a user's own theory diagram and read it (increment 5, C8).
          *
-         *     The file is checked and stored first; the slow vision call runs outside any
-         *     transaction. Before the draft, the transcription is stored for the Task
-         *     Agent's next plan. Once the theory is drafted, what the diagram adds waits
-         *     as a suggestion, and the chat gets the message and its reply here.
+         *     The file is checked and stored first; then the route answers 202 with the
+         *     read's job id and the upload's id, and the slow vision call runs after the
+         *     answer, outside any transaction. Before the draft, the transcription is
+         *     stored for the Task Agent's next plan. Once the theory is drafted, what the
+         *     diagram adds waits as a suggestion, and the chat gets the message and its
+         *     reply. The stream then carries ``toc.upload_read`` (with ``answered`` and
+         *     the counts) or ``toc.upload_failed``.
          */
         post: operations["upload_toc_theory_api_v1_tasks__task_id__toc_uploads_post"];
         delete?: never;
@@ -2268,8 +2274,10 @@ export interface components {
          * @description Ephemeral: the newest text of a Task Agent reply while it is written.
          *
          *     Sent only to the streams of the person who made the turn. ``text`` is the
-         *     reply so far, whole (each frame replaces the one before). Never persisted,
-         *     no ``id:`` line, no ``sequence``.
+         *     reply so far, whole (each frame replaces the one before). ``label`` says
+         *     what the Task Agent is doing (such as "Drafting the plan"); the first frame
+         *     of a reply carries it with empty text. Never persisted, no ``id:`` line, no
+         *     ``sequence``.
          */
         AgentTurnDeltaFrame: {
             /**
@@ -2283,6 +2291,11 @@ export interface components {
              * @constant
              */
             ephemeral: true;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
             /** Text */
             text: string;
             /**
@@ -2305,6 +2318,11 @@ export interface components {
             client_turn_id: string;
             /** Code */
             code: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -3482,6 +3500,11 @@ export interface components {
              * Format: uuid
              */
             job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -5200,20 +5223,6 @@ export interface components {
             text: string;
         };
         /**
-         * OptionAddedOut
-         * @description An option added by hand, and the option search it opened.
-         *
-         *     Args:
-         *         option: The new option's card.
-         *         opened_run: The option search (a walk with no parent) it opened, or
-         *             ``None`` while that search is still queued on the option-search
-         *             pool (task 045, A4).
-         */
-        OptionAddedOut: {
-            opened_run?: components["schemas"]["LatestRun"] | null;
-            option: components["schemas"]["OptionOut"];
-        };
-        /**
          * OptionAssessmentOut
          * @description An option's latest assessment: of its current design version, else of any.
          *
@@ -5330,6 +5339,40 @@ export interface components {
             steps: components["schemas"]["ChainStepOut"][];
         };
         /**
+         * OptionDesignFailedFrame
+         * @description An option added by hand was not added; ``code`` says why.
+         *
+         *     ``model_failed`` when no design came back, a refusal's code (such as
+         *     ``run_active``) when the longlist would not take it, ``lost`` when the
+         *     server that ran it stopped.
+         */
+        OptionDesignFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "option.design_failed";
+        };
+        /**
          * OptionDesignOut
          * @description A specified design Policy Atlas proposed back from an option's words.
          *
@@ -5358,6 +5401,38 @@ export interface components {
              * @default 1
              */
             version: number;
+        };
+        /**
+         * OptionDesignedFrame
+         * @description An option added by hand has its design and is on the longlist.
+         *
+         *     Args:
+         *         job_id: The job the add route answered with.
+         *         option_id: The new option; its card is ``GET …/options/{option_id}``.
+         */
+        OptionDesignedFrame: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "option.designed";
         };
         /**
          * OptionDocumentOut
@@ -6377,6 +6452,11 @@ export interface components {
              */
             job_id: string;
             /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
              * Occurred At
              * Format: date-time
              */
@@ -6467,8 +6547,16 @@ export interface components {
         /**
          * PlanUpdatedFrame
          * @description A plan row supersession (new draft turn, or approval).
+         *
+         *     ``job_id`` names the stored job of a plan edit that answered 202; null for
+         *     every other new version.
          */
         PlanUpdatedFrame: {
+            /**
+             * Job Id
+             * @default null
+             */
+            job_id: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -7915,7 +8003,7 @@ export interface components {
             /** Tag Type */
             tag_type: string;
         };
-        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
+        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
         /**
          * StageCompletedFrame
          * @description A component reached its terminal (successful) outcome.
@@ -9992,6 +10080,67 @@ export interface components {
             skipped: string[];
         };
         /**
+         * TocUploadAcceptedOut
+         * @description The 202 body of an upload: the diagram is stored and a model reads it next.
+         *
+         *     Args:
+         *         job_id: The read's job. What was read arrives on the task's stream as
+         *             ``toc.upload_read``, a failure as ``toc.upload_failed``; both name
+         *             this id.
+         *         upload_id: The stored upload.
+         */
+        TocUploadAcceptedOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Upload Id
+             * Format: uuid
+             */
+            upload_id: string;
+        };
+        /**
+         * TocUploadFailedFrame
+         * @description An uploaded theory diagram could not be read; ``code`` says why.
+         *
+         *     ``upload_not_theory`` when it is not a theory of change (the upload is
+         *     removed), ``model_failed`` when the read failed, ``lost`` when the server
+         *     that ran it stopped.
+         */
+        TocUploadFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "toc.upload_failed";
+            /**
+             * Upload Id
+             * Format: uuid
+             */
+            upload_id: string;
+        };
+        /**
          * TocUploadIn
          * @description A user's own theory of change as an image or PDF (increment 5, C8): base64 in JSON.
          */
@@ -10022,21 +10171,41 @@ export interface components {
             upload_id: string;
         };
         /**
-         * TocUploadOut
-         * @description What was read from an uploaded diagram, before the plan uses it.
+         * TocUploadReadFrame
+         * @description An uploaded theory diagram was read.
+         *
+         *     Args:
+         *         job_id: The job the upload route answered with.
+         *         upload_id: The upload.
+         *         answered: Whether the chat already has the message and its reply (an
+         *             upload after the draft).
+         *         counts: ``boxes``, ``drawn`` and ``inferred`` connections, ``groups``,
+         *             ``unconnected`` boxes.
          */
-        TocUploadOut: {
-            /**
-             * Answered
-             * @default false
-             */
+        TocUploadReadFrame: {
+            /** Answered */
             answered: boolean;
             /** Counts */
             counts: {
                 [key: string]: number;
             };
-            /** File Name */
-            file_name: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "toc.upload_read";
             /**
              * Upload Id
              * Format: uuid
@@ -11744,12 +11913,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OptionAddedOut"];
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
             };
             /** @description Validation Error */
@@ -13346,12 +13515,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TocUploadOut"];
+                    "application/json": components["schemas"]["TocUploadAcceptedOut"];
                 };
             };
             /** @description Validation Error */
