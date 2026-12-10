@@ -5,7 +5,6 @@ import { PROJECT, TASK } from "./vocabulary";
  *  `task_agent.py`, `check_ins.py`). */
 type ConflictCode =
   | "run_active"
-  | "capacity"
   | "task_agent_turn_in_progress"
   | "stale_turn"
   | "already_answered"
@@ -33,7 +32,6 @@ type ConflictCode =
  *  copy lives; call sites wire it in rather than inlining their own. */
 export const conflictSentences: Record<ConflictCode, string> = {
   run_active: `A run is already active for this ${TASK.lower}. Refresh to see its current progress.`,
-  capacity: "This run cannot start yet because the workspace is at capacity. Try again shortly.",
   task_agent_turn_in_progress: "That Task Agent turn is still being prepared. Refresh to see the completed turn.",
   stale_turn: "That Task Agent turn is no longer the latest one. Refresh the Task Agent conversation and try again.",
   already_answered: "This check-in has already been answered. Refresh to see the recorded decision.",
@@ -91,17 +89,44 @@ export const suggestConflictSentences: Partial<Record<ConflictCode, string>> = {
   plan_stale: "The plan has changed since the longlist was built. Rebuild the longlist first.",
 };
 
-/** A failed action's notice: the action's own sentence for the code when
- *  `overrides` has one, else the API's conflict sentence when the thrown
- *  error names one, else the action's own fallback. */
+/** An action the server was too busy for (503 `busy`). The control stays enabled. */
+export const BUSY_NOTICE = "Policy Atlas is busy. Try again in a moment.";
+/** An action the firewall blocked (a 429 with none of the API's own codes). */
+export const BLOCKED_NOTICE = "Too many requests from your network. Try again in a minute.";
+
+/** The plan change whose result never came (`lost`). */
+export const PLAN_CHANGE_LOST = "The plan change did not finish. Try again.";
+
+/**
+ * The notice for an action the server was busy for, or the firewall blocked.
+ *
+ * Args:
+ *   error: What the action threw.
+ *
+ * Returns:
+ *   The busy or blocked sentence, or null for any other failure.
+ */
+export function busyOrBlockedNotice(error: unknown): string | null {
+  const { status, code } = apiErrorInfo(error);
+  if (status === 503 && code === "busy") return BUSY_NOTICE;
+  if (status === 429 && !isConflictCode(code)) return BLOCKED_NOTICE;
+  return null;
+}
+
+/** A failed action's notice: busy or blocked when the server said so
+ *  (`busyOrBlockedNotice`), else the action's own sentence for the code when
+ *  `overrides` has one (`lost` included), else the API's conflict sentence
+ *  when the thrown error names one, else the action's own fallback. */
 export function actionFailedNotice(
   error: unknown,
   fallback: string,
-  overrides: Partial<Record<ConflictCode, string>> = {},
+  overrides: Partial<Record<string, string>> = {},
 ): string {
-  const code = (error as { code?: string } | null | undefined)?.code;
-  if (!isConflictCode(code)) return fallback;
-  return overrides[code] ?? conflictSentences[code];
+  const busyOrBlocked = busyOrBlockedNotice(error);
+  if (busyOrBlocked !== null) return busyOrBlocked;
+  const { code } = apiErrorInfo(error);
+  if (code !== undefined && overrides[code] !== undefined) return overrides[code];
+  return isConflictCode(code) ? conflictSentences[code] : fallback;
 }
 
 /** What a failed API call says, whichever shape it was thrown in. */

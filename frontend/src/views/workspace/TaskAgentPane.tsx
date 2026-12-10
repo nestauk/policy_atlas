@@ -29,7 +29,7 @@ import type {
 } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
-import { actionFailedNotice, conflictSentences, errorCode, isConflictCode } from "../../lib/errors";
+import { actionFailedNotice, errorCode } from "../../lib/errors";
 import { ReauthRedirect, ReconnectingBanner } from "../../ui/feedback";
 import { Arrival, ArrivalProvider, useFirstPaintDone } from "../../ui/motion/arrivals";
 import { prefersReducedMotion } from "../../ui/motion/motion";
@@ -727,9 +727,10 @@ function InFlightTurn({
       {turn.status === "failed" && (
         <Arrival arrivalId={`failed:${turn.clientTurnId}`} className="mr-8 border border-line bg-paper px-3.5 py-2.5">
           <p className="text-body text-ink">
-            {isConflictCode(turn.errorCode)
-              ? conflictSentences[turn.errorCode]
-              : "That turn couldn't be processed. Your draft so far is unchanged."}
+            {actionFailedNotice(
+              { code: turn.errorCode, status: turn.errorStatus },
+              "That turn couldn't be processed. Your draft so far is unchanged.",
+            )}
           </p>
           {turn.errorCode === "stale_turn" || turn.errorCode === "already_answered" ? (
             // Retrying the same client_turn_id can never clear a
@@ -1315,7 +1316,9 @@ export function TaskAgentPane({
         )}
         {upload.isError && (
           <p role="alert" className="mr-8 text-lead text-red">
-            {(upload.error as Error | null)?.message ?? "The file couldn't be read. Try again."}
+            {actionFailedNotice(upload.error, (upload.error as Error | null)?.message ?? "The file couldn't be read. Try again.", {
+              lost: "The diagram could not be read. Upload it again.",
+            })}
           </p>
         )}
 

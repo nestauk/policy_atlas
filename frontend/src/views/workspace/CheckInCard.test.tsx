@@ -246,13 +246,13 @@ describe("CheckInCard — a steer in your own words", () => {
     });
   });
 
-  it("says the steer could not be applied when its compile was lost", async () => {
+  it("asks for the answer again when its compile was lost", async () => {
     mutate.mockReset();
     mutate.mockImplementationOnce((_input: unknown, handlers: Handlers) =>
       handlers.onError?.(Object.assign(new Error("Something went wrong"), { code: "lost" })),
     );
     await compile("Family support first");
-    expect(screen.getByRole("alert")).toHaveTextContent("That couldn't be applied. The check-in is still waiting.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your answer could not be prepared. Send it again.");
     expect(screen.queryByRole("heading", { name: "Confirm your steer" })).toBeNull();
   });
 

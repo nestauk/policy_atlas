@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import type { components } from "../../api/gen/types";
 import { usePatchPlan, useStartAssessments, useSuggestMore } from "../../api/mutations";
 import { usePlan, useRuns, useTask } from "../../api/queries";
-import { actionFailedNotice, suggestConflictSentences } from "../../lib/errors";
+import { actionFailedNotice, PLAN_CHANGE_LOST, suggestConflictSentences } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
 import { useDocumentTitle } from "../../lib/title";
 import { ASSESS_LIMIT, ASSESSING_WORD, assessLabel, assessLimitLine, isAssessedNow, isAssessing } from "../../ui/brand/assessment";
@@ -394,7 +394,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
       )}
       {patchPlan.isError && (
         <p role="alert" className="mt-2 text-body text-red">
-          {actionFailedNotice(patchPlan.error, "The appetite couldn't be changed. Try again.")}
+          {actionFailedNotice(patchPlan.error, "The appetite couldn't be changed. Try again.", { lost: PLAN_CHANGE_LOST })}
         </p>
       )}
       {suggest.isError && (
