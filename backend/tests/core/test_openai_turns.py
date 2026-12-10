@@ -524,3 +524,24 @@ def test_an_answer_that_ends_normally_is_neither_logged_nor_counted_at_its_cap(
 
     assert "model_call.at_cap" not in [entry["event"] for entry in logs]
     assert "model.calls_at_cap" not in _metric_names(capsys.readouterr().out)
+
+
+def test_each_answer_counts_its_weighted_tokens_by_tier(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from policy_atlas.core.model_routes import route
+
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    body = structured_response(_Answer(text="hi"), usage=_USAGE).to_dict()
+
+    _screen_call(body)
+
+    (line,) = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if '"WeightedTokens"' in line
+    ]
+    # 11 prompt tokens: 4 read from the cache (not counted), 2 written to it, 5 plain;
+    # 7 output tokens at a weight of 10.
+    assert line["WeightedTokens"] == 5 + 2 + 70
+    assert line["Tier"] == route().tier_for("screen_abstract")

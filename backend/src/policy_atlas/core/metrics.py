@@ -38,6 +38,20 @@ Metric = Literal[
     "provider.retries",
     # An event number that was taken by another writer, so the append read again.
     "events.number_retries",
+    # Seconds one request to a provider took, by its outcome.
+    "provider.call_seconds",
+    # A model call's tokens as the daily cap weighs them (sum a minute for the rate).
+    "WeightedTokens",
+    # Seconds a piece of work waited for a place in a shared pool or slot set (dimension Step).
+    "pool.wait_seconds",
+    # Places of a shared pool or slot set in use now (dimension Step).
+    "pool.held",
+    # A parentless run the queue accepted.
+    "RunsStarted",
+    # Parentless runs running now.
+    "RunsRunning",
+    # A run taken again from its last finished step (a lost worker or a deploy).
+    "RunsResumed",
     # A model answer the provider stopped at the call's output cap.
     "model.calls_at_cap",
     # Seconds a model call waited for a place of its tier's shared limit.
@@ -147,6 +161,7 @@ def gauge(
     value: float,
     *,
     provider: Provider | None = None,
+    step: str | None = None,
     tier: str | None = None,
     capability: str | None = None,
 ) -> None:
@@ -156,11 +171,17 @@ def gauge(
         name: The metric.
         value: The level now.
         provider: Who the level is about.
+        step: The step or pool the level is about (a fixed list).
         tier: The model tier.
         capability: The capability.
     """
     unit = "Seconds" if name.endswith("Seconds") else "Count"
-    _emit(name, value, unit, {"Provider": provider, "Tier": tier, "Capability": capability})
+    _emit(
+        name,
+        value,
+        unit,
+        {"Provider": provider, "Step": step, "Tier": tier, "Capability": capability},
+    )
 
 
 def timing(

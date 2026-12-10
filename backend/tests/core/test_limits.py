@@ -332,11 +332,17 @@ def test_a_call_reports_its_wait_for_a_place_and_the_places_held_by_tier(
     from policy_atlas.core import metrics
 
     seen: list[tuple[str, str | None]] = []
-    monkeypatch.setattr(metrics, "timing", lambda name, _s, **kw: seen.append((name, kw["tier"])))
-    monkeypatch.setattr(metrics, "gauge", lambda name, _v, **kw: seen.append((name, kw["tier"])))
+    def record(name: str, _value: float, **kw: Any) -> None:
+        seen.append((name, kw.get("tier")))
+
+    monkeypatch.setattr(metrics, "timing", record)
+    monkeypatch.setattr(metrics, "gauge", record)
     fast_limit(2)
     _call_once()
-    assert seen == [("model_limit.wait_seconds", "fast"), ("model_limit.held", "fast")]
+    assert [entry for entry in seen if entry[0].startswith("model_limit.")] == [
+        ("model_limit.wait_seconds", "fast"),
+        ("model_limit.held", "fast"),
+    ]
 
 
 def _call_once() -> None:

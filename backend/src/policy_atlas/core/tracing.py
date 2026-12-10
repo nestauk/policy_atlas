@@ -26,10 +26,10 @@ import openai
 import structlog
 from langfuse import Langfuse, propagate_attributes
 
-from policy_atlas.core import embeddings, limits, liveness, metrics, otel
+from policy_atlas.core import embeddings, limits, liveness, metrics, otel, token_day
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.posthog_ai import context as posthog_ai_context
-from policy_atlas.core.usage import UsageResult, usage_details, usage_metadata
+from policy_atlas.core.usage import TokenUsage, UsageResult, usage_details, usage_metadata
 from policy_atlas.evidence_search.corpus import theme_grouping
 from policy_atlas.evidence_search.corpus.theme_grouping import (
     GroupingDoc,
@@ -161,6 +161,32 @@ def _tier_of_model(model: str) -> str | None:
     return next((name for name, model_id in route().tiers.items() if model_id == model), None)
 
 
+def _call_tier(model: str) -> str | None:
+    """The tier of the model call this thread is making: its step's, else its model's."""
+    from policy_atlas.core.model_routes import route
+
+    step = _call_step.get()
+    return route().tier_for(step) if step else _tier_of_model(model)
+
+
+def note_usage(*, model: str, usage: TokenUsage | None) -> None:
+    """Count one model answer's tokens in ``WeightedTokens``, by tier, as the daily cap weighs them.
+
+    Args:
+        model: The model id the request sent.
+        usage: The answer's token counts; ``None`` (none sent) counts nothing.
+    """
+    if usage is None or not metrics.enabled():
+        return
+    weighted = token_day.weighted_tokens(
+        prompt=usage.prompt or 0,
+        cached=usage.cached or 0,
+        cache_write=usage.cache_write or 0,
+        completion=usage.completion or 0,
+    )
+    metrics.count("WeightedTokens", weighted, tier=_call_tier(model))
+
+
 def note_answer_at_cap(*, model: str, cap: int | None) -> None:
     """Log and count one answer the provider stopped at the call's output cap.
 
@@ -171,10 +197,7 @@ def note_answer_at_cap(*, model: str, cap: int | None) -> None:
         model: The model id the request sent.
         cap: The call's output cap (``max_output_tokens``), when known.
     """
-    from policy_atlas.core.model_routes import route
-
-    step = _call_step.get()
-    tier = route().tier_for(step) if step else _tier_of_model(model)
+    step, tier = _call_step.get(), _call_tier(model)
     log.warning("model_call.at_cap", step=step, tier=tier, cap=cap)
     metrics.count("model.calls_at_cap", step=step, tier=tier)
 
@@ -755,6 +778,24 @@ def traced_attempts[T](
             after the last of the :data:`MODEL_CALL_ATTEMPTS` attempts.
         Throttled: The provider still refused the call after the throttle budget.
     """
+
+    def timed() -> T:
+        # The request alone: the place's wait and the throttle waits are not in it.
+        sent_at = time.monotonic()
+        outcome: metrics.Outcome = "error"
+        try:
+            result = call()
+            outcome = "ok"
+            return result
+        finally:
+            metrics.timing(
+                "provider.call_seconds",
+                time.monotonic() - sent_at,
+                provider="model",
+                step=step,
+                outcome=outcome,
+            )
+
     with model_place(step):
         logical_call_id = uuid.uuid4().hex[:12]
         retries = Retries(name=name, step=step)
@@ -772,7 +813,7 @@ def traced_attempts[T](
                     with otel.model_call_span(step=step, name=name, attempt=attempt) as call_span:
                         if client is None:
                             with _session_scope(session_id):
-                                return call()
+                                return timed()
                         with (
                             _session_scope(session_id),
                             _observation(client, name=name, as_type="generation") as observation,
@@ -793,7 +834,7 @@ def traced_attempts[T](
                             if before is not None:
                                 before(span)
                             try:
-                                result = call()
+                                result = timed()
                             except Exception as exc:
                                 span.update(
                                     level="ERROR",

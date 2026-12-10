@@ -25,6 +25,31 @@ log = structlog.get_logger()
 #: A figure older than this (seconds) opens the guard.
 STALE_AFTER_S = 20 * 60.0
 
+#: The account's token metrics (CloudWatch names) and the weight of each in the
+#: daily cap. Prompt tokens read from the provider's cache are not counted.
+TOKEN_WEIGHTS = {"InputTokenCount": 1, "CacheWriteInputTokenCount": 1, "OutputTokenCount": 10}
+
+
+def weighted_tokens(*, prompt: int, cached: int, cache_write: int, completion: int) -> int:
+    """One call's tokens as the daily cap weighs them (:data:`TOKEN_WEIGHTS`).
+
+    Args:
+        prompt: Prompt tokens, cache reads and writes included.
+        cached: Prompt tokens read from the provider's cache (not counted).
+        cache_write: Prompt tokens written into the provider's cache.
+        completion: Output tokens, reasoning included.
+
+    Returns:
+        The weighted tokens.
+    """
+    weights = TOKEN_WEIGHTS
+    return (
+        (prompt - cached - cache_write) * weights["InputTokenCount"]
+        + cache_write * weights["CacheWriteInputTokenCount"]
+        + completion * weights["OutputTokenCount"]
+    )
+
+
 # Today is the UTC day by the database's clock; the age is measured on it too.
 _TODAY = text(
     """

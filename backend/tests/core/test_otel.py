@@ -293,7 +293,7 @@ def test_the_worker_flushes_its_traces_once_after_its_runs_stop(
     monkeypatch.setattr(worker_main, "load_worker_settings", lambda: SimpleNamespace(release="r"))
     monkeypatch.setattr(worker_main, "configure_logging", lambda: None)
     monkeypatch.setattr(
-        worker_main.signal, "signal", lambda signum, handler: handlers.update({signum: handler})
+        signal, "signal", lambda signum, handler: handlers.update({signum: handler})
     )
     monkeypatch.setattr(process, "build_runtime", lambda settings: runtime)
     monkeypatch.setattr(process, "build_worker", lambda *args, **kwargs: _Worker())

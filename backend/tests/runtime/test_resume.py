@@ -7,6 +7,7 @@ are found, under their own ids.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -153,3 +154,32 @@ def sse_children(conn: Any, task_id: uuid.UUID) -> list[uuid.UUID]:
         )
     ).scalar_one()
     return dispatched_children(conn, task_id=task_id, parent_id=parent) or []
+
+
+@pytest.mark.usefixtures("quiet_queue")
+def test_a_resumed_run_is_counted_once_in_runs_resumed(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    cleanup: list[uuid.UUID],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    task_id = _evidence_search(engine)
+    cleanup.append(task_id)
+    with monkeypatch.context() as patched:
+        driven = drive(
+            engine,
+            task_id,
+            _runner_backends(),
+            patched,
+            kill_in=(runner_module, "run_harness", _in_step("screen")),
+        )
+    assert not driven.errors
+    resumed = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith('{"_aws"') and '"RunsResumed"' in line
+    ]
+    assert [(line["RunsResumed"], line["Capability"]) for line in resumed] == [
+        (1.0, "evidence_search")
+    ]

@@ -188,8 +188,8 @@ def _on_run_end(conn: Connection, payload: dict[str, Any]) -> None:
     ).one_or_none()
     if row is None or row.parent_capability_run_id is not None or row.status not in RUN_OUTCOMES:
         return
-    after_commit = conn.info.setdefault(_AFTER_COMMIT, [])
-    after_commit.append(
+    on_commit(
+        conn,
         functools.partial(
             log.info,
             "run.ended",
@@ -199,14 +199,26 @@ def _on_run_end(conn: Connection, payload: dict[str, Any]) -> None:
             capability=row.capability,
             entry_point=row.start_surface,
             outcome=row.status,
-        )
+        ),
     )
-    if metrics.enabled():
-        after_commit.append(
-            functools.partial(
-                metrics.count, "RunsFinished", outcome=typing.cast("metrics.Outcome", row.status)
-            )
-        )
+    on_commit(
+        conn,
+        functools.partial(
+            metrics.count, "RunsFinished", outcome=typing.cast("metrics.Outcome", row.status)
+        ),
+    )
+
+
+def on_commit(conn: Connection, publish: Callable[[], object]) -> None:
+    """Call ``publish`` once the connection's transaction commits; never if it rolls back.
+
+    For a log line or a metric that must say only what was stored.
+
+    Args:
+        conn: A connection inside the transaction.
+        publish: What to call after the commit.
+    """
+    conn.info.setdefault(_AFTER_COMMIT, []).append(publish)
 
 
 # shortcut: SQLAlchemy's "commit" event fires just before the database commits, so a
