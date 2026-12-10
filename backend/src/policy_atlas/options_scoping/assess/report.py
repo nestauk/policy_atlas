@@ -84,6 +84,7 @@ from policy_atlas.options_scoping.reads.write import (
     write_sections,
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -263,8 +264,9 @@ def _rows_check(short_ids: list[str]) -> Callable[[ScopingReportWire], bool]:
     return check
 
 
+@short_transactions
 def scoping_report_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -276,7 +278,9 @@ def scoping_report_scope(
     """Write and store the report over the assessed shortlisted options.
 
     Args:
-        conn: The step's connection; every write happens on it.
+        target: The step's database access (or one open connection). The
+            calls run holding no connection; the report and its artefact are
+            written with the step's end, so a stopped step leaves neither.
         task_id: The task.
         run_id: This component run.
         context: The assessment run's intent record.
@@ -294,37 +298,48 @@ def scoping_report_scope(
         WriteFailed: If no writer reply held the sections in order, the
             comparison rows and one next step for each option.
     """
-    scope = report_scope(conn, task_id)
-    if len(scope.covered) < REPORT_MINIMUM:
-        log.info("scoping_report.skipped", task_id=str(task_id), covered=len(scope.covered))
-        return {"written": 0, "covered": len(scope.covered), "reason": "fewer_than_two"}
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    short_ids = [f"O{index}" for index in range(1, len(scope.covered) + 1)]
-    baseline = stored_baseline(conn, task_id)
-    earlier = block_ids(
-        chain(
-            baseline.blocks if baseline else [],
-            *((row.sections or []) for _, row in scope.covered),
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        scope = report_scope(conn, task_id)
+        if len(scope.covered) < REPORT_MINIMUM:
+            log.info("scoping_report.skipped", task_id=str(task_id), covered=len(scope.covered))
+            return {"written": 0, "covered": len(scope.covered), "reason": "fewer_than_two"}
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        short_ids = [f"O{index}" for index in range(1, len(scope.covered) + 1)]
+        baseline = stored_baseline(conn, task_id)
+        earlier = block_ids(
+            chain(
+                baseline.blocks if baseline else [],
+                *((row.sections or []) for _, row in scope.covered),
+            )
         )
-    )
-    messages = build_scoping_report_messages(
-        question=plan.question,
-        where=plan.where.text,
-        today=date.today().isoformat(),
-        outcomes_json=json.dumps([o.text for o in plan.outcomes], ensure_ascii=False),
-        baseline_full=baseline_full_text(conn, task_id),
-        options="\n\n".join(
-            _option_block(conn, task_id=task_id, short_id=short_id, place=place, row=row)
-            for short_id, (place, row) in zip(short_ids, scope.covered, strict=True)
-        ),
-        failed_json=json.dumps(
-            [clean_text(place.name) for place in scope.failed], ensure_ascii=False
-        ),
-        flagged=[clean_text(text) for text in flagged_sentences(conn, earlier)],
-    )
-    walk_id = capability_run_of(conn, run_id)
+        messages = build_scoping_report_messages(
+            question=plan.question,
+            where=plan.where.text,
+            today=date.today().isoformat(),
+            outcomes_json=json.dumps([o.text for o in plan.outcomes], ensure_ascii=False),
+            baseline_full=baseline_full_text(conn, task_id),
+            options="\n\n".join(
+                _option_block(conn, task_id=task_id, short_id=short_id, place=place, row=row)
+                for short_id, (place, row) in zip(short_ids, scope.covered, strict=True)
+            ),
+            failed_json=json.dumps(
+                [clean_text(place.name) for place in scope.failed], ensure_ascii=False
+            ),
+            flagged=[clean_text(text) for text in flagged_sentences(conn, earlier)],
+        )
+        walk_id = capability_run_of(conn, run_id)
+        # One report walk of a task at a time, so the next number is read here.
+        generation = (
+            conn.execute(
+                select(func.max(scoping_report.c.generation)).where(
+                    scoping_report.c.task_id == task_id
+                )
+            ).scalar_one()
+            or 0
+        ) + 1
     result = write_sections(
-        conn,
+        io,
         task_id=task_id,
         capability_run_id=walk_id,
         title=plan.question,
@@ -360,46 +375,41 @@ def scoping_report_scope(
             entry["option"] = option_ids[key]
             entry["next_step"] = next_steps[key]
         comparison.append(entry)
-    generation = (
-        conn.execute(
-            select(func.max(scoping_report.c.generation)).where(
-                scoping_report.c.task_id == task_id
-            )
-        ).scalar_one()
-        or 0
-    ) + 1
-    conn.execute(
-        scoping_report.insert().values(
-            scoping_report_id=uuid.uuid4(),
-            task_id=task_id,
-            generation=generation,
-            covers=[
-                {
-                    "option_id": str(place.option_id),
-                    "design_version": place.design_version,
-                    "option_assessment_id": str(row.option_assessment_id),
-                }
-                for place, row in scope.covered
-            ],
-            scope_line=scope_line(
-                covered=len(scope.covered),
-                where=clean_text(plan.where.text).strip(),
-                failed=len(scope.failed),
-            ),
-            comparison=comparison,
-            artefact_id=result.artefact_id,
-            sections=[
-                {
-                    **section.spec(),
-                    "heading": section.heading,
-                    "summary": section.summary,
-                }
-                for section in result.sections
-            ],
-            capability_run_id=walk_id,
-            created_at=datetime.now(UTC),
-        )
+    report_row = dict(
+        scoping_report_id=uuid.uuid4(),
+        task_id=task_id,
+        generation=generation,
+        covers=[
+            {
+                "option_id": str(place.option_id),
+                "design_version": place.design_version,
+                "option_assessment_id": str(row.option_assessment_id),
+            }
+            for place, row in scope.covered
+        ],
+        scope_line=scope_line(
+            covered=len(scope.covered),
+            where=clean_text(plan.where.text).strip(),
+            failed=len(scope.failed),
+        ),
+        comparison=comparison,
+        artefact_id=result.artefact_id,
+        sections=[
+            {
+                **section.spec(),
+                "heading": section.heading,
+                "summary": section.summary,
+            }
+            for section in result.sections
+        ],
+        capability_run_id=walk_id,
+        created_at=datetime.now(UTC),
     )
+
+    def save(conn: Connection) -> None:
+        conn.execute(scoping_report.insert().values(**report_row))
+
+    io.at_end(save)
     summary = {
         "written": 1,
         "covered": len(scope.covered),

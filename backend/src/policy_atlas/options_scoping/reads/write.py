@@ -56,6 +56,7 @@ import re
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -111,8 +112,12 @@ from policy_atlas.options_scoping.reads.repair_prompt import (
     build_written_repair_messages,
 )
 from policy_atlas.options_scoping.reads.written_prompt import Section, Sentence
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
+
+#: Opens a short read connection.
+Read = Callable[[], AbstractContextManager[Connection]]
 
 #: Judge and summary-judge calls one write makes at once.
 JUDGE_WIDTH = 12
@@ -407,16 +412,20 @@ class WriteResult[W: BaseModel]:
 
 
 class _Writer:
-    """One write's state: the documents it has loaded and the sentences."""
+    """One write's state: the documents it has loaded and the sentences.
+
+    Each lookup reads on a short connection of its own (``read``), so no
+    connection is held between the write's model calls.
+    """
 
     def __init__(
         self,
-        conn: Connection,
+        read: Read,
         *,
         task_id: uuid.UUID,
         held: Collection[uuid.UUID] | None,
     ) -> None:
-        self.conn = conn
+        self.read = read
         self.task_id = task_id
         self.held = held
         self._handles: dict[str, uuid.UUID | None] = {}
@@ -433,16 +442,18 @@ class _Writer:
         if last - first + 1 > READ_LINES_MAX:
             return None
         if handle not in self._handles:
-            self._handles[handle] = resolve_handle(
-                self.conn, task_id=self.task_id, handle=handle, held=self.held
-            )
+            with self.read() as conn:
+                self._handles[handle] = resolve_handle(
+                    conn, task_id=self.task_id, handle=handle, held=self.held
+                )
         tss_id = self._handles[handle]
         if tss_id is None:
             return None
         if tss_id not in self._documents:
-            self._documents[tss_id] = load_document(
-                self.conn, task_id=self.task_id, task_source_snapshot_id=tss_id
-            )
+            with self.read() as conn:
+                self._documents[tss_id] = load_document(
+                    conn, task_id=self.task_id, task_source_snapshot_id=tss_id
+                )
         document = self._documents[tss_id]
         if document is None:
             return None
@@ -473,14 +484,18 @@ class _Writer:
         """Each chunk's segmentation policy and its snapshot's text basis."""
         todo = [cid for cid in chunk_ids if cid not in self._chunk_facts]
         if todo:
-            for row in self.conn.execute(
-                select(chunk.c.chunk_id, chunk.c.segmentation_policy, source_snapshot.c.text_basis)
-                .join(
-                    source_snapshot,
-                    source_snapshot.c.source_snapshot_id == chunk.c.source_snapshot_id,
-                )
-                .where(chunk.c.chunk_id.in_(todo))
-            ):
+            with self.read() as conn:
+                rows = conn.execute(
+                    select(
+                        chunk.c.chunk_id, chunk.c.segmentation_policy, source_snapshot.c.text_basis
+                    )
+                    .join(
+                        source_snapshot,
+                        source_snapshot.c.source_snapshot_id == chunk.c.source_snapshot_id,
+                    )
+                    .where(chunk.c.chunk_id.in_(todo))
+                ).all()
+            for row in rows:
                 self._chunk_facts[row.chunk_id] = (row.segmentation_policy, row.text_basis)
         return {cid: self._chunk_facts[cid] for cid in chunk_ids if cid in self._chunk_facts}
 
@@ -531,7 +546,7 @@ def resolve_cites(
         ``document`` (the handle), ``task_source_snapshot_id``, ``line_from``
         and ``line_to`` for each citation that resolves, in order.
     """
-    writer = _Writer(conn, task_id=task_id, held=held)
+    writer = _Writer(lambda: nullcontext(conn), task_id=task_id, held=held)
     resolved = [writer.resolve(_clean(written)) for written in cites]
     return [
         {
@@ -691,9 +706,10 @@ def _envelope(
                 owners[part.chunk_id] = cite.tss_id
     facts = writer.chunk_facts(contents)
     # The judge sees each chunk's document as the first read's "THE DOCUMENT" line names it.
-    metadata = document_metadata(
-        writer.conn, task_id=writer.task_id, ids=sorted(set(owners.values()), key=str)
-    )
+    with writer.read() as conn:
+        metadata = document_metadata(
+            conn, task_id=writer.task_id, ids=sorted(set(owners.values()), key=str)
+        )
 
     def known(cid: uuid.UUID, key: str) -> Any:
         value = metadata.get(owners[cid], {}).get(key)
@@ -955,24 +971,22 @@ def _payload(sentence: _Sentence) -> dict[str, Any]:
     return cast(dict[str, Any], scrub_nul_deep(payload))
 
 
-def _store_block(
-    conn: Connection,
+def _block_rows(
     *,
+    block_id: uuid.UUID,
     artefact_id: uuid.UUID,
     prose: str,
     sentences: Sequence[_Sentence],
     created_at: datetime,
-) -> tuple[uuid.UUID, int]:
-    block_id = uuid.uuid4()
-    conn.execute(
-        block.insert().values(
-            block_id=block_id,
-            artefact_id=artefact_id,
-            content=prose,
-            content_hash=content_hash(prose),
-            created_at=created_at,
-        )
-    )
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """One section's block, its spans, their annotations and their citations, as rows."""
+    block_row = {
+        "block_id": block_id,
+        "artefact_id": artefact_id,
+        "content": prose,
+        "content_hash": content_hash(prose),
+        "created_at": created_at,
+    }
     units: list[dict[str, Any]] = []
     annotations: list[dict[str, Any]] = []
     citations: list[dict[str, Any]] = []
@@ -1016,12 +1030,7 @@ def _store_block(
                         "created_at": created_at,
                     }
                 )
-    if units:
-        conn.execute(addressable_unit.insert(), units)
-        conn.execute(annotation.insert(), annotations)
-    if citations:
-        conn.execute(citation.insert(), citations)
-    return block_id, len(citations)
+    return block_row, units, annotations, citations
 
 
 def _summary_detail(
@@ -1109,7 +1118,7 @@ def _repair_summaries(
 
 
 def write_sections[W: BaseModel](
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     capability_run_id: uuid.UUID | None,
@@ -1133,8 +1142,13 @@ def write_sections[W: BaseModel](
 ) -> WriteResult[W]:
     """Write, check, repair once and store one artefact of sections.
 
+    No database connection is held through a model call: each lookup reads on
+    a short connection, and the artefact, its blocks and their checked
+    summaries are handed to the step's end, so a step stopped or failed
+    part-way leaves no artefact behind.
+
     Args:
-        conn: The step's connection; every write happens on it.
+        io: The step's database access.
         task_id: The task.
         capability_run_id: The walk, stored on the artefact.
         title: The artefact's title, or its fallback when ``title_of`` is given.
@@ -1203,7 +1217,7 @@ def write_sections[W: BaseModel](
         )
     emission = outcome.value
 
-    writer = _Writer(conn, task_id=task_id, held=held)
+    writer = _Writer(io.read, task_id=task_id, held=held)
     counter = [0]
     laid_out = [
         (heading, _layout(section, counter))
@@ -1240,15 +1254,14 @@ def write_sections[W: BaseModel](
 
     created_at = datetime.now(UTC)
     artefact_id = uuid.uuid4()
-    conn.execute(
-        artefact.insert().values(
-            artefact_id=artefact_id,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            title=(_clean(title_of(emission)) if title_of else "") or title,
-            created_at=created_at,
-        )
-    )
+    artefact_row = {
+        "artefact_id": artefact_id,
+        "task_id": task_id,
+        "capability_run_id": capability_run_id,
+        "title": (_clean(title_of(emission)) if title_of else "") or title,
+        "created_at": created_at,
+    }
+    block_rows: list[tuple[dict[str, Any], list[Any], list[Any], list[Any]]] = []
     stored: list[tuple[str, str, str, uuid.UUID]] = []
     quotes = 0
     summary_jobs: list[tuple[int, str, dict[str, Any]]] = []
@@ -1259,14 +1272,16 @@ def write_sections[W: BaseModel](
     for index, ((key, heading), (_, items)) in enumerate(zip(sections, laid_out, strict=True)):
         prose = _prose(items)
         section_sentences = _sentences(items)
-        block_id, count = _store_block(
-            conn,
+        block_id = uuid.uuid4()
+        rows = _block_rows(
+            block_id=block_id,
             artefact_id=artefact_id,
             prose=prose,
             sentences=section_sentences,
             created_at=created_at,
         )
-        quotes += count
+        block_rows.append(rows)
+        quotes += len(rows[3])
         role = "key_findings" if key == "key_findings" else "standard"
         stored.append((key, heading, role, block_id))
         labels[index] = (key, heading)
@@ -1325,11 +1340,7 @@ def write_sections[W: BaseModel](
         status = None if index not in summaries else ("verified" if passed[index] else "failed")
         verified = summaries[index] if status == "verified" else None
         if status is not None:
-            conn.execute(
-                block.update()
-                .where(block.c.block_id == block_id)
-                .values(summary=verified, summary_status=status)
-            )
+            block_rows[index][0].update(summary=verified, summary_status=status)
         steps = tuple(item.step for item in laid_out[index][1])
         result_sections.append(
             WrittenSection(key, heading, role, block_id, verified, status, steps)
@@ -1357,6 +1368,17 @@ def write_sections[W: BaseModel](
         },
         "headline_failed": int(_HEADLINE in summaries and not passed[_HEADLINE]),
     }
+    def store(conn: Connection) -> None:
+        conn.execute(artefact.insert().values(**artefact_row))
+        for block_row, unit_rows, annotation_rows, citation_rows in block_rows:
+            conn.execute(block.insert().values(**block_row))
+            if unit_rows:
+                conn.execute(addressable_unit.insert(), unit_rows)
+                conn.execute(annotation.insert(), annotation_rows)
+            if citation_rows:
+                conn.execute(citation.insert(), citation_rows)
+
+    io.at_end(store)
     log.info("written.stored", step=step, artefact_id=str(artefact_id), **counts)
     return WriteResult(
         artefact_id=artefact_id,

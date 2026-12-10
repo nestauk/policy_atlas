@@ -21,7 +21,6 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
-from policy_atlas.core.schema import option_assessment
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.assess.inputs import (
     first_reads,
@@ -39,12 +38,14 @@ from policy_atlas.options_scoping.assess.scheme_ledger_prompt import (
 from policy_atlas.options_scoping.assess.store import (
     assessment_for_step,
     move_state,
+    set_assessment,
     stored_for_option,
 )
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -73,8 +74,9 @@ def known_handles(handles: list[str], held: Collection[str]) -> tuple[list[str],
     return kept, dropped
 
 
+@short_transactions
 def scheme_ledger_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -85,7 +87,8 @@ def scheme_ledger_scope(
     """Move the option's assessment to ``analysing`` and store its scheme ledger.
 
     Args:
-        conn: The step's connection; the ledger commits with the step.
+        target: The step's database access (or one open connection). The
+            call runs holding no connection; the ledger commits with the step's end.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -99,21 +102,24 @@ def scheme_ledger_scope(
     Raises:
         RuntimeError: If the call fails after its retry.
     """
-    del run_id
-    row = assessment_for_step(conn, task_id=task_id, context=context)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(
         connect, task_id=task_id, option_assessment_id=row.option_assessment_id, state="analysing"
     )
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
+    with io.read() as conn:
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        held = held_documents(conn, task_id=task_id, scope_id=context.scope_id)
+        reads = first_reads(conn, task_id=task_id, ids=held)
+        option = option_row(conn, task_id=task_id, option_id=row.option_id)
     usage = UsageAccumulator()
     records: list[dict[str, Any]] = []
     if stored.scheme_ledger is not None:
         ledger = dict(stored.scheme_ledger)
     else:
-        held = held_documents(conn, task_id=task_id, scope_id=context.scope_id)
-        reads = first_reads(conn, task_id=task_id, ids=held)
         screened = (row.basis or {}).get("documents", {})
         records = [
             {
@@ -131,7 +137,7 @@ def scheme_ledger_scope(
         ]
         mechanism, relatives_json = search_plan_parts(row.search_plan)
         messages = build_scheme_ledger_messages(
-            option=option_text(option_row(conn, task_id=task_id, option_id=row.option_id)),
+            option=option_text(option),
             mechanism=mechanism,
             relatives_json=relatives_json,
             records_json=json.dumps(records, ensure_ascii=False, indent=1),
@@ -165,11 +171,11 @@ def scheme_ledger_scope(
             named["named_in"], lost = known_handles(named["named_in"], handles)
             dropped += lost
         ledger["dropped_handles"] = dropped
-    conn.execute(
-        option_assessment.update()
-        .where(option_assessment.c.task_id == task_id)
-        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
-        .values(scheme_ledger=ledger)
+    io.at_end(
+        lambda conn: set_assessment(
+            conn, task_id=task_id, option_assessment_id=row.option_assessment_id,
+            scheme_ledger=ledger,
+        )
     )
     summary = {
         "schemes": len(ledger.get("schemes", [])),

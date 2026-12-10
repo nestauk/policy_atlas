@@ -27,7 +27,6 @@ import threading
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -67,6 +66,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle, resolve_
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -635,8 +635,9 @@ def _store_part(
     )
 
 
+@short_transactions
 def measures_ledger_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -647,17 +648,18 @@ def measures_ledger_scope(
     """Build and store the walk's measures ledger from the first-read notes.
 
     A walk whose ledger is already stored makes no call; a part stored by an
-    earlier attempt of the step is reused, not asked for again.
+    earlier attempt of the step is reused, not asked for again. No database
+    connection is held through a call: each part and then the ledger are
+    written in short transactions of their own.
 
     Args:
-        conn: The component's connection; the ledger is written on it.
+        target: The step's database access (or one open connection).
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
         backend: The reads model seam.
-        connect: Opens one short committed transaction. Given, each finished
-            part commits on its own, so it outlasts a failure of the step.
-            ``None`` writes everything on ``conn``.
+        connect: Opens one short committed transaction for each finished
+            part; ``None`` uses the step's own short writes.
 
     Returns:
         Counts: ``documents`` (with measures notes or schemes), ``parts``,
@@ -669,16 +671,21 @@ def measures_ledger_scope(
     Raises:
         RuntimeError: If a part or merge call fails after its retry.
     """
-    walk = capability_run_of(conn, run_id)
-    stored = load_ledger(conn, task_id=task_id, capability_run_id=walk, include_removed=True)
-    if stored:
-        log.info("measures_ledger.already_built", measures=len(stored))
-        return {"measures": len(stored), "already_built": True}
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    held = chosen_documents(
-        conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
-    )
-    items = _notes(conn, task_id=task_id, documents=held)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        walk = capability_run_of(conn, run_id)
+        stored = load_ledger(
+            conn, task_id=task_id, capability_run_id=walk, include_removed=True
+        )
+        if stored:
+            log.info("measures_ledger.already_built", measures=len(stored))
+            return {"measures": len(stored), "already_built": True}
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        held = chosen_documents(
+            conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
+        )
+        items = _notes(conn, task_id=task_id, documents=held)
+        parts = _stored_parts(conn, task_id=task_id, capability_run_id=walk)
     today = date.today().isoformat()
     usage = UsageAccumulator()
     batches = [
@@ -686,13 +693,12 @@ def measures_ledger_scope(
         for start in range(0, len(items), LEDGER_BATCH_DOCUMENTS)
     ]
     keys = [tuple(str(item["id"]) for item in batch) for batch in batches]
-    parts = _stored_parts(conn, task_id=task_id, capability_run_id=walk)
     todo = [index for index, key in enumerate(keys) if key not in parts]
     lock = threading.Lock()
 
     def keep(index: int, answer: MeasuresLedgerWire) -> None:
         key = keys[todo[index]]
-        with lock, (connect() if connect is not None else nullcontext(conn)) as db:
+        with lock, (connect() if connect is not None else io.write()) as db:
             _store_part(
                 db, task_id=task_id, capability_run_id=walk, documents=key, rows=answer.measures
             )
@@ -743,7 +749,10 @@ def measures_ledger_scope(
         return merged
 
     rows = merge(part_rows) if part_rows else []
-    totals = insert_measures(conn, rows, task_id=task_id, capability_run_id=walk, held=held)
+    with io.write() as conn:
+        totals = insert_measures(
+            conn, rows, task_id=task_id, capability_run_id=walk, held=held
+        )
     summary = {
         "documents": len(items),
         "parts": len(batches),
