@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import threading
 import uuid
-from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import select, update
@@ -17,7 +16,6 @@ from policy_atlas.core.fixtures import get_source
 from policy_atlas.core.schema import (
     capability_run,
     chunk,
-    event_log,
     evidence_scope,
     extraction_result,
     runs,
@@ -343,26 +341,20 @@ def _abort_current_transaction(
     assert violated
 
 
-def _commit_existing_component_failed_event(
-    conn: Connection,
-    *,
-    task_id: uuid.UUID,
-    run_id: uuid.UUID,
-    component: str,
-    sequence: int,
-) -> None:
-    with conn.engine.begin() as fresh_conn:
-        fresh_conn.execute(
-            event_log.insert().values(
-                event_id=uuid.uuid4(),
-                run_id=run_id,
-                task_id=task_id,
-                sequence=sequence,
-                event_type="component.failed",
-                occurred_at=datetime.now(UTC),
-                payload={"component": component, "error": "pre-existing component failure"},
-            )
+def _end_as_succeeded(
+    io: Any, *, run_id: uuid.UUID, step_end: Any, summary: dict[str, Any]
+) -> dict[str, Any]:
+    """What the harness does at a step's end, for a stand-in harness: one end transaction."""
+    result = {"summary": summary, "error": None, "failure": None}
+
+    def write(conn: Connection) -> None:
+        conn.execute(
+            runs.update().where(runs.c.run_id == run_id).values(status="succeeded", ended_at=now())
         )
+        step_end(conn, result)
+
+    io.end(write, succeeded=True)
+    return result
 
 
 def test_full_stub_chain_commits_each_step_and_checks_in(engine: Engine) -> None:
@@ -771,9 +763,9 @@ def test_db_abort_backstop_records_failure_event_and_fails_spine_plan(
         task_id: uuid.UUID,
         run_id: uuid.UUID,
         **kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> Any:
         if config.component == "screen":
-            _abort_current_transaction(conn, task_id=task_id, run_id=run_id)
+            _abort_current_transaction(cast(Any, conn).connection, task_id=task_id, run_id=run_id)
             raise RuntimeError(escaped_message)
         return original_run_harness(
             conn,
@@ -852,7 +844,7 @@ def test_backstop_idempotent_after_harness_component_failed_then_crash(
         task_id: uuid.UUID,
         run_id: uuid.UUID,
         **kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> Any:
         nonlocal committed_failures
         result = original_run_harness(
             conn,
@@ -862,14 +854,9 @@ def test_backstop_idempotent_after_harness_component_failed_then_crash(
             **kwargs,
         )
         if config.component == "characterise":
+            # The harness has committed the step's end, its component.failed
+            # included; the crash comes after it.
             committed_failures += 1
-            _commit_existing_component_failed_event(
-                conn,
-                task_id=task_id,
-                run_id=run_id,
-                component="characterise",
-                sequence=1_000_000 + committed_failures * 100,
-            )
             raise RuntimeError("post-harness crash after component.failed")
         return result
 
@@ -927,12 +914,14 @@ def test_backstop_failure_attempt_retries_and_succeeds(
         task_id: uuid.UUID,
         run_id: uuid.UUID,
         **kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> Any:
         nonlocal screen_calls
         if config.component == "screen":
             screen_calls += 1
             if screen_calls == 1:
-                _abort_current_transaction(conn, task_id=task_id, run_id=run_id)
+                _abort_current_transaction(
+                    cast(Any, conn).connection, task_id=task_id, run_id=run_id
+                )
                 raise RuntimeError("transient db abort on screen")
         return original_run_harness(
             conn,
@@ -998,13 +987,11 @@ def test_component_started_commits_before_the_component_transaction(
         run_id: uuid.UUID,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        del kwargs
         entered.set()
         assert release.wait(timeout=2)
-        conn.execute(
-            runs.update().where(runs.c.run_id == run_id).values(status="succeeded", ended_at=now())
+        return _end_as_succeeded(
+            conn, run_id=run_id, step_end=kwargs["step_end"], summary={"sources_added": 1}
         )
-        return {"summary": {"sources_added": 1}, "error": None}
 
     monkeypatch.setattr(runner_module, "run_harness", blocking_harness)
     try:
@@ -1065,11 +1052,12 @@ def test_a_component_reported_wall_clock_keeps_its_value_on_the_completed_event(
         run_id: uuid.UUID,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        del kwargs
-        conn.execute(
-            runs.update().where(runs.c.run_id == run_id).values(status="succeeded", ended_at=now())
+        return _end_as_succeeded(
+            conn,
+            run_id=run_id,
+            step_end=kwargs["step_end"],
+            summary={"sources_added": 1, "wall_clock_s": 99.5},
         )
-        return {"summary": {"sources_added": 1, "wall_clock_s": 99.5}, "error": None}
 
     monkeypatch.setattr(runner_module, "run_harness", reporting_harness)
     try:

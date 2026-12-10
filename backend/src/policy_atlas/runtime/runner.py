@@ -77,7 +77,14 @@ from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
 from policy_atlas.options_scoping.suggest.suggest import SuggestBackend
-from policy_atlas.runtime import assessment, fencing, option_search, steering_events, stops
+from policy_atlas.runtime import (
+    assessment,
+    fencing,
+    option_search,
+    steering_events,
+    step_io,
+    stops,
+)
 from policy_atlas.runtime.agent_backend import (
     AgentBackend,
     build_watch_discretion_hook,
@@ -102,7 +109,7 @@ from policy_atlas.runtime.capability_registry import (
 )
 from policy_atlas.runtime.continuation_state import ContinuationState, ResumeDecision
 from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
-from policy_atlas.runtime.harness import run_harness, safe_error
+from policy_atlas.runtime.harness import HarnessResult, run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
 from policy_atlas.runtime.scoping_plan import (
@@ -191,7 +198,8 @@ from policy_atlas.theory_of_change.cost import walk_cost
 log = structlog.get_logger()
 
 COMPONENT_RETRY_CAP = 1
-TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed"})
+#: An attempt is ``cut`` when a resume closed it after its worker died.
+TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cut"})
 LLM_BEARING_COMPONENTS = frozenset(
     {
         "screen_abstract",
@@ -1657,36 +1665,24 @@ def _run_plan_impl(
         reference_kwargs = _reference_kwargs(step.component, successful_runs)
         retry_cap = COMPONENT_RETRY_CAP if step.component in LLM_BEARING_COMPONENTS else 0
 
-        attempts: list[_AttemptOutcome] = []
-        for attempt_index in range(retry_cap + 1):
-            attempt = _run_step_attempt(
-                engine,
-                task_id=task_id,
-                evidence_scope_id=evidence_scope_id,
-                plan=steering_state.plan,
-                plan_id=steering_state.plan_id,
-                plan_version=steering_state.plan_version,
-                step=step,
-                directive_delta=directive_delta,
-                reference_kwargs=reference_kwargs,
-                backends=backend_bundle,
-                session_id=session_id,
-                capability_run_id=capability_run_id,
-                overlay=overlay,
-            )
-            attempts.append(attempt)
-            most_recent_attempted_run_id = attempt.run_id
-            if attempt.status == "succeeded" or attempt.throttled:
-                break
-            if attempt_index < retry_cap:
-                flagged_events.append(
-                    {
-                        "component": step.component,
-                        "status": "retrying",
-                        "run_id": str(attempt.run_id),
-                        "reason": attempt.error,
-                    }
-                )
+        attempts = _run_step_tries(
+            engine,
+            retry_cap=retry_cap,
+            flagged_events=flagged_events,
+            task_id=task_id,
+            evidence_scope_id=evidence_scope_id,
+            plan=steering_state.plan,
+            plan_id=steering_state.plan_id,
+            plan_version=steering_state.plan_version,
+            step=step,
+            directive_delta=directive_delta,
+            reference_kwargs=reference_kwargs,
+            backends=backend_bundle,
+            session_id=session_id,
+            capability_run_id=capability_run_id,
+            overlay=overlay,
+        )
+        most_recent_attempted_run_id = attempts[-1].run_id
 
         final_attempt = attempts[-1]
         # Record the final attempted run (succeeded OR failed) so class 9 is never
@@ -4092,35 +4088,22 @@ def _run_component_rerun(
         directive_delta=directive_delta,
         reference_rule=spec.reference_rule,
     )
-    retry_cap = COMPONENT_RETRY_CAP
-    attempts: list[_AttemptOutcome] = []
-    for attempt_index in range(retry_cap + 1):
-        attempt = _run_step_attempt(
-            engine,
-            task_id=task_id,
-            evidence_scope_id=evidence_scope_id,
-            plan=state.plan,
-            plan_id=state.plan_id,
-            plan_version=state.plan_version,
-            step=rerun_step,
-            directive_delta=directive_delta,
-            reference_kwargs=reference_kwargs,
-            backends=backends,
-            session_id=session_id,
-            capability_run_id=capability_run_id,
-        )
-        attempts.append(attempt)
-        if attempt.status == "succeeded" or attempt.throttled:
-            break
-        if attempt_index < retry_cap:
-            flagged_events.append(
-                {
-                    "component": component,
-                    "status": "retrying",
-                    "run_id": str(attempt.run_id),
-                    "reason": attempt.error,
-                }
-            )
+    attempts = _run_step_tries(
+        engine,
+        retry_cap=COMPONENT_RETRY_CAP,
+        flagged_events=flagged_events,
+        task_id=task_id,
+        evidence_scope_id=evidence_scope_id,
+        plan=state.plan,
+        plan_id=state.plan_id,
+        plan_version=state.plan_version,
+        step=rerun_step,
+        directive_delta=directive_delta,
+        reference_kwargs=reference_kwargs,
+        backends=backends,
+        session_id=session_id,
+        capability_run_id=capability_run_id,
+    )
 
     final_attempt = attempts[-1]
     if attempted_runs is not None:
@@ -4369,35 +4352,23 @@ def _run_segment_reentry(
         reference_kwargs = _reference_kwargs(component, successful_runs)
         retry_cap = COMPONENT_RETRY_CAP if component in LLM_BEARING_COMPONENTS else 0
 
-        attempts: list[_AttemptOutcome] = []
-        for attempt_index in range(retry_cap + 1):
-            attempt = _run_step_attempt(
-                engine,
-                task_id=task_id,
-                evidence_scope_id=evidence_scope_id,
-                plan=state.plan,
-                plan_id=state.plan_id,
-                plan_version=state.plan_version,
-                step=step,
-                directive_delta=directive_delta,
-                reference_kwargs=reference_kwargs,
-                backends=backends,
-                session_id=session_id,
-                capability_run_id=capability_run_id,
-            )
-            attempts.append(attempt)
-            most_recent_attempted_run_id = attempt.run_id
-            if attempt.status == "succeeded" or attempt.throttled:
-                break
-            if attempt_index < retry_cap:
-                flagged_events.append(
-                    {
-                        "component": component,
-                        "status": "retrying",
-                        "run_id": str(attempt.run_id),
-                        "reason": attempt.error,
-                    }
-                )
+        attempts = _run_step_tries(
+            engine,
+            retry_cap=retry_cap,
+            flagged_events=flagged_events,
+            task_id=task_id,
+            evidence_scope_id=evidence_scope_id,
+            plan=state.plan,
+            plan_id=state.plan_id,
+            plan_version=state.plan_version,
+            step=step,
+            directive_delta=directive_delta,
+            reference_kwargs=reference_kwargs,
+            backends=backends,
+            session_id=session_id,
+            capability_run_id=capability_run_id,
+        )
+        most_recent_attempted_run_id = attempts[-1].run_id
 
         final_attempt = attempts[-1]
         if attempted_runs is not None:
@@ -6147,7 +6118,7 @@ _TRACE_SCORERS: dict[str, Any] = {
 
 def _attach_trace_scores(
     client: Any,
-    conn: Connection,
+    engine: Engine,
     *,
     registry_component: str,
     evidence_scope_id: uuid.UUID,
@@ -6164,7 +6135,8 @@ def _attach_trace_scores(
 
     Args:
         client: Langfuse client, or ``None`` for no-op tracing.
-        conn: Open connection used to read the characterise intent.
+        engine: Database engine; characterise's intent is read in a short
+            read that ends before any score is sent.
         registry_component: ``COMPONENT_REGISTRY`` key of the finished step.
         evidence_scope_id: Scope the component executed over.
         summary: The component summary — becomes the trace output.
@@ -6174,11 +6146,12 @@ def _attach_trace_scores(
         return
     try:
         if registry_component == "characterise":
-            intent = conn.execute(
-                select(evidence_scope.c.intent).where(
-                    evidence_scope.c.evidence_scope_id == evidence_scope_id
-                )
-            ).scalar_one_or_none()
+            with engine.connect() as conn:
+                intent = conn.execute(
+                    select(evidence_scope.c.intent).where(
+                        evidence_scope.c.evidence_scope_id == evidence_scope_id
+                    )
+                ).scalar_one_or_none()
             tracing.score_summary(client, summary, intent=intent, root_span=root_span)
             return
         scorer = _TRACE_SCORERS.get(registry_component)
@@ -6192,6 +6165,61 @@ def _attach_trace_scores(
             component=registry_component,
             exc_info=True,
         )
+
+
+def _slot_of(
+    engine: Engine, *, capability_run_id: uuid.UUID, component: str
+) -> tuple[int, int]:
+    """:func:`step_io.step_slot` in a short read of its own."""
+    with engine.connect() as conn:
+        return step_io.step_slot(conn, capability_run_id=capability_run_id, component=component)
+
+
+def _run_step_tries(
+    engine: Engine,
+    *,
+    retry_cap: int,
+    flagged_events: list[dict[str, Any]],
+    step: ComponentStep,
+    capability_run_id: uuid.UUID,
+    **attempt_kwargs: Any,
+) -> list[_AttemptOutcome]:
+    """Run one slot of a step: its first try and, after a failure, its second.
+
+    The slot and the failed tries already counted against it come from the
+    walk's stored state, so a walk taken over by another worker neither
+    repeats a try it used nor loses one. A try stops early when the step
+    succeeds or a call stayed throttled.
+
+    Returns:
+        The tries, in order; at least one.
+    """
+    slot, failed_before = _slot_of(
+        engine, capability_run_id=capability_run_id, component=step.component
+    )
+    attempts: list[_AttemptOutcome] = []
+    for attempt_index in range(min(failed_before, retry_cap), retry_cap + 1):
+        attempt = _run_step_attempt(
+            engine,
+            step=step,
+            capability_run_id=capability_run_id,
+            slot=slot,
+            last_try=attempt_index == retry_cap,
+            **attempt_kwargs,
+        )
+        attempts.append(attempt)
+        if attempt.status == "succeeded" or attempt.throttled:
+            break
+        if attempt_index < retry_cap:
+            flagged_events.append(
+                {
+                    "component": step.component,
+                    "status": "retrying",
+                    "run_id": str(attempt.run_id),
+                    "reason": attempt.error,
+                }
+            )
+    return attempts
 
 
 def _run_step_attempt(
@@ -6209,7 +6237,22 @@ def _run_step_attempt(
     session_id: uuid.UUID | None,
     capability_run_id: uuid.UUID,
     overlay: dict[str, Any] | None = None,
+    slot: int | None = None,
+    last_try: bool = True,
 ) -> _AttemptOutcome:
+    """Run one try of a step: its opening writes, its work, its end.
+
+    The step's end is one transaction: the step's results, the attempt's
+    status, ``component.completed``, the walk's stored state (the step's slot
+    counter and failed tries) and the fence check commit together. A step
+    converted to short transactions holds no connection through its slow
+    work; one not yet converted runs inside that end transaction, as before.
+
+    Args:
+        slot: The walk's n-th planned run of this step (see
+            :func:`policy_atlas.runtime.step_io.step_slot`).
+        last_try: Whether a failure of this try ends the slot (no try follows).
+    """
     registry_component = registry_component_for(step.component)
     run_id = uuid.uuid4()
     plan_payload = _plan_compiled_payload(
@@ -6245,7 +6288,17 @@ def _run_step_attempt(
                     status="running",
                     started_at=datetime.now(UTC),
                     capability_run_id=capability_run_id,
+                    component=step.component,
+                    slot=slot,
                 )
+            )
+            # The step's directive, written here in a short transaction (never
+            # held locked through the step's work).
+            _apply_directive(
+                conn,
+                task_id=task_id,
+                evidence_scope_id=evidence_scope_id,
+                directive_delta=directive_delta,
             )
             events.append(
                 conn,
@@ -6306,26 +6359,68 @@ def _run_step_attempt(
                 # A bundle built without the construction paths (tests, stubs):
                 # the in-process queue over this runner's engine.
                 ingest_backends = with_ingest_queue(backends, engine, ingest_mode="in_process")
-            # The step's transaction. Its commit is the step's checkpoint: the
-            # step's results, the attempt's status and ``component.completed``
-            # land together or not at all.
-            with fencing.fenced_begin(engine) as conn:
-                _apply_directive(
-                    conn,
-                    task_id=task_id,
-                    evidence_scope_id=evidence_scope_id,
-                    directive_delta=directive_delta,
-                )
-                config = compile(
-                    Plan(
-                        component=registry_component,
-                        search_backend_scope=_search_backend_scope(plan),
-                        evidence_scope_id=evidence_scope_id,
-                        **reference_kwargs,
+            io = step_io.StepIO(
+                engine=engine,
+                task_id=task_id,
+                run_id=run_id,
+                capability_run_id=capability_run_id,
+                component=step.component,
+                slot=slot,
+            )
+
+            def step_end(conn: Connection, result: HarnessResult) -> None:
+                # The rest of the step's end transaction, after the attempt's
+                # status: its commit is the step's checkpoint.
+                summary = result["summary"]
+                if not result["error"] and isinstance(summary, dict):
+                    if registry_component == "synthesise" and io.held_a_connection:
+                        _write_synthesis_summaries(
+                            conn,
+                            task_id=task_id,
+                            run_id=run_id,
+                            capability_run_id=capability_run_id,
+                            backends=backends,
+                            component_summary=summary,
+                        )
+                    events.append(
+                        conn,
+                        task_id=task_id,
+                        run_id=run_id,
+                        event_type="component.completed",
+                        payload={
+                            "component": registry_component,
+                            "wall_clock_s": time.monotonic() - started,
+                            **summary,
+                            **stamp,
+                        },
                     )
-                )
-                harness_outcome = run_harness(
+                failure = result["failure"] or {}
+                throttled = failure.get("reason") == tracing.Throttled.reason
+                step_io.store_step_end(
                     conn,
+                    capability_run_id=capability_run_id,
+                    component=step.component,
+                    slot=slot,
+                    closes_slot=not result["error"] or last_try or throttled,
+                )
+                # An option walk cut off while this step ran leaves none of
+                # the step's end writes behind: the raise rolls them back.
+                if option_search.child_walk_cut_off_before_commit(
+                    conn, task_id=task_id, capability_run_id=capability_run_id
+                ):
+                    raise stops.WalkStopped(stops.CANCEL)
+
+            config = compile(
+                Plan(
+                    component=registry_component,
+                    search_backend_scope=_search_backend_scope(plan),
+                    evidence_scope_id=evidence_scope_id,
+                    **reference_kwargs,
+                )
+            )
+            try:
+                harness_outcome = run_harness(
+                    io,
                     config=config,
                     task_id=task_id,
                     run_id=run_id,
@@ -6351,7 +6446,9 @@ def _run_step_attempt(
                     search_generation_backend=backends.search_generation,
                     document_fetcher=ingest_backends.document_fetcher,
                     ingest_queue=ingest_backends.queue,
-                    ingest_connect=(
+                    # Each item a step saves on a transaction of its own is
+                    # fenced: a worker that lost the run saves nothing more.
+                    ingest_connect=step_io.fenced_connect(
                         ingest_backends.connect
                         if ingest_backends.connect is not None
                         else engine.begin
@@ -6363,49 +6460,25 @@ def _run_step_attempt(
                         else None
                     ),
                     stage=stamped,
+                    step_end=step_end,
                 )
-                summary = harness_outcome.get("summary")
-                component_summary = summary if isinstance(summary, dict) else None
-                if component_summary is not None:
-                    # Must run while the run span is still the active context:
-                    # score_current_trace and the root-span update both target
-                    # the open trace.
-                    _attach_trace_scores(
-                        backends.langfuse_client,
-                        conn,
-                        registry_component=registry_component,
-                        evidence_scope_id=evidence_scope_id,
-                        summary=component_summary,
-                        root_span=run_span,
-                    )
-                if registry_component == "synthesise" and component_summary is not None:
-                    _write_synthesis_summaries(
-                        conn,
-                        task_id=task_id,
-                        run_id=run_id,
-                        capability_run_id=capability_run_id,
-                        backends=backends,
-                        component_summary=component_summary,
-                    )
-                if component_summary is not None:
-                    events.append(
-                        conn,
-                        task_id=task_id,
-                        run_id=run_id,
-                        event_type="component.completed",
-                        payload={
-                            "component": registry_component,
-                            "wall_clock_s": time.monotonic() - started,
-                            **component_summary,
-                            **stamp,
-                        },
-                    )
-                # An option walk cut off while this step ran leaves none of
-                # the step's writes behind: the raise rolls the transaction back.
-                if option_search.child_walk_cut_off_before_commit(
-                    conn, task_id=task_id, capability_run_id=capability_run_id
-                ):
-                    raise stops.WalkStopped(stops.CANCEL)
+            except BaseException:
+                io.abandon()  # a stand-in harness may leave the long transaction open
+                raise
+            summary = harness_outcome.get("summary")
+            component_summary = summary if isinstance(summary, dict) else None
+            if component_summary is not None and not harness_outcome.get("error"):
+                # After the commit, with no transaction open; while the run
+                # span is still the active context: score_current_trace and
+                # the root-span update both target the open trace.
+                _attach_trace_scores(
+                    backends.langfuse_client,
+                    engine,
+                    registry_component=registry_component,
+                    evidence_scope_id=evidence_scope_id,
+                    summary=component_summary,
+                    root_span=run_span,
+                )
         if component_summary is not None:
             log.info(
                 "component.completed",
@@ -6425,6 +6498,9 @@ def _run_step_attempt(
             error="The walk was cut off before this step finished.",
             stamp=stamp,
             capability_run_id=capability_run_id,
+            component=step.component,
+            slot=slot,
+            closes_slot=True,
         )
         raise
     except Exception as exc:
@@ -6446,6 +6522,9 @@ def _run_step_attempt(
             error=error,
             stamp=stamp,
             capability_run_id=capability_run_id,
+            component=step.component,
+            slot=slot,
+            closes_slot=last_try or tracing.throttled_in(exc),
         )
         try:
             with engine.connect() as conn:
@@ -6671,8 +6750,11 @@ def _record_failure_backstop(
     error: str,
     capability_run_id: uuid.UUID,
     stamp: dict[str, Any] | None = None,
+    component: str | None = None,
+    slot: int | None = None,
+    closes_slot: bool = True,
 ) -> None:
-    """Record a failed step: its failure events and its attempt's status.
+    """Record a failed step: its failure events, its attempt's status and its slot.
 
     Never raises: when even this write fails (the database is out of reach),
     the failure is logged and the step still ends failed in memory, so the
@@ -6688,6 +6770,9 @@ def _record_failure_backstop(
                 error=error,
                 capability_run_id=capability_run_id,
                 stamp=stamp,
+                component=component,
+                slot=slot,
+                closes_slot=closes_slot,
             ),
             name="component.failed",
         )
@@ -6704,6 +6789,9 @@ def _write_failure_backstop(
     error: str,
     capability_run_id: uuid.UUID,
     stamp: dict[str, Any] | None,
+    component: str | None = None,
+    slot: int | None = None,
+    closes_slot: bool = True,
 ) -> None:
     with fencing.fenced_begin(engine) as conn:
         run_row = conn.execute(
@@ -6723,6 +6811,8 @@ def _write_failure_backstop(
                     started_at=now,
                     ended_at=now,
                     capability_run_id=capability_run_id,
+                    component=component,
+                    slot=slot,
                 )
             )
             run_row = conn.execute(
@@ -6781,6 +6871,14 @@ def _write_failure_backstop(
                 .where(runs.c.task_id == task_id)
                 .where(runs.c.run_id == run_id)
                 .values(ended_at=now)
+            )
+        if component is not None and run_row.status != "succeeded":
+            step_io.store_step_end(
+                conn,
+                capability_run_id=capability_run_id,
+                component=component,
+                slot=slot,
+                closes_slot=closes_slot,
             )
 
 

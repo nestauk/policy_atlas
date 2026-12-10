@@ -220,7 +220,8 @@ def build(
         (
             (started_by_run[run_id], row)
             for run_id, row in run_rows_by_id.items()
-            if run_id in started_by_run
+            # A cut attempt (its worker died) is never a step's latest attempt.
+            if run_id in started_by_run and row["status"] != "cut"
         ),
         key=lambda item: item[0]["sequence"],
     )

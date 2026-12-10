@@ -420,7 +420,12 @@ def test_with_resume_on_a_run_with_a_pause_snapshot_carries_on(
 def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A real stub walk: the row's version at the end is the one the claim wrote."""
+    """A real stub walk: the row at the end is the one the claim wrote.
+
+    The only writes between are the walk's own step ends, which store its
+    state (``run_state``) in the step's end transaction; no renewal or other
+    writer touches the row.
+    """
     from tests.runtime.test_runner import _base_plan, _runner_backends, _seed_task
     from tests.runtime.test_steering import _insert_plan_row
 
@@ -441,7 +446,10 @@ def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
         with engine.connect() as conn:
             return str(
                 conn.execute(
-                    text("SELECT xmin::text FROM capability_run WHERE capability_run_id = :id"),
+                    text(
+                        "SELECT (to_jsonb(r) - 'run_state')::text FROM capability_run r "
+                        "WHERE capability_run_id = :id"
+                    ),
                     {"id": walk_id},
                 ).scalar_one()
             )

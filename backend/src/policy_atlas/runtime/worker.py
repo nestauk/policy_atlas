@@ -29,7 +29,7 @@ from sqlalchemy.pool import NullPool
 
 from policy_atlas.core import tracing
 from policy_atlas.core.schema import worker as worker_table
-from policy_atlas.runtime import fencing
+from policy_atlas.runtime import fencing, step_io
 
 log = structlog.get_logger()
 
@@ -38,8 +38,8 @@ log = structlog.get_logger()
 CLAIM_LOCK_KEY = 74_001
 #: The newest ``queue_payload`` layout this code reads (key ``v``).
 QUEUE_PAYLOAD_VERSION = 1
-#: The newest ``run_state`` layout this code reads; 0 is "none stored".
-RUN_STATE_VERSION = 0
+#: The newest ``run_state`` layout this code reads (0 is "none stored").
+RUN_STATE_VERSION = step_io.RUN_STATE_VERSION
 
 #: Picks the next run and claims it, in one statement. A run that continues
 #: after a check-in goes before new starts, then the oldest. A ``running`` run

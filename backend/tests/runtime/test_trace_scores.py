@@ -7,6 +7,7 @@ trace input/output or the trace-level quality scores.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from typing import Any, cast
 
@@ -31,10 +32,13 @@ class _RootSpan:
 
 
 class _IntentConn:
-    """Fake connection returning a fixed evidence-scope intent."""
+    """Fake engine whose connection returns a fixed evidence-scope intent."""
 
     def __init__(self, intent: str) -> None:
         self._intent = intent
+
+    def connect(self) -> Any:
+        return contextlib.nullcontext(self)
 
     def execute(self, statement: Any) -> Any:
         class _Result:

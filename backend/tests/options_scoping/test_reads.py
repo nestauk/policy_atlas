@@ -896,5 +896,6 @@ def test_the_harness_runs_the_first_read_step_on_the_reads_backend(conn: Connect
     )
 
     assert outcome["error"] is None
+    assert outcome["summary"] is not None
     assert outcome["summary"]["read"] == 1
     assert len(backend.calls) == 1

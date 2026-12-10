@@ -645,6 +645,7 @@ def test_the_component_runs_through_the_harness_with_a_scope_alone(conn: Connect
 
     assert outcome["error"] is None
     summary = outcome["summary"]
+    assert summary is not None
     assert summary["selection_run_id"] is None
     assert list(summary["counts"]["profiles"]) == [INTERVENTIONS_PROFILE_ID]
     assert len(_records(conn, task_id)) == 1
@@ -666,6 +667,7 @@ def test_the_component_ignores_an_es_extraction_directive(conn: Connection) -> N
     )
 
     assert outcome["error"] is None
+    assert outcome["summary"] is not None
     assert list(outcome["summary"]["counts"]["profiles"]) == [INTERVENTIONS_PROFILE_ID]
 
 
@@ -808,6 +810,7 @@ def test_a_sibling_walk_s_memo_row_is_reused_not_a_failed_transaction(
 
     assert outcome["error"] is None
     summary = outcome["summary"]
+    assert summary is not None
     by_tss = {
         doc["tss_id"]: doc["profiles"][INTERVENTIONS_PROFILE_ID] for doc in summary["docs"]
     }
