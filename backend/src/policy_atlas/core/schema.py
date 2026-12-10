@@ -1948,8 +1948,7 @@ live_tick = Table(
     Index("ix_live_tick_task", "task_id"),
 )
 
-#: A model call a route answered with 202 and runs in the API process, for the
-#: kinds that have no row of their own.
+#: A model call a route answered with 202 and runs in the API process.
 model_job = Table(
     "model_job",
     metadata,
@@ -1964,12 +1963,16 @@ model_job = Table(
     Column("status", Text, nullable=False),
     Column("caller", Text, nullable=False),  # the user id that asked
     Column("owner_process", UUID(as_uuid=True), nullable=True),
-    Column("subject_id", UUID(as_uuid=True), nullable=True),  # a compile's check-in
+    # A compile's check-in, or an upload's upload.
+    Column("subject_id", UUID(as_uuid=True), nullable=True),
     Column("result", JSONB, nullable=True),
     Column("error_code", Text, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("finished_at", DateTime(timezone=True), nullable=True),
-    CheckConstraint("kind IN ('compile', 'plan_patch', 'review')", name="ck_model_job_kind"),
+    CheckConstraint(
+        "kind IN ('compile', 'plan_patch', 'review', 'option_design', 'upload')",
+        name="ck_model_job_kind",
+    ),
     CheckConstraint(
         "status IN ('pending', 'completed', 'failed')", name="ck_model_job_status"
     ),
