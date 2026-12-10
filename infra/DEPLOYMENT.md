@@ -943,7 +943,7 @@ stack. It sends email to one address. The alarms, the monthly AWS Budgets alerts
 and AWS Cost Anomaly Detection (an email when the bill grows unusually, by
 20 USD or more) all publish to it. `alerts.notify_all_alarms` in
 `network_config.json` decides which alarms email: `true` in production (every
-alarm), `false` in staging (the dead-letter alarm only).
+alarm), `false` in staging (the dead-letter alarm and a failed deploy only).
 
 **The address is never in the repository.** A person stores it once in each
 account, in Parameter Store (AWS Systems Manager's small key-value store), and
@@ -972,6 +972,95 @@ aws cloudwatch set-alarm-state --region eu-west-2 \
 An account allows only one cost anomaly monitor of AWS services. If someone made
 one in the console, the deploy fails on `AnomalyMonitor`: delete the console one
 (`aws ce get-anomaly-monitors --region us-east-1` lists them) and deploy again.
+
+### The alarms, the failed-deploy notice and the dashboard
+
+Every alarm is one of two kinds. **Act now**: something users feel. **Act this
+week**: a cause or a limit getting close. Production emails every alarm to the
+topic above; staging emails only a failed deploy and the dead-letter queue (its
+other alarms exist and change state, but send nothing). Each threshold is in
+`alarms` and `token_day` in `pa_config.json` and is **provisional until the
+load test** measures real values. Each alarm's description names its runbook:
+`docs/runbooks/<slug>.md`, where the slug is the alarm name without
+`policy-atlas-v3-`.
+
+The application's own figures are published by the app as Embedded Metric
+Format (EMF: a JSON log line that CloudWatch turns into a metric) in namespace
+`PolicyAtlas`, dimension `Environment` (`staging`, `prod`). Until the app
+publishes a figure, its alarm sees no data and stays quiet.
+
+| Alarm (`policy-atlas-v3-…`) | Kind | Watches | Fires when (provisional) | Runbook |
+|---|---|---|---|---|
+| `api-5xx-rate` | act now | load balancer `HTTPCode_Target_5XX_Count` ÷ `RequestCount`, API target group | over 5% of requests for 3 × 5 min (only with 20 or more requests) | `docs/runbooks/api-5xx-rate.md` |
+| `runs-failed-rate` | act now | app `RunsFinished` by `Outcome` | over 20% of the runs that ended in an hour failed or were interrupted (only with 5 or more) | `docs/runbooks/runs-failed-rate.md` |
+| `runs-waiting` | act now | app `RunsWaiting` (maximum) | over 20 runs waiting in 15 min | `docs/runbooks/runs-waiting.md` |
+| `queue-wait-p95` | act now | app `QueueWaitSeconds`, 95th percentile | over 600 s for 2 × 15 min | `docs/runbooks/queue-wait-p95.md` |
+| `first-event-p95` | act now | app `TimeToFirstEventSeconds`, 95th percentile | over 60 s for 2 × 15 min | `docs/runbooks/first-event-p95.md` |
+| `api-no-tasks` | act now | ECS `CPUUtilization` sample count, API service | no running task for 10 min (a full-stop deploy sets it off) | `docs/runbooks/api-no-tasks.md` |
+| `worker-no-tasks` | act now | the same, worker service (only with `worker_mode: service`) | no running task for 10 min | `docs/runbooks/worker-no-tasks.md` |
+| `ingest-dlq-depth` | act now | dead-letter queue messages (exists; both environments email) | 1 or more | `docs/runbooks/ingest-dlq-depth.md` |
+| `deploy-failed-ecs`, `deploy-failed-stack` (EventBridge rules, not alarms) | act now | an ECS deployment failed or rolled back; a `PaV3…` stack create or update failed | at once; both environments email | `docs/runbooks/deploy-failed.md` |
+| `db-free-memory` | act this week | database writer `FreeableMemory` | under 512 MiB for 15 min | `docs/runbooks/db-free-memory.md` |
+| `db-swap` | act this week | writer `SwapUsage` | over 256 MiB for 15 min | `docs/runbooks/db-swap.md` |
+| `db-connections` | act this week | writer `DatabaseConnections` | over 50 for 15 min | `docs/runbooks/db-connections.md` |
+| `db-cpu` | act this week | writer `CPUUtilization` | over 80% for 15 min | `docs/runbooks/db-cpu.md` |
+| `db-writer-cpu-credits` | act this week | writer CPU credit balance (exists, database stack) | under 50 | `docs/runbooks/db-writer-cpu-credits.md` |
+| `ingest-queue-age` | act this week | ingest queue `ApproximateAgeOfOldestMessage` | over 900 s for 15 min | `docs/runbooks/ingest-queue-age.md` |
+| `ingest-function-errors` | act this week | ingest function `Errors` | over 5 in 15 min | `docs/runbooks/ingest-function-errors.md` |
+| `ingest-function-throttles` | act this week | ingest function `Throttles` | over 10 in 15 min | `docs/runbooks/ingest-function-throttles.md` |
+| `scheduled-function-errors` | act this week | scheduled function `Errors` | 3 or more in 15 min (every token read failed) | `docs/runbooks/scheduled-function-errors.md` |
+| `nat-network-out` | act this week | NAT instances' network out (exists, network stack) | over 1 GB per 5 min for 15 min | `docs/runbooks/nat-network-out.md` |
+| `token-day-share` | act this week | app `WeightedTokensDay` | over 85% of the daily cap (production 310 million, staging 600 million); new runs wait | `docs/runbooks/token-day-share.md` |
+| `token-day-stale` | act this week | app `TokenDayAgeSeconds` | over 1,200 s (the guard then lets runs through) | `docs/runbooks/token-day-stale.md` |
+
+The failed-deploy rules publish to the topic through EventBridge, so the topic
+admits `events.amazonaws.com` as well as CloudWatch, Budgets and cost alerts.
+
+**The dashboard** `policy-atlas-v3` (CloudWatch → Dashboards) shows the same
+figures: API requests and errors, runs by outcome, runs waiting and per
+worker, the two waits at the 95th and 99th percentiles, each service's tasks,
+processor and memory, the database writer, the ingest queue, function errors,
+and the day's tokens against the cap.
+
+### The scheduled function: the day's tokens and the pruning
+
+`policy-atlas-v3-scheduled` is the backend image started with
+`policy_atlas.ops.scheduled.handler`, in the private network with database
+access (as the ingest function). EventBridge Scheduler (AWS's timer service)
+calls it with one of two jobs, and never retries a failed call:
+
+- `{"job": "token_day"}` every 5 minutes: it adds up the account's Bedrock
+  tokens for the current day in UTC (input + cache writes + 10 × output, the
+  account's `AWS/Bedrock` metrics with no dimension), writes the `token_day`
+  row the run queue reads, and publishes `WeightedTokensDay` and
+  `TokenDayAgeSeconds`.
+- `{"job": "prune_snapshots"}` at 03:30 London time: it deletes stored full
+  texts that no task has linked to for 90 days (what
+  `scripts/prune_unlinked_snapshots.py --apply` did by hand).
+
+Its logs are in `/policy_atlas_v3/scheduled`. To run a job by hand:
+`aws lambda invoke --function-name policy-atlas-v3-scheduled --payload '{"job": "token_day"}' --cli-binary-format raw-in-base64-out out.json`.
+
+### Tracing on staging
+
+`tracing.enabled` in `pa_config.json` (true on staging, false on production
+until the owner rules) adds the CloudWatch agent beside the API and worker
+containers. The app sends OpenTelemetry traces to it on `localhost:4318`; the
+agent sends them to AWS X-Ray, and Transaction Search keeps every span in the
+log group `aws/spans`. `tracing.model_io` (`TRACE_MODEL_IO`) decides whether
+model calls' prompt and answer text go on their spans too (staging: yes). The
+ingest function gets X-Ray's active tracing.
+
+**By hand, not in CDK** (each exists on staging already, made in November; a
+CloudFormation create would collide with it, so it is recorded here instead):
+
+- Transaction Search: on, destination CloudWatch Logs, 1% indexing
+  (`aws xray get-trace-segment-destination` shows `ACTIVE`). For production,
+  when the owner turns tracing on: `aws xray update-trace-segment-destination --destination CloudWatchLogs`.
+- The CloudWatch Omni space and its dataset integration, with the two roles the
+  console made (`CloudWatchOmniSpaceAccessRole-…`,
+  `CloudWatchOmniDatasetIntegrationExecutionRole-…`). Sign-in through IAM
+  Identity Center is the DevOps engineer's (an AWS Organization setting).
 
 ### The database writer: size, lock-wait log, Postgres log
 
@@ -1165,7 +1254,8 @@ shared load balancer and looks at every request before the API sees it. Its
 rules live in one object, the **web ACL** (`policy-atlas-v3-api`, built by
 `infra/infra/components/waf.py` in the app stack and attached to the load
 balancer). Each rule can **count** a request (note that it matched and let it
-through), **block** it (answer 403), or ask for a **CAPTCHA** (answer 405 until
+through), **block** it (answer 403; the general rate rule answers 429 instead,
+see below), or ask for a **CAPTCHA** (answer 405 until
 the browser presents a solved-puzzle token). The general rules are scoped to
 three hosts on that load balancer: the API, the ops pages and (where it is
 deployed) Metabase. The waitlist rules are scoped to the waitlist path. The ops
@@ -1177,7 +1267,11 @@ the reasoning.
 header `x-amzn-waf-action: captcha`); `waitlist-rate` (more than 50 waitlist
 posts in 5 minutes from one address are blocked, always); `general-rate` (more
 than 6,000 requests in 5 minutes from one address to the three hosts
-together);
+together; in block mode it answers **429** with `Retry-After: 300`, the API's
+error envelope with code `rate_limited`, and the cross-origin headers
+`Access-Control-Allow-Origin: https://<domain>` and
+`Access-Control-Expose-Headers: Retry-After`, so the app's page can read the
+answer and back off);
 `managed-common`, `managed-known-bad-inputs`, `managed-ip-reputation` (AWS's
 own rule groups for common web attacks, known bad inputs and bad-reputation
 addresses, applied to the three hosts except `/healthz` and `/readyz`, so the
