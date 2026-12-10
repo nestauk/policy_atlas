@@ -55,6 +55,8 @@ interface ConnectEventStreamOptions {
   onFrame: (frame: SseFrame) => void;
   /** Called for a frame the generated contract does not have yet. */
   onPendingFrame?: (frame: PendingFrame) => void;
+  /** Called each time the cursor moves, so a caller can reopen at its place. */
+  onCursor?: (cursor: number) => void;
   /** Called once per connection when the server says its backlog is sent. */
   onReplayDone?: () => void;
   /** Called when the server answers 429: the client is blocked for a while.
@@ -129,6 +131,7 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
     onFrame,
     onPendingFrame,
     onReplayDone,
+    onCursor,
     onBlocked,
     onUnauthenticated,
     onAccessEnded,
@@ -201,6 +204,7 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
       await consumeEventStream(response.body, cursor, onFrame, attempt.signal, readInactivityMs, {
         onCursor: (next) => {
           cursor = next;
+          onCursor?.(next);
         },
         onPendingFrame,
         onReplayDone,

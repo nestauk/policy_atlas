@@ -50,6 +50,17 @@ const TICK_REFRESH: Record<string, TaskKey[]> = {
  */
 export const BACKLOG_WAIT_MS = 2_000;
 
+/** A stream closes after its tab was hidden this long with no run in progress. */
+export const HIDDEN_STREAM_CLOSE_MS = 5 * 60_000;
+
+/** Whether the task's tracked run waits, runs or waits on a person. */
+function runInProgress(state: RunStreamState): boolean {
+  const status = state.run?.status;
+  return status !== undefined && !RUN_ENDED_STATUSES.has(status);
+}
+
+const RUN_ENDED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "degraded", "failed", "aborted", "interrupted"]);
+
 interface RunStreamContextValue {
   taskId: string;
   state: RunStreamState;
@@ -241,8 +252,15 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
       if (ingestTimer === null) ingestTimer = setTimeout(flushTickRefresh, INGEST_REFRESH_THROTTLE_MS);
     };
 
-    const connection = connectEventStream({
+    // The place in the task's history, kept so a stream closed while the tab
+    // was hidden reopens where it stopped.
+    let cursor = 0;
+    const open = () => connectEventStream({
       taskId,
+      cursor,
+      onCursor: (next) => {
+        cursor = next;
+      },
       getAccessToken: (forceRefresh) => auth.getAccessToken(forceRefresh),
       onUnauthenticated: () => auth.onUnauthenticated(),
       // The task is gone or no longer shared: its read answers so, and the
@@ -288,6 +306,7 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
         setState((previous) => reduceRunStreamFrame(previous, frame));
         if (frame.type === "stage.completed" || frame.type === "run.status") {
           note(staleKeysOf(frame, isOtherRunsStage(folded, frame.capability_run_id)));
+          if (frame.type === "run.status") closeIfIdle();
         } else if (frame.type === "task.updated") {
           note([["detail"]], true);
         } else if (frame.type === "tick") {
@@ -299,13 +318,44 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
       },
     });
 
+    let connection: { close: () => void } | null = open();
+
+    // A tab hidden for a while with no run in progress needs no stream: it
+    // closes, and reopens at its place when the tab shows again.
+    let hiddenSince: number | null = document.visibilityState === "hidden" ? Date.now() : null;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const closeIfIdle = () => {
+      if (connection === null || hiddenSince === null) return;
+      if (Date.now() - hiddenSince < HIDDEN_STREAM_CLOSE_MS || runInProgress(folded)) return;
+      connection.close();
+      connection = null;
+      endBacklog();
+      setTaskStreamConnected(taskId, false);
+      setState((previous) => ({ ...previous, connectionStatus: "connecting" }));
+    };
+    const onVisibility = () => {
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      idleTimer = null;
+      if (document.visibilityState === "hidden") {
+        hiddenSince = Date.now();
+        idleTimer = setTimeout(closeIfIdle, HIDDEN_STREAM_CLOSE_MS);
+        return;
+      }
+      hiddenSince = null;
+      connection ??= open();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    if (hiddenSince !== null) idleTimer = setTimeout(closeIfIdle, HIDDEN_STREAM_CLOSE_MS);
+
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (idleTimer !== null) clearTimeout(idleTimer);
       if (invalidateTimer !== null) clearTimeout(invalidateTimer);
       if (ingestTimer !== null) clearTimeout(ingestTimer);
       if (backlogTimer !== null) clearTimeout(backlogTimer);
       setTaskStreamConnected(taskId, false);
-      connection.close();
+      connection?.close();
     };
   }, [taskId, auth, queryClient, connect]);
 

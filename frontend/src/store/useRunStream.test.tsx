@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../api/readPolicy";
 import type { SseFrame } from "../api/sseFrame";
 import {
+  HIDDEN_STREAM_CLOSE_MS,
   INGEST_REFRESH_THROTTLE_MS,
   RUN_STREAM_INVALIDATE_DEBOUNCE_MS,
   RunStreamProvider,
@@ -13,6 +14,8 @@ import {
 } from "./useRunStream";
 
 interface StreamCallbacks {
+  cursor?: number;
+  onCursor?: (cursor: number) => void;
   onFrame: (frame: SseFrame) => void;
   onReplayDone?: () => void;
   onAccessEnded?: () => void;
@@ -22,6 +25,7 @@ interface StreamCallbacks {
 const sseState = vi.hoisted(() => ({
   onFrame: null as null | ((frame: SseFrame) => void),
   options: null as null | StreamCallbacks,
+  connects: [] as StreamCallbacks[],
   close: vi.fn(),
 }));
 
@@ -29,6 +33,7 @@ vi.mock("../api/sse", () => ({
   connectEventStream: (options: StreamCallbacks) => {
     sseState.onFrame = options.onFrame;
     sseState.options = options;
+    sseState.connects.push(options);
     return { close: sseState.close };
   },
 }));
@@ -47,6 +52,7 @@ const TASK_ID = "11111111-1111-1111-1111-111111111111";
 describe("RunStreamProvider / useRunStream", () => {
   beforeEach(() => {
     sseState.onFrame = null;
+    sseState.connects = [];
     sseState.close.mockClear();
   });
 
@@ -280,6 +286,60 @@ describe("RunStreamProvider / useRunStream", () => {
     });
     act(() => sseState.options?.onAccessEnded?.());
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["tasks", TASK_ID, "detail"] });
+  });
+
+  describe("in a hidden tab", () => {
+    function setVisibility(value: "hidden" | "visible") {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    afterEach(() => setVisibility("visible"));
+
+    function mountConnected() {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      vi.spyOn(client, "invalidateQueries").mockResolvedValue(undefined);
+      renderHook(() => useRunStream(TASK_ID), {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>
+            <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
+          </QueryClientProvider>
+        ),
+      });
+      act(() => {
+        sseState.options?.onConnected?.();
+        sseState.onFrame?.(status("walk", "running", 1));
+        sseState.onFrame?.(status("walk", "succeeded", 2));
+        sseState.options?.onCursor?.(2);
+      });
+    }
+
+    it("closes the stream after 5 minutes with no run in progress, and reopens at its place", () => {
+      mountConnected();
+      act(() => setVisibility("hidden"));
+      act(() => {
+        vi.advanceTimersByTime(HIDDEN_STREAM_CLOSE_MS - 1);
+      });
+      expect(sseState.close).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(sseState.close).toHaveBeenCalledTimes(1);
+
+      act(() => setVisibility("visible"));
+      expect(sseState.connects).toHaveLength(2);
+      expect(sseState.connects[1].cursor).toBe(2);
+    });
+
+    it("keeps the stream while a run is in progress", () => {
+      mountConnected();
+      act(() => sseState.onFrame?.(status("walk-2", "running", 3)));
+      act(() => setVisibility("hidden"));
+      act(() => {
+        vi.advanceTimersByTime(HIDDEN_STREAM_CLOSE_MS * 2);
+      });
+      expect(sseState.close).not.toHaveBeenCalled();
+    });
   });
 
   it("throws when used outside the provider", () => {
