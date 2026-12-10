@@ -90,6 +90,32 @@ stands, with the two additions the proofs already ruled:
   that is not `cut`.
 - Largest stored state measured: 4,731 bytes, against a limit of 256 KB.
 
+## Output caps (E5): the owner's ruling, 10 December
+
+The contract's rule (a cap is at most twice the largest output over at least 30 traced calls)
+gave 30 changes. The owner narrowed it: change only the sites with at least 200 measured calls,
+and none in Theory of change. That is 12 sites. Measured on staging and production traces from
+23 November, output and reasoning tokens together (`research/e5/results.md`):
+
+| Site | Cap before | Calls | Largest output | Cap now |
+|---|---|---|---|---|
+| Classify a document | 8,192 | 37,310 | 1,732 | 3,500 |
+| Extract findings (ICF) | 32,768 | 204 | 12,722 | 26,000 |
+| Extract findings (IOF) | 32,768 | 204 | 12,155 | 25,000 |
+| Search query generation | 8,192 | 654 | 710 | 1,500 |
+| Option placement | 8,000 | 264 | 651 | 1,400 |
+| Option screen | 6,000 | 676 | 1,686 | 3,400 |
+| Longlist assignment | 16,384 | 589 | 6,211 | 13,000 |
+| Task Agent planner | 16,384 | 267 | 2,036 | 4,100 |
+| Report writing (all its calls) | none | 4,744 | 2,385 | 4,800 |
+| Ranking | none | 296 | 3,021 | 6,100 |
+| Grounding judge | none | 2,129 | 2,890 | 5,800 |
+| Theme grouping | none | 424 | 3,341 | 6,700 |
+
+Not changed, against the contract's wording: 17 sites with 30 to 199 calls whose cap is above
+twice their largest output (among them the five Theory of change sites), and group clustering,
+which keeps no cap (111 calls). The full list the rule gives is `research/e5/proposed_caps_all30.json`.
+
 ## Items for the owner's ruling
 
 Found in the build. The lead recommends; the owner rules. Nothing here is built until ruled,
