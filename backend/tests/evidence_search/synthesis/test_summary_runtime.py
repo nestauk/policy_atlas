@@ -18,7 +18,7 @@ from policy_atlas.evidence_search.synthesis.section_prompt import (
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
 from policy_atlas.evidence_search.synthesis.synthesise import (
     SUMMARY_REGENERATE_CAP,
-    write_summaries,
+    summarise_report,
 )
 from tests.helpers import delete_task_data, now, seed_scope, seed_task_and_run
 
@@ -38,9 +38,11 @@ class _ScriptedSummaryBackend(StubSynthesisBackend):
 
 
 def _summarise(engine: Engine, **kwargs: Any) -> dict[str, Any]:
-    """Run the summary pass in one transaction, as the synthesise step does."""
+    """Run the summary pass as the synthesise step does: short reads, then one write."""
+    accounting, write = summarise_report(engine.connect, **kwargs)
     with engine.begin() as conn:
-        return write_summaries(conn, **kwargs)
+        write(conn)
+    return accounting
 
 def _seed_summary_source(engine: Engine) -> tuple[uuid.UUID, uuid.UUID, list[uuid.UUID]]:
     """Commit a minimal completed synthesis result for the summary pass."""

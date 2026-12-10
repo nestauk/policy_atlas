@@ -28,7 +28,7 @@ from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.core import events, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.inference import StubEchoProvider
-from policy_atlas.core.liveness import task_liveness, tick_hub
+from policy_atlas.core.liveness import tick_hub
 from policy_atlas.core.schema import (
     capability_run,
     event_log,
@@ -36,7 +36,6 @@ from policy_atlas.core.schema import (
     runs,
     task_plan,
 )
-from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.assess.classification_backend import ClassificationBackend
 from policy_atlas.evidence_search.assess.classify import SKIP_TSS_KEY
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
@@ -69,10 +68,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     DIRECTIVE_SECTION_TEXT_MAX,
     SECTION_CAP,
 )
-from policy_atlas.evidence_search.synthesis.synthesise import (
-    SynthesiseContext,
-    write_summaries,
-)
+from policy_atlas.evidence_search.synthesis.synthesise import SynthesiseContext
 from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend
@@ -6373,15 +6369,6 @@ def _run_step_attempt(
                 # status: its commit is the step's checkpoint.
                 summary = result["summary"]
                 if not result["error"] and isinstance(summary, dict):
-                    if registry_component == "synthesise" and io.held_a_connection:
-                        _write_synthesis_summaries(
-                            conn,
-                            task_id=task_id,
-                            run_id=run_id,
-                            capability_run_id=capability_run_id,
-                            backends=backends,
-                            component_summary=summary,
-                        )
                     events.append(
                         conn,
                         task_id=task_id,
@@ -6602,62 +6589,6 @@ def _run_step_attempt(
         headline_counts=headline_counts,
         error=failure_error,
         throttled=failed is not None and failed.get("reason") == tracing.Throttled.reason,
-    )
-
-
-def _write_synthesis_summaries(
-    conn: Connection,
-    *,
-    task_id: uuid.UUID,
-    run_id: uuid.UUID,
-    capability_run_id: uuid.UUID,
-    backends: RunnerBackends,
-    component_summary: dict[str, Any],
-) -> None:
-    """Run the synthesise summary pass inside the step's transaction.
-
-    Its summaries and its token usage are written with the step's results, so
-    the step's one commit holds them. The completion payload's
-    ``usage_totals`` gains the pass's usage, and ``summary_usage_totals`` holds
-    the pass's own. A failure of the pass is logged and swallowed: its writes
-    roll back to a savepoint and synthesise still succeeds.
-    """
-    try:
-        # Bound to the task, the stage and the walk: the harness's binding
-        # has ended by now, and without this the pass's lines reach nobody.
-        with (
-            task_liveness(task_id, stage="synthesise", run_id=capability_run_id),
-            conn.begin_nested(),
-        ):
-            summary_accounting = write_summaries(
-                conn,
-                task_id=task_id,
-                run_id=run_id,
-                synthesis_backend=(
-                    backends.synthesis
-                    if backends.synthesis is not None
-                    else StubSynthesisBackend()
-                ),
-            )
-    except Exception as exc:  # noqa: BLE001 - summaries never fail a component
-        log.warning(
-            "runner.summaries_degraded",
-            task_id=str(task_id),
-            run_id=str(run_id),
-            error=_bounded_error(exc),
-            exc_info=True,
-        )
-        return
-    component_usage = component_summary.get("usage_totals")
-    if isinstance(component_usage, dict):
-        merged_usage = UsageAccumulator()
-        merged_usage.add_payload(component_usage)
-        summary_usage = summary_accounting.get("usage_totals")
-        if isinstance(summary_usage, dict):
-            merged_usage.add_payload(summary_usage)
-        component_summary["usage_totals"] = merged_usage.payload()
-    component_summary["summary_usage_totals"] = summary_accounting.get(
-        "usage_totals", UsageAccumulator().payload()
     )
 
 

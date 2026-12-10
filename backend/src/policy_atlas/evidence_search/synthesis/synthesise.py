@@ -17,7 +17,6 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
@@ -360,24 +359,18 @@ class SynthesiseFailure(Exception):
 
     Attributes:
         error: Short reason code/message safe for event-log persistence.
-        blocks_written: Block ids already persisted before the failure. The
-            report is saved whole or not at all, so synthesise itself never
-            raises with any.
     """
 
     error: str
-    blocks_written: list[str]
 
-    def __init__(self, error: str, *, blocks_written: list[str] | None = None) -> None:
+    def __init__(self, error: str) -> None:
         """Create a synthesis failure.
 
         Args:
             error: Short reason code/message, never raw provider response bodies.
-            blocks_written: Already-persisted block ids, if any.
         """
         super().__init__(error)
         self.error = error
-        self.blocks_written = list(blocks_written or [])
 
 
 @dataclass(frozen=True)
@@ -6454,36 +6447,6 @@ def _write_report(
 
 
 SUMMARY_REGENERATE_CAP = 2
-
-
-def write_summaries(
-    conn: Connection,
-    *,
-    task_id: uuid.UUID,
-    run_id: uuid.UUID,
-    synthesis_backend: SynthesisBackend,
-) -> dict[str, Any]:
-    """Run :func:`summarise_report` on one connection and write its summaries on it.
-
-    For a caller that holds the saved report on one open connection.
-
-    Args:
-        conn: Open connection that can see the saved report.
-        task_id: Owning task.
-        run_id: The synthesise run that saved the report.
-        synthesis_backend: Shared live or stub writer/judge seam.
-
-    Returns:
-        The summary accounting (see :func:`summarise_report`).
-    """
-    accounting, write = summarise_report(
-        lambda: nullcontext(conn),
-        task_id=task_id,
-        run_id=run_id,
-        synthesis_backend=synthesis_backend,
-    )
-    write(conn)
-    return accounting
 
 
 def summarise_report(

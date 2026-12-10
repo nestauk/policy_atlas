@@ -337,7 +337,6 @@ class StepIO:
         self._end_writes: list[Callable[[Connection], None]] = []
         self._held: contextlib.ExitStack | None = None
         self._held_conn: Connection | None = None
-        self._used_long = conn is not None
 
     @classmethod
     def over_connection(cls, conn: Connection, **kwargs: Any) -> StepIO:
@@ -423,13 +422,7 @@ class StepIO:
             stack = contextlib.ExitStack()
             self._held_conn = stack.enter_context(fencing.fenced_begin(self._engine))
             self._held = stack
-            self._used_long = True
         return self._held_conn
-
-    @property
-    def held_a_connection(self) -> bool:
-        """Whether the step ran on the long transaction (it is not converted)."""
-        return self._used_long
 
     def end(self, write: Callable[[Connection], None], *, succeeded: bool) -> None:
         """Commit the step's end: its handed-over writes (on success), then ``write``.

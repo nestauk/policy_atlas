@@ -646,8 +646,8 @@ def _scoping_node(name: str) -> Any:
     return run
 
 
-#: The theory-of-change steps, each ``(conn, *, task_id, run_id,
-#: context, backend)`` on the ToC backend, like the scoping steps;
+#: The theory-of-change steps, each ``(io, *, task_id, run_id, context,
+#: backend)`` on a :class:`StepIO` and the ToC backend, like the scoping steps;
 #: ``toc_select`` makes one small pick call per link.
 _TOC_STEPS: dict[str, Callable[..., dict[str, Any]]] = {
     "toc_draft": toc_draft_scope,
@@ -744,11 +744,9 @@ def _run_characterise(state: HarnessState) -> HarnessState:
 
 
 def _run_synthesise(state: HarnessState) -> HarnessState:
-    """Synthesise node with structured block-aware failure payloads.
+    """Synthesise node: a ``SynthesiseFailure`` records its own short reason.
 
-    This mirrors ``_run_characterise`` instead of the generic
-    ``_run_scope_component`` so ``SynthesiseFailure`` can name any blocks
-    already persisted before a post-mint/post-block failure.
+    The report is saved whole or not at all, so a failure leaves no blocks.
     """
     config = state["config"]
     row = _scope_row(state)
@@ -780,7 +778,6 @@ def _run_synthesise(state: HarnessState) -> HarnessState:
             {
                 "component": config.component,
                 "error": exc.error,
-                "blocks_written": exc.blocks_written,
                 **_throttled_reason(exc),
             },
         )
