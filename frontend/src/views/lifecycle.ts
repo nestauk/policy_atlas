@@ -63,6 +63,7 @@ export interface TabOptions {
 function baseTabs(status: RunStatus | null | undefined): readonly LifecycleTab[] {
   if (status === null || status === undefined) return ["agent", "share"];
   switch (status) {
+    case "queued":
     case "running":
     case "paused":
     case "succeeded":

@@ -4469,8 +4469,12 @@ export interface components {
          *
          *     Args:
          *         capability_run_id: Identity of the task's most recent run.
-         *         status: That run's current status.
-         *         started_at: When that run started executing.
+         *         status: That run's current status. `queued` while it waits for a
+         *             worker.
+         *         started_at: When that run's start was accepted.
+         *         first_claimed_at: When a worker first took that run, or `None` while
+         *             it is `queued`.
+         *         waiting_reason: Why a `queued` run still waits, or `None`.
          *         ended_at: When that run reached a terminal status, or `None` while
          *             still running or paused.
          *         paused_seconds: On `TaskOut.active_run` only: seconds that run spent
@@ -4490,6 +4494,8 @@ export interface components {
             capability_run_id: string;
             /** Ended At */
             ended_at?: string | null;
+            /** First Claimed At */
+            first_claimed_at?: string | null;
             /** Paused Seconds */
             paused_seconds?: number;
             /** Stage */
@@ -4505,7 +4511,9 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            /** Waiting Reason */
+            waiting_reason?: ("no_worker" | "ceiling" | "token_limit" | "deploy") | null;
         };
         /**
          * LatestTurnPreviewOut
@@ -6563,8 +6571,11 @@ export interface components {
          *         task_id: Owning task.
          *         plan_id: Identity of the plan the run executes.
          *         plan_version: Plan version current at run creation.
-         *         status: Current run status.
-         *         started_at: When the run started executing.
+         *         status: Current run status. `queued` while it waits for a worker.
+         *         started_at: When the start was accepted.
+         *         first_claimed_at: When a worker first took the run, or `None` while
+         *             it is `queued`.
+         *         waiting_reason: Why a `queued` run still waits, or `None`.
          *         ended_at: When the run reached a terminal status, or `None` while
          *             still running or paused.
          *         paused_seconds: Seconds the run spent in finished pauses at
@@ -6596,6 +6607,8 @@ export interface components {
             capability_run_id: string;
             /** Ended At */
             ended_at?: string | null;
+            /** First Claimed At */
+            first_claimed_at?: string | null;
             /** Follows Capability Run Id */
             follows_capability_run_id?: string | null;
             /** Parent Capability Run Id */
@@ -6622,7 +6635,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
             /**
              * Task Id
              * Format: uuid
@@ -6630,6 +6643,8 @@ export interface components {
             task_id: string;
             /** Toc Walk */
             toc_walk?: ("draft" | "read" | "check" | "report_update") | null;
+            /** Waiting Reason */
+            waiting_reason?: ("no_worker" | "ceiling" | "token_limit" | "deploy") | null;
         };
         /**
          * RunStageOut
@@ -6700,7 +6715,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
