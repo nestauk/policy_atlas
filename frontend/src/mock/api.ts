@@ -1,5 +1,6 @@
 import { tocEvidenceFixture, tocGraphFixture } from "../views/toc/fixture";
 import type { SseFrame } from "../api/sseFrame";
+import { REPLAY_DONE_COMMENT, type PendingFrame, type SectionDeltaPosition, type UserRunStatusFrame } from "../api/streamFrames";
 import type { AuthApi } from "../auth/types";
 import type { components } from "../api/gen/types";
 import { PROJECT, TASK } from "../lib/vocabulary";
@@ -100,6 +101,94 @@ type ConversationListItemOut = components["schemas"]["ConversationListItemOut"];
 type ChatTurnOut = components["schemas"]["ChatTurnOut"];
 type StageKey = components["schemas"]["StageStartedFrame"]["stage"];
 type TaskAgentTurnOut = components["schemas"]["TaskAgentTurnOut"];
+type SectionDeltaFrame = Extract<SseFrame, { type: "artefact.section_delta" }> & SectionDeltaPosition;
+type MockFrame = SseFrame | PendingFrame;
+
+// --- The shapes the server is gaining: the user stream, cancel, model jobs
+// that answer 202 and report on the stream, and the busy and blocked errors.
+
+/** Each open task stream: how to send it a frame, and its next sequence. */
+const mockTaskStreams = new Set<{ send: (frame: MockFrame) => void; nextSequence: () => number }>();
+/** Each open user stream (`GET /me/events`). */
+const mockUserStreams = new Set<(frame: UserRunStatusFrame) => void>();
+/** When on, the routes that wait on a model answer 202 with a job id and
+ *  report the result on the task stream; off, they answer as today's client expects. */
+let mockJobRoutes = false;
+/** When set, every API request answers this error. */
+let mockFault: 503 | 429 | null = null;
+/** When set, every JSON answer carries it as `X-Release`. */
+let mockRelease: string | null = null;
+/** True once the run was cancelled: the scripted walk sends nothing more. */
+let mockRunCancelled = false;
+/** Free-text compile results, by job id, for the caller's read. */
+let mockCompiles = new Map<string, { render: string; confirm_token: string }>();
+
+/** Test and demo switch: the model routes answer 202 with a job id. */
+export function setMockJobRoutes(on: boolean) {
+  mockJobRoutes = on;
+}
+
+/** Test and demo switch: every API request answers 503 `busy` or 429 `rate_limited`. */
+export function setMockFault(status: 503 | 429 | null) {
+  mockFault = status;
+}
+
+/** Test and demo switch: the release the mock server says it runs. */
+export function setMockRelease(release: string | null) {
+  mockRelease = release;
+}
+
+/** Send a frame to every open task stream; `build` takes a sequence only for a stored frame. */
+function broadcastTask(build: (nextSequence: () => number) => MockFrame) {
+  for (const stream of mockTaskStreams) stream.send(build(stream.nextSequence));
+}
+
+/** Tell every open user stream where the mock task's run stands. */
+function notifyUserStreams(run: RunOut) {
+  const frame: UserRunStatusFrame = {
+    type: "run.status",
+    task_id: MOCK_TASK_ID,
+    capability_run_id: run.capability_run_id,
+    capability: mockTask.capability,
+    status: run.status,
+    occurred_at: frameTime(),
+  };
+  for (const send of mockUserStreams) send(frame);
+}
+
+function faultResponse(status: 503 | 429): Response {
+  const body =
+    status === 503
+      ? { error: { code: "busy", message: "The server is busy." } }
+      : { error: { code: "rate_limited", message: "Too many requests." } };
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "Retry-After": status === 503 ? "5" : "300" },
+  });
+}
+
+/** An SSE body that answers the user stream: the active runs, then changes. */
+function createMockUserStream(): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let send: ((frame: UserRunStatusFrame) => void) | null = null;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      send = (frame) => {
+        try {
+          controller.enqueue(encoder.encode(`event:${frame.type}\ndata:${JSON.stringify(frame)}\n\n`));
+        } catch {
+          // The stream was closed by the client.
+        }
+      };
+      mockUserStreams.add(send);
+      const active = currentRun !== null && ["queued", "running", "paused"].includes(currentRun.status);
+      if (active && currentRun !== null) notifyUserStreams(currentRun);
+    },
+    cancel() {
+      if (send !== null) mockUserStreams.delete(send);
+    },
+  });
+}
 
 /** The planner's progress line, the server's `STEP_VERBS["task_agent_turn"]`. */
 const STEP_DRAFTING_THE_PLAN = "Drafting the plan";
@@ -369,6 +458,11 @@ export function resetMockScenario() {
   for (const optionId of mockLonglistExtraOptionIds.splice(0)) delete mockLonglistOptionCards[optionId];
   resetMockLonglistWalks();
   resetMockShortlist();
+  mockJobRoutes = false;
+  mockFault = null;
+  mockRelease = null;
+  mockRunCancelled = false;
+  mockCompiles = new Map();
   mockWalkStages = {};
   mockWalkStageFramesSeen = new Set();
 }
@@ -385,6 +479,12 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const method = init?.method ?? request?.method ?? "GET";
   const path = url.pathname;
   applyMockAssessedScene();
+  if (mockFault !== null && path.includes("/api/v1/")) return faultResponse(mockFault);
+  if (method === "GET" && path.endsWith("/api/v1/me/events")) {
+    return new Response(createMockUserStream(), {
+      headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+    });
+  }
 
   if (method === "POST" && path.endsWith("/api/v1/waitlist")) {
     const body = await requestBody(request, init);
@@ -437,6 +537,24 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     const body = await requestBody(request, init);
     checkInAnswer.resolve();
     checkInAnswered = true;
+    if (isRecord(body) && body.kind === "free_text" && mockJobRoutes) {
+      // The compile is a job: its frame carries ids; the caller reads the result.
+      const jobId = crypto.randomUUID();
+      mockCompiles.set(jobId, {
+        render: "Use the free-text steer to foreground Tower Hamlets family support and keep the active-travel evidence gap explicit.",
+        confirm_token: "mock-confirm-balanced-synthesis",
+      });
+      void pace(MOCK_TICK_MS).then(() =>
+        broadcastTask((nextSequence) => ({
+          type: "checkin.compiled",
+          check_in_id: MOCK_CHECK_IN_ID,
+          job_id: jobId,
+          occurred_at: frameTime(),
+          sequence: nextSequence(),
+        })),
+      );
+      return json({ job_id: jobId }, 202);
+    }
     if (isRecord(body) && body.kind === "free_text") {
       return json({
         render: "Use the free-text steer to foreground Tower Hamlets family support and keep the active-travel evidence gap explicit.",
@@ -444,6 +562,12 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       }, 202);
     }
     return json({ accepted: true });
+  }
+
+  const compileMatch = new RegExp(`/api/v1/tasks/${MOCK_TASK_ID}/check-ins/([^/]+)/compile/([^/]+)$`).exec(path);
+  if (method === "GET" && compileMatch) {
+    const compiled = mockCompiles.get(compileMatch[2]);
+    return compiled === undefined ? json({ detail: "resource not found" }, 404) : json(compiled);
   }
 
   // A theory-of-change task reads the Result page's fixture, so the
@@ -602,7 +726,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       baselineGateDecision === null;
     if (atGate && taskAgentTurns.every((turn) => turn.client_turn_id !== clientTurnId)) {
       const answerReply = mockScopingAnswerTurn(clientTurnId, message, nextTurnIndex, new Date().toISOString()).reply ?? "";
-      return ndjsonResponse(createMockTaskAgentStream(answerReply, () => {
+      return answerTaskAgentTurn(clientTurnId, answerReply, () => {
         const answerTurn = mockScopingAnswerTurn(clientTurnId, message, nextTurnIndex, new Date().toISOString());
         taskAgentTurns.push(answerTurn);
         nextTurnIndex += 1;
@@ -614,14 +738,14 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
           answer: answerTurn.answer,
           scoping_plan: currentScopingPlan,
         };
-      }));
+      });
     }
     const existing = taskAgentTurns.find((turn) => turn.client_turn_id === clientTurnId);
     const scripted =
       plannerScripted && mockTask.capability !== "options_scoping"
         ? mockPlannerTurn(existing?.turn_index ?? nextTurnIndex)
         : { reply: "Noted — I'll keep that in mind for the analysis.", question: null, suggestions: [], part: null };
-    return ndjsonResponse(createMockTaskAgentStream(scripted.reply, () => {
+    return answerTaskAgentTurn(clientTurnId, scripted.reply, () => {
       const now = new Date().toISOString();
       if (existing !== undefined) {
         // Retry-in-place: the same client_turn_id re-runs, never a
@@ -660,7 +784,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
         part: scripted.part,
         capability: "evidence_search",
       };
-    }));
+    });
   }
 
   // --- Plan (a resumed session: the transcript above already reached
@@ -727,6 +851,22 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
         };
       }
       mockScopingPlanVersion += 1;
+      if (mockJobRoutes && Array.isArray(edits.your_options)) {
+        // New or reworded options are designed by a model: a job, then the plan's frame.
+        const version = mockScopingPlanVersion;
+        void pace(MOCK_TICK_MS).then(() =>
+          broadcastTask((nextSequence) => ({
+            type: "plan.updated",
+            plan: null,
+            scoping: currentScopingPlan,
+            toc: null,
+            version,
+            occurred_at: frameTime(),
+            sequence: nextSequence(),
+          })),
+        );
+        return json({ job_id: crypto.randomUUID() }, 202);
+      }
       return json(scopingPlanOut(mockScopingPlanVersion));
     }
     if (isRecord(body)) {
@@ -773,8 +913,23 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     };
     mockTask.latest_run = latestRunOf(currentRun);
     mockTask.active_run = latestRunOf(currentRun);
+    notifyUserStreams(currentRun);
     runStarted.resolve();
     return json(currentRun, 201);
+  }
+  const cancelMatch = new RegExp(`/api/v1/tasks/${MOCK_TASK_ID}/runs/([^/]+)/cancel$`).exec(path);
+  if (method === "POST" && cancelMatch) {
+    if (currentRun === null || currentRun.capability_run_id !== cancelMatch[1]) {
+      return json({ detail: "resource not found" }, 404);
+    }
+    // A repeated cancel, or one of an ended run, answers with the run as it is.
+    if (["queued", "running", "paused"].includes(currentRun.status)) {
+      finishRun("aborted");
+      mockRunCancelled = true;
+      const runId = currentRun.capability_run_id;
+      broadcastTask((nextSequence) => runStatus("aborted", nextSequence(), runId));
+    }
+    return json(currentRun, 202);
   }
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/runs`)) {
     // Newest first, as the API lists them: the longlist walks
@@ -1310,6 +1465,18 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     const option = { ...buildMockAddedOption(text), shortlist: { state: "added_by_you" as const, reason: null } };
     mockLonglistOptionCards[option.option_id] = option;
     mockLonglistExtraOptionIds.push(option.option_id);
+    if (mockJobRoutes) {
+      // The row is written first; a frame says when its design is done.
+      void pace(MOCK_TICK_MS).then(() =>
+        broadcastTask((nextSequence) => ({
+          type: "option.designed",
+          option_id: option.option_id,
+          occurred_at: frameTime(),
+          sequence: nextSequence(),
+        })),
+      );
+      return json({ job_id: crypto.randomUUID() }, 202);
+    }
     return json(
       {
         option,
@@ -1400,6 +1567,30 @@ function chunkWords(text: string): string[] {
     at += size;
   }
   return chunks;
+}
+
+/** A Task Agent turn's answer: today's streamed body, or with job routes on,
+ *  202 with the job and the turn's text and result as task-stream frames. */
+function answerTaskAgentTurn(clientTurnId: string, reply: string, finish: () => TaskAgentTurnOut): Response {
+  if (!mockJobRoutes) return ndjsonResponse(createMockTaskAgentStream(reply, finish));
+  void (async () => {
+    for (const text of chunkWords(reply)) {
+      await pace(100);
+      broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, text, occurred_at: frameTime() }));
+    }
+    finish();
+    const turn = taskAgentTurns.find((entry) => entry.client_turn_id === clientTurnId);
+    if (turn === undefined) return;
+    broadcastTask((nextSequence) => ({
+      type: "agent_turn.completed",
+      client_turn_id: clientTurnId,
+      turn_index: turn.turn_index,
+      turn,
+      occurred_at: frameTime(),
+      sequence: nextSequence(),
+    }));
+  })();
+  return json({ job_id: crypto.randomUUID(), client_turn_id: clientTurnId }, 202);
 }
 
 function ndjsonResponse(stream: ReadableStream<Uint8Array>): Response {
@@ -1550,12 +1741,27 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
     return sequence;
   };
 
+  let registered: { send: (frame: MockFrame) => void; nextSequence: () => number } | null = null;
   return new ReadableStream<Uint8Array>({
     async start(controller) {
+      const send = (frame: MockFrame) => {
+        try {
+          controller.enqueue(encoder.encode(toSse(frame)));
+        } catch {
+          // The stream was closed by the client or by the walk's end.
+        }
+      };
+      registered = { send, nextSequence };
+      mockTaskStreams.add(registered);
+      const replay = scenario === "reload-mid-section";
+      // A live stream has no backlog: everything after this line is new.
+      if (!replay) controller.enqueue(encoder.encode(`: ${REPLAY_DONE_COMMENT}\n\n`));
       await runStarted.promise;
       const emit = (frame: SseFrame) => {
+        // A cancelled run's walk stops at once; the cancel sent its own frame.
+        if (mockRunCancelled) return;
         recordWalkStage(frame);
-        controller.enqueue(encoder.encode(toSse(frame)));
+        send(frame);
       };
 
       if (mockTocDraft !== null) {
@@ -1573,7 +1779,6 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         return;
       }
 
-      const replay = scenario === "reload-mid-section";
       // A reconnect replays the durable frames at once; a live walk paces them.
       const wait = (ms: number) => (replay ? Promise.resolve() : pace(ms));
       // Ticks are ephemeral, so a replay carries none.
@@ -1581,6 +1786,8 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         if (!replay) emit(frame);
       };
 
+      // A new run waits in the queue until a worker takes it.
+      emit(runStatus("queued", nextSequence()));
       emit(runStatus("running", nextSequence()));
       // The approved plan's steps give the card its rows to come.
       emit({ type: "plan.updated", plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
@@ -1747,15 +1954,23 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
 
       // The writer's second section: its drafted prose streams in 2 to 6 word
       // appends; a reconnect starts with the first half in one `replace`.
+      // The reconnect speaks the newer server's shape: each delta says its
+      // attempt and where its text starts; the live walk sends `mode` only.
       const draft = mockArtefactSectionProse[1];
-      const delta = (text: string, mode: "append" | "replace"): SseFrame => ({
-        type: "artefact.section_delta",
-        ephemeral: true,
-        index: streamed,
-        mode,
-        text,
-        occurred_at: frameTime(),
-      });
+      let sent = 0;
+      const delta = (text: string, mode: "append" | "replace"): SseFrame => {
+        const frame: SectionDeltaFrame = {
+          type: "artefact.section_delta",
+          ephemeral: true,
+          index: streamed,
+          mode,
+          text,
+          occurred_at: frameTime(),
+          ...(replay ? { attempt: 1, start: mode === "replace" ? 0 : sent } : {}),
+        };
+        sent = (mode === "replace" ? 0 : sent) + text.length;
+        return frame;
+      };
       // Each read names the sources it returned; the set only grows
       // (evidence shown live).
       const sources = (set: { source_id: string; title: string }[]): SseFrame => ({
@@ -1768,6 +1983,8 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       let rest = draft;
       if (replay) {
         const firstHalf = draft.slice(0, draft.lastIndexOf(" ", Math.floor(draft.length / 2)) + 1);
+        // The durable backlog ends here; the draft's snapshot and the live text follow.
+        controller.enqueue(encoder.encode(`: ${REPLAY_DONE_COMMENT}\n\n`));
         emit(delta(firstHalf, "replace"));
         emit(sources(mockSectionOneSources[1]));
         rest = draft.slice(firstHalf.length);
@@ -1877,6 +2094,9 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       finishRun("succeeded");
       emit(runStatus("succeeded", nextSequence()));
       controller.close();
+    },
+    cancel() {
+      if (registered !== null) mockTaskStreams.delete(registered);
     },
   });
 }
@@ -2011,11 +2231,12 @@ function setRunArtefact(artefactId: string) {
  *  terminal frame, so the landing card and nav badge stop claiming
  *  "Analysing…" once the scripted run has actually finished. */
 function finishRun(status: "succeeded" | "failed" | "aborted") {
-  if (currentRun === null) return;
+  if (currentRun === null || mockRunCancelled) return;
   const endedAt = new Date().toISOString();
   currentRun = { ...currentRun, status, ended_at: endedAt };
   mockTask.latest_run = latestRunOf(currentRun);
   mockTask.active_run = null;
+  notifyUserStreams(currentRun);
 }
 
 /** Stamp the live run with the stage it last started and the server's label
@@ -2035,7 +2256,7 @@ function frameTime(): string {
   return new Date().toISOString();
 }
 
-function runStatus(status: "running" | "paused" | "succeeded" | "failed" | "aborted", sequence: number, runId: string = MOCK_RUN_ID): SseFrame {
+function runStatus(status: "queued" | "running" | "paused" | "succeeded" | "failed" | "aborted", sequence: number, runId: string = MOCK_RUN_ID): SseFrame {
   return { type: "run.status", capability_run_id: runId, status, occurred_at: frameTime(), sequence };
 }
 
@@ -2053,7 +2274,7 @@ function stageFailed(stage: StageKey, reason: string, sequence: number): SseFram
   return { type: "stage.failed", capability_run_id: MOCK_RUN_ID, stage, label: STAGE_PRESENTATION[stage][0], reason, skipped: false, occurred_at: frameTime(), sequence };
 }
 
-function toSse(frame: SseFrame): string {
+function toSse(frame: MockFrame): string {
   // Ephemeral frames (ticks, section deltas) are never persisted: no `id:`.
   const id = "sequence" in frame ? `id:${frame.sequence}\n` : "";
   return `${id}event:${frame.type}\ndata:${JSON.stringify(frame)}\n\n`;
@@ -2157,7 +2378,9 @@ function mockCountryMatches(itemCountry: string | null, wanted: string): boolean
 }
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (mockRelease !== null) headers["X-Release"] = mockRelease;
+  return new Response(JSON.stringify(data), { status, headers });
 }
 
 async function requestBody(request: Request | undefined, init: RequestInit | undefined): Promise<unknown> {
