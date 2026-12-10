@@ -1,4 +1,6 @@
+import { retryAfterMs } from "../lib/errors";
 import { narrowSseFrame, type SseFrame } from "./sseFrame";
+import { isPendingFrame, REPLAY_DONE_COMMENT, type PendingFrame } from "./streamFrames";
 
 /** Default API base: same-origin — the events path below already carries
  * the full /api/v1 prefix (matches the REST client convention). */
@@ -8,6 +10,13 @@ const DEFAULT_BASE_URL = "";
 const MIN_BACKOFF_MS = 1000;
 /** Maximum reconnect backoff. */
 const MAX_BACKOFF_MS = 30000;
+/** The first reconnect after a drop waits somewhere up to this long, so the
+ *  clients of a process that stopped do not all come back in the same second. */
+const FIRST_RECONNECT_SPREAD_MS = 5000;
+/** A connection that lived this long was healthy: the wait starts again from
+ *  the first step. One that closed sooner (a process that accepts and then
+ *  stops) keeps growing the wait. */
+export const HEALTHY_CONNECTION_MS = 30_000;
 /**
  * How long the stream may go without a single byte before the client treats
  * the connection as dead, drops it and reconnects at its cursor.
@@ -42,6 +51,13 @@ interface ConnectEventStreamOptions {
   getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
   /** Called for every parsed frame, in arrival order. */
   onFrame: (frame: SseFrame) => void;
+  /** Called for a frame the generated contract does not have yet. */
+  onPendingFrame?: (frame: PendingFrame) => void;
+  /** Called once per connection when the server says its backlog is sent. */
+  onReplayDone?: () => void;
+  /** Called when the server answers 429: the client is blocked for a while.
+   *  The client backs off by `Retry-After` and reconnects by itself. */
+  onBlocked?: () => void;
   /** Called once if a 401 survives a forced-refresh retry — the stream stops. */
   onUnauthenticated?: () => void;
   /** Called once if a connect or reconnect attempt gets a 403 or 404 — e.g.
@@ -69,6 +85,22 @@ interface ConnectEventStreamOptions {
   maxBackoffMs?: number;
   /** Injectable for tests — overrides the 45 s read-inactivity watchdog. */
   readInactivityMs?: number;
+  /** Injectable for tests. Defaults to `Math.random`. */
+  random?: () => number;
+  /** Injectable for tests. Defaults to `Date.now`. */
+  now?: () => number;
+}
+
+/** A connect the server refused with a status that may clear: retried after a wait. */
+class StreamRefused extends Error {
+  readonly status: number;
+  readonly retryAfterMs: number | null;
+
+  constructor(status: number, retryAfterMs: number | null) {
+    super(`SSE connect failed with status ${status}`);
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
 }
 
 interface EventStreamConnection {
@@ -92,6 +124,9 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
     cursor: initialCursor = 0,
     getAccessToken,
     onFrame,
+    onPendingFrame,
+    onReplayDone,
+    onBlocked,
     onUnauthenticated,
     onAccessEnded,
     onError,
@@ -102,6 +137,8 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
     minBackoffMs = MIN_BACKOFF_MS,
     maxBackoffMs = MAX_BACKOFF_MS,
     readInactivityMs = READ_INACTIVITY_MS,
+    random = Math.random,
+    now = Date.now,
   } = options;
 
   const controller = new AbortController();
@@ -111,6 +148,8 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
   }
 
   let cursor = initialCursor;
+  /** When the current connection was accepted; `null` between connections. */
+  let connectedAt: number | null = null;
 
   function buildUrl(): string {
     return `${baseUrl}/api/v1/tasks/${taskId}/events?cursor=${cursor}`;
@@ -147,17 +186,21 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
       if (response.status === 403 || response.status === 404) return "access-ended";
 
       if (!response.ok || !response.body) {
-        throw new Error(`SSE connect failed with status ${response.status}`);
+        if (response.status === 429) onBlocked?.();
+        throw new StreamRefused(response.status, retryAfterMs(response.headers.get("Retry-After")));
       }
 
+      connectedAt = now();
       onConnected?.();
-      cursor = await consumeEventStream(
-        response.body,
-        cursor,
-        onFrame,
-        attempt.signal,
-        readInactivityMs,
-      );
+      // The place is kept frame by frame, so a read that throws midway
+      // reconnects after the last frame seen, not where this connection began.
+      await consumeEventStream(response.body, cursor, onFrame, attempt.signal, readInactivityMs, {
+        onCursor: (next) => {
+          cursor = next;
+        },
+        onPendingFrame,
+        onReplayDone,
+      });
       return "stream-ended";
     } finally {
       // Tears down this attempt's request, whether it ended cleanly, went
@@ -170,6 +213,7 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
   void (async () => {
     let attempt = 0;
     while (!controller.signal.aborted) {
+      let waitAtLeast = 0;
       try {
         const outcome = await connectOnce();
         if (outcome === "unauthenticated") {
@@ -182,13 +226,18 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
         }
         if (controller.signal.aborted) return;
         onDisconnected?.();
-        attempt = 0; // a full connect+stream cycle succeeded — reset backoff
       } catch (error) {
         if (controller.signal.aborted) return;
+        // A refused connect waits at least as long as the server asked. A
+        // network failure (also a blocked permission request, which the
+        // browser cannot read) backs off like any drop.
+        if (error instanceof StreamRefused && error.retryAfterMs !== null) waitAtLeast = error.retryAfterMs;
         onError?.(error);
       }
       if (controller.signal.aborted) return;
-      const delay = nextBackoffDelayMs(attempt++, Math.random, minBackoffMs, maxBackoffMs);
+      if (connectedAt !== null && now() - connectedAt >= HEALTHY_CONNECTION_MS) attempt = 0;
+      connectedAt = null;
+      const delay = Math.max(waitAtLeast, nextBackoffDelayMs(attempt++, random, minBackoffMs, maxBackoffMs));
       await sleepImpl(delay, controller.signal);
     }
   })().catch((error: unknown) => {
@@ -215,6 +264,10 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
  *     and the function returns the cursor so far if no bytes at all (frames,
  *     ticks or keep-alive comments) arrive for this long. The caller then
  *     reconnects at that cursor as for any ended stream.
+ *   hooks: `onCursor` hears each new cursor as it moves, so a caller keeps
+ *     its place when a read throws; `onPendingFrame` gets the frames the
+ *     generated contract does not have yet; `onReplayDone` hears the
+ *     server's end-of-backlog comment.
  *
  * Returns:
  *   The last frame `id:` seen, or `startCursor`.
@@ -225,6 +278,11 @@ export async function consumeEventStream(
   onFrame: (frame: SseFrame) => void,
   signal?: AbortSignal,
   readInactivityMs?: number,
+  hooks: {
+    onCursor?: (cursor: number) => void;
+    onPendingFrame?: (frame: PendingFrame) => void;
+    onReplayDone?: () => void;
+  } = {},
 ): Promise<number> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -251,12 +309,18 @@ export async function consumeEventStream(
       return; // malformed payload — drop rather than crash the stream
     }
     const frame = narrowSseFrame(payload);
-    if (!frame) return;
-    if (!EPHEMERAL_FRAME_TYPES.has(frame.type) && pendingId !== undefined) {
+    const pending = frame === null && isRecord(payload) && isPendingFrame(payload as { type: string });
+    if (frame === null && !pending) return;
+    // Ephemeral frames carry no `id:`; a stored one moves the cursor.
+    if ((frame === null || !EPHEMERAL_FRAME_TYPES.has(frame.type)) && pendingId !== undefined) {
       const parsed = Number(pendingId);
-      if (Number.isFinite(parsed)) cursor = parsed;
+      if (Number.isFinite(parsed)) {
+        cursor = parsed;
+        hooks.onCursor?.(cursor);
+      }
     }
-    onFrame(frame);
+    if (frame !== null) onFrame(frame);
+    else hooks.onPendingFrame?.(payload as PendingFrame);
   }
 
   // Resolves when reading should stop without more bytes: the watchdog ran
@@ -305,7 +369,11 @@ export async function consumeEventStream(
           dispatchPendingEvent();
           continue;
         }
-        if (line.startsWith(":")) continue; // comment — e.g. the 15s heartbeat
+        if (line.startsWith(":")) {
+          // A comment: the 15 s heartbeat, or the end of the backlog.
+          if (line.slice(1).trim() === REPLAY_DONE_COMMENT) hooks.onReplayDone?.();
+          continue;
+        }
 
         const colonIndex = line.indexOf(":");
         const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
@@ -338,9 +406,11 @@ export async function consumeEventStream(
 }
 
 /**
- * Exponential backoff with jitter, capped: `min(min(base * 2^attempt, max)
- * * [0.5, 1.0), max)`. Exported standalone so the cap/growth can be tested
- * without driving the full reconnect loop.
+ * Exponential backoff with jitter, capped: the window is `[0.5, 1.0) *
+ * min(max(base * 2^attempt, 5 s), max)`, and the first (attempt 0) starts at
+ * half the base, so many clients dropped at once come back over several
+ * seconds. Exported standalone so the cap/growth can be tested without
+ * driving the full reconnect loop.
  */
 export function nextBackoffDelayMs(
   attempt: number,
@@ -348,9 +418,9 @@ export function nextBackoffDelayMs(
   minMs: number = MIN_BACKOFF_MS,
   maxMs: number = MAX_BACKOFF_MS,
 ): number {
-  const exponential = Math.min(minMs * 2 ** attempt, maxMs);
-  const jittered = exponential * (0.5 + random() * 0.5);
-  return Math.min(Math.round(jittered), maxMs);
+  const upper = Math.min(Math.max(minMs * 2 ** attempt, FIRST_RECONNECT_SPREAD_MS), maxMs);
+  const lower = attempt === 0 ? Math.min(minMs * 0.5, upper) : upper * 0.5;
+  return Math.round(lower + random() * (upper - lower));
 }
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -365,4 +435,8 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
       { once: true },
     );
   });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }

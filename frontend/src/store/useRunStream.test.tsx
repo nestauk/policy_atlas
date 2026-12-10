@@ -11,14 +11,23 @@ import {
   useRunStream,
 } from "./useRunStream";
 
+interface StreamCallbacks {
+  onFrame: (frame: SseFrame) => void;
+  onReplayDone?: () => void;
+  onAccessEnded?: () => void;
+  onConnected?: () => void;
+}
+
 const sseState = vi.hoisted(() => ({
   onFrame: null as null | ((frame: SseFrame) => void),
+  options: null as null | StreamCallbacks,
   close: vi.fn(),
 }));
 
 vi.mock("../api/sse", () => ({
-  connectEventStream: (options: { onFrame: (frame: SseFrame) => void }) => {
+  connectEventStream: (options: StreamCallbacks) => {
     sseState.onFrame = options.onFrame;
+    sseState.options = options;
     return { close: sseState.close };
   },
 }));
@@ -246,6 +255,34 @@ describe("RunStreamProvider / useRunStream", () => {
       vi.advanceTimersByTime(INGEST_REFRESH_THROTTLE_MS * 2);
     });
     expect(invalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it("marks the backlog done when the server says so", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRunStream(TASK_ID), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
+        </QueryClientProvider>
+      ),
+    });
+    expect(result.current.backlogDone).toBe(false);
+    act(() => sseState.options?.onReplayDone?.());
+    expect(result.current.backlogDone).toBe(true);
+  });
+
+  it("when access ends, reads the task again so the page shows what a reload would", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateQueries = vi.spyOn(client, "invalidateQueries").mockResolvedValue(undefined);
+    renderHook(() => useRunStream(TASK_ID), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
+        </QueryClientProvider>
+      ),
+    });
+    act(() => sseState.options?.onAccessEnded?.());
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["tasks", TASK_ID, "detail"] });
   });
 
   it("throws when used outside the provider", () => {

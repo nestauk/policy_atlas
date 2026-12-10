@@ -118,6 +118,23 @@ export function errorCode(error: unknown): string | undefined {
   return (error as { error?: { code?: string } } | null | undefined)?.error?.code;
 }
 
+/**
+ * Read a `Retry-After` header as a wait in milliseconds.
+ *
+ * Args:
+ *   value: The header: whole seconds, or an HTTP date.
+ *
+ * Returns:
+ *   The wait (0 or more), or `null` when the header is absent or unreadable.
+ */
+export function retryAfterMs(value: string | null | undefined): number | null {
+  if (value === null || value === undefined || value.trim() === "") return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
+}
+
 /** Field-indexed messages suitable for input-adjacent rendering. */
 export type FieldErrorMap = Record<string, string[]>;
 

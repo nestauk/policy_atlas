@@ -192,6 +192,16 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
       taskId,
       getAccessToken: (forceRefresh) => auth.getAccessToken(forceRefresh),
       onUnauthenticated: () => auth.onUnauthenticated(),
+      // The task is gone or no longer shared: its read answers so, and the
+      // page shows what a reload would.
+      onAccessEnded: () => {
+        if (closed) return;
+        void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+      },
+      onReplayDone: () => {
+        if (closed) return;
+        setState((previous) => (previous.backlogDone ? previous : { ...previous, backlogDone: true }));
+      },
       onConnected: () => {
         if (closed) return;
         setState((previous) => ({ ...previous, connectionStatus: "connected" }));

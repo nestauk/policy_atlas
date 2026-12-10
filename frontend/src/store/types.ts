@@ -236,6 +236,9 @@ export interface RunStreamState {
    *  is the pre-first-connection state (never shown as a reconnect banner);
    *  `"reconnecting"` is a lapsed live connection. */
   connectionStatus: "connecting" | "connected" | "reconnecting";
+  /** True once the server has sent the task's history up to now (its
+   *  end-of-backlog comment); what follows is live. */
+  backlogDone: boolean;
   /** Highest applied frame `sequence` — the replay-idempotence gate. */
   lastSequence: number;
   /** Frame `type`s already applied at `lastSequence` — lets two frames that
@@ -296,6 +299,7 @@ export interface RunStreamState {
 export function createInitialRunStreamState(): RunStreamState {
   return {
     connectionStatus: "connecting",
+    backlogDone: false,
     lastSequence: 0,
     appliedTypesAtLastSequence: [],
     run: null,
