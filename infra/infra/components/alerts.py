@@ -69,7 +69,9 @@ class Alerts(Construct):
         # A topic policy replaces SNS's default one, so it names every
         # service that publishes here, each only for this account.
         policy = None
-        for service in ("cloudwatch.amazonaws.com", "budgets.amazonaws.com", "costalerts.amazonaws.com"):
+        # events.amazonaws.com: the failed-deploy rules (EventBridge) in the app stack.
+        for service in ("cloudwatch.amazonaws.com", "budgets.amazonaws.com",
+                        "costalerts.amazonaws.com", "events.amazonaws.com"):
             policy = self.topic.add_to_resource_policy(iam.PolicyStatement(
                 principals=[iam.ServicePrincipal(service)],
                 actions=["sns:Publish"],

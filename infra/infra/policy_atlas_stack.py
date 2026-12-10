@@ -42,6 +42,8 @@ from infra.cognito_auth import CognitoAuth, sign_in_block
 from infra.components.alerts import import_alarm_topic
 from infra.components.email import Email
 from infra.components.ingest_worker import IngestWorker
+from infra.components.monitoring import Monitoring, Watched, check_alarm_settings
+from infra.components.scheduled_jobs import ScheduledJobs
 from infra.components.shared_alb import import_shared_alb
 from infra.components.security_headers import SecurityHeaders, content_security_policy
 from infra.components.waf import ApiFirewall
@@ -85,6 +87,7 @@ class PolicyAtlasStack(Stack):
                  metabase_host: str | None = None,
                  name_prefix: str = "",
                  release: str = "0",
+                 notify_all_alarms: bool = False,
                  **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
@@ -188,6 +191,7 @@ class PolicyAtlasStack(Stack):
         # Off only for the first deploy of the run queue, which no older image can
         # run against; a new task that fails its health check otherwise rolls back.
         auto_rollback = pa_app_config["auto_rollback"]
+        check_alarm_settings(pa_app_config["alarms"])
         limits = be_config.get("limits", {})
         unknown_limits = set(limits) - LIMIT_SETTINGS
         if unknown_limits:
@@ -283,8 +287,9 @@ class PolicyAtlasStack(Stack):
             name_prefix=name_prefix,
         )
         # Every environment emails a dead-lettered document.
+        alarm_topic = import_alarm_topic(self, name_prefix)
         ingest.dead_letter_alarm.add_alarm_action(
-            cloudwatch_actions.SnsAction(import_alarm_topic(self, name_prefix))
+            cloudwatch_actions.SnsAction(alarm_topic)
         )
 
         # Files users give a task (one bucket for every capability). Private,
@@ -817,6 +822,44 @@ class PolicyAtlasStack(Stack):
             zone=hosted_zone,
             record_name='www',
             target=r53.RecordTarget.from_alias(r53_targets.CloudFrontTarget(distribution)),
+        )
+
+        # The day's token figure (every 5 minutes) and the daily pruning of
+        # unlinked stored texts (components/scheduled_jobs.py).
+        scheduled = ScheduledJobs(self, "Scheduled",
+            vpc=vpc,
+            image_asset=backend_image_asset,
+            db_secret=db_secret,
+            db_security_group=db_security_group,
+            metrics_namespace=SCALING_METRIC_NAMESPACE,
+            metrics_environment=metrics_environment,
+            name_prefix=name_prefix,
+        )
+
+        # The alarms of components/monitoring.py: production emails them all,
+        # staging only a failed deploy (and the dead-letter queue, above).
+        Monitoring(self, "Monitoring",
+            watched=Watched(
+                cluster_name=prefixed(name_prefix, "policy-atlas-v3-cluster"),
+                api_service_name=prefixed(name_prefix, "policy-atlas-v3-api-service"),
+                worker_service_name=(
+                    prefixed(name_prefix, WORKER_SERVICE_NAME) if workers_separate else None
+                ),
+                target_group_full_name=backend_tg.target_group_full_name,
+                # The ARN ends in "loadbalancer/app/<name>/<id>"; metrics want "app/<name>/<id>".
+                load_balancer_full_name=Fn.select(1, Fn.split(
+                    "loadbalancer/", shared_alb.load_balancer_arn)),
+                ingest_queue=ingest.queue,
+                ingest_function=ingest.function,
+                scheduled_function=scheduled.function,
+            ),
+            topic=alarm_topic,
+            alarms_config=pa_app_config["alarms"],
+            token_day_config=pa_app_config["token_day"],
+            metrics_namespace=SCALING_METRIC_NAMESPACE,
+            metrics_environment=metrics_environment,
+            notify_all_alarms=notify_all_alarms,
+            name_prefix=name_prefix,
         )
 
         # --- Deploy SSM exports (consumed by scripts/deploy.sh, D.1) ---

@@ -51,11 +51,12 @@ def test_every_environment_reads_the_alert_address_from_parameter_store():
     assert endpoint_parameter["Default"] == "/policy_atlas_v3/alerts/email"
 
 
-def test_topic_admits_only_alarm_budget_and_anomaly_publishers_from_this_account():
+def test_topic_admits_only_alarm_budget_anomaly_and_deploy_rule_publishers_from_this_account():
     (_, policy), = _resources(NETWORK, "AWS::SNS::TopicPolicy")
     statements = policy["Properties"]["PolicyDocument"]["Statement"]
     assert {statement["Principal"]["Service"] for statement in statements} == {
         "cloudwatch.amazonaws.com", "budgets.amazonaws.com", "costalerts.amazonaws.com",
+        "events.amazonaws.com",
     }
     for statement in statements:
         assert statement["Action"] == "sns:Publish"

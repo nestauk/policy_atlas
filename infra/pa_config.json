@@ -50,6 +50,22 @@
                 "db_max_overflow": 5,
                 "health_command": ["python", "-m", "policy_atlas.worker", "--healthy"]
             },
+            "alarms": {
+                "//": "Every threshold is provisional until the load test.",
+                "api_5xx_percent": 5,
+                "runs_failed_percent": 20,
+                "runs_waiting": 20,
+                "queue_wait_p95_s": 600,
+                "first_event_p95_s": 60,
+                "db_free_memory_mib": 512,
+                "db_swap_mib": 256,
+                "db_connections": 50,
+                "db_cpu_percent": 80,
+                "ingest_queue_age_s": 900,
+                "function_errors": 5,
+                "function_throttles": 10
+            },
+            "token_day": {"daily_cap": 600000000, "alarm_share": 0.85},
             "ops": {
                 "subdomain": "ops",
                 "cpu": 256,
@@ -131,6 +147,22 @@
                 "db_max_overflow": 5,
                 "health_command": ["python", "-m", "policy_atlas.worker", "--healthy"]
             },
+            "alarms": {
+                "//": "Every threshold is provisional until the load test.",
+                "api_5xx_percent": 5,
+                "runs_failed_percent": 20,
+                "runs_waiting": 20,
+                "queue_wait_p95_s": 600,
+                "first_event_p95_s": 60,
+                "db_free_memory_mib": 512,
+                "db_swap_mib": 256,
+                "db_connections": 50,
+                "db_cpu_percent": 80,
+                "ingest_queue_age_s": 900,
+                "function_errors": 5,
+                "function_throttles": 10
+            },
+            "token_day": {"daily_cap": 310000000, "alarm_share": 0.85},
             "ops": {
                 "subdomain": "ops",
                 "cpu": 256,

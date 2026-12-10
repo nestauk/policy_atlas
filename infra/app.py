@@ -168,6 +168,9 @@ if stage == "all":
         ),
         name_prefix=name_prefix,
         release=release,
+        # Production emails every alarm; staging only a failed deploy and the
+        # dead-letter queue.
+        notify_all_alarms=network_config["alerts"]["notify_all_alarms"],
         cross_region_references=True,
     )
 

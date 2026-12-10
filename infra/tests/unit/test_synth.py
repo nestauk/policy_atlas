@@ -331,6 +331,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         APP,
         "PaV3AppStackProdCsp",
         pa_config=prod_config,
+        # As infra/app.py passes it for production.
+        notify_all_alarms=True,
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
@@ -833,7 +835,7 @@ def test_aurora_security_group_has_only_expected_5432_ingress():
         "network": 0,
         "database": 2,
         "cert": 0,
-        "app": 2,
+        "app": 3,
         "analytics": 2,
         "migrate": 0,
     }
@@ -867,6 +869,8 @@ def test_aurora_security_group_has_only_expected_5432_ingress():
     assert all(aurora_reference in json.dumps(rule["GroupId"]) for rule in app_rules)
     api_rule = next(rule for rule in app_rules if "BackendSG" in json.dumps(rule))
     ingest_rule = next(rule for rule in app_rules if "IngestSecurityGroup" in json.dumps(rule))
+    scheduled_rule = next(rule for rule in app_rules if "ScheduledSecurityGroup" in json.dumps(rule))
+    assert "ScheduledSecurityGroup" in json.dumps(scheduled_rule["SourceSecurityGroupId"])
     assert "BackendSG" in json.dumps(api_rule["SourceSecurityGroupId"])
     assert "IngestSecurityGroup" in json.dumps(ingest_rule["SourceSecurityGroupId"])
 
