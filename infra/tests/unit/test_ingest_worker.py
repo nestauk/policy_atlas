@@ -15,6 +15,7 @@ from tests.unit.test_synth import (
     INFRA_ROOT,
     TEMPLATES,
     _resources,
+    _service,
 )
 
 APP = TEMPLATES["app"]
@@ -138,8 +139,8 @@ def test_ingest_function_uses_the_same_backend_image_as_the_api_and_migration():
         json.dumps(resource["Properties"]["ContainerDefinitions"][0]["Image"])
         for _, resource in _resources(APP, "AWS::ECS::TaskDefinition")
     ]
-    # The API, the migration task and the ops service share the one image.
-    assert len(task_images) == 3
+    # The API, the worker, the migration task and the ops service share the one image.
+    assert len(task_images) == 4
     assert all(function_tag in image for image in task_images)
 
     # The backend asset is created once per app stack, from ../backend.
@@ -157,7 +158,7 @@ def test_ingest_function_runs_in_the_private_subnets_with_its_own_security_group
     sg_id, sg = _one("AWS::EC2::SecurityGroup", "IngestSecurityGroup")
     assert vpc_config["SecurityGroupIds"] == [{"Fn::GetAtt": [sg_id, "GroupId"]}]
     # Same private subnets as the API service (the VPC lookup's private ones).
-    _, service = _resources(APP, "AWS::ECS::Service")[0]
+    service = _service(APP, "policy-atlas-v3-api-service")
     service_subnets = service["Properties"]["NetworkConfiguration"]["AwsvpcConfiguration"]["Subnets"]
     assert set(vpc_config["SubnetIds"]) == set(service_subnets)
     # Outbound only; nothing is allowed in.

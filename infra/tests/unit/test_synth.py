@@ -77,6 +77,24 @@ def _resources(template: dict, resource_type: str) -> list[tuple[str, dict]]:
     ]
 
 
+def _service(template: dict, service_name: str) -> dict:
+    """The ECS service named ``service_name``."""
+    return next(
+        resource
+        for _, resource in _resources(template, "AWS::ECS::Service")
+        if resource["Properties"]["ServiceName"] == service_name
+    )
+
+
+def _task_definition_by_family(template: dict, family: str) -> dict:
+    """The ECS task definition of ``family``."""
+    return next(
+        resource
+        for _, resource in _resources(template, "AWS::ECS::TaskDefinition")
+        if resource["Properties"]["Family"] == family
+    )
+
+
 def _port_5432_ingress(template: dict) -> list[dict]:
     return [
         resource["Properties"]
@@ -289,6 +307,23 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
+    # The same app stack with the worker service on and automatic rollback on,
+    # the shape production reaches at the end of its rollout.
+    service_mode_config = json.loads(json.dumps(PA_CONFIG))
+    service_mode_config["policy_atlas_config"]["worker_mode"] = "service"
+    service_mode_config["policy_atlas_config"]["auto_rollback"] = True
+    SERVICE_MODE_APP_STACK = PolicyAtlasStack(
+        APP,
+        "PaV3AppStackServiceMode",
+        pa_config=service_mode_config,
+        # Not CERT_STACK: one more reader would add an export the sign-in baseline holds.
+        certificate=AUTH_CERT_STACK.certificate,
+        auth_certificate=AUTH_CERT_STACK.auth_certificate,
+        env=ENV,
+        env_name=ENV_NAME,
+        ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+        cross_region_references=True,
+    )
     prod_config = _load_environments("pa_config.json")["prod"]
     PROD_APP_STACK = PolicyAtlasStack(
         APP,
@@ -340,6 +375,7 @@ TEMPLATES = {
 BEDROCK_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["bedrock"]).to_json()
 OPENAI_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["openai-direct"]).to_json()
 IN_PROCESS_APP_TEMPLATE = Template.from_stack(IN_PROCESS_APP_STACK).to_json()
+SERVICE_MODE_APP_TEMPLATE = Template.from_stack(SERVICE_MODE_APP_STACK).to_json()
 EMAIL_APP_TEMPLATE = Template.from_stack(EMAIL_APP_STACK).to_json()
 NO_EMAIL_APP_TEMPLATE = Template.from_stack(NO_EMAIL_APP_STACK).to_json()
 ANNOUNCEMENTS_APP_TEMPLATE = Template.from_stack(EMAIL_SWITCH_APP_STACKS[(True, True)]).to_json()
@@ -452,20 +488,71 @@ def test_no_rendered_container_or_environment_mentions_removed_products():
 
 
 def test_app_stack_deploy_invariant_values_are_template_pinned():
-    _, service = _resources(TEMPLATES["app"], "AWS::ECS::Service")[0]
-    service_properties = service["Properties"]
-    assert service_properties["DesiredCount"] == 0
-    deployment = service_properties["DeploymentConfiguration"]
+    # Autoscaling owns the API's count, so the template names none.
+    api = _service(TEMPLATES["app"], "policy-atlas-v3-api-service")["Properties"]
+    assert "DesiredCount" not in api
+    # Worker mode "in_process": the API walks the runs, so a deploy stops the
+    # old process before it starts the new one, as before.
+    deployment = api["DeploymentConfiguration"]
     assert deployment["MinimumHealthyPercent"] == 0
     assert deployment["MaximumPercent"] == 100
+    # Rollback is off for the first deploy of the run queue (auto_rollback false).
+    assert deployment["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": False}
 
-    _, task_definition = _resources(TEMPLATES["app"], "AWS::ECS::TaskDefinition")[0]
-    assert task_definition["Properties"]["ContainerDefinitions"][0]["StopTimeout"] == 10
+    # The worker service is held at zero while the API walks the runs.
+    worker = _service(TEMPLATES["app"], "policy-atlas-v3-worker-service")["Properties"]
+    assert worker["DesiredCount"] == 0
+    assert "LoadBalancers" not in worker
+    assert worker["AvailabilityZoneRebalancing"] == "DISABLED"
+    worker_deployment = worker["DeploymentConfiguration"]
+    assert worker_deployment["MinimumHealthyPercent"] == 100
+    assert worker_deployment["MaximumPercent"] == 200
+    assert worker_deployment["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": False}
+    assert worker_deployment["EarlySuccessCriteria"] == {
+        "Enable": True, "HealthyPercent": 100, "SourceServiceRevisionCleanup": "DEFERRED",
+    }
 
-    _, target_group = _resources(
-        TEMPLATES["app"], "AWS::ElasticLoadBalancingV2::TargetGroup"
-    )[0]
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        task_definition = _task_definition_by_family(TEMPLATES["app"], family)
+        assert task_definition["Properties"]["ContainerDefinitions"][0]["StopTimeout"] == 120
+    api_task = _task_definition_by_family(TEMPLATES["app"], "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("2048", "8192")
+
+    _, target_group = next(
+        resource
+        for resource in _resources(TEMPLATES["app"], "AWS::ElasticLoadBalancingV2::TargetGroup")
+        if resource[1]["Properties"].get("Name") == "pa-v3-api-tg"
+    )
     assert target_group["Properties"]["HealthCheckPath"] == "/healthz"
+    attributes = {
+        item["Key"]: item["Value"] for item in target_group["Properties"]["TargetGroupAttributes"]
+    }
+    assert attributes["deregistration_delay.timeout_seconds"] == "60"
+
+
+def test_worker_mode_service_shrinks_the_api_and_rolls_both_services():
+    api = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-api-service")["Properties"]
+    assert "DesiredCount" not in api
+    assert api["DeploymentConfiguration"]["MinimumHealthyPercent"] == 100
+    assert api["DeploymentConfiguration"]["MaximumPercent"] == 200
+    assert api["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
+    api_task = _task_definition_by_family(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("1024", "2048")
+    worker = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-worker-service")["Properties"]
+    assert "DesiredCount" not in worker
+    assert worker["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
+
+
+def test_an_unknown_worker_mode_is_rejected_at_synth():
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["worker_mode"] = "threads"
+    with pytest.raises(ValueError, match="worker_mode"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadWorkerMode", pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
 
 
 def test_metabase_database_is_separate_encrypted_and_guarded():
@@ -766,7 +853,7 @@ def test_backend_to_aurora_route_is_vpc_local_and_nat_independent():
     _, db_subnet_group = _resources(
         TEMPLATES["database"], "AWS::RDS::DBSubnetGroup"
     )[0]
-    _, backend_service = _resources(TEMPLATES["app"], "AWS::ECS::Service")[0]
+    backend_service = _service(TEMPLATES["app"], "policy-atlas-v3-api-service")
     backend_networking = backend_service["Properties"]["NetworkConfiguration"][
         "AwsvpcConfiguration"
     ]

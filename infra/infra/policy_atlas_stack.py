@@ -49,6 +49,13 @@ from infra.naming import prefixed
 # the ingest function. Set per environment in pa_config.json.
 INGEST_MODES = ("in_process", "queued")
 BACKEND_MODES = ("live", "stub")
+# Where runs are walked: "in_process" inside the API process (the worker
+# service stays at zero), "service" in the separate worker service.
+WORKER_MODES = ("in_process", "service")
+WORKER_SERVICE_NAME = "policy-atlas-v3-worker-service"
+# The longest Fargate allows: the app's shutdown (traces flushed, runs stopped
+# at a step end) needs most of it.
+STOP_TIMEOUT = Duration.seconds(120)
 
 
 class PolicyAtlasStack(Stack):
@@ -149,6 +156,18 @@ class PolicyAtlasStack(Stack):
                 f"backend.ingest_mode must be one of {INGEST_MODES} in pa_config.json, "
                 f"got {ingest_mode!r}."
             )
+        worker_config = pa_app_config["worker"]
+        worker_mode = pa_app_config["worker_mode"]
+        if worker_mode not in WORKER_MODES:
+            raise ValueError(
+                f"worker_mode must be one of {WORKER_MODES} in pa_config.json, got {worker_mode!r}."
+            )
+        workers_separate = worker_mode == "service"
+        # The API runs no walk once the workers are separate, so it is smaller.
+        api_size = be_config["service_mode_size"] if workers_separate else be_config
+        # Off only for the first deploy of the run queue, which no older image can
+        # run against; a new task that fails its health check otherwise rolls back.
+        auto_rollback = pa_app_config["auto_rollback"]
         app_secrets = {
             "DATABASE_URL": ecs.Secret.from_secrets_manager(db_secret, field="db_connection_string"),
             "OPENAI_API_KEY": ecs.Secret.from_secrets_manager(app_secret, field="OPENAI_API_KEY"),
@@ -251,15 +270,45 @@ class PolicyAtlasStack(Stack):
         )
 
         be_task_def = ecs.FargateTaskDefinition(self, "PolicyAtlasBackendTaskDef",
-            cpu=be_config["cpu"],
-            memory_limit_mib=be_config["memory_limit_mib"],
+            cpu=api_size["cpu"],
+            memory_limit_mib=api_size["memory_limit_mib"],
             family=prefixed(name_prefix, "policy-atlas-v3-api"),
         )
 
+        # What a process that walks runs needs: the API (which walks them in
+        # worker mode "in_process") and the worker service get the same map.
+        walk_environment = {
+            # "stub" only in a load-test copy: no model or search calls.
+            "PA_BACKEND_MODE": backend_mode,
+            "RUN_EXECUTOR_MAX": str(be_config["run_executor_max"]),
+            "RUNS_PER_USER": str(be_config["runs_per_user"]),
+            "TASK_QUOTA_PER_YEAR": str(be_config["task_quota_per_year"]),
+            "LOG_LEVEL": "INFO",
+            "LOG_FORMAT": "json",
+            # Tags deployed traces so they filter apart from local-dev
+            # runs inside the shared dev Langfuse project.
+            "LANGFUSE_TRACING_ENVIRONMENT": env_name,
+            "POLICY_ATLAS_MODEL_ROUTE": model_route,
+            "POLICY_ATLAS_UPLOAD_BUCKET": uploads_bucket.bucket_name,
+            "POLICY_ATLAS_FEATURES_ON": features_on,
+            "POLICY_ATLAS_INGEST_MODE": ingest_mode,
+            "POLICY_ATLAS_INGEST_QUEUE_URL": ingest.queue.queue_url,
+            **({"POSTHOG_HOST": posthog_host} if posthog_host else {}),
+            "WORKER_MODE": worker_mode,
+            # How long a process that holds runs keeps going after it is told
+            # to stop, before it stops its runs at a step end.
+            "DRAIN_SECONDS": str(pa_app_config["drain_seconds"]),
+            # Resume: a run that lost its process is walked again (on) or
+            # marked interrupted (off). Notify: streams are woken by the
+            # database (on) or read the table on a short timer (off).
+            "RUN_RESUME": "1" if pa_app_config["run_resume"] else "0",
+            "EVENTS_NOTIFY": "1" if pa_app_config["events_notify"] else "0",
+        }
+
         be_task_def.add_container("policy-atlas-backend-container",
             image=backend_image,
-            cpu=be_config["cpu"],
-            memory_limit_mib=be_config["memory_limit_mib"],
+            cpu=api_size["cpu"],
+            memory_limit_mib=api_size["memory_limit_mib"],
             logging=ecs.LogDrivers.aws_logs(stream_prefix="PolicyAtlasBackend",
                                             log_group=shared_log_group),
             environment={
@@ -267,11 +316,6 @@ class PolicyAtlasStack(Stack):
                 "OIDC_JWKS_URL": auth.jwks_url,
                 "OIDC_CLIENT_ID": auth.client_id_value,
                 "APP_ORIGIN": f"https://{domain_name}",
-                # "stub" only in a load-test copy: no model or search calls.
-                "PA_BACKEND_MODE": backend_mode,
-                "RUN_EXECUTOR_MAX": str(be_config["run_executor_max"]),
-                "RUNS_PER_USER": str(be_config["runs_per_user"]),
-                "TASK_QUOTA_PER_YEAR": str(be_config["task_quota_per_year"]),
                 # Uvicorn (the web server) takes the client address from the
                 # leftmost X-Forwarded-For entry when the request comes from a
                 # trusted proxy. "*" would trust anyone, letting a client write
@@ -280,39 +324,71 @@ class PolicyAtlasStack(Stack):
                 "FORWARDED_ALLOW_IPS": vpc.vpc_cidr_block,
                 "DB_POOL_SIZE": str(be_config["db_pool_size"]),
                 "DB_MAX_OVERFLOW": str(be_config["db_max_overflow"]),
-                "LOG_LEVEL": "INFO",
-                "LOG_FORMAT": "json",
-                # Tags deployed traces so they filter apart from local-dev
-                # runs inside the shared dev Langfuse project.
-                "LANGFUSE_TRACING_ENVIRONMENT": env_name,
-                "POLICY_ATLAS_MODEL_ROUTE": model_route,
-                "POLICY_ATLAS_UPLOAD_BUCKET": uploads_bucket.bucket_name,
-                "POLICY_ATLAS_FEATURES_ON": features_on,
-                "POLICY_ATLAS_INGEST_MODE": ingest_mode,
-                "POLICY_ATLAS_INGEST_QUEUE_URL": ingest.queue.queue_url,
-                **({"POSTHOG_HOST": posthog_host} if posthog_host else {}),
+                **walk_environment,
             },
             secrets=app_secrets,
             port_mappings=[ecs.PortMapping(
                 container_port=be_config["internal_port"],
                 protocol=ecs.Protocol.TCP
             )],
-            stop_timeout=Duration.seconds(10),
+            stop_timeout=STOP_TIMEOUT,
         )
+
+        # The worker service: the same image, walking runs from the queue. No
+        # load balancer; its health check asks the worker whether its heartbeat
+        # in the database is fresh. Each worker turns on ECS task protection
+        # while it holds runs, so neither scaling in nor a deploy stops it
+        # until its drain time has passed.
+        worker_task_def = ecs.FargateTaskDefinition(self, "PolicyAtlasWorkerTaskDef",
+            cpu=worker_config["cpu"],
+            memory_limit_mib=worker_config["memory_limit_mib"],
+            family=prefixed(name_prefix, "policy-atlas-v3-worker"),
+        )
+        worker_task_def.add_container("policy-atlas-worker-container",
+            image=backend_image,
+            command=["python", "-m", "policy_atlas.worker"],
+            cpu=worker_config["cpu"],
+            memory_limit_mib=worker_config["memory_limit_mib"],
+            logging=ecs.LogDrivers.aws_logs(stream_prefix="PolicyAtlasWorker",
+                                            log_group=shared_log_group),
+            environment={
+                "DB_POOL_SIZE": str(worker_config["db_pool_size"]),
+                "DB_MAX_OVERFLOW": str(worker_config["db_max_overflow"]),
+                **walk_environment,
+            },
+            secrets=app_secrets,
+            health_check=ecs.HealthCheck(
+                command=["CMD", *worker_config["health_command"]],
+                interval=Duration.seconds(30),
+                timeout=Duration.seconds(10),
+                retries=3,
+                start_period=Duration.seconds(60),
+            ),
+            stop_timeout=STOP_TIMEOUT,
+        )
+        # Task protection: the worker asks the ECS agent on its own host to
+        # protect itself, which needs these two rights on the cluster's tasks.
+        worker_task_def.task_role.add_to_principal_policy(iam.PolicyStatement(
+            actions=["ecs:UpdateTaskProtection", "ecs:GetTaskProtection"],
+            resources=[self.format_arn(
+                service="ecs", resource="task", resource_name=f"{cluster.cluster_name}/*",
+            )],
+        ))
 
         # The backend reads, writes and deletes uploads under tasks/ only, through
         # its task role: AWS hands the container short-lived credentials, so no
-        # keys are stored anywhere.
-        uploads_bucket.grant_read_write(be_task_def.task_role, "tasks/*")
-
+        # keys are stored anywhere. Both processes that walk runs need it.
+        #
         # No task-role secret grants: ECS injects container secrets through the
         # EXECUTION role (CDK grants it via ecs.Secret.from_secrets_manager);
         # the app never calls Secrets Manager at runtime, so a task-role grant
         # would only widen what a compromised process could read.
-
-        # The API sends one message per document to the ingest queue
+        #
+        # Both send one message per document to the ingest queue
         # (SendMessage, GetQueueAttributes, GetQueueUrl; nothing else).
-        ingest.queue.grant_send_messages(be_task_def.task_role)
+        for walker_task_def in (be_task_def, worker_task_def):
+            uploads_bucket.grant_read_write(walker_task_def.task_role, "tasks/*")
+            ingest.queue.grant_send_messages(walker_task_def.task_role)
 
         ops_db_secret = secretsmanager.Secret(
             self,
@@ -354,17 +430,46 @@ class PolicyAtlasStack(Stack):
             resources=[ops_db_secret.secret_arn],
         ))
 
+        # No desired count: the template leaves the live count alone, and
+        # autoscaling sets it inside each environment's smallest and largest.
+        # With workers separate a deploy starts the new API processes before
+        # it stops the old ones; in worker mode "in_process" the API is the
+        # worker, so a deploy stops the old process first, as before.
         be_service = ecs.FargateService(self, "PolicyAtlasBackendService",
             cluster=cluster,
             task_definition=be_task_def,
-            # Template-pinned invariant: this stack never scales the service up.
-            # Deploys (B.3+) flip desired_count via a separate deploy step, not CDK.
-            desired_count=0,
-            min_healthy_percent=0,
-            max_healthy_percent=100,
+            min_healthy_percent=100 if workers_separate else 0,
+            max_healthy_percent=200 if workers_separate else 100,
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=auto_rollback),
             service_name=prefixed(name_prefix, "policy-atlas-v3-api-service"),
             security_groups=[be_sg],
             assign_public_ip=False,
+        )
+
+        worker_service = ecs.FargateService(self, "PolicyAtlasWorkerService",
+            cluster=cluster,
+            task_definition=worker_task_def,
+            service_name=prefixed(name_prefix, WORKER_SERVICE_NAME),
+            # At zero while the API walks the runs: a new service with no count
+            # would start one worker. Otherwise autoscaling owns the count.
+            desired_count=None if workers_separate else 0,
+            min_healthy_percent=100,
+            max_healthy_percent=200,
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=auto_rollback),
+            # Rebalancing across zones would start extra workers beside
+            # protected ones.
+            availability_zone_rebalancing=ecs.AvailabilityZoneRebalancing.DISABLED,
+            security_groups=[be_sg],
+            assign_public_ip=False,
+            vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
+        )
+        # The deploy counts as done once the new workers are healthy; the old
+        # ones are stopped later, when their task protection ends (deferred
+        # clean-up). aws-cdk-lib 2.261 has no option for it, so the
+        # CloudFormation property is set directly.
+        worker_service.node.default_child.add_property_override(
+            "DeploymentConfiguration.EarlySuccessCriteria",
+            {"Enable": True, "HealthyPercent": 100, "SourceServiceRevisionCleanup": "DEFERRED"},
         )
 
         # Backend listener rule + DNS
@@ -373,6 +478,9 @@ class PolicyAtlasStack(Stack):
             target_group_name=prefixed(name_prefix, "pa-v3-api-tg"),
             port=be_config["internal_port"],
             protocol=elbv2.ApplicationProtocol.HTTP,
+            # An old API process gets 60 s to finish its requests once a deploy
+            # takes it out; open event streams reconnect to a new process.
+            deregistration_delay=Duration.seconds(60),
             health_check=elbv2.HealthCheck(
                 # /healthz only proves the process is up. /readyz also opens a
                 # database connection, so a bad database secret would make the

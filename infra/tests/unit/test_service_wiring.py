@@ -32,6 +32,15 @@ API_ENVIRONMENT_NAMES = {
     "POLICY_ATLAS_INGEST_MODE",
     "POLICY_ATLAS_INGEST_QUEUE_URL",
     "POSTHOG_HOST",
+    "WORKER_MODE",
+    "DRAIN_SECONDS",
+    "RUN_RESUME",
+    "EVENTS_NOTIFY",
+}
+# The worker walks runs as the API does, so it gets the API's map without the
+# names that only serve web requests.
+WORKER_ENVIRONMENT_NAMES = API_ENVIRONMENT_NAMES - {
+    "OIDC_ISSUER", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "APP_ORIGIN", "FORWARDED_ALLOW_IPS",
 }
 APP_SECRET_NAMES = {
     "OPENAI_API_KEY",
@@ -103,6 +112,44 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_INGEST_MODE"] == "queued"
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
+    assert environment["WORKER_MODE"] == "in_process"
+    assert environment["DRAIN_SECONDS"] == "300"
+    assert environment["RUN_RESUME"] == "0"
+    assert environment["EVENTS_NOTIFY"] == "0"
+
+
+def test_worker_container_walks_runs_with_the_api_settings_and_its_own_pool():
+    worker = _task_definition("policy-atlas-v3-worker", OPENAI_APP_TEMPLATE)
+    assert (worker["Cpu"], worker["Memory"]) == ("2048", "8192")
+    container = _container(worker)
+    assert container["Command"] == ["python", "-m", "policy_atlas.worker"]
+    assert "PortMappings" not in container
+    assert container["StopTimeout"] == 120
+    assert container["HealthCheck"]["Command"] == [
+        "CMD", "python", "-m", "policy_atlas.worker", "--healthy",
+    ]
+    environment = {item["Name"]: item["Value"] for item in container["Environment"]}
+    assert set(environment) == WORKER_ENVIRONMENT_NAMES
+    assert (environment["DB_POOL_SIZE"], environment["DB_MAX_OVERFLOW"]) == ("10", "5")
+    api = _environment("policy-atlas-v3-api", OPENAI_APP_TEMPLATE)
+    shared = WORKER_ENVIRONMENT_NAMES - {"DB_POOL_SIZE", "DB_MAX_OVERFLOW"}
+    assert {name: environment[name] for name in shared} == {name: api[name] for name in shared}
+    assert set(_secret_map(container)) == set(_secret_map(_container(
+        _task_definition("policy-atlas-v3-api", OPENAI_APP_TEMPLATE))))
+
+
+def test_worker_task_role_may_protect_only_tasks_in_its_cluster():
+    role = _task_definition("policy-atlas-v3-worker")["TaskRoleArn"]["Fn::GetAtt"][0]
+    statements = [
+        statement
+        for _, policy in _resources(TEMPLATES["app"], "AWS::IAM::Policy")
+        if policy["Properties"]["Roles"] == [{"Ref": role}]
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+    (protection,) = [s for s in statements if any(a.startswith("ecs:") for a in s["Action"])]
+    assert sorted(protection["Action"]) == ["ecs:GetTaskProtection", "ecs:UpdateTaskProtection"]
+    rendered = json.dumps(protection["Resource"])
+    assert ":task/" in rendered and "PolicyAtlasCluster" in rendered
 
 
 def _environment(family: str, template: dict) -> dict[str, object]:
@@ -169,7 +216,7 @@ def test_the_uploads_bucket_is_private_encrypted_https_only_and_retained():
     )
 
 
-def test_only_the_api_task_role_may_use_the_uploads_bucket_under_tasks():
+def test_only_the_api_and_worker_task_roles_may_use_the_uploads_bucket_under_tasks():
     template = TEMPLATES["app"]
     bucket_id = _uploads_bucket_id()
     granted = [
@@ -177,14 +224,17 @@ def test_only_the_api_task_role_may_use_the_uploads_bucket_under_tasks():
         for _, resource in _resources(template, "AWS::IAM::Policy")
         if bucket_id in str(resource["Properties"]["PolicyDocument"])
     ]
-    assert len(granted) == 1
-    roles = granted[0]["Properties"]["Roles"]
-    api = _task_definition("policy-atlas-v3-api")
-    role_id = api["TaskRoleArn"]["Fn::GetAtt"][0]
-    assert roles == [{"Ref": role_id}]
-    statements = granted[0]["Properties"]["PolicyDocument"]["Statement"]
-    objects = [s for s in statements if "s3:PutObject" in s["Action"]]
-    assert objects and all("/tasks/*" in str(s["Resource"]) for s in objects)
+    assert len(granted) == 2
+    walkers = {
+        _task_definition(family)["TaskRoleArn"]["Fn::GetAtt"][0]
+        for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker")
+    }
+    assert {policy["Properties"]["Roles"][0]["Ref"] for policy in granted} == walkers
+    assert all(len(policy["Properties"]["Roles"]) == 1 for policy in granted)
+    for policy in granted:
+        statements = policy["Properties"]["PolicyDocument"]["Statement"]
+        objects = [s for s in statements if "s3:PutObject" in s["Action"]]
+        assert objects and all("/tasks/*" in str(s["Resource"]) for s in objects)
 
 
 def test_api_container_references_database_and_app_secrets_without_values():
@@ -355,9 +405,13 @@ def test_migration_task_is_one_shot_and_has_only_the_database_secret():
     assert set(secrets) == {"DATABASE_URL"}
     assert "db_connection_string" in json.dumps(secrets["DATABASE_URL"])
 
-    services = _resources(TEMPLATES["app"], "AWS::ECS::Service")
-    assert len(services) == 2
-    assert all(service["Properties"]["DesiredCount"] == 0 for _, service in services)
+    services = {
+        service["Properties"]["ServiceName"]
+        for _, service in _resources(TEMPLATES["app"], "AWS::ECS::Service")
+    }
+    assert services == {
+        "policy-atlas-v3-api-service", "policy-atlas-v3-worker-service", "policy-atlas-v3-ops-service",
+    }
 
 
 def test_migration_task_role_can_read_and_update_only_the_ops_database_secret():

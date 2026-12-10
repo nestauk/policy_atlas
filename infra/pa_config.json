@@ -24,6 +24,7 @@
                 "model_route": "bedrock",
                 "ingest_mode": "queued",
                 "run_executor_max": 10,
+                "service_mode_size": {"cpu": 1024, "memory_limit_mib": 2048},
                 "runs_per_user": 3,
                 "task_quota_per_year": 50,
                 "db_pool_size": 15,
@@ -31,6 +32,20 @@
                 "upload_bucket_name": "policy-atlas-v3-staging-uploads",
                 "features_on": ["evidence_search", "options_scoping", "theory_of_change"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
+            },
+            "worker_mode": "in_process",
+            "auto_rollback": false,
+            "drain_seconds": 300,
+            "run_resume": false,
+            "events_notify": false,
+            "worker": {
+                "cpu": 2048,
+                "memory_limit_mib": 8192,
+                "min_count": 1,
+                "max_count": 2,
+                "db_pool_size": 10,
+                "db_max_overflow": 5,
+                "health_command": ["python", "-m", "policy_atlas.worker", "--healthy"]
             },
             "ops": {
                 "subdomain": "ops",
@@ -86,6 +101,7 @@
                 "model_route": "bedrock",
                 "ingest_mode": "queued",
                 "run_executor_max": 10,
+                "service_mode_size": {"cpu": 1024, "memory_limit_mib": 2048},
                 "runs_per_user": 3,
                 "task_quota_per_year": 50,
                 "db_pool_size": 15,
@@ -93,6 +109,21 @@
                 "upload_bucket_name": "policy-atlas-v3-prod-uploads",
                 "features_on": ["evidence_search"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
+            },
+            "worker_mode": "in_process",
+            "auto_rollback": false,
+            "drain_seconds": 1800,
+            "run_resume": false,
+            "events_notify": false,
+            "worker": {
+                "//": "Production's max_count is provisional: the load test sets it.",
+                "cpu": 2048,
+                "memory_limit_mib": 8192,
+                "min_count": 1,
+                "max_count": 2,
+                "db_pool_size": 10,
+                "db_max_overflow": 5,
+                "health_command": ["python", "-m", "policy_atlas.worker", "--healthy"]
             },
             "ops": {
                 "subdomain": "ops",

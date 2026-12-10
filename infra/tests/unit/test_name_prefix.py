@@ -36,7 +36,8 @@ NAME_KEYS = {
     "BudgetName", "MonitorName", "SubscriptionName", "UserName", "BucketName", "SecretName",
 }
 # Every fixed name in the staging templates, as it was before the prefix existed.
-# With name_prefix "" (staging and production) this list must not change.
+# With name_prefix "" (staging and production) these names must not change; a new
+# resource only adds its own.
 STAGING_FIXED_NAMES = sorted([
     "/aws/rds/cluster/policy-atlas-v3-db-cluster/postgresql",
     "/policy_atlas_v3/alerts/email",
@@ -97,6 +98,8 @@ STAGING_FIXED_NAMES = sorted([
     "policy-atlas-v3-services",
     "policy-atlas-v3-staging-uploads",
     "policy-atlas-v3-vpc-staging",
+    "policy-atlas-v3-worker",
+    "policy-atlas-v3-worker-service",
     "policy_atlas_v3/ops_db",
 ])
 
