@@ -53,6 +53,9 @@ writes no bucket through it.
   from the task 057 review.
 - Logs name message ids and the two row ids; a URL appears as its scheme, host and path only.
 - The group id is a run id, as pseudonymous as the two ids in the body.
+- The message carries no trace id of its own. The function looks up the run its step belongs
+  to (the same run as the group id) and puts that run's trace id on its log lines, so they
+  join the run's trace. The function writes no trace spans.
 - Outside the function, the log lines that start and end a run carry an opaque user id: the
   sign-in service's subject id, never a name or an email address.
 
