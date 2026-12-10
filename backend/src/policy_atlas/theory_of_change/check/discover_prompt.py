@@ -23,7 +23,7 @@ from policy_atlas.theory_of_change.draft_prompt import BoxLayer
 
 TOC_DISCOVER_PROMPT_VERSION = "toc_discover_v4"
 
-TOC_DISCOVER_MAX_OUTPUT_TOKENS = 1_600
+TOC_DISCOVER_MAX_OUTPUT_TOKENS = 12_000
 
 #: Documents per call, and the abstract length each carries.
 DISCOVER_BATCH_SIZE = 15

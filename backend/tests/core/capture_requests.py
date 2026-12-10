@@ -783,7 +783,7 @@ ENTRIES: tuple[Entry, ...] = (
             question="What reduces rough sleeping?", where="England", today="2026-11-30",
             notes_json="[]",
         ),
-        wire=MeasuresLedgerWire, max_output_tokens=14_000, prompt_version="v1",
+        wire=MeasuresLedgerWire, max_output_tokens=16_000, prompt_version="v1",
     )),
     Entry("measures_ledger_merge", "", lambda: _reads().structured(
         step="measures_ledger_merge",
@@ -791,7 +791,7 @@ ENTRIES: tuple[Entry, ...] = (
             question="What reduces rough sleeping?", where="England", today="2026-11-30",
             rows_json="[]",
         ),
-        wire=MeasuresMergeWire, max_output_tokens=14_000, prompt_version="v1",
+        wire=MeasuresMergeWire, max_output_tokens=16_000, prompt_version="v1",
     )),
     Entry("baseline_analyst", "", lambda: _reads().analyst_turn(
         step="baseline_analyst",
@@ -850,7 +850,7 @@ ENTRIES: tuple[Entry, ...] = (
             option="Housing First. Homes first, then support.", status="Not yet checked.",
             longlist_findings="## Housing First", baseline="No baseline sections.",
         ),
-        wire=OptionSearchPlanWire, max_output_tokens=7_000, prompt_version="v1",
+        wire=OptionSearchPlanWire, max_output_tokens=8_000, prompt_version="v1",
     )),
     Entry("option_screen", "", lambda: _reads().structured(
         step="option_screen",
@@ -875,7 +875,7 @@ ENTRIES: tuple[Entry, ...] = (
             question="What reduces rough sleeping?", where="England",
             option="Housing First.", catalogue_json="[]",
         ),
-        wire=OptionMapWire, max_output_tokens=7_200, prompt_version="v1",
+        wire=OptionMapWire, max_output_tokens=12_000, prompt_version="v1",
     )),
     Entry("option_analyst", "", lambda: _reads().analyst_turn(
         step="option_analyst",
@@ -914,7 +914,7 @@ ENTRIES: tuple[Entry, ...] = (
             ledger_json="{}", chain_json="{}", papers="QUESTION: What is it?\n\nA paper.",
             flagged=[],
         ),
-        wire=OptionPageWire, max_output_tokens=22_000, prompt_version="v1",
+        wire=OptionPageWire, max_output_tokens=32_000, prompt_version="v1",
     )),
     Entry("page_write_repair", "", lambda: _reads().structured(
         step="page_write_repair",

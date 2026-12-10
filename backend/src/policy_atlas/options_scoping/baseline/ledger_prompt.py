@@ -19,7 +19,7 @@ from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 MEASURES_LEDGER_PROMPT_VERSION = "measures_ledger_v4"
-MEASURES_LEDGER_MAX_OUTPUT_TOKENS = 14_000
+MEASURES_LEDGER_MAX_OUTPUT_TOKENS = 16_000
 
 MeasureState = Literal[
     "in_force", "announced", "consulted_on", "paused_or_delayed", "ended", "not_clear"

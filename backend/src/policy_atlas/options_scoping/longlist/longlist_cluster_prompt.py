@@ -40,7 +40,7 @@ LONGLIST_CLUSTER_PROMPT_VERSION = "longlist_cluster_v4"
 NOT_AN_OPTION_LABEL = "not an option"
 
 # Reasoning models: the caps cover reasoning and output.
-DISCOVERY_MAX_OUTPUT_TOKENS = 3_100
+DISCOVERY_MAX_OUTPUT_TOKENS = 16_384
 ASSIGNMENT_MAX_OUTPUT_TOKENS = 13_000
 
 OPTION_LABEL_MAX = 80

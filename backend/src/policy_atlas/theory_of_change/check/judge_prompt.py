@@ -25,7 +25,7 @@ from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
 
 TOC_JUDGE_PROMPT_VERSION = "toc_judge_v8"
 
-TOC_JUDGE_MAX_OUTPUT_TOKENS = 690
+TOC_JUDGE_MAX_OUTPUT_TOKENS = 4_000
 
 #: The longest document text the call carries (an abstract, or a page excerpt).
 DOCUMENT_TEXT_MAX = 12_000

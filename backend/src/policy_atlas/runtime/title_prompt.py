@@ -22,7 +22,7 @@ CHAT_TITLE_PROMPT_VERSION = "chat_title_v1"
 
 #: The longest title shown anywhere; the fallback cut uses it too.
 TITLE_MAX_CHARS = 60
-TITLE_MAX_OUTPUT_TOKENS = 48
+TITLE_MAX_OUTPUT_TOKENS = 64
 #: The source text is fenced as data and bounded.
 TITLE_SOURCE_MAX_CHARS = 2_000
 

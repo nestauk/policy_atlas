@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
 
 OPTION_PAGE_PROMPT_VERSION = "option_page_v4"
-OPTION_PAGE_MAX_OUTPUT_TOKENS = 22_000
+OPTION_PAGE_MAX_OUTPUT_TOKENS = 32_000
 
 #: The page's sections, in order: key, then heading. The heading of ``tried``
 #: follows the writer's ``tried_heading``; ``{where}`` is filled by the caller.
