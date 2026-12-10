@@ -128,14 +128,19 @@ run_login_case login_fails 1
 check "a failed ops login check fails the ops phase, naming it" \
     '[[ $case_status -ne 0 && "$case_err" == *"ops login check task failed with exit code 1"* ]]'
 
-# Order in the deploy: the login check sits after the public service and
-# before the ops service starts.
-order="$(sed -n '/^common_tail() {$/,/^}$/p' "$deploy_script" \
-    | grep -E '^    (scale_up_service|publish_frontend|check_ops_db_login|scale_up_ops_service)$' \
+# Order in the deploy: the login check sits in start_ops, before the ops
+# service starts, and start_ops is the last step of every deploy path, after
+# the public service and its pages (the full sequences are in
+# test_deploy_build_guard.sh).
+order="$(sed -n '/^start_ops() {$/,/^}$/p' "$deploy_script" \
+    | grep -E '^    (check_ops_db_login|scale_up_ops_service)$' \
     | tr -d ' ' | tr '\n' ' ')"
-case_out="$order" case_err=""
-check "the login check runs after the public deploy and before ops starts" \
-    '[[ "$order" == "scale_up_service publish_frontend check_ops_db_login scale_up_ops_service " ]]'
+last_steps="$(for path in deploy_rolling deploy_full_stop deploy_first; do
+    sed -n "/^${path}() {\$/,/^}\$/p" "$deploy_script" | grep -E '^    [a-z_]+' | tail -n 1
+done | tr -d ' ' | tr '\n' ' ')"
+case_out="$order / $last_steps" case_err=""
+check "the login check runs before ops starts, and ops starts last on every path" \
+    '[[ "$order" == "check_ops_db_login scale_up_ops_service " && "$last_steps" == "start_ops start_ops start_ops " ]]'
 
 if (( failures > 0 )); then
     echo "deploy-migration-wait-test: ${failures} check(s) failed" >&2

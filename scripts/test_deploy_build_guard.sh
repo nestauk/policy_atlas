@@ -237,20 +237,42 @@ if [[ "$1" == "ssm" && "$2" == "get-parameter" ]]; then
   exit 0
 fi
 
+# Calls that change something are logged, so the tests can read the order.
 case "$1 $2" in
+  "application-autoscaling register-scalable-target")
+    echo "range $*" >>"$PA_STUB_CALLS"
+    exit 0
+    ;;
+  "ecs list-service-deployments") printf '%s\n' SUCCESSFUL; exit 0 ;;
   "secretsmanager describe-secret") exit 0 ;;
   "secretsmanager get-secret-value")
     printf '%s\n' '{"username":"pa_ops","password":"test","db_connection_string":"postgresql://pa_ops:test@db/test","POSTHOG_PROJECT_TOKEN":"phc_guard_test"}'
     exit 0
     ;;
   "ecs describe-services")
-    if [[ "$*" == *"services[0].status"* ]]; then printf '%s\n' ACTIVE; else printf '%s\n' 0; fi
+    if [[ "$*" == *"services[0].status"* ]]; then printf '%s\n' ACTIVE; else printf '1\t1\n'; fi
     exit 0
     ;;
-  "ecs list-tasks") printf '%s\n' 0; exit 0 ;;
-  "ecs run-task") printf '%s\n' migration-task; exit 0 ;;
+  "ecs list-tasks") printf '%s\n' None; exit 0 ;;
+  "ecs run-task")
+    # The path check's answer comes from the migrations; the stub gives the
+    # exit code the test asks for (PA_STUB_PATH_EXIT).
+    if [[ "$*" == *"compatible_with_previous"* ]]; then
+      printf '%s\n' path-check-task
+    else
+      echo "one-off $*" >>"$PA_STUB_CALLS"
+      printf '%s\n' migration-task
+    fi
+    exit 0
+    ;;
   "ecs describe-tasks")
-    if [[ "$*" == *"lastStatus"* ]]; then printf '%s\n' STOPPED; else printf '%s\n' 0; fi
+    if [[ "$*" == *"lastStatus"* ]]; then
+      printf '%s\n' STOPPED
+    elif [[ "$*" == *"path-check-task"* && "$*" == *"exitCode"* ]]; then
+      printf '%s\n' "$PA_STUB_PATH_EXIT"
+    else
+      printf '%s\n' 0
+    fi
     exit 0
     ;;
   "ecs update-service"|"ecs wait"|"cloudfront wait") exit 0 ;;
@@ -297,24 +319,146 @@ exit 0
 EOF
 chmod +x "$stub_dir/curl"
 
-order_output="$work_dir/order.out"
-PATH="$stub_dir:$PATH" PA_DEPLOY_ORDER_ONLY=1 PA_STUB_CALLS="$work_dir/calls.log" \
-  bash "$deploy_script" update >"$order_output"
+# run_order NAME PATH_EXIT: one stubbed update deploy whose path check exits
+# PATH_EXIT; leaves the step markers in $work_dir/NAME.out and the logged
+# calls in $work_dir/NAME.calls.
+run_order() {
+  PATH="$stub_dir:$PATH" PA_DEPLOY_ORDER_ONLY=1 PA_STUB_CALLS="$work_dir/$1.calls" \
+    PA_STUB_PATH_EXIT="$2" RELEASE=7 \
+    bash "$deploy_script" update >"$work_dir/$1.out"
+}
+
+steps() {
+  grep -E '^(check ops allowlist|build ops pages|cdk deploy|cdk deploy migrate stack|wait for one worker release|stop runs|stop services|stop api|stop ops|publish frontend|migrate|take over|check ops secret|check ops service|restore ranges|wait for services|clear no claims|check ops login|start ops)$' "$1" || true
+}
+
+expect_order() {
+  local name="$1" expected="$2" actual
+  actual="$(steps "$work_dir/$name.out")"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "ERROR: the ${name} deploy's sequence differs from its required order" >&2
+    printf '%s\n' "$actual" >&2
+    exit 1
+  fi
+}
+
+# Every new migration says compatible_with_previous = True: rolling.
+run_order rolling 0
 
 # The ops pages are built from the same public folder as the app, so the fonts
 # must be there before that build.
-if [[ "$(head -n 1 "$work_dir/calls.log")" != "fonts sync" ]] || ! grep -qx "build ops" "$work_dir/calls.log"; then
+if [[ "$(head -n 1 "$work_dir/rolling.calls")" != "fonts sync" ]] || ! grep -qx "build ops" "$work_dir/rolling.calls"; then
   echo "ERROR: the ops pages were built before the fonts were fetched" >&2
-  cat "$work_dir/calls.log" >&2
+  cat "$work_dir/rolling.calls" >&2
   exit 1
 fi
 
-expected_order=$'check ops allowlist\nbuild ops pages\ncdk deploy\ncheck ops secret\ncheck ops service\nstop api\nstop ops\nmigrate\nstart api\npublish frontend\nstart ops'
-actual_order="$(grep -E '^(check ops allowlist|build ops pages|cdk deploy|check ops secret|check ops service|stop api|stop ops|migrate|start api|start ops|publish frontend)$' "$order_output")"
-if [[ "$actual_order" != "$expected_order" ]]; then
-  echo "ERROR: deploy sequence differs from its required order" >&2
-  printf '%s\n' "$actual_order" >&2
+expect_order rolling $'check ops allowlist\nbuild ops pages\ncdk deploy migrate stack\nwait for one worker release\nmigrate\ncdk deploy\ncheck ops secret\ncheck ops service\nrestore ranges\nwait for services\npublish frontend\ncheck ops login\nstart ops'
+if grep -q 'deploy_stop' "$work_dir/rolling.calls"; then
+  echo "ERROR: a rolling deploy stopped runs" >&2
+  exit 1
+fi
+
+# A new migration says no, or says nothing: full stop.
+run_order full_stop 10
+expect_order full_stop $'check ops allowlist\nbuild ops pages\ncdk deploy migrate stack\nstop runs\nstop services\nstop ops\npublish frontend\nmigrate\ncdk deploy\ncheck ops secret\ncheck ops service\nrestore ranges\nwait for services\nclear no claims\ncheck ops login\nstart ops'
+# The runs are told to stop with the configured drain time (staging: 300 s),
+# and claiming is switched back on at the end.
+if ! grep -q 'policy_atlas.ops.deploy_stop","set","--wait","300"' "$work_dir/full_stop.calls" || \
+   ! grep -q 'policy_atlas.ops.deploy_stop","clear"' "$work_dir/full_stop.calls"; then
+  echo "ERROR: the full stop did not set and clear the deploy stop" >&2
+  cat "$work_dir/full_stop.calls" >&2
+  exit 1
+fi
+# Both ranges go to 0, then back to the config's ranges once the new services
+# are deployed (worker mode in_process: the API 1 to 1, the workers 0 to 0).
+ranges="$(grep '^range ' "$work_dir/full_stop.calls" \
+  | sed -E 's/.*service\/[^ ]*\/([a-z0-9-]+) --min-capacity ([0-9]+) --max-capacity ([0-9]+).*/\1 \2 \3/')"
+expected_ranges=$'policy-atlas-v3-api-service 0 0\npolicy-atlas-v3-worker-service 0 0\npolicy-atlas-v3-api-service 1 1\npolicy-atlas-v3-worker-service 0 0'
+if [[ "$ranges" != "$expected_ranges" ]]; then
+  echo "ERROR: the full stop did not restore the ranges after the services started" >&2
+  printf '%s\n' "$ranges" >&2
+  exit 1
+fi
+
+# The database has no deploy_state table: the first deploy. Frontend first,
+# then the migration and the take-over, then the services.
+run_order first 20
+expect_order first $'check ops allowlist\nbuild ops pages\ncdk deploy migrate stack\nstop api\nstop ops\npublish frontend\nmigrate\ntake over\ncdk deploy\ncheck ops secret\ncheck ops service\nrestore ranges\nwait for services\ncheck ops login\nstart ops'
+if ! grep -q 'policy_atlas.ops.takeover' "$work_dir/first.calls"; then
+  echo "ERROR: the first deploy did not run the take-over" >&2
+  exit 1
+fi
+
+# A path check that fails stops the deploy before anything changes.
+set +e
+run_order broken 1 2>"$work_dir/broken.err"
+status=$?
+set -e
+changed="$(steps "$work_dir/broken.out" | grep -v -E '^(check ops allowlist|build ops pages|cdk deploy migrate stack)$' || true)"
+if [[ $status -eq 0 ]] || ! grep -q "deploy path check task failed" "$work_dir/broken.err" || [[ -n "$changed" ]]; then
+  echo "ERROR: a failed path check did not stop the deploy before any change" >&2
+  exit 1
+fi
+
+# A deploy without a release number is refused.
+set +e
+env -u RELEASE PATH="$stub_dir:$PATH" PA_STUB_CALLS="$work_dir/norelease.calls" \
+  bash "$deploy_script" update >/dev/null 2>"$work_dir/norelease.err"
+status=$?
+set -e
+if [[ $status -eq 0 ]] || ! grep -q "set RELEASE" "$work_dir/norelease.err"; then
+  echo "ERROR: a deploy without RELEASE was not refused" >&2
   exit 1
 fi
 
 echo "deploy-order-test: PASS"
+
+# The path check itself, against a throwaway migration folder and database
+# (SQLite here; a deploy runs it against Postgres in the new image).
+check_dir="$work_dir/path-check"
+mkdir -p "$check_dir/alembic/versions"
+printf '[alembic]\nscript_location = %%(here)s/alembic\n' >"$check_dir/alembic.ini"
+write_revision() {  # write_revision ID DOWN_REVISION STATEMENT
+  printf 'revision = "%s"\ndown_revision = %s\n%s\n' "$1" "$2" "$3" \
+    >"$check_dir/alembic/versions/$1.py"
+}
+run_check() {  # run_check SQL... ; sets check_status to the path check's exit code
+  rm -f "$check_dir/db.sqlite"
+  uv run --quiet --project "$repo_root/backend" python -c '
+import sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+for statement in sys.argv[2:]:
+    connection.execute(statement)
+connection.commit()
+' "$check_dir/db.sqlite" "$@"
+  set +e
+  (cd "$check_dir" && DATABASE_URL="sqlite:///$check_dir/db.sqlite" \
+    uv run --quiet --project "$repo_root/backend" python "$repo_root/scripts/deploy_path_check.py" >/dev/null)
+  check_status=$?
+  set -e
+}
+at_aaa=("CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic_version VALUES ('aaa')")
+with_state="CREATE TABLE deploy_state (id INTEGER)"
+
+write_revision aaa None ""
+write_revision bbb '"aaa"' "compatible_with_previous = True"
+run_check "${at_aaa[@]}" "$with_state"
+[[ $check_status -eq 0 ]] || { echo "ERROR: path check: a compatible migration did not give rolling" >&2; exit 1; }
+
+write_revision ccc '"bbb"' ""
+run_check "${at_aaa[@]}" "$with_state"
+[[ $check_status -eq 10 ]] || { echo "ERROR: path check: a migration with no statement did not give full stop" >&2; exit 1; }
+
+write_revision ccc '"bbb"' "compatible_with_previous = False"
+run_check "${at_aaa[@]}" "$with_state"
+[[ $check_status -eq 10 ]] || { echo "ERROR: path check: a migration that says no did not give full stop" >&2; exit 1; }
+
+# The migrations already run are not asked again.
+run_check "CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic_version VALUES ('ccc')" "$with_state"
+[[ $check_status -eq 0 ]] || { echo "ERROR: path check: no new migration did not give rolling" >&2; exit 1; }
+
+run_check "${at_aaa[@]}"
+[[ $check_status -eq 20 ]] || { echo "ERROR: path check: no deploy_state table did not give the first deploy" >&2; exit 1; }
+
+echo "deploy-path-check-test: PASS"
