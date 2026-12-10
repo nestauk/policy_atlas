@@ -125,9 +125,8 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
     assert environment["POLICY_ATLAS_FEEDBACK"] == STAGING_FEEDBACK
     assert environment["POLICY_ATLAS_CORRECTION_SCORES"] == "0"
-    # Staging: a new output is due for its follow-up question at once.
-    assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "0"
-    assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "60"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
+    assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "180"
     assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == "2026-12-09"
     assert environment["POLICY_ATLAS_VERSION"] == ""
 
