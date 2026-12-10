@@ -59,7 +59,7 @@
         "type": "object"
       },
       "AgentTurnDeltaFrame": {
-        "description": "Ephemeral: the newest text of a Task Agent reply while it is written.\n\nSent only to the streams of the person who made the turn. ``text`` is the\nreply so far, whole (each frame replaces the one before). Never persisted,\nno ``id:`` line, no ``sequence``.",
+        "description": "Ephemeral: the newest text of a Task Agent reply while it is written.\n\nSent only to the streams of the person who made the turn. ``text`` is the\nreply so far, whole (each frame replaces the one before). ``label`` says\nwhat the Task Agent is doing (such as \"Drafting the plan\"); the first frame\nof a reply carries it with empty text. Never persisted, no ``id:`` line, no\n``sequence``.",
         "properties": {
           "client_turn_id": {
             "format": "uuid",
@@ -71,6 +71,18 @@
             "default": true,
             "title": "Ephemeral",
             "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
           },
           "text": {
             "title": "Text",
@@ -101,6 +113,18 @@
           "code": {
             "title": "Code",
             "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
           },
           "occurred_at": {
             "format": "date-time",
@@ -1950,6 +1974,18 @@
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
           },
           "occurred_at": {
             "format": "date-time",
@@ -5720,6 +5756,18 @@
             "title": "Job Id",
             "type": "string"
           },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -7938,6 +7986,18 @@
             "title": "Job Id",
             "type": "string"
           },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -8198,8 +8258,21 @@
         "type": "object"
       },
       "PlanUpdatedFrame": {
-        "description": "A plan row supersession (new draft turn, or approval).",
+        "description": "A plan row supersession (new draft turn, or approval).\n\n``job_id`` names the stored job of a plan edit that answered 202; null for\nevery other new version.",
         "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Job Id"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -16143,6 +16216,18 @@
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
           },
           "occurred_at": {
             "format": "date-time",

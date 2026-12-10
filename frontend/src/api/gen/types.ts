@@ -2274,8 +2274,10 @@ export interface components {
          * @description Ephemeral: the newest text of a Task Agent reply while it is written.
          *
          *     Sent only to the streams of the person who made the turn. ``text`` is the
-         *     reply so far, whole (each frame replaces the one before). Never persisted,
-         *     no ``id:`` line, no ``sequence``.
+         *     reply so far, whole (each frame replaces the one before). ``label`` says
+         *     what the Task Agent is doing (such as "Drafting the plan"); the first frame
+         *     of a reply carries it with empty text. Never persisted, no ``id:`` line, no
+         *     ``sequence``.
          */
         AgentTurnDeltaFrame: {
             /**
@@ -2289,6 +2291,11 @@ export interface components {
              * @constant
              */
             ephemeral: true;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
             /** Text */
             text: string;
             /**
@@ -2311,6 +2318,11 @@ export interface components {
             client_turn_id: string;
             /** Code */
             code: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -3488,6 +3500,11 @@ export interface components {
              * Format: uuid
              */
             job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -5338,6 +5355,11 @@ export interface components {
              */
             job_id: string;
             /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
              * Occurred At
              * Format: date-time
              */
@@ -6430,6 +6452,11 @@ export interface components {
              */
             job_id: string;
             /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
              * Occurred At
              * Format: date-time
              */
@@ -6520,8 +6547,16 @@ export interface components {
         /**
          * PlanUpdatedFrame
          * @description A plan row supersession (new draft turn, or approval).
+         *
+         *     ``job_id`` names the stored job of a plan edit that answered 202; null for
+         *     every other new version.
          */
         PlanUpdatedFrame: {
+            /**
+             * Job Id
+             * @default null
+             */
+            job_id: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -10082,6 +10117,11 @@ export interface components {
              * Format: uuid
              */
             job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /**
              * Occurred At
              * Format: date-time
