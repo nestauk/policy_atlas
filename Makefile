@@ -204,6 +204,9 @@ eval-check:
 	uv run --project backend python scripts/evals/screening/tests/test_screening.py
 	uv run --project backend ruff check scripts/evals/screening
 	uv run --project backend ruff format --check scripts/evals/screening
+	uv run --project backend python scripts/evals/post_screening_and_synthesis/tests/test_synthesis.py
+	uv run --project backend ruff check scripts/evals/post_screening_and_synthesis
+	uv run --project backend ruff format --check scripts/evals/post_screening_and_synthesis
 	uv run --project backend python scripts/evals/options_scoping/tests/test_options_scoping_evals.py
 	uv run --project backend ruff check scripts/evals/options_scoping
 	uv run --project backend ruff format --check scripts/evals/options_scoping
