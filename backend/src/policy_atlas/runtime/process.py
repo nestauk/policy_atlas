@@ -146,7 +146,8 @@ def refresh_shares(engine: Engine, *, lease_s: float) -> int:
 
 
 def _start_share_refresh(engine: Engine, *, every_s: float, lease_s: float) -> None:
-    """Refresh the shares on a timer, on a thread that lives as long as the process."""
+    """Refresh the shares and publish the queue's load, on a timer that lives with the process."""
+    from policy_atlas.api import run_queue
 
     def loop() -> None:
         while True:
@@ -154,6 +155,10 @@ def _start_share_refresh(engine: Engine, *, every_s: float, lease_s: float) -> N
                 refresh_shares(engine, lease_s=lease_s)
             except Exception as exc:  # noqa: BLE001 - the last count stands until the next
                 log.warning("limits.refresh_failed", error=type(exc).__name__)
+            try:
+                run_queue.publish_load(engine, lease_s=lease_s)
+            except Exception as exc:  # noqa: BLE001 - the next tick publishes again
+                log.warning("metrics.load_failed", error=type(exc).__name__)
             time.sleep(every_s)
 
     threading.Thread(target=loop, name="policy-atlas-shares", daemon=True).start()

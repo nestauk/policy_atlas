@@ -26,7 +26,7 @@ import openai
 import structlog
 from langfuse import Langfuse, propagate_attributes
 
-from policy_atlas.core import embeddings, limits, liveness, metrics
+from policy_atlas.core import embeddings, limits, liveness, metrics, otel
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.posthog_ai import context as posthog_ai_context
 from policy_atlas.core.usage import UsageResult, usage_details, usage_metadata
@@ -637,6 +637,35 @@ def _verb(step: str) -> str | None:
     return STEP_VERBS.get(step)
 
 
+class _CopyToSpan:
+    """A Langfuse generation that also copies what is recorded on it to the OpenTelemetry span.
+
+    The model and token counts always; the prompt and answer text only when
+    ``TRACE_MODEL_IO`` is on (:func:`policy_atlas.core.otel.record_model_call`).
+    Everything else goes to the generation alone.
+    """
+
+    def __init__(self, observation: Any, span: Any) -> None:
+        self._observation = observation
+        self._span = span
+
+    def update(self, **fields: Any) -> Any:
+        result = self._observation.update(**fields)
+        metadata = fields.get("metadata") or {}
+        otel.record_model_call(
+            self._span,
+            input=hide_files(data=fields.get("input")),
+            output=fields.get("output"),
+            model=fields.get("model"),
+            usage_details=fields.get("usage_details"),
+            prompt_version=metadata.get("prompt_version"),
+        )
+        return result
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._observation, name)
+
+
 def traced_attempts[T](
     client: Langfuse | None,
     *,
@@ -703,38 +732,44 @@ def traced_attempts[T](
             metrics.count("provider.calls", provider="model", step=step)
             try:
                 try:
-                    if client is None:
-                        with _session_scope(session_id):
-                            return call()
-                    with (
-                        _session_scope(session_id),
-                        _observation(client, name=name, as_type="generation") as span,
-                        request_id_scope() as request_id,
-                    ):
-                        span.update(
-                            metadata={
-                                "step": step,
-                                "attempt": attempt,
-                                "logical_call_id": logical_call_id,
-                            }
-                        )
-                        if before is not None:
-                            before(span)
-                        try:
-                            result = call()
-                        except Exception as exc:
-                            span.update(
-                                level="ERROR",
-                                status_message=f"{type(exc).__name__}: {exc}",
-                                metadata=request_id.metadata(),
+                    with otel.model_call_span(step=step, name=name, attempt=attempt) as call_span:
+                        if client is None:
+                            with _session_scope(session_id):
+                                return call()
+                        with (
+                            _session_scope(session_id),
+                            _observation(client, name=name, as_type="generation") as observation,
+                            request_id_scope() as request_id,
+                        ):
+                            span = (
+                                observation
+                                if call_span is None
+                                else _CopyToSpan(observation, call_span)
                             )
-                            raise
-                        span.update(metadata=request_id.metadata())
-                        if update is not None:
-                            update(span, result)
-                        if after is not None:
-                            after(span, result)
-                        return result
+                            span.update(
+                                metadata={
+                                    "step": step,
+                                    "attempt": attempt,
+                                    "logical_call_id": logical_call_id,
+                                }
+                            )
+                            if before is not None:
+                                before(span)
+                            try:
+                                result = call()
+                            except Exception as exc:
+                                span.update(
+                                    level="ERROR",
+                                    status_message=f"{type(exc).__name__}: {exc}",
+                                    metadata=request_id.metadata(),
+                                )
+                                raise
+                            span.update(metadata=request_id.metadata())
+                            if update is not None:
+                                update(span, result)
+                            if after is not None:
+                                after(span, result)
+                            return result
                 finally:
                     liveness.model_call_closed()
             except Exception as exc:
@@ -776,12 +811,17 @@ def trace_scope(session_id: uuid.UUID | None = None, user_id: str | None = None)
         attributes["session_id"] = str(session_id)
     if user_id is not None:
         attributes["user_id"] = user_id
-    with posthog_ai_context(session_id=session_id, user_id=user_id):
-        if not attributes:
-            yield
-            return
-        with propagate_attributes(**attributes):
-            yield
+    user_token = otel.set_user(user_id) if user_id is not None else None
+    try:
+        with posthog_ai_context(session_id=session_id, user_id=user_id):
+            if not attributes:
+                yield
+                return
+            with propagate_attributes(**attributes):
+                yield
+    finally:
+        if user_token is not None:
+            otel.reset_user(user_token)
 
 
 def _session_scope(session_id: uuid.UUID | None) -> AbstractContextManager[None]:

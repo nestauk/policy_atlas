@@ -9,20 +9,22 @@ Separate from LangGraph execution checkpoints (audit plane ≠ telemetry plane).
 # event_log(run_id, task_id) → runs(run_id, task_id) when run_id is set.
 """
 
+import functools
 import random
 import time
+import typing
 import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import Text, cast, func, select
-from sqlalchemy.engine import Connection
+from sqlalchemy import Text, cast, event, func, select
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from policy_atlas.core import metrics
-from policy_atlas.core.schema import event_log, task
+from policy_atlas.core.schema import capability_run, event_log, task
 
 log = structlog.get_logger()
 
@@ -58,6 +60,11 @@ RUN_STATUS_EVENTS = frozenset(
         "continuation.claimed",
     }
 )
+
+#: The statuses a run can end with: the values of the ``RunsFinished`` metric's outcome.
+RUN_OUTCOMES = frozenset({"succeeded", "degraded", "failed", "interrupted", "aborted"})
+#: Key in a connection's ``info``: metrics to publish once its transaction commits.
+_AFTER_COMMIT = "policy_atlas_after_commit"
 
 _sleep = time.sleep
 _notify = False
@@ -140,6 +147,8 @@ def append(
             )
             conn.execute(_with_notice(insert, event_type) if _notify else insert)
             savepoint.commit()
+            if event_type in ("run.finished", "run.interrupted") and metrics.enabled():
+                _count_run_end(conn, payload)
             if attempt:
                 log.info(
                     "event_log.append_retried",
@@ -155,6 +164,40 @@ def append(
             metrics.count("events.number_retries")
             _sleep(random.uniform(0.0, APPEND_RETRY_WAIT_S))
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _count_run_end(conn: Connection, payload: dict[str, Any]) -> None:
+    """Count a parentless run's end in ``RunsFinished`` once the transaction commits.
+
+    Every path that ends a run writes ``run.finished`` or ``run.interrupted``
+    in the transaction that sets its end status, so this is the one place
+    that sees them all. A walk under another run is not counted.
+    """
+    row = conn.execute(
+        select(capability_run.c.status, capability_run.c.parent_capability_run_id).where(
+            capability_run.c.capability_run_id == payload.get("capability_run_id")
+        )
+    ).one_or_none()
+    if row is None or row.parent_capability_run_id is not None or row.status not in RUN_OUTCOMES:
+        return
+    conn.info.setdefault(_AFTER_COMMIT, []).append(
+        functools.partial(
+            metrics.count, "RunsFinished", outcome=typing.cast("metrics.Outcome", row.status)
+        )
+    )
+
+
+# shortcut: SQLAlchemy's "commit" event fires just before the database commits, so a
+# commit that itself fails would still be counted; no case of that is known.
+@event.listens_for(Engine, "commit")
+def _publish_after_commit(conn: Connection) -> None:
+    for publish in conn.info.pop(_AFTER_COMMIT, ()):
+        publish()
+
+
+@event.listens_for(Engine, "rollback")
+def _drop_after_rollback(conn: Connection) -> None:
+    conn.info.pop(_AFTER_COMMIT, None)
 
 
 def _with_notice(insert: Any, event_type: str) -> Any:

@@ -25,7 +25,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
-from policy_atlas.core import events, tracing
+from policy_atlas.core import events, metrics, otel, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.inference import StubEchoProvider
 from policy_atlas.core.liveness import tick_hub
@@ -1992,66 +1992,71 @@ def run_plan(
         The completed, aborted, or parked plan outcome.
     """
     park_context: dict[str, Any] = {}
-    try:
-        return _run_plan_impl(
-            engine,
-            task_id=task_id,
-            evidence_scope_id=evidence_scope_id,
-            plan=plan,
-            plan_id=plan_id,
-            plan_version=plan_version,
-            plan_row_id=plan_row_id,
-            backends=backends,
-            io=io,
-            session_id=session_id,
-            discretion_hook=discretion_hook,
-            agent=agent,
-            resume_from=resume_from,
-            resume_decision=resume_decision,
-            park_context=park_context,
-            capability_run_id=capability_run_id,
-            parent_capability_run_id=parent_capability_run_id,
-            unattended=unattended,
-        )
-    except WalkParked:
-        capability_run_id = park_context["capability_run_id"]
-        step_outcomes = park_context["step_outcomes"]
-        flagged_events = park_context["flagged_events"]
-        _park_capability_run(
-            engine,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            step_outcomes=step_outcomes,
-            flagged_events=flagged_events,
-            completed_components=sorted(park_context.get("completed_components", ())),
-            walk=park_context["walk_state"]() if "walk_state" in park_context else None,
-        )
-        return RunPlanOutcome(
-            status="paused",
-            steps=step_outcomes,
-            flagged_events=flagged_events,
-            capability_run_id=capability_run_id,
-        )
-    except stops.WalkStopped as stopped:
-        if stopped.reason == stops.DEPLOY and parent_capability_run_id is None:
-            # A deploy stop leaves the walk's end to the worker that holds it.
+    if resume_from is not None:
+        capability_run_id = resume_from.capability_run_id
+    elif capability_run_id is None:
+        capability_run_id = uuid.uuid4()
+    with structlog.contextvars.bound_contextvars(walk_id=str(capability_run_id)):
+        try:
+            return _run_plan_impl(
+                engine,
+                task_id=task_id,
+                evidence_scope_id=evidence_scope_id,
+                plan=plan,
+                plan_id=plan_id,
+                plan_version=plan_version,
+                plan_row_id=plan_row_id,
+                backends=backends,
+                io=io,
+                session_id=session_id,
+                discretion_hook=discretion_hook,
+                agent=agent,
+                resume_from=resume_from,
+                resume_decision=resume_decision,
+                park_context=park_context,
+                capability_run_id=capability_run_id,
+                parent_capability_run_id=parent_capability_run_id,
+                unattended=unattended,
+            )
+        except WalkParked:
+            capability_run_id = park_context["capability_run_id"]
+            step_outcomes = park_context["step_outcomes"]
+            flagged_events = park_context["flagged_events"]
+            _park_capability_run(
+                engine,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                step_outcomes=step_outcomes,
+                flagged_events=flagged_events,
+                completed_components=sorted(park_context.get("completed_components", ())),
+                walk=park_context["walk_state"]() if "walk_state" in park_context else None,
+            )
+            return RunPlanOutcome(
+                status="paused",
+                steps=step_outcomes,
+                flagged_events=flagged_events,
+                capability_run_id=capability_run_id,
+            )
+        except stops.WalkStopped as stopped:
+            if stopped.reason == stops.DEPLOY and parent_capability_run_id is None:
+                # A deploy stop leaves the walk's end to the worker that holds it.
+                _leave_walk(engine, task_id=task_id, walk_id=park_context.get("capability_run_id"))
+                raise
+            # A cancel (a join that saw the flag, or a step whose walk was cut
+            # off) ends as the before-step check does.
+            return _finish_run(
+                engine,
+                park_context["step_outcomes"],
+                park_context["flagged_events"],
+                status="aborted",
+                capability_run_id=park_context["capability_run_id"],
+                task_id=task_id,
+            )
+        except Exception:
+            # A longlist walk that raised after its fan-out leaves no child
+            # running behind it; the raise itself is unchanged.
             _leave_walk(engine, task_id=task_id, walk_id=park_context.get("capability_run_id"))
             raise
-        # A cancel (a join that saw the flag, or a step whose walk was cut
-        # off) ends as the before-step check does.
-        return _finish_run(
-            engine,
-            park_context["step_outcomes"],
-            park_context["flagged_events"],
-            status="aborted",
-            capability_run_id=park_context["capability_run_id"],
-            task_id=task_id,
-        )
-    except Exception:
-        # A longlist walk that raised after its fan-out leaves no child
-        # running behind it; the raise itself is unchanged.
-        _leave_walk(engine, task_id=task_id, walk_id=park_context.get("capability_run_id"))
-        raise
 
 
 def _leave_walk(engine: Engine, *, task_id: uuid.UUID, walk_id: uuid.UUID | None) -> None:
@@ -6512,6 +6517,24 @@ def _settle_step(
 
 
 def _run_step_attempt(
+    engine: Engine, *, step: ComponentStep, capability_run_id: uuid.UUID, **kwargs: Any
+) -> _AttemptOutcome:
+    """Run one try of a step (:func:`_step_attempt`) in its span, the step bound to each log line.
+
+    Args:
+        engine: SQLAlchemy engine.
+        step: The step.
+        capability_run_id: The walk the step belongs to.
+        **kwargs: The rest of :func:`_step_attempt`'s arguments.
+    """
+    with (
+        structlog.contextvars.bound_contextvars(step=step.component),
+        otel.step_span(step=step.component, walk_id=capability_run_id),
+    ):
+        return _step_attempt(engine, step=step, capability_run_id=capability_run_id, **kwargs)
+
+
+def _step_attempt(
     engine: Engine,
     *,
     task_id: uuid.UUID,
@@ -6618,6 +6641,8 @@ def _run_step_attempt(
                 event_type="plan.compiled",
                 payload=plan_payload,
             )
+        # The step's opening (its ``run.started``) is what the person sees first.
+        metrics.first_event()
 
         # Lifecycle events deliberately bracket, rather than participate in, the
         # component transaction. This makes stage.started visible to the live SSE

@@ -99,6 +99,36 @@ aws cloudwatch describe-alarm-history --alarm-name policy-atlas-v3-<slug> \
    @timestamp asc`. On staging, the run's trace (CloudWatch Transaction Search) and
    Langfuse show each step and model call.
 
+## Every signal, and the question it answers
+
+A **metric** is a number CloudWatch keeps over time; the app writes each one as a JSON line
+in its log (Embedded Metric Format, EMF) in namespace `PolicyAtlas`, broken down by
+`Environment`. A **log field** is a name on every JSON log line in
+`/policy_atlas_v3/application`. A **trace** is the tree of timed steps of one run or one
+request (staging only, in CloudWatch Transaction Search). The numbers in the last column
+are the five questions above.
+
+| Signal | Kind | What it is | Question |
+|---|---|---|---|
+| `RunsFinished` (by `Outcome`: succeeded, degraded, failed, interrupted, aborted) | metric | A run that ended, counted once, by how it ended | 1 |
+| `RunsWaiting` | metric | Runs waiting in the queue now (published every 10 s, 0 when none) | 2 |
+| `QueueWaitSeconds` | metric | How long a run waited before a worker first took it | 2 |
+| `TimeToFirstEventSeconds` | metric | Seconds from the start request to the run's first step on screen | 2 |
+| `RunsPerLiveWorker` | metric | Runs waiting or running, divided by the live workers; the workers scale on it | 4 |
+| `provider.calls`, `provider.errors`, `provider.throttles`, `provider.retries` (by `Provider`, `Step`) | metric | Calls to a model or search service, the failed ones, the ones refused for a rate limit, the ones sent again | 3 |
+| `model_limit.wait_seconds`, `model_limit.held` (by `Tier`) | metric | How long a model call waited for a place under the shared limit, and how many places are taken | 3, 4 |
+| `WeightedTokensDay`, `TokenDayAgeSeconds` | metric | Today's model tokens for the account, and how old that figure is | 4 |
+| `events.number_retries` | metric | An event number taken by another writer, so the write tried again | 4 |
+| `capability_run_id`, `task_id` | log field | The run and its task, on every line written while the run is worked on | 5 |
+| `walk_id`, `step` | log field | The walk (a run, or a search under it) and the step, on every line written inside a step | 1, 5 |
+| `trace_id` | log field | The run's trace (staging); the same as the run's id without dashes | 5 |
+| `release`, `environment`, `service` | log field | Which deploy, which environment, which service wrote the line | 1, 5 |
+| run trace: span `run`, then `step <name>`, then `model.call` | trace | One run from its claim to its end, each step and each model call with its time | 1, 3, 5 |
+| request trace: span `HTTP <method> <route>` | trace | One API request, its route and status | 1 |
+
+To find a run's trace on staging: in CloudWatch, Transaction Search, search for the trace
+id, which is the run's id with the dashes taken out.
+
 ## How to read the dashboard
 
 Open CloudWatch, then Dashboards, then `policy-atlas-v3`. It shows the last 24 hours. Read

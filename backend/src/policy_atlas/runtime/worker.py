@@ -27,7 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
-from policy_atlas.core import db, tracing
+from policy_atlas.core import db, metrics, tracing
 from policy_atlas.core.schema import worker as worker_table
 from policy_atlas.runtime import fencing, step_io
 
@@ -50,7 +50,7 @@ RUN_STATE_VERSION = step_io.RUN_STATE_VERSION
 _CLAIM = text(
     """
     WITH picked AS (
-        SELECT r.capability_run_id, r.status AS was
+        SELECT r.capability_run_id, r.status AS was, r.first_claimed_at IS NULL AS first_claim
         FROM capability_run r
         WHERE r.parent_capability_run_id IS NULL
           AND (
@@ -81,7 +81,9 @@ _CLAIM = text(
     FROM picked
     WHERE c.capability_run_id = picked.capability_run_id
     RETURNING c.capability_run_id, c.task_id, c.capability, c.fence, picked.was,
-              c.queue_payload, c.started_by, c.start_surface, c.stop_reason
+              c.queue_payload, c.started_by, c.start_surface, c.stop_reason,
+              CASE WHEN picked.first_claim
+                   THEN extract(epoch FROM c.first_claimed_at - c.started_at) END AS queue_wait_s
     """
 )
 
@@ -117,6 +119,8 @@ class Claim:
         stop_reason: The run's stop flag as the claim left it: ``cancel``
             (the run was cancelled while its worker was gone) or ``None`` (a
             deploy stop is cleared by the claim).
+        queue_wait_s: Seconds the run waited from its start to this claim, when
+            this is its first claim; ``None`` for a later one.
     """
 
     capability_run_id: uuid.UUID
@@ -129,6 +133,7 @@ class Claim:
     start_surface: str | None
     worker_id: uuid.UUID
     stop_reason: str | None = None
+    queue_wait_s: float | None = None
 
     @property
     def held(self) -> fencing.Fence:
@@ -432,7 +437,10 @@ class Worker:
             start_surface=row["start_surface"],
             worker_id=self.worker_id,
             stop_reason=row["stop_reason"],
+            queue_wait_s=None if row["queue_wait_s"] is None else float(row["queue_wait_s"]),
         )
+        if claim.queue_wait_s is not None:
+            metrics.timing("QueueWaitSeconds", claim.queue_wait_s)
         log.info(
             "run.claimed",
             capability_run_id=str(claim.capability_run_id),
