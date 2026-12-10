@@ -2,6 +2,30 @@ import { configDefaults, defineConfig } from "vitest/config";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
+import { existsSync } from "node:fs";
+import type { Plugin } from "vite";
+
+/**
+ * Preload the two Averta weights the first page uses (body and titles), but
+ * only the files that are in `public/fonts` at build time: the licensed
+ * binaries are never committed, and a deploy copies them in before the
+ * build, so a build without them asks for nothing that would 404.
+ */
+function preloadFonts(): Plugin {
+  const files = ["Averta-Regular.woff2", "Averta-ExtraBold.woff2"];
+  return {
+    name: "preload-fonts",
+    transformIndexHtml() {
+      return files
+        .filter((file) => existsSync(new URL(`./public/fonts/${file}`, import.meta.url)))
+        .map((file) => ({
+          tag: "link",
+          attrs: { rel: "preload", href: `/fonts/${file}`, as: "font", type: "font/woff2", crossorigin: "" },
+          injectTo: "head" as const,
+        }));
+    },
+  };
+}
 
 // https://vite.dev/config/
 //
@@ -12,7 +36,7 @@ import tailwindcss from "@tailwindcss/vite";
 // `reactCompilerPreset` helper exported from @vitejs/plugin-react. See
 // node_modules/@vitejs/plugin-react/README.md "React Compiler" section.
 export default defineConfig({
-  plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
+  plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss(), preloadFonts()],
   server: {
     // Proxy API + SSE calls to the local backend dev server (`make -C backend
     // dev`, port 8000) so `VITE_API_BASE_URL`'s default of `/api` resolves in

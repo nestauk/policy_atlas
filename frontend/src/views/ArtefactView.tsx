@@ -1,4 +1,4 @@
-import { Children, createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Children, createContext, Fragment, lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
@@ -46,7 +46,8 @@ import { useChatsEnabled } from "./taskResult";
 import { LonglistBuilding, LonglistView } from "./longlist/LonglistView";
 import { isLonglistBuilding, LONGLIST_WALK_STAGES } from "./longlist/longlistPresentation";
 import { usePlanPanel } from "./planPanel";
-import { TocResult } from "./toc/TocResult";
+// The canvas and its libraries load when a theory of change is opened.
+const TocResult = lazy(() => import("./toc/TocResult").then((module) => ({ default: module.TocResult })));
 import { ShortlistView } from "./longlist/ShortlistView";
 import { Tabs, TabsList, TabsTrigger } from "../ui/radix/Tabs";
 import { hasTerminalPartialLiveArtefact, useRunStream } from "../store";
@@ -3467,7 +3468,13 @@ export function ArtefactView() {
   }, [taskId, capability]);
   // A theory of change is public like the Result tab: the graph and its
   // evidence are on the public read leg.
-  if (isToc(task.data)) return <TocResult taskId={taskId} />;
+  if (isToc(task.data)) {
+    return (
+      <Suspense fallback={null}>
+        <TocResult taskId={taskId} />
+      </Suspense>
+    );
+  }
   // The report's expand state is the task's, kept while the reader moves
   // between its tabs.
   return (
