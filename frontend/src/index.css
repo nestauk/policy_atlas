@@ -37,31 +37,31 @@
 }
 @font-face {
   font-family: "Averta";
-  src: url("/fonts/Averta-Light.otf") format("opentype");
+  src: url("/fonts/Averta-Light.woff2") format("woff2"), url("/fonts/Averta-Light.otf") format("opentype");
   font-weight: 300;
   font-display: swap;
 }
 @font-face {
   font-family: "Averta";
-  src: url("/fonts/Averta-Regular.otf") format("opentype");
+  src: url("/fonts/Averta-Regular.woff2") format("woff2"), url("/fonts/Averta-Regular.otf") format("opentype");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: "Averta";
-  src: url("/fonts/Averta-Semibold.otf") format("opentype");
+  src: url("/fonts/Averta-Semibold.woff2") format("woff2"), url("/fonts/Averta-Semibold.otf") format("opentype");
   font-weight: 600;
   font-display: swap;
 }
 @font-face {
   font-family: "Averta";
-  src: url("/fonts/Averta-Bold.otf") format("opentype");
+  src: url("/fonts/Averta-Bold.woff2") format("woff2"), url("/fonts/Averta-Bold.otf") format("opentype");
   font-weight: 700;
   font-display: swap;
 }
 @font-face {
   font-family: "Averta";
-  src: url("/fonts/Averta-ExtraBold.otf") format("opentype");
+  src: url("/fonts/Averta-ExtraBold.woff2") format("woff2"), url("/fonts/Averta-ExtraBold.otf") format("opentype");
   font-weight: 800;
   font-display: swap;
 }

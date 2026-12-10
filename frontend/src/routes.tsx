@@ -15,10 +15,6 @@ import { SourcesIndex, SourcesLayout } from "./views/SourcesLayout";
 import { SourcesView } from "./views/SourcesView";
 import { TasksListView } from "./views/TasksListView";
 import { WorkspaceView } from "./views/WorkspaceView";
-import { PrivacyView } from "./views/legal/PrivacyView";
-import { TermsView } from "./views/legal/TermsView";
-import { FaqView } from "./views/info/FaqView";
-import { WhatsNewView } from "./views/info/WhatsNewView";
 import { UnsubscribeView } from "./views/unsubscribe/UnsubscribeView";
 import { PublicTaskShell } from "./views/PublicTaskShell";
 import { AppFooter } from "./views/AppFooter";
@@ -27,6 +23,12 @@ import { SplashView } from "./views/splash/SplashView";
 import { NotFoundView } from "./ui/feedback/NotFoundView";
 import { RequireAuth } from "./routes/RequireAuth";
 import { StashAndSplashRedirect } from "./routes/StashAndSplashRedirect";
+
+// The legal and information pages load when opened.
+const PrivacyView = lazy(() => import("./views/legal/PrivacyView").then((module) => ({ default: module.PrivacyView })));
+const TermsView = lazy(() => import("./views/legal/TermsView").then((module) => ({ default: module.TermsView })));
+const FaqView = lazy(() => import("./views/info/FaqView").then((module) => ({ default: module.FaqView })));
+const WhatsNewView = lazy(() => import("./views/info/WhatsNewView").then((module) => ({ default: module.WhatsNewView })));
 
 const LandscapeView = lazy(() =>
   import("./views/LandscapeView").then((module) => ({ default: module.LandscapeView })),
@@ -80,10 +82,10 @@ export const publicRouter = createBrowserRouter([
   {
     element: <PublicPageLayout />,
     children: [
-      { path: "/privacy", element: <PrivacyView /> },
-      { path: "/terms", element: <TermsView /> },
-      { path: "/whats-new", element: <WhatsNewView /> },
-      { path: "/faq", element: <FaqView /> },
+      { path: "/privacy", element: <Suspense fallback={null}><PrivacyView /></Suspense> },
+      { path: "/terms", element: <Suspense fallback={null}><TermsView /></Suspense> },
+      { path: "/whats-new", element: <Suspense fallback={null}><WhatsNewView /></Suspense> },
+      { path: "/faq", element: <Suspense fallback={null}><FaqView /></Suspense> },
     ],
   },
   { path: "/unsubscribe", element: <UnsubscribeView /> },
@@ -122,10 +124,10 @@ export const authenticatedRouter = createBrowserRouter([
           { path: "/new", element: <NewTaskView /> },
           { path: "/projects", element: <ProjectsView /> },
           { path: "/projects/:projectId", element: <ProjectDetailView /> },
-          { path: "/privacy", element: <PrivacyView /> },
-          { path: "/terms", element: <TermsView /> },
-          { path: "/whats-new", element: <WhatsNewView /> },
-          { path: "/faq", element: <FaqView /> },
+          { path: "/privacy", element: <Suspense fallback={null}><PrivacyView /></Suspense> },
+          { path: "/terms", element: <Suspense fallback={null}><TermsView /></Suspense> },
+          { path: "/whats-new", element: <Suspense fallback={null}><WhatsNewView /></Suspense> },
+          { path: "/faq", element: <Suspense fallback={null}><FaqView /></Suspense> },
 
           {
             path: "/tasks/:taskId",

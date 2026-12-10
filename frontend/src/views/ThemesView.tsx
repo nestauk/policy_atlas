@@ -182,7 +182,8 @@ export function ThemesView() {
   const stream = useRunStream(taskId);
   const live = liveStages(stream);
   const mapping = live.has("characterise");
-  useLiveRefetch(feedsSources(live), () => void landscape.refetch());
+  // The stream's ticks refresh the themes while it is connected.
+  useLiveRefetch(feedsSources(live) && stream.connectionStatus !== "connected", () => void landscape.refetch());
 
   // `not_found` is the server's honest shape for "no landscape yet"
   // (screening hasn't run) — the expected empty state below, not a failure

@@ -1550,3 +1550,65 @@ describe("reduceRunStreamFrame — the timer leaves out time paused at a check-i
     expect(elapsedSeconds(state.run?.startedAt, state.run?.endedAt, oneMinuteOn, state.run?.pausedMs)).toBe(420);
   });
 });
+
+describe("reduceRunStreamFrame — section text that says where it sits", () => {
+  const RUN = "aaaaaaaa-0000-0000-0000-000000000001";
+  function writing(): RunStreamState {
+    return fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      {
+        type: "artefact.skeleton",
+        sections: [{ index: 3, title: "Conclusion", focus: "What the evidence means.", role: "body" }],
+        occurred_at: "2026-07-28T10:01:00Z",
+        sequence: 2,
+      },
+      { type: "artefact.section_started", index: 3, occurred_at: "2026-07-28T10:01:01Z", sequence: 3 },
+    ]);
+  }
+  const at = (text: string, attempt: number, start: number) =>
+    ({ ...delta(3, text), attempt, start }) as unknown as SseFrame;
+  const draftOf = (frames: SseFrame[]) => fold(writing(), frames).liveSections[3].draft;
+
+  it("does not add text twice: a snapshot then a delta already in it, or the same delta twice", () => {
+    expect(draftOf([at("The evidence ", 1, 0), at("The evidence supports", 1, 0), at("supports", 1, 13), at(" it.", 1, 21)])).toBe(
+      "The evidence supports it.",
+    );
+    expect(draftOf([at("The evidence ", 1, 0), at("supports", 1, 13), at("supports", 1, 13)])).toBe("The evidence supports");
+  });
+
+  it("replaces the draft on a higher attempt that starts at 0", () => {
+    expect(draftOf([at("Old text", 1, 0), at("", 2, 0), at("Fresh start.", 2, 0)])).toBe("Fresh start.");
+  });
+
+  it("drops a cut attempt's late text", () => {
+    expect(draftOf([at("Old text", 1, 0), at("Fresh ", 2, 0), at(" more old", 1, 8), at("start.", 2, 6)])).toBe("Fresh start.");
+  });
+
+  it("drops text that starts past the end of the draft, as a gap", () => {
+    expect(draftOf([at("The evidence ", 1, 0), at(", at low cost.", 1, 40)])).toBe("The evidence ");
+  });
+
+  it("folds by mode, as before, when the frame does not say where its text sits", () => {
+    expect(draftOf([delta(3, "The evidence "), delta(3, "supports")])).toBe("The evidence supports");
+  });
+});
+
+describe("reduceRunStreamFrame — a new run that starts queued", () => {
+  it("starts an empty timeline at its queued frame, and keeps it when it starts running", () => {
+    const first = "bbbbbbbb-0000-0000-0000-000000000001";
+    const second = "bbbbbbbb-0000-0000-0000-000000000002";
+    const after = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: first, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "stage.started", capability_run_id: first, stage: "acquire", label: "Searching", blurb: "", occurred_at: "2026-07-28T10:00:01Z", sequence: 2 },
+      { type: "run.status", capability_run_id: first, status: "interrupted", occurred_at: "2026-07-28T10:00:02Z", sequence: 3 },
+      { type: "run.status", capability_run_id: second, status: "queued", occurred_at: "2026-07-28T10:01:00Z", sequence: 4 },
+    ]);
+    expect(after.run).toMatchObject({ id: second, status: "queued" });
+    expect(after.stages).toEqual([]);
+    const running = fold(after, [
+      { type: "stage.started", capability_run_id: second, stage: "acquire", label: "Searching", blurb: "", occurred_at: "2026-07-28T10:01:02Z", sequence: 5 },
+      { type: "run.status", capability_run_id: second, status: "running", occurred_at: "2026-07-28T10:01:03Z", sequence: 6 },
+    ]);
+    expect(running.stages).toHaveLength(1);
+  });
+});

@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 
 import type { AuthApi } from "../auth/types";
+import { noteServerRelease } from "../lib/release";
 import { createAuthMiddleware } from "./authMiddleware";
 import type { paths } from "./gen/types";
 
@@ -35,5 +36,10 @@ export function createAuthedApiClient(
 ) {
   const client = createClient<paths>({ baseUrl });
   client.use(createAuthMiddleware(auth));
+  client.use({
+    onResponse({ response }) {
+      noteServerRelease(response.headers.get("X-Release"));
+    },
+  });
   return client;
 }

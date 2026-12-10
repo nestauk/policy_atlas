@@ -26,7 +26,9 @@ export interface TaskActivity {
   has_longlist?: boolean | null;
 }
 
-const ACTIVE_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>(["running", "paused"]);
+/** A run has ended in one of these; any other status (queued, running,
+ *  paused, or one this build does not know) is still active. */
+const ENDED_STATUSES: ReadonlySet<string> = new Set<RunStatus>(["succeeded", "degraded", "failed", "aborted", "interrupted"]);
 
 /** Whether this is a theory-of-change task. */
 export function isToc(task: TaskActivity | null | undefined): boolean {
@@ -49,7 +51,7 @@ export function activeRun(task: TaskActivity | null | undefined): LatestRun | nu
   if (task == null) return null;
   if (isScoping(task)) return task.active_run ?? null;
   const latest = task.latest_run ?? null;
-  return latest !== null && ACTIVE_STATUSES.has(latest.status) ? latest : null;
+  return latest !== null && !ENDED_STATUSES.has(latest.status) ? latest : null;
 }
 
 /** Whether any walk of the task is running or paused. */

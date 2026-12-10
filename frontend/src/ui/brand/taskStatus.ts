@@ -71,7 +71,9 @@ export function shownStatus(status: RunStatusLike, awaitingShortlistReview: bool
  */
 export function taskStatusWord(status: RunStatusLike, context: StatusContext = {}): string {
   if (context.archived === true) return "Archived";
+  if (status === null || status === undefined) return "Not started";
   switch (status) {
+    case "queued":
     case "running":
       return RUNNING_WORD;
     case "paused": {
@@ -89,7 +91,8 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
     case "aborted":
       return "Stopped";
     default:
-      return "Not started";
+      // A status this build does not know (a newer server's) is in progress.
+      return RUNNING_WORD;
   }
 }
 
@@ -105,7 +108,9 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
  */
 export function taskStatusTone(status: RunStatusLike, archived = false): StatusTone {
   if (archived) return "idle";
+  if (status === null || status === undefined) return "idle";
   switch (status) {
+    case "queued":
     case "running":
       return "running";
     case "paused":
@@ -116,8 +121,10 @@ export function taskStatusTone(status: RunStatusLike, archived = false): StatusT
     case "failed":
     case "interrupted":
       return "failed";
-    default:
+    case "aborted":
       return "idle";
+    default:
+      return "running";
   }
 }
 

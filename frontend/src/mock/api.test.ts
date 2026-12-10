@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { consumeEventStream } from "../api/sse";
 import type { SseFrame } from "../api/sseFrame";
-import { mockFetch, resetMockScenario, setMockMe, setMockPace } from "./api";
+import { mockFetch, resetMockScenario, setMockFault, setMockJobRoutes, setMockMe, setMockPace, setMockRelease } from "./api";
 import {
   STAGE_PRESENTATION,
   MOCK_CHAT_CITATION_CHUNK_ID,
@@ -1511,6 +1511,12 @@ describe("mock API", () => {
       expect(deltas[0].text.length).toBeLessThan(draft.length);
       expect(draft.startsWith(deltas[0].text)).toBe(true);
       expect(deltas.map((entry) => entry.text).join("")).toBe(draft);
+      // The newer server's shape: one attempt, each text where it starts.
+      let offset = 0;
+      for (const entry of deltas as (typeof deltas[number] & { attempt?: number; start?: number })[]) {
+        expect(entry).toMatchObject({ attempt: 1, start: offset });
+        offset += entry.text.length;
+      }
       expect(frames.at(-1)).toMatchObject({ type: "run.status", status: "succeeded" });
     });
   });
@@ -1540,5 +1546,98 @@ describe("the baseline's measures", () => {
     expect((await mockFetch(`${base}/measures/${addedId}`, { method: "DELETE" })).status).toBe(204);
     const after = await (await mockFetch(base)).json();
     expect(after.measures.find((m: { measure_id: string }) => m.measure_id === addedId).removed).toBe(true);
+  });
+});
+
+describe("the server's newer shapes", () => {
+  const base = `http://localhost/api/v1/tasks/${MOCK_TASK_ID}`;
+
+  /** Read an SSE body as text until `done` says it has seen enough. */
+  async function readUntil(response: Response, done: (text: string) => boolean): Promise<string> {
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    while (!done(text)) {
+      const { value, done: ended } = await reader.read();
+      if (ended) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    await reader.cancel();
+    return text;
+  }
+
+  async function startedRun(): Promise<string> {
+    resetMockScenario();
+    await mockFetch("http://localhost/api/v1/tasks", {
+      method: "POST",
+      body: JSON.stringify({ name: "Shapes", capability: "evidence_search", question: "What works?" }),
+    });
+    const run = await (await mockFetch(`${base}/runs`, { method: "POST" })).json();
+    return run.capability_run_id as string;
+  }
+
+  it("ends a live stream's backlog at once and sends a new run as queued first", async () => {
+    await startedRun();
+    const text = await readUntil(await mockFetch(`${base}/events`), (seen) => seen.includes("running"));
+    expect(text.startsWith(": replay.done\n\n")).toBe(true);
+    expect(text.indexOf('"status":"queued"')).toBeLessThan(text.indexOf('"status":"running"'));
+  });
+
+  it("gives the user stream the active run on connect, then its end on cancel", async () => {
+    const runId = await startedRun();
+    const userStream = await mockFetch("http://localhost/api/v1/me/events");
+    const taskStream = await mockFetch(`${base}/events`);
+    const userText = readUntil(userStream, (seen) => seen.includes("aborted"));
+    const taskText = readUntil(taskStream, (seen) => seen.includes("aborted"));
+
+    const cancelled = await mockFetch(`${base}/runs/${runId}/cancel`, { method: "POST" });
+    expect(cancelled.status).toBe(202);
+    expect(await cancelled.json()).toMatchObject({ capability_run_id: runId, status: "aborted" });
+
+    const frames = (await userText).split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)));
+    expect(frames[0]).toMatchObject({ type: "run.status", task_id: MOCK_TASK_ID, capability_run_id: runId, capability: "evidence_search", status: "running" });
+    expect(frames.at(-1)).toMatchObject({ capability_run_id: runId, status: "aborted" });
+    expect(await taskText).toContain('"status":"aborted"');
+
+    // A repeated cancel answers with the run as it is; another run's id is not found.
+    expect((await mockFetch(`${base}/runs/${runId}/cancel`, { method: "POST" })).status).toBe(202);
+    expect((await mockFetch(`${base}/runs/not-a-run/cancel`, { method: "POST" })).status).toBe(404);
+  });
+
+  it("answers a Task Agent turn with a job and sends the turn on the stream when job routes are on", async () => {
+    await startedRun();
+    setMockJobRoutes(true);
+    const taskText = readUntil(await mockFetch(`${base}/events`), (seen) => seen.includes("agent_turn.completed"));
+    const answer = await mockFetch(`${base}/task-agent-turns`, {
+      method: "POST",
+      body: JSON.stringify({ client_turn_id: "turn-1", message: "Add Wales" }),
+    });
+    expect(answer.status).toBe(202);
+    expect(await answer.json()).toMatchObject({ client_turn_id: "turn-1", job_id: expect.any(String) });
+    const text = await taskText;
+    expect(text).toContain("event:agent_turn.delta");
+    expect(text).toMatch(/id:\d+\nevent:agent_turn.completed/);
+  });
+
+  it("answers every request 503 busy or 429 rate_limited with Retry-After when a fault is set", async () => {
+    resetMockScenario();
+    setMockFault(503);
+    const busy = await mockFetch(`${base}/plan`);
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("Retry-After")).toBe("5");
+    expect(await busy.json()).toMatchObject({ error: { code: "busy" } });
+    setMockFault(429);
+    const blocked = await mockFetch(`${base}/plan`);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBe("300");
+    expect(await blocked.json()).toMatchObject({ error: { code: "rate_limited" } });
+    resetMockScenario();
+  });
+
+  it("names its release on JSON answers when one is set", async () => {
+    resetMockScenario();
+    setMockRelease("42");
+    expect((await mockFetch(`${base}/plan`)).headers.get("X-Release")).toBe("42");
+    resetMockScenario();
   });
 });

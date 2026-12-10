@@ -242,7 +242,13 @@ export function useTaskAgentTranscript(
       }
     }
     if (!waiting || Date.now() - startedAt.current > INTERRUPTED_REREAD_CAP_MS) return undefined;
-    const id = window.setTimeout(() => void refetch(), INTERRUPTED_REREAD_MS);
+    // A hidden tab waits without reading, and reads once it shows.
+    let id = 0;
+    const reread = () => {
+      if (document.visibilityState === "hidden") id = window.setTimeout(reread, INTERRUPTED_REREAD_MS);
+      else void refetch();
+    };
+    id = window.setTimeout(reread, INTERRUPTED_REREAD_MS);
     return () => window.clearTimeout(id);
   }, [durable, interruptedKey, refetch]);
 

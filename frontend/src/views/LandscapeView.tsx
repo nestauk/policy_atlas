@@ -76,7 +76,8 @@ export function LandscapeView() {
   const live = liveStages(stream);
   const runLive = stream.run?.status === "running" || stream.run?.status === "paused";
   const classifying = live.has("classify") || live.has("appraise");
-  useLiveRefetch(feedsSources(live), () => {
+  // The stream's ticks refresh these while it is connected.
+  useLiveRefetch(feedsSources(live) && stream.connectionStatus !== "connected", () => {
     void landscape.refetch();
     void funnel.refetch();
   });
