@@ -20,6 +20,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.shared import (
@@ -27,6 +28,8 @@ from policy_atlas.theory_of_change.check.shared import (
     _flag_values,
     _short_keys,
     _user_written,
+    already_saved,
+    saved_by_slot,
 )
 from policy_atlas.theory_of_change.draft import plan_data, walk_toc_plan
 
@@ -162,8 +165,9 @@ def fold_box(
     return True
 
 
+@short_transactions
 def toc_merge_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -176,8 +180,13 @@ def toc_merge_scope(
     :func:`fold_problem` and done by :func:`fold_box`; then the pathway
     decisions.
 
+    Reads in a short transaction, calls the model holding no connection,
+    then writes every fold and pathway move and the step's change record in
+    one short transaction. Run again in the same slot after that write, it
+    writes nothing more.
+
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (a connection works too).
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -189,8 +198,12 @@ def toc_merge_scope(
     Raises:
         RuntimeError: If the merge call failed twice.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    graph, rows = store.load_graph(conn, task_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        if saved_by_slot(conn, io, store.TOC_CHANGED_EVENT, step="toc_merge") is not None:
+            return already_saved(backend)
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        graph, rows = store.load_graph(conn, task_id)
     short, back = _short_keys(graph)
     kept_paths = [pathway for pathway in graph.pathways if pathway.status == "kept"]
     pkey = {pathway.key: f"p{i}" for i, pathway in enumerate(kept_paths, start=1)}
@@ -242,61 +255,66 @@ def toc_merge_scope(
     )
     if response is None:
         raise RuntimeError("toc_merge: the merge call failed")
-    log_ = store.ChangeLog()
-    changes: list[store.Change] = []
-    # Box folds first: the pathway decisions were made on the folded boxes.
-    folded: dict[str, str] = {}
-    box_folds = refused = 0
-    for wire in response.box_merges:
-        box, into = back.get(wire.box), back.get(wire.into)
-        while into in folded:  # a chain of folds ends at the box that stays
-            into = folded[into]
-        if box is None or into is None or box in folded:
-            refused += 1
-            continue
-        if fold_box(conn, log_, task_id=task_id, box=box, into=into):
-            folded[box] = into
-            box_folds += 1
-            changes.append(f"Merged box “{graph.boxes[box].text}” into “{graph.boxes[into].text}”")
-        else:
-            refused += 1
-    decisions = {
-        by_short[decision.pathway]: decision
-        for decision in response.decisions
-        if decision.pathway in by_short
-    }
-    kinds = {pathway.key: pathway.kind for pathway in kept_paths}
-    order = [pathway.key for pathway in kept_paths]
-    kept = {key for key in order if key not in decisions or decisions[key].action == "keep"}
-    kept = _keep_one_of_each(order, kinds, kept)
-    merged = set_aside = 0
-    for key in order:
-        if key in kept:
-            continue
-        decision = decisions[key]
-        row = rows.pathways[key]
-        into = by_short.get(decision.into or "")
-        if decision.action == "merge" and into is not None and into != key:
-            reason = f"Merged into “{rows.pathways[into].label}”: {decision.reason}"
-            line = f"Merged pathway “{row.label}” into “{rows.pathways[into].label}”"
-            line += f": {decision.reason}"
-        else:
-            reason = decision.reason
-            line = f"Set aside pathway “{row.label}”: {decision.reason}"
-        if store.update(
-            conn,
-            log_,
-            toc_pathway,
-            row.pathway_id,
-            observed_revision=row.revision,
-            values={"status": "set_aside", "reason": reason, **_flag_values(row, reason)},
-        ):
-            changes.append({"text": line, "pathway_id": str(row.pathway_id)})
-            if decision.action == "merge":
-                merged += 1
+    with io.write() as conn:
+        log_ = store.ChangeLog()
+        changes: list[store.Change] = []
+        # Box folds first: the pathway decisions were made on the folded boxes.
+        folded: dict[str, str] = {}
+        box_folds = refused = 0
+        for wire in response.box_merges:
+            box, into = back.get(wire.box), back.get(wire.into)
+            while into in folded:  # a chain of folds ends at the box that stays
+                into = folded[into]
+            if box is None or into is None or box in folded:
+                refused += 1
+                continue
+            if fold_box(conn, log_, task_id=task_id, box=box, into=into):
+                folded[box] = into
+                box_folds += 1
+                changes.append(
+                    f"Merged box “{graph.boxes[box].text}” into “{graph.boxes[into].text}”"
+                )
             else:
-                set_aside += 1
-    store.record(conn, task_id=task_id, run_id=run_id, step="toc_merge", log=log_, changes=changes)
+                refused += 1
+        decisions = {
+            by_short[decision.pathway]: decision
+            for decision in response.decisions
+            if decision.pathway in by_short
+        }
+        kinds = {pathway.key: pathway.kind for pathway in kept_paths}
+        order = [pathway.key for pathway in kept_paths]
+        kept = {key for key in order if key not in decisions or decisions[key].action == "keep"}
+        kept = _keep_one_of_each(order, kinds, kept)
+        merged = set_aside = 0
+        for key in order:
+            if key in kept:
+                continue
+            decision = decisions[key]
+            row = rows.pathways[key]
+            into = by_short.get(decision.into or "")
+            if decision.action == "merge" and into is not None and into != key:
+                reason = f"Merged into “{rows.pathways[into].label}”: {decision.reason}"
+                line = f"Merged pathway “{row.label}” into “{rows.pathways[into].label}”"
+                line += f": {decision.reason}"
+            else:
+                reason = decision.reason
+                line = f"Set aside pathway “{row.label}”: {decision.reason}"
+            if store.update(
+                conn,
+                log_,
+                toc_pathway,
+                row.pathway_id,
+                observed_revision=row.revision,
+                values={"status": "set_aside", "reason": reason, **_flag_values(row, reason)},
+            ):
+                changes.append({"text": line, "pathway_id": str(row.pathway_id)})
+                if decision.action == "merge":
+                    merged += 1
+                else:
+                    set_aside += 1
+        store.record(
+            conn, task_id=task_id, run_id=run_id, step="toc_merge", log=log_, changes=changes
+        )
     summary = {
         "pathways": len(order),
         "kept": len(order) - merged - set_aside,

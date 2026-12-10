@@ -32,6 +32,7 @@ from policy_atlas.runtime.capability_registry import (
     expect_toc_plan,
     validate_plan,
 )
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 from policy_atlas.runtime.toc_plan import TocPlan, as_drawn
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
@@ -540,8 +541,9 @@ def suggest_the_rest(
     )
 
 
+@short_transactions
 def toc_draft_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -550,8 +552,12 @@ def toc_draft_scope(
 ) -> dict[str, Any]:
     """Draft the theory and write it as the task's graph.
 
+    Reads in a short transaction and calls the model holding no connection;
+    the graph is written in the step's end transaction, with the step's
+    record that it finished, so a stop leaves either the whole draft or none.
+
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (a connection works too).
         task_id: The theory-of-change task.
         run_id: This ``toc_draft`` run.
         context: The draft walk's intent record.
@@ -564,17 +570,21 @@ def toc_draft_scope(
         DraftFailure: If the retry still fails the structure checks; the
             message lists the problems.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        # The user's own boxes on the canvas are their theory, with any diagram they uploaded.
+        sketched, sketched_links = user_sketch(conn, task_id)
+        imported = None
+        if sketched and plan.upload_id is not None:
+            from policy_atlas.theory_of_change.importing import latest_import
+
+            imported = latest_import(conn, task_id)
     data = plan_data(plan)
     usage = UsageAccumulator()
-    # The user's own boxes on the canvas are their theory, with any diagram they uploaded.
-    sketched, sketched_links = user_sketch(conn, task_id)
     existing = plan.existing_theory_text
     if sketched:
         # The canvas as it is now, and the uploaded diagram's reading if there is one.
-        from policy_atlas.theory_of_change.importing import latest_import
-
-        imported = latest_import(conn, task_id) if plan.upload_id is not None else None
         existing = "\n\n".join(
             part
             for part in (sketch_text(sketched, sketched_links), imported and imported["text"])
@@ -610,31 +620,36 @@ def toc_draft_scope(
             if sketch is not None:
                 sketch.reset()
             raise DraftFailure("the draft failed its structure checks: " + "; ".join(problems))
-    # An uploaded diagram: the canvas starts with the user's own boxes and arrows;
-    # what the draft added to complete the theory waits as one suggestion.
-    if sketched_links:
-        kept, ids = adopt_sketch(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            draft=draft,
-            boxes=sketched,
-            links=sketched_links,
-        )
-        suggest_the_rest(conn, task_id=task_id, draft=draft, drawn=kept, ids=ids)
-        return _draft_summary(draft, attempts, backend, usage)
-    if sketched:
-        # Boxes without connections: the draft's reading of them replaces them.
-        log_ = store.ChangeLog()
-        for row in sketched:
-            store.delete(conn, log_, toc_box, row.box_id)
-        store.record(conn, task_id=task_id, run_id=run_id, step="toc_draft", log=log_)
-    drawn = drawn_part(draft) if as_drawn(plan) or sketched else None
-    if drawn is None:
-        store.write_draft(conn, task_id=task_id, run_id=run_id, draft=draft)
-    else:
-        ids = store.write_draft(conn, task_id=task_id, run_id=run_id, draft=drawn)
-        suggest_the_rest(conn, task_id=task_id, draft=draft, drawn=drawn, ids=ids)
+    checked = draft
+
+    def write(conn: Connection) -> None:
+        # An uploaded diagram: the canvas starts with the user's own boxes and arrows;
+        # what the draft added to complete the theory waits as one suggestion.
+        if sketched_links:
+            kept, ids = adopt_sketch(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                draft=checked,
+                boxes=sketched,
+                links=sketched_links,
+            )
+            suggest_the_rest(conn, task_id=task_id, draft=checked, drawn=kept, ids=ids)
+            return
+        if sketched:
+            # Boxes without connections: the draft's reading of them replaces them.
+            log_ = store.ChangeLog()
+            for row in sketched:
+                store.delete(conn, log_, toc_box, row.box_id)
+            store.record(conn, task_id=task_id, run_id=run_id, step="toc_draft", log=log_)
+        drawn = drawn_part(checked) if as_drawn(plan) or sketched else None
+        if drawn is None:
+            store.write_draft(conn, task_id=task_id, run_id=run_id, draft=checked)
+        else:
+            ids = store.write_draft(conn, task_id=task_id, run_id=run_id, draft=drawn)
+            suggest_the_rest(conn, task_id=task_id, draft=checked, drawn=drawn, ids=ids)
+
+    io.at_end(write)
     return _draft_summary(draft, attempts, backend, usage)
 
 

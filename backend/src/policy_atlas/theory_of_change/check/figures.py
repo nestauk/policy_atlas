@@ -29,6 +29,7 @@ from policy_atlas.core.schema import (
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.extract.quote_verify import _apply_bounds, _parse_numeric
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.figures_prompt import (
@@ -196,8 +197,9 @@ class _Job:
     document: Document
 
 
+@short_transactions
 def toc_figures_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -207,10 +209,13 @@ def toc_figures_scope(
     """Find the size of change behind each judged link.
 
     Reads every judgement of a link's current wording that supports or
-    refutes it and has no figures stamp yet; one call each, in parallel.
+    refutes it and has no figures stamp yet; one call each, in parallel,
+    holding no connection. Each judgement's figures and its stamp are saved
+    together in a short transaction as its call comes back, so a step run
+    again after a stop asks only for the judgements not yet stamped.
 
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (a connection works too).
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -219,32 +224,34 @@ def toc_figures_scope(
     Returns:
         Call and figure counts, the drops by reason, and the usage totals.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    graph, _rows = store.load_graph(conn, task_id)
-    current = {
-        key: item_hash(link, graph.boxes[link.source].text, graph.boxes[link.target].text)
-        for key, link in graph.links.items()
-    }
-    judged = [
-        row
-        for row in conn.execute(
-            select(
-                toc_item_evidence.c.evidence_id,
-                toc_item_evidence.c.link_id,
-                toc_item_evidence.c.task_source_snapshot_id,
-                toc_item_evidence.c.item_hash,
-                toc_item_evidence.c.figures_checked_at,
-                toc_item_evidence.c.support,
-                toc_item_evidence.c.quote,
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        graph, _rows = store.load_graph(conn, task_id)
+        current = {
+            key: item_hash(link, graph.boxes[link.source].text, graph.boxes[link.target].text)
+            for key, link in graph.links.items()
+        }
+        judged = [
+            row
+            for row in conn.execute(
+                select(
+                    toc_item_evidence.c.evidence_id,
+                    toc_item_evidence.c.link_id,
+                    toc_item_evidence.c.task_source_snapshot_id,
+                    toc_item_evidence.c.item_hash,
+                    toc_item_evidence.c.figures_checked_at,
+                    toc_item_evidence.c.support,
+                    toc_item_evidence.c.quote,
+                )
+                .where(toc_item_evidence.c.task_id == task_id)
+                .where(toc_item_evidence.c.support != "not_about")
+                .order_by(toc_item_evidence.c.created_at, toc_item_evidence.c.evidence_id)
             )
-            .where(toc_item_evidence.c.task_id == task_id)
-            .where(toc_item_evidence.c.support != "not_about")
-            .order_by(toc_item_evidence.c.created_at, toc_item_evidence.c.evidence_id)
-        )
-        if current.get(str(row.link_id)) == row.item_hash
-    ]
-    todo = [row for row in judged if row.figures_checked_at is None]
-    documents = _documents(conn, task_id, {row.task_source_snapshot_id for row in todo})
+            if current.get(str(row.link_id)) == row.item_hash
+        ]
+        todo = [row for row in judged if row.figures_checked_at is None]
+        documents = _documents(conn, task_id, {row.task_source_snapshot_id for row in todo})
     jobs = [
         _Job(
             evidence_id=row.evidence_id,
@@ -281,14 +288,17 @@ def toc_figures_scope(
         )
 
     usage = UsageAccumulator()
-    outcomes = _map_traced(run_job, jobs, FIGURES_WORKERS)
     now = datetime.now(UTC)
     stored = failed = no_quote = no_number = ranges_dropped = 0
-    for job, outcome in zip(jobs, outcomes, strict=True):
+
+    def save(job: _Job, outcome: Any) -> None:
+        # On the calling thread (``_map_traced``), as each call comes back.
+        nonlocal stored, failed, no_quote, no_number, ranges_dropped
         response: FiguresResponse | None = _outcome_value(outcome, usage)
         if response is None:
             failed += 1  # not stamped: the next walk asks again
-            continue
+            return
+        rows: list[dict[str, Any]] = []
         for figure in response.figures[:FIGURES_PER_DOCUMENT]:
             checked = check_figure(figure, job.document.text)
             if checked == "quote":
@@ -299,23 +309,28 @@ def toc_figures_scope(
                 continue
             assert isinstance(checked, CheckedFigure)
             ranges_dropped += checked.range_dropped
-            conn.execute(
-                toc_figure.insert().values(
-                    figure_id=uuid.uuid4(),
-                    task_id=task_id,
-                    link_id=job.link_id,
-                    task_source_snapshot_id=job.document.tss_id,
-                    item_hash=job.item_hash,
-                    created_at=now,
+            rows.append(
+                {
+                    "figure_id": uuid.uuid4(),
+                    "task_id": task_id,
+                    "link_id": job.link_id,
+                    "task_source_snapshot_id": job.document.tss_id,
+                    "item_hash": job.item_hash,
+                    "created_at": now,
                     **checked.values,
-                )
+                }
             )
-            stored += 1
-        conn.execute(
-            update(toc_item_evidence)
-            .where(toc_item_evidence.c.evidence_id == job.evidence_id)
-            .values(figures_checked_at=now)
-        )
+        with io.write() as conn:
+            for row in rows:
+                conn.execute(toc_figure.insert().values(**row))
+            conn.execute(
+                update(toc_item_evidence)
+                .where(toc_item_evidence.c.evidence_id == job.evidence_id)
+                .values(figures_checked_at=now)
+            )
+        stored += len(rows)
+
+    _map_traced(run_job, jobs, FIGURES_WORKERS, on_done=save)
     summary = {
         "calls": len(jobs),
         "failed_calls": failed,

@@ -19,6 +19,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.grade import (
@@ -55,8 +56,9 @@ UNSETTLED_SENTENCE = "The documents read do not settle this step."
 BOX_FALLBACK_DESCRIPTION = "A step in the theory."
 
 
+@short_transactions
 def toc_summarise_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -70,8 +72,12 @@ def toc_summarise_scope(
     the rows, with the documents each cites. The theory's title, summary and
     narrative are the report's (``toc_report``).
 
+    Reads in a short transaction and calls the model holding no connection;
+    the texts are written in the step's end transaction, with the step's
+    record that it finished.
+
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (a connection works too).
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -83,12 +89,16 @@ def toc_summarise_scope(
     Raises:
         RuntimeError: If the summary call failed twice.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    graph, rows = store.load_graph(conn, task_id)
-    counted = counted_judgements(conn, task_id=task_id)
-    every = [row for group in counted.values() for row in group]
-    appraisals = appraisals_for(conn, task_id=task_id, evidence_rows=every)
-    titles = _titles(conn, task_id=task_id, tss_ids={row.task_source_snapshot_id for row in every})
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        graph, rows = store.load_graph(conn, task_id)
+        counted = counted_judgements(conn, task_id=task_id)
+        every = [row for group in counted.values() for row in group]
+        appraisals = appraisals_for(conn, task_id=task_id, evidence_rows=every)
+        titles = _titles(
+            conn, task_id=task_id, tss_ids={row.task_source_snapshot_id for row in every}
+        )
     short, back = _short_keys(graph)
     theory = _theory_for_summary(graph, rows, counted, appraisals, titles, short)
     usage = UsageAccumulator()
@@ -110,7 +120,8 @@ def toc_summarise_scope(
     }
     answered = {back.get(item.link): item for item in response.links}
     replaced = 0
-    log_ = store.ChangeLog()
+    # Each row's new texts, written together at the step's end.
+    updates: list[tuple[Any, Any, dict[str, Any]]] = []
     for key, row in rows.links.items():
         item = answered.get(key)
         cites: list[str] = []
@@ -129,13 +140,12 @@ def toc_summarise_scope(
             replaced += 1
             sentence = UNSETTLED_SENTENCE
         title = item.title.strip() if item is not None and item.title.strip() else None
-        store.update(
-            conn,
-            log_,
-            toc_link,
-            row.link_id,
-            observed_revision=row.revision,
-            values={"title": title, "evidence_sentence": sentence, "evidence_cites": cites},
+        updates.append(
+            (
+                toc_link,
+                row,
+                {"title": title, "evidence_sentence": sentence, "evidence_cites": cites},
+            )
         )
     case_docs: dict[str, set[str]] = {}
     for row in every:
@@ -158,15 +168,22 @@ def toc_summarise_scope(
                 seen_in, seen_cites = item.seen_in.strip(), list(dict.fromkeys(item.cites))
             else:
                 replaced += 1
-        store.update(
-            conn,
-            log_,
-            toc_box,
-            row.box_id,
-            observed_revision=row.revision,
-            values={"description": description, "seen_in": seen_in, "seen_in_cites": seen_cites},
+        updates.append(
+            (
+                toc_box,
+                row,
+                {"description": description, "seen_in": seen_in, "seen_in_cites": seen_cites},
+            )
         )
-    store.record(conn, task_id=task_id, run_id=run_id, step="toc_summarise", log=log_)
+
+    def write(conn: Connection) -> None:
+        log_ = store.ChangeLog()
+        for table, row, values in updates:
+            row_id = row.link_id if table is toc_link else row.box_id
+            store.update(conn, log_, table, row_id, observed_revision=row.revision, values=values)
+        store.record(conn, task_id=task_id, run_id=run_id, step="toc_summarise", log=log_)
+
+    io.at_end(write)
     summary = {
         "replaced": replaced,
         "backend_mode": backend.mode,

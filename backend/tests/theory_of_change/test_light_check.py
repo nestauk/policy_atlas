@@ -22,6 +22,7 @@ from policy_atlas.core.schema import (
     toc_pathway_link,
 )
 from policy_atlas.evidence_search.sourcing.search_live import crossref_abstracts
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import StubTocBackend, stub_draft
 from policy_atlas.theory_of_change.check import selecting
@@ -299,7 +300,8 @@ def test_found_abstracts_are_stored_on_the_snapshot(conn: Connection, monkeypatc
     cand = LinkCandidate(
         tss_id, LINK_LISTS[0], 1, title="A trial", doi="10.1/x", snapshot_id=snap_id
     )
-    filled = selecting._fill_abstracts(conn, {"l": [cand]})
+    io = StepIO.over_connection(conn, task_id=task_id, run_id=uuid.uuid4())
+    filled = selecting._fill_abstracts(io, {"l": [cand]})
     assert filled["l"][0].abstract == "An abstract."
     metadata = conn.execute(
         select(source_snapshot.c.metadata).where(source_snapshot.c.source_snapshot_id == snap_id)
