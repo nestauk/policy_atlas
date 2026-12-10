@@ -43,6 +43,7 @@ from policy_atlas.runtime.task_agent import (
     StubTaskAgentBackend,
     TaskAgentTurnBackend,
 )
+from policy_atlas.stubs.load import load_test_backends
 
 log = structlog.get_logger()
 
@@ -287,7 +288,8 @@ def runner_backends_for(
     if _live():
         _, backends = live_task_agent_and_backends(tracing.get_langfuse())
     else:
-        backends = RunnerBackends()
+        # STUB_PROFILE set: stubs that take recorded time (load tests).
+        backends = load_test_backends() or RunnerBackends()
     return with_ingest_queue(
         backends, engine, ingest_mode=ingest_mode, queue_url=ingest_queue_url
     )
