@@ -28,7 +28,7 @@ def _job(engine: Engine, task_id: uuid.UUID, kind: str) -> uuid.UUID:
     return job_id
 
 
-def test_the_round_trip_drops_the_jobs_of_the_new_kinds_and_keeps_the_others(engine: Engine) -> None:
+def test_the_round_trip_drops_jobs_of_the_new_kinds_and_keeps_the_others(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_id: uuid.UUID | None = None
     try:
