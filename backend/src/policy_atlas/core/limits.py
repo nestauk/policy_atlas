@@ -17,11 +17,14 @@ from __future__ import annotations
 import contextvars
 import os
 import threading
+import time
 from collections import Counter, deque
 from collections.abc import Hashable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Literal
+
+from policy_atlas.core import metrics
 
 #: The model tiers a call is limited by: the route file's text tiers, and embeddings.
 Tier = Literal["fast", "standard", "frontier", "embed"]
@@ -281,10 +284,13 @@ def model_place(tier: Tier | None, task: Hashable) -> Iterator[None]:
         Nothing; the place is held until the block exits.
     """
     limiter = model_limiter(tier) if tier is not None and not _holding.get() else None
-    if limiter is None:
+    if limiter is None or tier is None:
         yield
         return
+    asked_at = time.monotonic()
     with limiter.slot(task):
+        metrics.timing("model_limit.wait_seconds", time.monotonic() - asked_at, tier=tier)
+        metrics.gauge("model_limit.held", limiter.in_flight, tier=tier)
         token = _holding.set(True)
         try:
             yield

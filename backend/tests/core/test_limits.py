@@ -324,3 +324,20 @@ def test_process_slots_count_each_call_against_its_task() -> None:
         assert shared.free == 2
     finally:
         limits.install(limits.Limits())
+
+
+def test_a_call_reports_its_wait_for_a_place_and_the_places_held_by_tier(
+    fast_limit: Callable[[int], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from policy_atlas.core import metrics
+
+    seen: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(metrics, "timing", lambda name, _s, **kw: seen.append((name, kw["tier"])))
+    monkeypatch.setattr(metrics, "gauge", lambda name, _v, **kw: seen.append((name, kw["tier"])))
+    fast_limit(2)
+    _call_once()
+    assert seen == [("model_limit.wait_seconds", "fast"), ("model_limit.held", "fast")]
+
+
+def _call_once() -> None:
+    tracing.traced_attempts(None, name="t", step="screen_abstract", call=lambda: None)
