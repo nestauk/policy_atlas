@@ -781,6 +781,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                 # ponytail: a detached chat thread mid-turn at shutdown can
                 # still lose its tail spans; accepted.
                 langfuse_client.shutdown()
+            otel.shutdown(otel.SHUTDOWN_FLUSH_S)
             posthog_client = getattr(app.state, "posthog", None)
             if posthog_client is not None:
                 try:

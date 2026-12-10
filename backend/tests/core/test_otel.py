@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import ReadableSpan
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import update
 from sqlalchemy.engine import Engine
 from structlog.testing import capture_logs
 
+from policy_atlas.api import dev_issuer
+from policy_atlas.api.app import create_app
 from policy_atlas.api.run_queue import execute_claim, queue_run
+from policy_atlas.api.settings import Settings
 from policy_atlas.core import otel, tracing
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.core.schema import capability_run, deploy_state, worker
@@ -209,3 +217,89 @@ def test_an_api_request_is_a_server_span_named_by_its_route_without_its_query(
     assert span.attributes is not None
     assert span.attributes["http.response.status_code"] == 200
     assert not any("secret" in text for text in _texts(span))
+
+
+@pytest.fixture
+def batched(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[InMemorySpanExporter, list[float]]]:
+    """Tracing whose spans leave only on a flush, and a record of each shutdown call."""
+    monkeypatch.setattr(otel, "_tracing", None)
+    exporter = InMemorySpanExporter()
+    assert otel.configure(BatchSpanProcessor(exporter, schedule_delay_millis=600_000))
+    calls: list[float] = []
+    real_shutdown = otel.shutdown
+
+    def counted(timeout_s: float) -> None:
+        calls.append(timeout_s)
+        real_shutdown(timeout_s)
+
+    monkeypatch.setattr(otel, "shutdown", counted)
+    yield exporter, calls
+
+
+def test_the_api_flushes_its_traces_once_when_it_stops(
+    tmp_path: Path, engine: Engine, batched: tuple[InMemorySpanExporter, list[float]]
+) -> None:
+    del engine
+    exporter, calls = batched
+    settings = Settings(
+        "http://dev-issuer.local",
+        "otel-shutdown-test",
+        None,
+        dev_issuer.init(tmp_path / "issuer"),
+        "http://localhost:5173",
+        os.environ["DATABASE_URL"],
+    )
+    with TestClient(create_app(settings=settings)) as client:
+        assert client.get("/healthz").status_code == 200
+        assert exporter.get_finished_spans() == ()
+
+    assert calls == [otel.SHUTDOWN_FLUSH_S]
+    assert [span.name for span in exporter.get_finished_spans()] == ["HTTP GET /healthz"]
+
+
+def test_the_worker_flushes_its_traces_once_after_its_runs_stop(
+    monkeypatch: pytest.MonkeyPatch, batched: tuple[InMemorySpanExporter, list[float]]
+) -> None:
+    from policy_atlas import worker as worker_main
+    from policy_atlas.runtime import process
+
+    exporter, calls = batched
+    handlers: dict[int, Any] = {}
+
+    class _Worker:
+        worker_id = uuid.uuid4()
+
+        def register(self) -> None:
+            pass
+
+        def start(self) -> None:
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+        def shutdown(self) -> None:
+            # The last span of a run, ended as the run stops at its step end.
+            with otel.run_span(
+                capability_run_id=uuid.uuid4(),
+                task_id=uuid.uuid4(),
+                capability="evidence_search",
+                start_surface="start",
+            ):
+                pass
+            assert calls == []
+
+    runtime = SimpleNamespace(
+        executor=SimpleNamespace(shutdown=lambda wait: None),
+        engine=SimpleNamespace(dispose=lambda: None),
+    )
+    monkeypatch.setattr(worker_main, "load_worker_settings", lambda: SimpleNamespace(release="r"))
+    monkeypatch.setattr(worker_main, "configure_logging", lambda: None)
+    monkeypatch.setattr(
+        worker_main.signal, "signal", lambda signum, handler: handlers.update({signum: handler})
+    )
+    monkeypatch.setattr(process, "build_runtime", lambda settings: runtime)
+    monkeypatch.setattr(process, "build_worker", lambda *args, **kwargs: _Worker())
+    monkeypatch.setattr(tracing, "get_langfuse", lambda: None)
+
+    assert worker_main.main([]) == 0
+
+    assert calls == [otel.SHUTDOWN_FLUSH_S]
+    assert [span.name for span in exporter.get_finished_spans()] == ["run"]

@@ -112,6 +112,14 @@ def configure(processor: SpanProcessor | None = None) -> bool:
     return True
 
 
+#: The flush's share of the stop time. The container has 120 s from the stop
+#: signal. The worker waits at most 90 s for its step ends, so it is done by
+#: 95 s. The API's server closes within 100 s and its step-end wait ends 90 s
+#: after the signal, so it is done by 105 s, which leaves room for Langfuse's
+#: own flush before 120 s.
+SHUTDOWN_FLUSH_S = 5.0
+
+
 def shutdown(timeout_s: float) -> None:
     """Send the spans still waiting, within ``timeout_s`` seconds, then stop tracing.
 
