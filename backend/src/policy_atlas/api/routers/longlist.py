@@ -76,13 +76,15 @@ from policy_atlas.api.routers.common import effective_limits
 from policy_atlas.api.routers.read_models import _readable
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import events, tracing
-from policy_atlas.core.schema import option
+from policy_atlas.core.schema import longlist_result, option
 from policy_atlas.options_scoping.assess.store import latest_assessments
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
 from policy_atlas.options_scoping.shortlist.shortlist_note import (
+    call_note,
     current_places,
+    note_fields,
+    note_request,
     note_stale,
-    write_shortlist_note,
 )
 from policy_atlas.options_scoping.shortlist.shortlist_note_prompt import (
     SHORTLIST_NOTE_PROMPT_VERSION,
@@ -495,16 +497,20 @@ def post_shortlist_note(
 
     Owner only. Only when the note is stale (written against other places,
     or missing beside a proposal); otherwise the shortlist comes back as it
-    is. The note's one writer (:func:`write_shortlist_note`) runs with no
-    changes: it reads the plan's outcomes, the option list and the places,
-    never a document line. History says "Policy Atlas updated the shortlist
-    note".
+    is. The note is written from the plan's outcomes, the option list and
+    the places, never a document line, with no changes. The model call runs
+    between two short transactions and holds no lock or connection: the
+    first reads what the call is sent, the second writes the note only if
+    the places are still the ones it was written for (else the shortlist
+    comes back with its note still stale). History says "Policy Atlas
+    updated the shortlist note".
 
     Raises:
         HTTPException: 404 with no longlist, 409 while a walk runs, 503 when
             the call fails (nothing is written).
     """
-    with engine.begin() as conn:
+
+    def admitted(conn: Connection) -> Any:
         accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True, for_update=True)
         try:
             admit_longlist_action(conn, task_id=task_id)
@@ -513,44 +519,56 @@ def post_shortlist_note(
         result = repository._latest_longlist_row(conn, task_id)
         if result is None:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL)
+        return result
+
+    with engine.begin() as conn:
+        result = admitted(conn)
         plan = repository._scoping_plan_version(conn, task_id, None)
         current_plan = plan[1] if plan is not None else None
         stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
         places = current_places(conn, task_id)
         if not note_stale(stored, places):
             return repository._shortlist_out(stored, current_plan, places)
-        # As the harness does: the stub when the bundle names none.
-        writer = backends.longlist if backends.longlist is not None else StubLonglistBackend()
-        try:
-            with tracing.trace_scope(user_id=user.user_id, session_id=task_id):
-                note = write_shortlist_note(
-                    conn,
-                    task_id,
-                    writer,
-                    outcomes=repository._plan_outcomes(current_plan),
-                )
-        except Exception as exc:
-            log.warning("shortlist.note_failed", task_id=str(task_id), error=type(exc).__name__)
-            raise HTTPException(status_code=503, detail=_NOTE_UNAVAILABLE) from None
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=None,
-            event_type=repository.SHORTLIST_NOTE_UPDATED,
-            payload={
-                "actor": "agent",
-                "note": note,
-                "places": [str(place) for place in places],
-                "prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
-            },
-        )
-        refreshed = repository._latest_longlist_row(conn, task_id)
-        shortlist = (
-            dict(refreshed.shortlist)
-            if refreshed is not None and isinstance(refreshed.shortlist, dict)
-            else {}
-        )
-        return repository._shortlist_out(shortlist, current_plan, places)
+        options, short_places, changes = note_request(conn, task_id, places=places)
+    # As the harness does: the stub when the bundle names none.
+    writer = backends.longlist if backends.longlist is not None else StubLonglistBackend()
+    try:
+        with tracing.trace_scope(user_id=user.user_id, session_id=task_id):
+            note = call_note(
+                writer,
+                task_id,
+                outcomes=repository._plan_outcomes(current_plan),
+                options=options,
+                places=short_places,
+                changes=changes,
+            )
+    except Exception as exc:
+        log.warning("shortlist.note_failed", task_id=str(task_id), error=type(exc).__name__)
+        raise HTTPException(status_code=503, detail=_NOTE_UNAVAILABLE) from None
+    with engine.begin() as conn:
+        result = admitted(conn)
+        stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
+        now_places = current_places(conn, task_id)
+        if now_places == places:
+            stored = {**stored, **note_fields(note, places)}
+            conn.execute(
+                longlist_result.update()
+                .where(longlist_result.c.longlist_result_id == result.longlist_result_id)
+                .values(shortlist=stored)
+            )
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=None,
+                event_type=repository.SHORTLIST_NOTE_UPDATED,
+                payload={
+                    "actor": "agent",
+                    "note": note,
+                    "places": [str(place) for place in places],
+                    "prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
+                },
+            )
+        return repository._shortlist_out(stored, current_plan, now_places)
 
 
 _NOTE_UNAVAILABLE = "The note could not be updated. Try again."
