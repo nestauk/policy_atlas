@@ -18,7 +18,7 @@ connection can wait or sit for ever:
 import os
 from typing import Any
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, make_url
 from sqlalchemy.engine import Engine
 
 #: Seconds a new connection may take to be made.
@@ -56,7 +56,10 @@ def create(url: Any, **kwargs: Any) -> Engine:
     Returns:
         The engine.
     """
-    return create_engine(url, hide_parameters=True, connect_args=session_limits(), **kwargs)
+    # The limits are Postgres settings; another driver (a test's SQLite) refuses them.
+    if make_url(url).get_backend_name() == "postgresql":
+        kwargs.setdefault("connect_args", session_limits())
+    return create_engine(url, hide_parameters=True, **kwargs)
 
 
 def get_engine() -> Engine:
