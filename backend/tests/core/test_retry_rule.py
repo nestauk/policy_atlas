@@ -1,4 +1,9 @@
-"""The one retry rule for model calls: how often a call is sent, and how long it waits."""
+"""The one retry rule for model calls: how often a call is sent, and how long it waits.
+
+The "at most three times" tests cover the call-level layers (the retry layer,
+``call_with_retry``, the per-item retries). The runner's second try of a whole
+step after a timeout is a separate rule and is not counted here.
+"""
 
 from __future__ import annotations
 
@@ -57,7 +62,7 @@ def _traced(
     )
 
 
-def test_a_timed_out_call_is_sent_at_most_three_times_through_call_with_retry() -> None:
+def test_a_timed_out_call_is_sent_at_most_three_times_by_the_call_level_layers() -> None:
     provider = _Provider(_timeout)
 
     outcome = call_with_retry(
@@ -68,7 +73,7 @@ def test_a_timed_out_call_is_sent_at_most_three_times_through_call_with_retry() 
     assert provider.requests == 3
 
 
-def test_a_timed_out_classification_is_sent_at_most_three_times_per_document() -> None:
+def test_a_timed_out_classification_is_sent_at_most_three_times_per_document_in_one_step() -> None:
     class _TimingOut:
         mode = "stub"
 
@@ -129,12 +134,12 @@ def test_a_throttle_obeys_retry_after_up_to_30_seconds() -> None:
     assert waits == [30.0, 30.0, 30.0]
 
 
-def test_the_throttle_waits_end_with_a_shorter_step_timeout() -> None:
+def test_a_step_whose_requests_time_out_sooner_still_gets_90_seconds_of_throttle_waits() -> None:
     waits: list[float] = []
     with pytest.raises(tracing.Throttled):
-        # classify_document's requests time out after 60 s.
+        # classify_document's timeout_s is 60 s: the limit of one request, not of the step.
         _traced(_Provider(_throttle), step="classify_document", waits=waits)
-    assert sum(waits) == pytest.approx(60.0)
+    assert sum(waits) == pytest.approx(tracing.THROTTLE_BUDGET_S)
 
 
 def test_a_person_waiting_gets_the_short_budget() -> None:

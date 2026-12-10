@@ -15,7 +15,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, Future
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
@@ -365,30 +365,17 @@ def person_waiting() -> Iterator[None]:
         _PERSON_WAITING.reset(token)
 
 
-def throttle_budget_s(step: str | None = None) -> float:
+def throttle_budget_s() -> float:
     """Seconds of waiting a throttled call is given in total.
 
-    :data:`THROTTLE_BUDGET_S`, cut to the step's own request timeout when that
-    is shorter (the waits end with the step's timeout), and to
-    :data:`WAITING_BUDGET_S` when a person is waiting.
-
-    Args:
-        step: The model route's step name, or ``None`` for a call that is not
-            a model step (a search, an embedding).
+    :data:`THROTTLE_BUDGET_S`, or :data:`WAITING_BUDGET_S` when a person is
+    waiting. A route step's ``timeout_s`` bounds one request, not the step, so
+    it does not shorten the budget.
 
     Returns:
         The budget in seconds.
     """
-    budget = THROTTLE_BUDGET_S
-    if step is not None:
-        from policy_atlas.core.model_routes import route
-
-        # A name that is not a route step has no timeout of its own.
-        with suppress(RuntimeError):
-            budget = min(budget, route().timeout_for(step))
-    if _PERSON_WAITING.get():
-        budget = min(budget, WAITING_BUDGET_S)
-    return budget
+    return WAITING_BUDGET_S if _PERSON_WAITING.get() else THROTTLE_BUDGET_S
 
 
 class Retries:
@@ -405,8 +392,10 @@ class Retries:
 
     Args:
         name: The call's name, for :class:`Throttled` and the log.
-        step: The model route's step, which may shorten the throttle budget.
-        budget_s: The throttle budget; ``None`` takes :func:`throttle_budget_s`.
+        step: The model route's step, for the metrics.
+        budget_s: The throttle budget: a caller with a real deadline for the
+            whole step or walk passes what is left of it. ``None`` takes
+            :func:`throttle_budget_s`.
         classify: Sorts a failure into a :data:`FailureKind`, or ``None``.
         retry_after: The wait a failure asks for, or ``None``.
         rand: A number in [0, 1); tests pass a fixed one.
@@ -426,7 +415,7 @@ class Retries:
     ) -> None:
         self._name = name
         self._step = step
-        self._budget_s = throttle_budget_s(step) if budget_s is None else budget_s
+        self._budget_s = throttle_budget_s() if budget_s is None else budget_s
         self._classify = classify
         self._retry_after = retry_after
         self._rand = rand
