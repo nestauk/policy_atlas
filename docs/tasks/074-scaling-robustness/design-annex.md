@@ -162,6 +162,17 @@ No new words: the sentences in `conflictSentences` show, as they were always mea
   (the code no longer exists).
 - `user_capacity` keeps its sentence; it now also counts runs that wait.
 
+## Lead's additions after the build of the states (10 December)
+
+- State 3, when the stop itself fails: the notice "The run could not be stopped. Try again."
+- State 4, on the Agent tab (where the run strip steps aside): the trace slot that held Stop
+  shows "Stopping after this step." until the run ends.
+- State 5: the trace shows a stopped run with the idle tone, as the task list does.
+- States 4, 5 and 7 read the run's `stop_requested` and `end_reason` from the server, so they
+  show after a reload and in every tab. State 7 is built when those fields exist.
+- State 15: the product has no in-app announcement banner (the ops announcements are emails),
+  so nothing shows in the app. The operator's email carries the notice.
+
 ## Owner's rulings
 
 1. The status word for a run that waits is "Waiting to start".
