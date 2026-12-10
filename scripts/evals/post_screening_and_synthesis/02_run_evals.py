@@ -1,6 +1,6 @@
 """Step 2: run the post-screening chain on a briefing's own references and grade the report.
 
-Usage (from the repo root; needs DATABASE_URL, OPENAI_API_KEY and, unless
+Usage (from the repo root; needs DATABASE_URL, AWS_BEARER_TOKEN_BEDROCK and, unless
 ``--no-langfuse``, the Langfuse keys in backend/.env):
 
     uv run --project backend --env-file backend/.env \\

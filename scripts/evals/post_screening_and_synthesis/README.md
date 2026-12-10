@@ -58,7 +58,7 @@ An LLM judge compares the generated Policy Atlas report against each ground-trut
 
 TODO: dig into how well this judge is doing!
 
-The judge prompt can be found at `scripts/evals/post_screening_and_synthesis/prompts/judge_v1.txt`
+The judge prompt can be found at `scripts/evals/post_screening_and_synthesis/prompts/judge_v1.txt`. The judge and the ground-truth extraction use the fast tier of the `bedrock` route in `backend/src/policy_atlas/model_routes.toml` (GPT-6 Luna), at medium reasoning effort; each run records the model id in `eval_results.json`.
 
 ## Evaluation metrics
 
@@ -82,7 +82,7 @@ All commands should be run from the repository root.
 ### Prerequisites
 
 - Python dependencies installed via `uv`
-- OpenAI and Langfuse credentials in `backend/.env`
+- Bedrock (`AWS_BEARER_TOKEN_BEDROCK`) and Langfuse credentials in `backend/.env`. Every model call, the pipeline's and the eval's own, goes through Bedrock.
 - Access to the evaluation S3 bucket (`discovery-policy-atlas`), with the AWS command-line tool logged in
 - Local development database
 
@@ -173,7 +173,7 @@ Evaluation runs and model calls are also tracked in Langfuse.
 
 ## TODOs
 
-* Move the judge LLM calls from OpenAI to Bedrock and use a different model family, e.g. an Anthropic model, llama etc
+* Use a different model family for the judge, e.g. an Anthropic model on Bedrock, so it does not share a family with the pipeline
 
 * Detailed error analysis - which facts were not captured by the Policy Atlas synthesis?
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from openai import OpenAI
+from policy_atlas.core.model_routes import ROUTE_FILE, load_route
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     THIN_TEXT_MIN_CHARS,
     parse_and_segment,
@@ -30,8 +31,11 @@ PROMPTS_DIR = ROOT / "prompts"
 # The test set, one row per briefing. The S3 bucket holds the master copy;
 # ``sync_s3.py synthesis download`` puts it here.
 TEST_SET_CSV = ROOT / "inputs" / "POST_test_set.csv"
-# Eval-side model for extraction and judging (decision, 2026-10-21).
-MODEL = "gpt-5.6-luna"
+# The eval's own model calls (extraction and judging) always go through the
+# product's Bedrock route, on its fast tier (the model of the product's Luna-tier
+# steps), whichever route the pipeline under test is set to.
+EVAL_ROUTE = load_route(ROUTE_FILE, "bedrock", os.environ)
+MODEL = EVAL_ROUTE.tiers["fast"]
 # Per-request settings every eval call sends (task 057 moved them off the client).
 # Long timeout for whole-briefing calls; "medium" is the provider default the eval
 # sent before task 056 made every call state its effort.
@@ -213,18 +217,19 @@ def norm_title(title: str | None) -> str:
 
 
 def openai_client() -> OpenAI:
-    """An OpenAI client for the eval's own model calls (extraction and judge).
+    """A client on the Bedrock route for the eval's own calls (extraction and judge).
 
-    ``MODEL`` is an OpenAI model name, so these calls go to OpenAI directly
-    (``OPENAI_API_KEY``) whichever route the pipeline under test uses; on the
-    Bedrock route the name would be rejected. Each call sends ``TIMEOUT_S`` itself,
-    and ``traced_parse`` makes the retries.
+    Built like the product's ``resolve_openai_client``, but on ``EVAL_ROUTE``
+    rather than the selected route: the route's key variable and address, no SDK
+    retries (``traced_parse`` makes them). Each call sends ``TIMEOUT_S`` itself.
+
+    Raises:
+        RuntimeError: If the Bedrock key variable is not set.
     """
-    return OpenAI(
-        api_key=os.environ["OPENAI_API_KEY"],
-        base_url="https://api.openai.com/v1",
-        max_retries=0,
-    )
+    key = os.environ.get(EVAL_ROUTE.api_key_env)
+    if not key:
+        raise RuntimeError(f"synthesis eval requires {EVAL_ROUTE.api_key_env}")
+    return OpenAI(api_key=key, base_url=EVAL_ROUTE.openai_base_url, max_retries=0)
 
 
 def prompt(name: str) -> tuple[str, str]:

@@ -1,6 +1,6 @@
 """Step 0: build ground truth for briefings that are in the test set but not yet in Langfuse.
 
-Usage (from the repo root, with OPENAI_API_KEY and the Langfuse keys in
+Usage (from the repo root, with AWS_BEARER_TOKEN_BEDROCK and the Langfuse keys in
 backend/.env):
 
     uv run --project backend --env-file backend/.env \\
