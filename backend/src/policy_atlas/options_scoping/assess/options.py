@@ -18,10 +18,12 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core.schema import option_assessment
 from policy_atlas.options_scoping.assess.store import listed_assessment_ids
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 
+@short_transactions
 def assess_options_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -30,7 +32,7 @@ def assess_options_scope(
     """Count the run's options by how they ended.
 
     Args:
-        conn: The step's connection.
+        target: The step's database access (or one open connection).
         task_id: The task.
         run_id: This component run.
         context: The assessment run's intent record; it lists the rows.
@@ -39,15 +41,16 @@ def assess_options_scope(
         ``options``, ``assessed`` and ``failed``; ``degrades_walk`` when any
         option failed.
     """
-    del run_id
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
     ids = listed_assessment_ids(context.context)
-    states = list(
-        conn.execute(
-            select(option_assessment.c.state)
-            .where(option_assessment.c.task_id == task_id)
-            .where(option_assessment.c.option_assessment_id.in_(ids))
-        ).scalars()
-    )
+    with io.read() as conn:
+        states = list(
+            conn.execute(
+                select(option_assessment.c.state)
+                .where(option_assessment.c.task_id == task_id)
+                .where(option_assessment.c.option_assessment_id.in_(ids))
+            ).scalars()
+        )
     assessed = sum(1 for state in states if state == "assessed")
     summary: dict[str, Any] = {
         "options": len(ids),

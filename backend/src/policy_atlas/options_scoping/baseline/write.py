@@ -53,6 +53,7 @@ from policy_atlas.options_scoping.reads.repair_prompt import (
 )
 from policy_atlas.options_scoping.reads.write import SummaryJudge, write_sections
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -66,8 +67,9 @@ BASELINE_ARTEFACT_TITLE = "Current policy and where it is heading"
 BASELINE_TEMPLATE = "baseline"
 
 
+@short_transactions
 def baseline_write_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -79,7 +81,9 @@ def baseline_write_scope(
     """Write and store the baseline from the walk's stored papers, drivers and ledger.
 
     Args:
-        conn: The component's connection; every write happens on it.
+        target: The step's database access (or one open connection). The
+            calls run holding no connection; the artefact, the drivers'
+            measures and the ``synthesis_result`` are written with the step's end.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
@@ -95,23 +99,25 @@ def baseline_write_scope(
         RuntimeError: If a paper is missing.
         WriteFailed: If no writer reply held the baseline's sections in order.
     """
-    walk = capability_run_of(conn, run_id)
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    papers = stored_papers(conn, task_id=task_id, capability_run_id=walk)
-    kinds = (*BASELINE_FIRST_PAPERS, BASELINE_LAST_PAPER)
-    missing = [kind for kind in kinds if kind not in papers]
-    if missing:
-        raise RuntimeError(f"the baseline papers {missing} are not stored")
-    drivers = conn.execute(
-        select(baseline_driver)
-        .where(baseline_driver.c.task_id == task_id)
-        .where(baseline_driver.c.capability_run_id == walk)
-        .order_by(baseline_driver.c.position)
-    ).all()
-    entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
-    held = chosen_documents(
-        conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
-    )
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        walk = capability_run_of(conn, run_id)
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        papers = stored_papers(conn, task_id=task_id, capability_run_id=walk)
+        kinds = (*BASELINE_FIRST_PAPERS, BASELINE_LAST_PAPER)
+        missing = [kind for kind in kinds if kind not in papers]
+        if missing:
+            raise RuntimeError(f"the baseline papers {missing} are not stored")
+        drivers = conn.execute(
+            select(baseline_driver)
+            .where(baseline_driver.c.task_id == task_id)
+            .where(baseline_driver.c.capability_run_id == walk)
+            .order_by(baseline_driver.c.position)
+        ).all()
+        entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
+        held = chosen_documents(
+            conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
+        )
     messages = build_baseline_write_messages(
         question=plan.question,
         where=plan.where.text,
@@ -133,7 +139,7 @@ def baseline_write_scope(
         ledger_json=ledger_json(entries),
     )
     result = write_sections(
-        conn,
+        io,
         task_id=task_id,
         capability_run_id=walk,
         title=plan.title.strip() or BASELINE_ARTEFACT_TITLE,
@@ -154,51 +160,54 @@ def baseline_write_scope(
 
     measure_ids = {entry.label: str(entry.row.baseline_measure_id) for entry in entries}
     by_name = {driver.name: driver.baseline_driver_id for driver in drivers}
-    linked = 0
+    links: list[tuple[uuid.UUID, list[str]]] = []
     for link in result.emission.driver_links:
         driver_id = by_name.get(link.driver)
-        if driver_id is None:
-            continue
-        ids = ids_of_labels(measure_ids, link.measures)
-        conn.execute(
-            baseline_driver.update()
-            .where(baseline_driver.c.baseline_driver_id == driver_id)
-            .values(measures=ids)
-        )
-        linked += 1
+        if driver_id is not None:
+            links.append((driver_id, ids_of_labels(measure_ids, link.measures)))
+    linked = len(links)
 
     counts = {
         **result.counts,
         "section_count": len(result.sections),
         "template": BASELINE_TEMPLATE,
     }
-    conn.execute(
-        synthesis_result.insert().values(
-            synthesis_result_id=uuid.uuid4(),
-            task_id=task_id,
-            evidence_scope_id=context.scope_id,
-            run_id=run_id,
-            artefact_id=result.artefact_id,
-            synthesis_provenance={
-                "prompt_versions": {
-                    "writer": BASELINE_WRITE_PROMPT_VERSION,
-                    "repair": WRITTEN_REPAIR_PROMPT_VERSION,
-                    "summary_repair": SUMMARY_REPAIR_PROMPT_VERSION,
-                    "judge": JUDGE_PROMPT_VERSION,
-                },
-                "steps": {
-                    "writer": BASELINE_WRITE_STEP,
-                    "repair": BASELINE_REPAIR_STEP,
-                    "summary_repair": BASELINE_SUMMARY_REPAIR_STEP,
-                },
-                "backend_modes": {"writer": getattr(backend, "mode", "unknown")},
+    result_row = dict(
+        synthesis_result_id=uuid.uuid4(),
+        task_id=task_id,
+        evidence_scope_id=context.scope_id,
+        run_id=run_id,
+        artefact_id=result.artefact_id,
+        synthesis_provenance={
+            "prompt_versions": {
+                "writer": BASELINE_WRITE_PROMPT_VERSION,
+                "repair": WRITTEN_REPAIR_PROMPT_VERSION,
+                "summary_repair": SUMMARY_REPAIR_PROMPT_VERSION,
+                "judge": JUDGE_PROMPT_VERSION,
             },
-            blocks=[section.spec() for section in result.sections],
-            counts=counts,
-            flags={"flagged_sentences": result.counts["flagged"]},
-            created_at=datetime.now(UTC),
-        )
+            "steps": {
+                "writer": BASELINE_WRITE_STEP,
+                "repair": BASELINE_REPAIR_STEP,
+                "summary_repair": BASELINE_SUMMARY_REPAIR_STEP,
+            },
+            "backend_modes": {"writer": getattr(backend, "mode", "unknown")},
+        },
+        blocks=[section.spec() for section in result.sections],
+        counts=counts,
+        flags={"flagged_sentences": result.counts["flagged"]},
+        created_at=datetime.now(UTC),
     )
+
+    def save(conn: Connection) -> None:
+        for driver_id, ids in links:
+            conn.execute(
+                baseline_driver.update()
+                .where(baseline_driver.c.baseline_driver_id == driver_id)
+                .values(measures=ids)
+            )
+        conn.execute(synthesis_result.insert().values(**result_row))
+
+    io.at_end(save)
     summary = {
         "artefact_id": str(result.artefact_id),
         "section_count": len(result.sections),

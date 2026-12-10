@@ -70,6 +70,7 @@ from policy_atlas.options_scoping.reads.analyst import (
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -138,8 +139,9 @@ def core_notes(tools: DocumentTools, option_map: Mapping[str, Any] | None) -> st
     )
 
 
+@short_transactions
 def option_analysts_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -150,7 +152,8 @@ def option_analysts_scope(
     """Write the option's six working papers, storing each as it is finished.
 
     Args:
-        conn: The step's connection (reads only).
+        target: The step's database access (or one open connection); it
+            only reads, in a short transaction before the analysts start.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -167,18 +170,22 @@ def option_analysts_scope(
     Raises:
         RuntimeError: If an analyst fails after the built retries.
     """
-    row = assessment_for_step(conn, task_id=task_id, context=context)
-    walk = capability_run_of(conn, run_id)
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    option = option_row(conn, task_id=task_id, option_id=row.option_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
+        walk = capability_run_of(conn, run_id)
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        option = option_row(conn, task_id=task_id, option_id=row.option_id)
+        held = frozenset(held_documents(conn, task_id=task_id, scope_id=context.scope_id))
+        baseline = baseline_full_text(conn, task_id, cited=False)
     mechanism, _ = search_plan_parts(row.search_plan)
     tools = DocumentTools(
         db=connect,
         task_id=task_id,
-        held=frozenset(held_documents(conn, task_id=task_id, scope_id=context.scope_id)),
+        held=held,
         purpose="analyst",
         step=OPTION_ANALYST_STEP,
         prompt_version=OPTION_ANALYST_PROMPT_VERSION,
@@ -191,7 +198,7 @@ def option_analysts_scope(
         "option": option_text(option),
         "mechanism": mechanism,
         "status": status_text(option),
-        "baseline": baseline_full_text(conn, task_id, cited=False),
+        "baseline": baseline,
         "counts": counts_line(tools.catalogue()["documents"], row.scheme_ledger),
         "ledger_json": ledger_json(row.scheme_ledger),
         "map_json": json.dumps(row.map or {}, ensure_ascii=False, indent=1),

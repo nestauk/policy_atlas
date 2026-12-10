@@ -64,6 +64,7 @@ from policy_atlas.options_scoping.theme.theme_prompt import (
     THEME_DESCRIPTION_MAX,
     THEME_LABEL_MAX,
 )
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -197,8 +198,9 @@ def _option_payload(row: Any) -> dict[str, object]:
     }
 
 
+@short_transactions
 def theme_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -208,7 +210,9 @@ def theme_scope(
     """Group the walk's included options into themes and write them.
 
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (or one open connection). It reads
+            in a short transaction, calls holding no connection, and writes the
+            themes with the step's end.
         task_id: The scoping task.
         run_id: This ``theme`` run.
         context: The walk's intent record.
@@ -222,19 +226,21 @@ def theme_scope(
         ThemeFailure: If the walk has no ``longlist_result`` or the clustering
             fails.
     """
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
-    if result_row is None:
-        raise ThemeFailure("theme: no longlist exists for this walk")
-    rows = list(
-        conn.execute(
-            select(option)
-            .where(option.c.task_id == task_id)
-            .where(option.c.merged_into_option_id.is_(None))
-            .where(option.c.state == "included")
-            .order_by(option.c.created_at, option.c.option_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
+        if result_row is None:
+            raise ThemeFailure("theme: no longlist exists for this walk")
+        rows = list(
+            conn.execute(
+                select(option)
+                .where(option.c.task_id == task_id)
+                .where(option.c.merged_into_option_id.is_(None))
+                .where(option.c.state == "included")
+                .order_by(option.c.created_at, option.c.option_id)
+            )
         )
-    )
     ceiling = theme_ceiling(len(rows))
     try:
         theme_result = (
@@ -289,14 +295,17 @@ def theme_scope(
         "clustering": _engine_stats(theme_result),
         "usage_totals": usage.payload(),
     }
-    conn.execute(
-        longlist_result.update()
-        .where(
-            longlist_result.c.longlist_result_id == result_row.longlist_result_id,
-            longlist_result.c.task_id == task_id,
+    def save(conn: Connection) -> None:
+        conn.execute(
+            longlist_result.update()
+            .where(
+                longlist_result.c.longlist_result_id == result_row.longlist_result_id,
+                longlist_result.c.task_id == task_id,
+            )
+            .values(themes=themes_out, counts=counts, provenance=provenance)
         )
-        .values(themes=themes_out, counts=counts, provenance=provenance)
-    )
+
+    io.at_end(save)
     summary = {"options": len(rows), "themes": len(themes_out), "no_theme": no_theme}
     log.info("theme.done", **summary)
     return summary

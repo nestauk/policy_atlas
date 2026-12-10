@@ -22,6 +22,7 @@ from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
 from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.status.status import mark_status
+from policy_atlas.runtime.step_io import StepIO
 from tests.api.resource_support import api_client
 from tests.api.test_baseline_gate_checkin import _own, _park_at_gate
 from tests.runtime.test_baseline_gate import scoping_plan
@@ -129,7 +130,14 @@ def test_a_correction_is_stored_as_the_users_with_its_old_value_and_reaches_the_
                     updated_at=datetime.now(UTC),
                 )
             )
-            mark_status(conn, task_id=task_id, plan=scoping_plan(), backend=backend)
+            one = StepIO.over_connection(conn, task_id=task_id, run_id=uuid.uuid4())
+            mark_status(
+                one.read,
+                one.write,
+                task_id=task_id,
+                plan=scoping_plan(),
+                backend=backend,
+            )
         [(_step, messages)] = backend.structured_calls
         sent = str(messages[-1]["content"])
         assert '"applies_in": "England and Wales"' in sent

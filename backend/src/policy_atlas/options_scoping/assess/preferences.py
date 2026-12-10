@@ -25,7 +25,6 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul
-from policy_atlas.core.schema import option_assessment
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.assess.inputs import option_row, option_text
 from policy_atlas.options_scoping.assess.preferences_prompt import (
@@ -36,6 +35,7 @@ from policy_atlas.options_scoping.assess.preferences_prompt import (
 )
 from policy_atlas.options_scoping.assess.store import (
     assessment_for_step,
+    set_assessment,
     set_state,
     stored_for_option,
 )
@@ -44,6 +44,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -54,8 +55,9 @@ OPTION_PREFERENCES_STEP = "option_preferences"
 NOT_CHECKED = "Not checked."
 
 
+@short_transactions
 def option_preferences_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -66,7 +68,9 @@ def option_preferences_scope(
     """Check the option against the plan's preferences, store the checks, mark it ``assessed``.
 
     Args:
-        conn: The step's connection; the checks and the state commit with the step.
+        target: The step's database access (or one open connection). The
+            call runs holding no connection; the checks and the state commit
+            with the step's end.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -80,15 +84,18 @@ def option_preferences_scope(
         RuntimeError: If the call fails after its retry.
     """
     del connect
-    row = assessment_for_step(conn, task_id=task_id, context=context)
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        option = option_row(conn, task_id=task_id, option_id=row.option_id)
     _, preferences = _constraint_lists(plan, with_transferability=True)
     usage = UsageAccumulator()
     checks: list[dict[str, Any]] = []
     if preferences:
-        stored = stored_for_option(
-            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-        )
         findings = "\n\n".join(
             [
                 *(str(stored.papers[kind].content) for kind in ("takes", "here")
@@ -98,7 +105,7 @@ def option_preferences_scope(
         )
         messages = build_option_preferences_messages(
             where=plan.where.text,
-            option=option_text(option_row(conn, task_id=task_id, option_id=row.option_id)),
+            option=option_text(option),
             preferences_json=json.dumps(
                 [{"id": p["id"], "preference": p["text"]} for p in preferences],
                 ensure_ascii=False,
@@ -135,15 +142,16 @@ def option_preferences_scope(
                     "reason": scrub_nul(found.reason) if found is not None else NOT_CHECKED,
                 }
             )
-    conn.execute(
-        option_assessment.update()
-        .where(option_assessment.c.task_id == task_id)
-        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
-        .values(preference_checks=checks)
-    )
-    set_state(
-        conn, task_id=task_id, option_assessment_id=row.option_assessment_id, state="assessed"
-    )
+    def save(conn: Connection) -> None:
+        set_assessment(
+            conn, task_id=task_id, option_assessment_id=row.option_assessment_id,
+            preference_checks=checks,
+        )
+        set_state(
+            conn, task_id=task_id, option_assessment_id=row.option_assessment_id, state="assessed"
+        )
+
+    io.at_end(save)
     by_result = {
         result: sum(1 for check in checks if check["result"] == result)
         for result in ("met", "not_met", "cannot_check")

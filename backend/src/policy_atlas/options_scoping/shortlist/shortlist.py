@@ -45,13 +45,17 @@ from policy_atlas.core.prompt_fields import sanitize_prompt_field
 from policy_atlas.core.schema import event_log, longlist_result, option
 from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.longlist.longlist import latest_longlist
+from policy_atlas.options_scoping.longlist.longlist import latest_longlist, saved_by_this_slot
 from policy_atlas.options_scoping.scoping_backend import (
     LONGLIST_JUDGMENT_MODEL,
     LonglistBackend,
 )
 from policy_atlas.options_scoping.shortlist.cards import fit_option_cards, option_cards
-from policy_atlas.options_scoping.shortlist.shortlist_note import write_shortlist_note
+from policy_atlas.options_scoping.shortlist.shortlist_note import (
+    call_note,
+    note_fields,
+    note_request,
+)
 from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
     NONE_LINE,
     SHORTLIST_PROMPT_VERSION,
@@ -62,6 +66,7 @@ from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import RISK_APPETITE_LABELS, ScopingPlan
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -270,8 +275,9 @@ def _input_chars(messages: Sequence[EasyInputMessageParam]) -> int:
     return sum(len(str(message.get("content") or "")) for message in messages)
 
 
+@short_transactions
 def shortlist_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -288,8 +294,15 @@ def shortlist_scope(
     ``{"suggest": true}`` (Suggest more) the picks stay and the call fills up
     to five, or one more at five or above.
 
+    Three short transactions, no connection held through a call: the lost
+    picks are cleared first; the proposal and the note are asked for; then
+    the picks, the note and the ``shortlist.proposed`` event are written
+    together, after checking that the longlist and the places did not change
+    meanwhile. A rerun of the same step slot that finds that last write saved
+    makes no call again.
+
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (or one open connection).
         task_id: The scoping task.
         run_id: This ``shortlist`` run.
         context: The walk's intent record.
@@ -306,29 +319,51 @@ def shortlist_scope(
             the ceiling with every document line cut, the proposal fails its
             checks twice, or the longlist changed while the call ran.
     """
-    plan, plan_version = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        result_row = latest_longlist(conn, task_id=task_id)
+        if result_row is None:
+            raise ShortlistFailure("shortlist: no longlist exists for this task")
+        if saved_by_this_slot(conn, io, result_row.shortlist, "provenance"):
+            return _saved_summary(conn, task_id, result_row.shortlist)
 
-    baseline_text = baseline_short_form(conn, task_id)
+    with io.write() as conn:
+        cleared = _clear_lost_picks(conn, task_id)
+        _settle_named_places(conn, task_id)
 
-    result_row = latest_longlist(conn, task_id=task_id)
-    if result_row is None:
-        raise ShortlistFailure("shortlist: no longlist exists for this task")
-
-    cleared = _clear_lost_picks(conn, task_id)
-    _settle_named_places(conn, task_id)
-
-    rows = list(
-        conn.execute(
-            select(option)
-            .where(option.c.task_id == task_id)
-            .where(option.c.merged_into_option_id.is_(None))
-            .order_by(option.c.created_at, option.c.option_id)
+    suggest = bool(context.context.get("suggest"))
+    with io.read() as conn:
+        plan, plan_version = walk_plan(
+            conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id
         )
-    )
-    included = [row for row in rows if row.state == "included"]
-    kept_rows = sorted(
-        (row for row in rows if row.shortlist_state == "added_by_you"), key=lambda r: r.name
-    )
+        baseline_text = baseline_short_form(conn, task_id)
+        rows = list(
+            conn.execute(
+                select(option)
+                .where(option.c.task_id == task_id)
+                .where(option.c.merged_into_option_id.is_(None))
+                .order_by(option.c.created_at, option.c.option_id)
+            )
+        )
+        included = [row for row in rows if row.state == "included"]
+        kept_rows = sorted(
+            (row for row in rows if row.shortlist_state == "added_by_you"), key=lambda r: r.name
+        )
+        if suggest:
+            candidate_rows = [row for row in included if row.shortlist_state is None]
+        else:
+            candidate_rows = [
+                row
+                for row in included
+                if row.shortlist_state not in ("added_by_you", "set_aside")
+            ]
+        cards = option_cards(
+            conn,
+            task_id=task_id,
+            option_ids=[row.option_id for row in (*candidate_rows, *kept_rows)],
+            today_year=datetime.now(UTC).year,
+        )
+        previous_block = _previous_proposal(conn, task_id)
     set_aside_rows = sorted(
         (row for row in rows if row.shortlist_state == "set_aside"), key=lambda r: r.name
     )
@@ -337,24 +372,11 @@ def shortlist_scope(
         key=lambda r: r.name,
     )
     proposed_rows = [row for row in included if row.shortlist_state == "proposed"]
-
-    suggest = bool(context.context.get("suggest"))
     if suggest:
         places = len(proposed_rows) + len(kept_rows)
         to_fill = PLACES_TARGET - places if places < PLACES_TARGET else 1
-        candidate_rows = [row for row in included if row.shortlist_state is None]
     else:
         to_fill = max(0, PLACES_TARGET - len(kept_rows))
-        candidate_rows = [
-            row for row in included if row.shortlist_state not in ("added_by_you", "set_aside")
-        ]
-
-    cards = option_cards(
-        conn,
-        task_id=task_id,
-        option_ids=[row.option_id for row in (*candidate_rows, *kept_rows)],
-        today_year=datetime.now(UTC).year,
-    )
     candidate_rows = [row for row in candidate_rows if row.option_id in cards]
     to_fill = min(to_fill, len(candidate_rows))
 
@@ -386,7 +408,7 @@ def shortlist_scope(
             )
             or NONE_LINE,
             excluded_block="\n".join(_excluded_line(row) for row in excluded_rows) or NONE_LINE,
-            previous_block=_previous_proposal(conn, task_id),
+            previous_block=previous_block,
             candidates_block=candidates_block,
             cards_cut_note=cards_cut_note,
         )
@@ -446,70 +468,44 @@ def shortlist_scope(
         )
 
     picks = [(candidate_ids[pick.option_id], pick.reason.strip()) for pick in wire.picks]
+    picked = {row.option_id for row, _ in picks}
 
-    # Lock late: the newest row, re-checked, then the one write.
-    newest = conn.execute(
-        select(longlist_result.c.longlist_result_id)
-        .where(longlist_result.c.task_id == task_id)
-        .order_by(
-            longlist_result.c.created_at.desc(), longlist_result.c.longlist_result_id.desc()
-        )
-        .limit(1)
-        .with_for_update()
-    ).scalar_one_or_none()
-    if newest != result_row.longlist_result_id:
-        raise ShortlistFailure("shortlist: longlist changed")
-    picked_ids = [row.option_id for row, _ in picks]
-    still = (
-        {
-            row.option_id: row.shortlist_state
-            for row in conn.execute(
-                select(option.c.option_id, option.c.shortlist_state)
-                .where(option.c.task_id == task_id)
-                .where(option.c.option_id.in_(picked_ids))
-                .where(option.c.state == "included")
-                .where(option.c.merged_into_option_id.is_(None))
+    # The note, from its one writer, before anything is written: the places
+    # as they will stand and this proposal's changes. A failed note leaves
+    # the picks.
+    cleared_places = [] if suggest else [row for row in rows if row.shortlist_state == "proposed"]
+    places_after = [
+        row.option_id
+        for row in sorted(rows, key=lambda r: (r.name, str(r.option_id)))
+        if row.option_id in picked
+        or row.shortlist_state == "added_by_you"
+        or (suggest and row.shortlist_state == "proposed")
+    ]
+    changes: list[dict[str, object]] = [
+        {"option_id": str(row.option_id), "name": row.name, "change": "added", "reason": reason}
+        for row, reason in picks
+    ] + [
+        {"option_id": str(place.option_id), "name": place.name, "change": "removed", "reason": None}
+        for place in cleared_places
+        if place.option_id not in picked
+    ]
+    note: str | None = None
+    try:
+        with io.read() as conn:
+            note_options, note_places, note_changes = note_request(
+                conn, task_id, places=places_after, changes=changes
             )
-        }
-        if picked_ids
-        else {}
-    )
-    if set(still) != set(picked_ids):
-        raise ShortlistFailure("shortlist: longlist changed")
-    # Each pick still has the place the snapshot assumed: none for Suggest
-    # more; for a re-proposal, not the reader's own place nor a set-aside.
-    if any(
-        state is not None if suggest else state in ("added_by_you", "set_aside")
-        for state in still.values()
-    ):
-        raise ShortlistFailure("shortlist: places changed")
+        note = call_note(
+            backend,
+            task_id,
+            outcomes=[outcome.text for outcome in plan.outcomes],
+            options=note_options,
+            places=note_places,
+            changes=note_changes,
+        )
+    except Exception:
+        log.warning("shortlist.note_failed", task_id=str(task_id), exc_info=True)
 
-    now = datetime.now(UTC)
-    # The places a re-proposal clears, for the note's changes.
-    cleared_places = (
-        []
-        if suggest
-        else list(
-            conn.execute(
-                select(option.c.option_id, option.c.name)
-                .where(option.c.task_id == task_id)
-                .where(option.c.shortlist_state == "proposed")
-            )
-        )
-    )
-    if not suggest:
-        conn.execute(
-            option.update()
-            .where(option.c.task_id == task_id)
-            .where(option.c.shortlist_state == "proposed")
-            .values(shortlist_state=None, shortlist_reason=None, updated_at=now)
-        )
-    for row, reason in picks:
-        conn.execute(
-            option.update()
-            .where(option.c.task_id == task_id, option.c.option_id == row.option_id)
-            .values(shortlist_state="proposed", shortlist_reason=reason, updated_at=now)
-        )
     model = LONGLIST_JUDGMENT_MODEL if backend.mode == "live" else "stub"
     provenance = {
         "prompt_version": SHORTLIST_PROMPT_VERSION,
@@ -525,37 +521,132 @@ def shortlist_scope(
         "attempts": attempts,
         "usage": usage,
     }
-    conn.execute(
-        longlist_result.update()
-        .where(
-            longlist_result.c.longlist_result_id == result_row.longlist_result_id,
-            longlist_result.c.task_id == task_id,
-        )
-        .values(shortlist={"provenance": provenance})
-    )
-    # The note, from its one writer: the places as they
-    # now stand and this proposal's changes. A failed note leaves the picks.
-    picked = {row.option_id for row, _ in picks}
-    changes: list[dict[str, object]] = [
-        {"option_id": str(row.option_id), "name": row.name, "change": "added", "reason": reason}
-        for row, reason in picks
-    ] + [
-        {"option_id": str(place.option_id), "name": place.name, "change": "removed", "reason": None}
-        for place in cleared_places
-        if place.option_id not in picked
-    ]
-    try:
-        note: str | None = write_shortlist_note(
+    with io.write() as conn:
+        _check_unchanged(
             conn,
-            task_id,
-            backend,
-            outcomes=[outcome.text for outcome in plan.outcomes],
-            changes=changes,
+            task_id=task_id,
+            longlist_result_id=result_row.longlist_result_id,
+            picked=picked,
+            suggest=suggest,
         )
-    except Exception:
-        log.warning("shortlist.note_failed", task_id=str(task_id), exc_info=True)
-        note = None
-    current_places = list(
+        now = datetime.now(UTC)
+        if not suggest:
+            conn.execute(
+                option.update()
+                .where(option.c.task_id == task_id)
+                .where(option.c.shortlist_state == "proposed")
+                .values(shortlist_state=None, shortlist_reason=None, updated_at=now)
+            )
+        for row, reason in picks:
+            conn.execute(
+                option.update()
+                .where(option.c.task_id == task_id, option.c.option_id == row.option_id)
+                .values(shortlist_state="proposed", shortlist_reason=reason, updated_at=now)
+            )
+        shortlist: dict[str, Any] = {"provenance": provenance}
+        if note is not None:
+            shortlist.update(note_fields(note, places_after))
+        conn.execute(
+            longlist_result.update()
+            .where(
+                longlist_result.c.longlist_result_id == result_row.longlist_result_id,
+                longlist_result.c.task_id == task_id,
+            )
+            .values(shortlist=shortlist)
+        )
+        current = _current_places(conn, task_id)
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            event_type=SHORTLIST_PROPOSED,
+            payload={
+                "actor": "agent",
+                "places": [
+                    {
+                        "option_id": str(place.option_id),
+                        "name": place.name,
+                        "state": place.shortlist_state,
+                        "reason": place.shortlist_reason,
+                    }
+                    for place in current
+                ],
+                "note": note,
+                "appetite": plan.risk_appetite,
+                "plan_version": plan_version,
+                "prompt_version": SHORTLIST_PROMPT_VERSION,
+                "model": model,
+                "run_id": str(run_id),
+            },
+        )
+    # The runner writes ``component`` into the ``component.completed`` payload
+    # itself (and logs it as a keyword), so the summary must not carry it.
+    summary = {
+        "filled": len(picks),
+        "kept": len(kept_rows),
+        # The shortlist after the step (the reader's places, the picks and,
+        # for Suggest more, the earlier picks that stay): the run page's count.
+        "shortlisted": len(current),
+        "set_aside": len(set_aside_rows),
+        "cleared": cleared,
+        **_usage_summary(provenance),
+    }
+    log.info("shortlist.done", **summary)
+    return summary
+
+
+def _check_unchanged(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    longlist_result_id: uuid.UUID,
+    picked: set[uuid.UUID],
+    suggest: bool,
+) -> None:
+    """Lock the newest longlist row and check nothing the proposal read has moved.
+
+    Raises:
+        ShortlistFailure: The longlist or a pick's place changed while the calls ran.
+    """
+    newest = conn.execute(
+        select(longlist_result.c.longlist_result_id)
+        .where(longlist_result.c.task_id == task_id)
+        .order_by(
+            longlist_result.c.created_at.desc(), longlist_result.c.longlist_result_id.desc()
+        )
+        .limit(1)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if newest != longlist_result_id:
+        raise ShortlistFailure("shortlist: longlist changed")
+    still = (
+        {
+            row.option_id: row.shortlist_state
+            for row in conn.execute(
+                select(option.c.option_id, option.c.shortlist_state)
+                .where(option.c.task_id == task_id)
+                .where(option.c.option_id.in_(list(picked)))
+                .where(option.c.state == "included")
+                .where(option.c.merged_into_option_id.is_(None))
+            )
+        }
+        if picked
+        else {}
+    )
+    if set(still) != picked:
+        raise ShortlistFailure("shortlist: longlist changed")
+    # Each pick still has the place the snapshot assumed: none for Suggest
+    # more; for a re-proposal, not the reader's own place nor a set-aside.
+    if any(
+        state is not None if suggest else state in ("added_by_you", "set_aside")
+        for state in still.values()
+    ):
+        raise ShortlistFailure("shortlist: places changed")
+
+
+def _current_places(conn: Connection, task_id: uuid.UUID) -> list[Any]:
+    """The options holding a place now, with their state and reason."""
+    return list(
         conn.execute(
             select(
                 option.c.option_id,
@@ -569,46 +660,25 @@ def shortlist_scope(
             .order_by(option.c.shortlist_state, option.c.name)
         )
     )
-    events.append(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        event_type=SHORTLIST_PROPOSED,
-        payload={
-            "actor": "agent",
-            "places": [
-                {
-                    "option_id": str(place.option_id),
-                    "name": place.name,
-                    "state": place.shortlist_state,
-                    "reason": place.shortlist_reason,
-                }
-                for place in current_places
-            ],
-            "note": note,
-            "appetite": plan.risk_appetite,
-            "plan_version": plan_version,
-            "prompt_version": SHORTLIST_PROMPT_VERSION,
-            "model": model,
-            "run_id": str(run_id),
-        },
-    )
-    # The runner writes ``component`` into the ``component.completed`` payload
-    # itself (and logs it as a keyword), so the summary must not carry it.
-    summary = {
-        "filled": len(picks),
-        "kept": len(kept_rows),
-        # The shortlist after the step (the reader's places, the picks and,
-        # for Suggest more, the earlier picks that stay): the run page's count.
-        "shortlisted": len(current_places),
-        "set_aside": len(set_aside_rows),
-        "cleared": cleared,
-        "input_chars": input_chars,
-        "document_lines_cut": lines_cut,
-        "attempts": attempts,
-        "input_tokens": sum(entry["input_tokens"] for entry in usage),
-        "output_tokens": sum(entry["output_tokens"] for entry in usage),
-    }
-    log.info("shortlist.done", **summary)
-    return summary
 
+
+def _usage_summary(provenance: Mapping[str, Any]) -> dict[str, Any]:
+    usage = [entry for entry in provenance.get("usage") or [] if isinstance(entry, Mapping)]
+    return {
+        "input_chars": provenance.get("input_chars", 0),
+        "document_lines_cut": provenance.get("document_lines_cut", 0),
+        "attempts": provenance.get("attempts", 0),
+        "input_tokens": sum(int(entry.get("input_tokens") or 0) for entry in usage),
+        "output_tokens": sum(int(entry.get("output_tokens") or 0) for entry in usage),
+    }
+
+
+def _saved_summary(
+    conn: Connection, task_id: uuid.UUID, shortlist: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The summary of a proposal this step slot already saved (a stop came before its end)."""
+    provenance = shortlist.get("provenance") or {}
+    return {
+        "shortlisted": len(_current_places(conn, task_id)),
+        **_usage_summary(provenance if isinstance(provenance, Mapping) else {}),
+    }

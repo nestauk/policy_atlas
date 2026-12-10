@@ -27,9 +27,9 @@ import json
 import re
 import threading
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
@@ -82,6 +82,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -453,8 +454,9 @@ def _stored_paper_wire(row: Any) -> AnalystPaperWire:
     return wire.model_validate({**fields, "paper_markdown": row.content})
 
 
+@short_transactions
 def baseline_analysts_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -464,16 +466,19 @@ def baseline_analysts_scope(
 ) -> dict[str, Any]:
     """Write the baseline's five working papers and store what they correct and list.
 
+    No database connection is held while an analyst works: the analysts'
+    line reads and each finished paper (with what code applies from it)
+    commit in short transactions of their own, so they outlast a failure of
+    the step, and a rerun applies and writes only what is missing.
+
     Args:
-        conn: The component's connection.
+        target: The step's database access (or one open connection).
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
         backend: The reads model seam.
-        connect: Opens one short committed transaction. Given, the analysts'
-            line reads and each finished paper (with what code applies from
-            it) commit on their own, so they outlast a failure of the step.
-            ``None`` writes everything on ``conn``.
+        connect: Opens one short committed transaction; ``None`` uses the
+            step's own short writes.
 
     Returns:
         Counts: ``papers`` (stored for the walk), ``written`` (made now),
@@ -483,14 +488,20 @@ def baseline_analysts_scope(
     Raises:
         RuntimeError: If an analyst fails after the built retries.
     """
-    walk = capability_run_of(conn, run_id)
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    held = chosen_documents(
-        conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    write: Callable[[], AbstractContextManager[Connection]] = (
+        connect if connect is not None else io.write
     )
-    stored = stored_papers(conn, task_id=task_id, capability_run_id=walk)
+    with io.read() as conn:
+        walk = capability_run_of(conn, run_id)
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        held = chosen_documents(
+            conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
+        )
+        stored = stored_papers(conn, task_id=task_id, capability_run_id=walk)
+        entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
     tools = DocumentTools(
-        db=conn if connect is None else connect,
+        db=write,
         task_id=task_id,
         held=frozenset(held),
         purpose="analyst",
@@ -498,7 +509,6 @@ def baseline_analysts_scope(
         prompt_version=BASELINE_ANALYST_PROMPT_VERSION,
         capability_run_id=walk,
     )
-    entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
     counts_line, catalogue = _catalogue_lines(tools)
     today = date.today().isoformat()
     lock = threading.Lock()
@@ -506,9 +516,6 @@ def baseline_analysts_scope(
     made: dict[str, AnalystResult] = {}
     corrections: dict[str, int] = {}
     powers = drivers = 0
-
-    def write() -> AbstractContextManager[Connection]:
-        return connect() if connect is not None else nullcontext(conn)
 
     def keep(kind: str, paper_id: uuid.UUID, paper: AnalystPaperWire, db: Connection) -> None:
         nonlocal corrections, powers, drivers
@@ -587,7 +594,8 @@ def baseline_analysts_scope(
         }
         texts.update({kind: made_result.paper.paper_markdown for kind, made_result in made.items()})
         # Briefed with the ledger as the in_place paper corrected it, as a rerun would be.
-        entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
+        with io.read() as conn:
+            entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
         analyse(
             BASELINE_LAST_PAPER,
             brief(BASELINE_LAST_PAPER, papers_text(texts, BASELINE_FIRST_PAPERS)),

@@ -148,6 +148,66 @@ def bounded_note(text: str) -> str:
     return f"{cut}…"
 
 
+def note_request(
+    conn: Connection,
+    task_id: uuid.UUID,
+    *,
+    places: Sequence[uuid.UUID],
+    changes: Sequence[Mapping[str, object]] = (),
+) -> tuple[list[dict[str, object]], list[str], list[dict[str, object]]]:
+    """Read what the note call is sent: the option list, the places and the changes.
+
+    Args:
+        conn: Open connection (reads only).
+        task_id: The options-scoping task.
+        places: The options on the shortlist the note is written for.
+        changes: The proposal's changes (``option_id``, ``name``, ``change``:
+            ``added`` | ``removed``, ``reason``); none on a refresh.
+
+    Returns:
+        ``(options, places, changes)`` with short ids, as :func:`call_note` takes them.
+    """
+    options, short_places, short = _note_inputs(conn, task_id, places)
+    data_changes: list[dict[str, object]] = [
+        {
+            "id": short.get(uuid.UUID(str(change["option_id"])), str(change["option_id"])),
+            "name": change.get("name"),
+            "change": change.get("change"),
+            "reason": change.get("reason"),
+        }
+        for change in changes
+    ]
+    return options, short_places, data_changes
+
+
+def call_note(
+    backend: LonglistBackend,
+    task_id: uuid.UUID,
+    *,
+    outcomes: Sequence[str],
+    options: list[dict[str, object]],
+    places: list[str],
+    changes: list[dict[str, object]],
+) -> str:
+    """The note call on inputs already read; returns the note, links taken out and bounded."""
+    wire, _usage = backend.shortlist_note(
+        outcomes=list(outcomes), options=options, places=places, changes=changes
+    )
+    unlinked = without_links(wire.note)
+    if unlinked != " ".join(wire.note.split()):
+        log.warning("shortlist.note_link_removed", task_id=str(task_id))
+    return bounded_note(unlinked)
+
+
+def note_fields(note: str, places: Sequence[uuid.UUID]) -> dict[str, Any]:
+    """What a note adds to ``longlist_result.shortlist``, beside what is there."""
+    return {
+        "note": note,
+        "places_at": [str(place) for place in places],
+        "note_prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
+    }
+
+
 def write_shortlist_note(
     conn: Connection,
     task_id: uuid.UUID,
@@ -189,34 +249,17 @@ def write_shortlist_note(
     if row is None:
         raise LookupError(f"no longlist for task {task_id}")
     places = current_places(conn, task_id)
-    options, short_places, short = _note_inputs(conn, task_id, places)
-    data_changes = [
-        {
-            "id": short.get(uuid.UUID(str(change["option_id"])), str(change["option_id"])),
-            "name": change.get("name"),
-            "change": change.get("change"),
-            "reason": change.get("reason"),
-        }
-        for change in changes
-    ]
-    wire, _usage = backend.shortlist_note(
-        outcomes=list(outcomes), options=options, places=short_places, changes=data_changes
+    options, short_places, data_changes = note_request(
+        conn, task_id, places=places, changes=changes
     )
-    unlinked = without_links(wire.note)
-    if unlinked != " ".join(wire.note.split()):
-        log.warning("shortlist.note_link_removed", task_id=str(task_id))
-    note = bounded_note(unlinked)
+    note = call_note(
+        backend, task_id, outcomes=outcomes, options=options, places=short_places,
+        changes=data_changes,
+    )
     stored = dict(row.shortlist) if isinstance(row.shortlist, Mapping) else {}
     conn.execute(
         longlist_result.update()
         .where(longlist_result.c.longlist_result_id == row.longlist_result_id)
-        .values(
-            shortlist={
-                **stored,
-                "note": note,
-                "places_at": [str(place) for place in places],
-                "note_prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
-            }
-        )
+        .values(shortlist={**stored, **note_fields(note, places)})
     )
     return note

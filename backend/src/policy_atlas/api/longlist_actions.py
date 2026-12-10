@@ -481,17 +481,21 @@ def _mark_added_status(
     plan_row: dict[str, Any],
     backends: RunnerBackends,
 ) -> None:
-    """Mark an added option against the baseline's measures; a failure leaves it unmarked."""
+    """Mark an added option against the baseline's measures; a failure leaves it unmarked.
+
+    No transaction stays open through the model call: the inputs are read on
+    one short connection and the mark is written in one short transaction.
+    """
     try:
         plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, plan_row["payload"]))
-        with engine.begin() as conn:
-            mark_status(
-                conn,
-                task_id=task_id,
-                plan=plan,
-                backend=backends.reads or StubReadsBackend(),
-                option_ids=[option_id],
-            )
+        mark_status(
+            engine.connect,
+            engine.begin,
+            task_id=task_id,
+            plan=plan,
+            backend=backends.reads or StubReadsBackend(),
+            option_ids=[option_id],
+        )
     except Exception:  # noqa: BLE001 - the option stands without a status
         log.warning("option.status_failed", task_id=str(task_id), option_id=str(option_id))
 
