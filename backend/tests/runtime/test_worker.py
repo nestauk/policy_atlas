@@ -280,6 +280,10 @@ def test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run(
     workers = [_worker(engine, ceiling=2) for _ in range(4)]
     try:
         for _ in range(100):
+            # Each worker stays live however long the loop takes under load: a
+            # lapsed lease would stop its claims counting toward the ceiling.
+            for each in workers:
+                each.heartbeat()
             waiting = [_queue(engine, quiet_queue) for _ in range(3)]
             barrier = threading.Barrier(len(workers))
             taken: list[Claim | None] = [None] * len(workers)

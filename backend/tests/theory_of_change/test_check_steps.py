@@ -801,6 +801,10 @@ def test_an_os_longlist_and_a_toc_check_join_side_by_side(
     thread.start()
     toc_task = _run(engine, cleanup, StubTocBackend())
     thread.join(timeout=120)
+    alive = thread.is_alive()
+    # Never clean up under a live walk: wait for it to end first.
+    thread.join()
+    assert not alive
     assert outcomes["os"].status == "succeeded"
     assert _summary(engine, os_task, "option_searches")["failed"] == 0
     assert _summary(engine, toc_task, "toc_item_searches")["failed"] == 0

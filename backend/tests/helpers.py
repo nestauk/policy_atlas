@@ -431,16 +431,23 @@ def profile_vetted_out(
     return cast("dict[str, Any]", summary["profiles"][profile_id]["vetted_out"])
 
 
-def delete_task_data(conn: Connection, task_id: uuid.UUID) -> None:
+def delete_task_data(conn: Connection, task_id: uuid.UUID, *, lock_timeout: str = "60s") -> None:
     """Delete every row belonging to a task, FK-ordered.
 
     Used by tests that must genuinely commit (e.g. commit-survival) and then clean up,
-    since the rolled-back ``conn`` fixture can't isolate committed rows.
+    since the rolled-back ``conn`` fixture can't isolate committed rows. A cleanup that
+    waits on a walk still running fails after ``lock_timeout`` instead of hanging (the
+    walk may itself wait on a row the cleanup already deleted).
 
     Args:
-        conn: Open database connection.
+        conn: Open database connection, inside a transaction.
         task_id: Task whose rows to remove.
+        lock_timeout: Longest wait for any one lock (a Postgres interval).
+
+    Raises:
+        sqlalchemy.exc.OperationalError: A lock was not granted in time.
     """
+    conn.execute(text("SELECT set_config('lock_timeout', :wait, true)"), {"wait": lock_timeout})
     from policy_atlas.core.schema import (
         addressable_unit,
         annotation,

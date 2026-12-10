@@ -980,6 +980,7 @@ def test_component_started_commits_before_the_component_transaction(
     release = threading.Event()
     outcomes: list[Any] = []
     failures: list[BaseException] = []
+    worker: threading.Thread | None = None
 
     def blocking_harness(
         conn: Connection,
@@ -1022,7 +1023,10 @@ def test_component_started_commits_before_the_component_transaction(
         ]
         release.set()
         worker.join(timeout=2)
-        assert not worker.is_alive()
+        alive = worker.is_alive()
+        # Never clean up under a live walk: wait for it to end first.
+        worker.join()
+        assert not alive
         assert failures == []
         assert outcomes[0].status == "succeeded"
         with engine.connect() as conn:
@@ -1037,6 +1041,8 @@ def test_component_started_commits_before_the_component_transaction(
         assert payload == {"component": "acquire", "sources_added": 1}
     finally:
         release.set()
+        if worker is not None:
+            worker.join()  # never clean up under a live walk
         _cleanup(engine, task_id)
 
 
