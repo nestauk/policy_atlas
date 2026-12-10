@@ -28,6 +28,7 @@ DISCOVERY_EFFORT = route().effort_for("characterise_discover")
 # flagged in verification.md; the nano-class pin was plan-gate detail, not contract.
 ASSIGNMENT_MODEL = route().model_for("characterise_assign")
 ASSIGNMENT_EFFORT = route().effort_for("characterise_assign")
+THEME_GROUPING_MAX_OUTPUT_TOKENS = 6_700
 BATCH_SIZE = 40
 MAX_CONCURRENT_BATCHES = 4
 DISCOVERY_RETRY_CAP = 1
@@ -379,6 +380,7 @@ class OpenAIThemeGroupingBackend:
             effort=DISCOVERY_EFFORT,
             prompt_cache=cache_mode_for("characterise_discover"),
             timeout_s=route().timeout_for("characterise_discover"),
+            max_output_tokens=THEME_GROUPING_MAX_OUTPUT_TOKENS,
         )
         return (
             [
@@ -425,6 +427,7 @@ class OpenAIThemeGroupingBackend:
             effort=ASSIGNMENT_EFFORT,
             prompt_cache=cache_mode_for("characterise_assign"),
             timeout_s=route().timeout_for("characterise_assign"),
+            max_output_tokens=THEME_GROUPING_MAX_OUTPUT_TOKENS,
         )
 
         assignments: dict[str, str] = {}

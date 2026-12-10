@@ -151,12 +151,14 @@ CASE_STUDIES_MODEL = route().model_for("synthesise_write_case_studies")
 # The matching prompts live in section_prompt.py.
 MRS_NOTE_MODEL = route().model_for("synthesise_write_source_note")
 FULL_REPORT_INTRO_MODEL = route().model_for("synthesise_write_intro")
+#: The output cap every synthesis request sends, at each step.
+SYNTHESIS_MAX_OUTPUT_TOKENS = 4_800
 
 
 def _step_kwargs(step: str) -> dict[str, Any]:
-    """Return the model, reasoning effort and request timeout for one synthesis call site.
+    """Return the model, reasoning effort, request timeout and output cap for one call site.
 
-    All three come from the route file.
+    The first three come from the route file; the cap is ``SYNTHESIS_MAX_OUTPUT_TOKENS``.
 
     Args:
         step: A step name from the route file's ``[steps]`` table.
@@ -164,12 +166,15 @@ def _step_kwargs(step: str) -> dict[str, Any]:
     Returns:
         Request keyword arguments for the model-call module.
     """
-    return openai_kwargs(
-        route().model_for(step),
-        effort=route().effort_for(step),
-        prompt_cache=cache_mode_for(step),
-        timeout_s=route().timeout_for(step),
-    )
+    return {
+        **openai_kwargs(
+            route().model_for(step),
+            effort=route().effort_for(step),
+            prompt_cache=cache_mode_for(step),
+            timeout_s=route().timeout_for(step),
+        ),
+        "max_output_tokens": SYNTHESIS_MAX_OUTPUT_TOKENS,
+    }
 
 
 def _cache_messages(step: str, messages: list[Any]) -> list[Any]:
@@ -202,7 +207,8 @@ def _parse_step[T: BaseModel](
 ) -> UsageResult[T]:
     """Run one structured-output call for a synthesis step.
 
-    The model, effort, prompt-cache mode and timeout all come from the step;
+    The model, effort, prompt-cache mode and timeout all come from the step, the
+    output cap from ``SYNTHESIS_MAX_OUTPUT_TOKENS``;
     :func:`parse_structured` applies the cache breakpoint itself.
 
     Args:
@@ -226,6 +232,7 @@ def _parse_step[T: BaseModel](
         effort=route().effort_for(step),
         prompt_cache=cache_mode_for(step),
         timeout_s=route().timeout_for(step),
+        max_output_tokens=SYNTHESIS_MAX_OUTPUT_TOKENS,
     )
 
 # Read-path ceiling for section titles (artefacts minted before the 60-character

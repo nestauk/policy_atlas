@@ -41,6 +41,7 @@ ENVELOPE_VERSION = "synthesis_envelope_v2"
 JUDGE_MODEL = route().model_for("judge_grounding")
 JUDGE_EFFORT = route().effort_for("judge_grounding")
 JUDGE_CACHE = cache_mode_for("judge_grounding")
+JUDGE_MAX_OUTPUT_TOKENS = 5_800
 
 VERDICTS = ("tier_1", "tier_2", "tier_3", "tier_4", "unsupported_mis_cited")
 
@@ -336,6 +337,7 @@ class OpenAIGroundingJudgeBackend:
             effort=JUDGE_EFFORT,
             prompt_cache=JUDGE_CACHE,
             timeout_s=route().timeout_for("judge_grounding"),
+            max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS,
         )
 
     def judge_block(self, envelope: dict[str, Any]) -> UsageResult[JudgeResponseWire]:

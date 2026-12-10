@@ -367,6 +367,7 @@ def test_step_kwargs_send_the_steps_model_and_effort() -> None:
         "model": route().model_for("synthesise_section_turn"),
         "reasoning": {"effort": "low"},
         "timeout": route().timeout_for("synthesise_section_turn"),
+        "max_output_tokens": sb.SYNTHESIS_MAX_OUTPUT_TOKENS,
     }
     # A "breakpoint" step also sends the body that turns the provider's own storing off.
     assert sb._step_kwargs("synthesise_write_source_note") == {
@@ -374,6 +375,7 @@ def test_step_kwargs_send_the_steps_model_and_effort() -> None:
         "reasoning": {"effort": "medium"},
         "timeout": route().timeout_for("synthesise_write_source_note"),
         "extra_body": {"prompt_cache_options": {"mode": "explicit"}},
+        "max_output_tokens": sb.SYNTHESIS_MAX_OUTPUT_TOKENS,
     }
 
 
@@ -1252,6 +1254,65 @@ def test_run_section_loop_without_the_stream_method_uses_the_forced_tool() -> No
     assert claims is not None
     assert claims.prose == "Forced."
     assert result["turn_cap_hit"] is True
+
+
+def test_a_structured_step_at_the_cap_fails_as_a_cut_answer_logged_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy_atlas.core.openai_client import AnswerCutOff
+    from policy_atlas.evidence_search.synthesis import synthesis_backend as sb
+    from policy_atlas.evidence_search.synthesis.synthesis_backend import (
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    )
+
+    client = FakeResponsesClient(cut_off_response('{"note": "Half'))
+    backend = _streaming_backend(client)
+    monkeypatch.setattr(sb, "resolve_openai_client", lambda *_args, **_kwargs: client)
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff):
+        backend.write_source_note({"title": "Housing First evaluation"})
+    assert [call["max_output_tokens"] for call in client.calls] == [SYNTHESIS_MAX_OUTPUT_TOKENS]
+    assert [entry["event"] for entry in logs].count("model_call.at_cap") == 1
+
+
+def test_a_tool_turn_at_the_cap_is_a_malformed_emission_logged_once() -> None:
+    from policy_atlas.evidence_search.synthesis.synthesis_backend import (
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    )
+    from policy_atlas.evidence_search.synthesis.synthesis_tools import MalformedEmissionError
+
+    client = FakeResponsesClient(cut_off_response(""))
+    backend = _streaming_backend(client)
+
+    with capture_logs() as logs, pytest.raises(MalformedEmissionError):
+        backend.section_turn(_seed(), [], force_emit=True)
+    assert [call["max_output_tokens"] for call in client.calls] == [SYNTHESIS_MAX_OUTPUT_TOKENS]
+    assert [entry["event"] for entry in logs].count("model_call.at_cap") == 1
+
+
+def test_a_stream_at_the_cap_falls_back_and_a_fallback_at_the_cap_fails_as_a_cut_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy_atlas.core.openai_client import AnswerCutOff
+    from policy_atlas.evidence_search.synthesis import synthesis_backend as sb
+    from policy_atlas.evidence_search.synthesis.synthesis_backend import (
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    )
+
+    client = FakeResponsesClient(
+        text_stream_events(['{"intro": "Half'], ending="incomplete"),
+        cut_off_response('{"intro": "Half'),
+    )
+    backend = _streaming_backend(client)
+    monkeypatch.setattr(sb, "resolve_openai_client", lambda *_args, **_kwargs: client)
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff):
+        backend.write_full_report_intro_stream({"intent": "I", "sections": []}, index=1)
+    assert [call["max_output_tokens"] for call in client.calls] == [
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    ]
+    assert [entry["event"] for entry in logs].count("model_call.at_cap") == 2
 
 
 def test_a_section_turn_cut_off_at_the_token_limit_is_a_malformed_emission_not_retried() -> None:

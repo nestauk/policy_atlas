@@ -83,10 +83,10 @@ OUTPUT_CAPS: dict[str, int | None] = {
     "theory_of_change.plausibility_prompt.PLAUSIBILITY_MAX_OUTPUT_TOKENS": 4_000,
     "theory_of_change.report_prompt.TOC_REPORT_MAX_OUTPUT_TOKENS": 12_000,
     "theory_of_change.review_prompt.TOC_REVIEW_MAX_OUTPUT_TOKENS": 8_000,
-    # Sites that set no cap today: the provider's default applies.
-    "evidence_search.synthesis.synthesis_backend": None,
-    "evidence_search.corpus.ranking": None,
-    "evidence_search.synthesis.grounding_judge": None,
+    # A site that sets no cap: the provider's default applies.
+    "evidence_search.synthesis.synthesis_backend.SYNTHESIS_MAX_OUTPUT_TOKENS": 4_800,
+    "evidence_search.corpus.ranking.RERANK_MAX_OUTPUT_TOKENS": 6_100,
+    "evidence_search.synthesis.grounding_judge.JUDGE_MAX_OUTPUT_TOKENS": 5_800,
     "evidence_search.group.group_clustering": None,
-    "evidence_search.corpus.theme_grouping": None,
+    "evidence_search.corpus.theme_grouping.THEME_GROUPING_MAX_OUTPUT_TOKENS": 6_700,
 }
