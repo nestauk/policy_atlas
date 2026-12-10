@@ -904,7 +904,15 @@ def test_jumpbox_networking_is_deny_by_default_and_database_scoped():
 
 def test_staging_uses_nat_without_interface_endpoints():
     assert NETWORK_STACK.ssm_connectivity.mode is SsmConnectivityMode.NAT
-    assert not _resources(TEMPLATES["network"], "AWS::EC2::VPCEndpoint")
+    endpoints = [
+        resource["Properties"]
+        for _, resource in _resources(TEMPLATES["network"], "AWS::EC2::VPCEndpoint")
+    ]
+    # Only the free S3 gateway endpoint, routed from the private subnets.
+    assert len(endpoints) == 1
+    assert endpoints[0]["VpcEndpointType"] == "Gateway"
+    assert "s3" in json.dumps(endpoints[0]["ServiceName"])
+    assert len(endpoints[0]["RouteTableIds"]) == NETWORK_CONFIG["azs"]
     assert not _resources(TEMPLATES["database"], "AWS::EC2::VPCEndpoint")
 
 
@@ -923,7 +931,12 @@ def test_network_stack_owns_endpoints_when_configured():
     template = Template.from_stack(stack).to_json()
     assert stack.ssm_connectivity.mode is SsmConnectivityMode.INTERFACE_ENDPOINTS
     assert stack.ssm_endpoints is not None
-    assert len(_resources(template, "AWS::EC2::VPCEndpoint")) == 2
+    interface_endpoints = [
+        resource
+        for _, resource in _resources(template, "AWS::EC2::VPCEndpoint")
+        if resource["Properties"].get("VpcEndpointType") == "Interface"
+    ]
+    assert len(interface_endpoints) == 2
 
 
 def test_production_database_imports_only_the_network_managed_node_group():
@@ -949,7 +962,12 @@ def test_production_database_imports_only_the_network_managed_node_group():
     app.synth()
     network_template = Template.from_stack(network_stack).to_json()
     database_template = Template.from_stack(database_stack).to_json()
-    assert len(_resources(network_template, "AWS::EC2::VPCEndpoint")) == 2
+    interface_endpoints = [
+        resource
+        for _, resource in _resources(network_template, "AWS::EC2::VPCEndpoint")
+        if resource["Properties"].get("VpcEndpointType") == "Interface"
+    ]
+    assert len(interface_endpoints) == 2
     assert not _resources(database_template, "AWS::EC2::VPCEndpoint")
 
     _, instance = next(
@@ -1166,6 +1184,12 @@ def test_aurora_cluster_is_encrypted_guarded_and_backed_up():
     assert properties["StorageEncrypted"] is True
     assert properties["DeletionProtection"] is True
     assert properties["BackupRetentionPeriod"] == 7
+
+
+def test_aurora_engine_pin_matches_the_live_version():
+    # Read from both accounts with `aws rds describe-db-clusters`.
+    _, cluster = _resources(TEMPLATES["database"], "AWS::RDS::DBCluster")[0]
+    assert cluster["Properties"]["EngineVersion"] == "17.9"
 
 
 def test_production_aurora_cluster_keeps_35_days_of_backups():

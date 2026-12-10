@@ -65,7 +65,7 @@ class DatabaseStack(Stack):
         # Create the RDS Aurora cluster.
         cluster = rds.DatabaseCluster(self, "PolicyAtlasDBCluster",
             engine=rds.DatabaseClusterEngine.aurora_postgres(
-                version=rds.AuroraPostgresEngineVersion.VER_17_7),
+                version=rds.AuroraPostgresEngineVersion.VER_17_9),
             writer=writer,
             readers=readers,
             default_database_name="policy_atlas_db",

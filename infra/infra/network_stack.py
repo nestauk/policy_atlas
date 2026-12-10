@@ -63,6 +63,13 @@ class NetworkStack(Stack):
             ]
         )
 
+        # S3 traffic (image layers, uploads) takes this free gateway route
+        # instead of the NAT instances.
+        vpc.add_gateway_endpoint("S3Endpoint",
+            service=ec2.GatewayVpcEndpointAwsService.S3,
+            subnets=[ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS)],
+        )
+
         ssm_connectivity_mode = network_config["ssm_connectivity"]
         self.ssm_endpoints: SsmVpcEndpoints | None = None
         if ssm_connectivity_mode == "nat":
