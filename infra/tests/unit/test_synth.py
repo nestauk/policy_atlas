@@ -453,14 +453,72 @@ def test_no_template_contains_a_v2_ssm_prefix_or_backend_task_family():
     assert '"Family": "policy-atlas-backend"' not in ALL_RENDERED_TEMPLATES
 
 
-def test_removed_service_discovery_and_autoscaling_resources_are_absent():
+def test_removed_service_discovery_resources_are_absent():
     resource_types = [
         resource["Type"]
         for template in TEMPLATES.values()
         for resource in template["Resources"].values()
     ]
     assert not [name for name in resource_types if name.startswith("AWS::ServiceDiscovery::")]
-    assert not [name for name in resource_types if name.startswith("AWS::ApplicationAutoScaling::")]
+
+
+def _scaling(template: dict) -> dict[str, tuple[int, int, dict]]:
+    """Each scaled service's (smallest, largest, target tracking rule), by service name."""
+    targets = dict(_resources(template, "AWS::ApplicationAutoScaling::ScalableTarget"))
+    policies = _resources(template, "AWS::ApplicationAutoScaling::ScalingPolicy")
+    scaling = {}
+    for target_id, target in targets.items():
+        properties = target["Properties"]
+        service_id = properties["ResourceId"]["Fn::Join"][1][-1]["Fn::GetAtt"][0]
+        service_name = template["Resources"][service_id]["Properties"]["ServiceName"]
+        (rule,) = [
+            policy["Properties"]["TargetTrackingScalingPolicyConfiguration"]
+            for _, policy in policies
+            if policy["Properties"]["ScalingTargetId"] == {"Ref": target_id}
+        ]
+        scaling[service_name] = (properties["MinCapacity"], properties["MaxCapacity"], rule)
+    return scaling
+
+
+def test_autoscaling_pins_the_api_and_holds_the_workers_at_zero_in_process():
+    """Worker mode "in_process": the API walks the runs, one process, no scale-in below it."""
+    # Only the app stack scales anything; it scales the API and the workers, never ops.
+    for stack_name, template in TEMPLATES.items():
+        if stack_name != "app":
+            assert not _resources(template, "AWS::ApplicationAutoScaling::ScalableTarget"), stack_name
+    scaling = _scaling(TEMPLATES["app"])
+    assert set(scaling) == {"policy-atlas-v3-api-service", "policy-atlas-v3-worker-service"}
+    assert scaling["policy-atlas-v3-api-service"][:2] == (1, 1)
+    assert scaling["policy-atlas-v3-worker-service"][:2] == (0, 0)
+
+
+def test_autoscaling_rules_and_ranges_with_the_worker_service_on():
+    scaling = _scaling(SERVICE_MODE_APP_TEMPLATE)
+    backend = PA_CONFIG["policy_atlas_config"]["backend"]
+    worker = PA_CONFIG["policy_atlas_config"]["worker"]
+
+    api_min, api_max, api_rule = scaling["policy-atlas-v3-api-service"]
+    assert (api_min, api_max) == (backend["min_count"], backend["max_count"])
+    assert api_rule["PredefinedMetricSpecification"] == {
+        "PredefinedMetricType": "ECSServiceAverageCPUUtilization"
+    }
+    assert api_rule["TargetValue"] == 60
+    assert api_rule["ScaleInCooldown"] == 600
+
+    worker_min, worker_max, worker_rule = scaling["policy-atlas-v3-worker-service"]
+    assert (worker_min, worker_max) == (worker["min_count"], worker["max_count"])
+    metric = worker_rule["CustomizedMetricSpecification"]
+    assert (metric["Namespace"], metric["MetricName"]) == ("PolicyAtlas", "RunsPerLiveWorker")
+    assert metric["Dimensions"] == [{"Name": "Environment", "Value": "staging"}]
+    assert metric["Statistic"] == "Average"
+    assert worker_rule["TargetValue"] == backend["run_executor_max"] * 0.8
+
+
+def test_each_environment_sets_a_smallest_and_largest_count_for_both_services():
+    for env_name, environment in _load_environments("pa_config.json").items():
+        app_config = environment["policy_atlas_config"]
+        for block in (app_config["backend"], app_config["worker"]):
+            assert 1 <= block["min_count"] <= block["max_count"], env_name
 
 
 def test_database_stack_only_contains_load_secret_lambda_and_no_ecs_resources():

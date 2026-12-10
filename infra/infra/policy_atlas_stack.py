@@ -32,6 +32,7 @@ from aws_cdk import (
     aws_certificatemanager as acm,
     aws_logs as logs,
     aws_iam as iam,
+    aws_cloudwatch as cloudwatch,
     aws_cloudwatch_actions as cloudwatch_actions,
 )
 from aws_cdk import Fn
@@ -56,6 +57,14 @@ WORKER_SERVICE_NAME = "policy-atlas-v3-worker-service"
 # The longest Fargate allows: the app's shutdown (traces flushed, runs stopped
 # at a step end) needs most of it.
 STOP_TIMEOUT = Duration.seconds(120)
+# The workers scale on one metric the app publishes (as an Embedded Metric
+# Format log line): runs queued or running, divided by the live workers.
+SCALING_METRIC_NAMESPACE = "PolicyAtlas"
+SCALING_METRIC_NAME = "RunsPerLiveWorker"
+SCALING_METRIC_DIMENSION = "Environment"
+# Workers are added when they average more than this share of the runs one
+# process may walk at once (RUN_EXECUTOR_MAX).
+WORKER_TARGET_SHARE = 0.8
 
 
 class PolicyAtlasStack(Stack):
@@ -168,6 +177,9 @@ class PolicyAtlasStack(Stack):
         # Off only for the first deploy of the run queue, which no older image can
         # run against; a new task that fails its health check otherwise rolls back.
         auto_rollback = pa_app_config["auto_rollback"]
+        # The value of the scaling metric's one dimension: a load-test copy in
+        # the same account keeps its own.
+        metrics_environment = prefixed(name_prefix, env_name)
         app_secrets = {
             "DATABASE_URL": ecs.Secret.from_secrets_manager(db_secret, field="db_connection_string"),
             "OPENAI_API_KEY": ecs.Secret.from_secrets_manager(app_secret, field="OPENAI_API_KEY"),
@@ -303,6 +315,9 @@ class PolicyAtlasStack(Stack):
             # database (on) or read the table on a short timer (off).
             "RUN_RESUME": "1" if pa_app_config["run_resume"] else "0",
             "EVENTS_NOTIFY": "1" if pa_app_config["events_notify"] else "0",
+            # Where the app publishes the workers' scaling metric.
+            "METRICS_NAMESPACE": SCALING_METRIC_NAMESPACE,
+            "METRICS_ENVIRONMENT": metrics_environment,
         }
 
         be_task_def.add_container("policy-atlas-backend-container",
@@ -463,6 +478,37 @@ class PolicyAtlasStack(Stack):
             assign_public_ip=False,
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
         )
+        # Autoscaling owns both counts. Worker mode "in_process" pins the API
+        # at one process (it walks the runs) and the workers at none.
+        api_scaling = be_service.auto_scale_task_count(
+            min_capacity=be_config["min_count"] if workers_separate else 1,
+            max_capacity=be_config["max_count"] if workers_separate else 1,
+        )
+        # Scaling on requests needs the load balancer's full name, which the
+        # imported load balancer does not carry, so the API follows its
+        # processor load. A process is removed at most every 10 minutes;
+        # with a largest count of 2 that is one at a time.
+        api_scaling.scale_on_cpu_utilization("ApiCpuScaling",
+            target_utilization_percent=60,
+            scale_in_cooldown=Duration.minutes(10),
+        )
+        worker_scaling = worker_service.auto_scale_task_count(
+            min_capacity=worker_config["min_count"] if workers_separate else 0,
+            max_capacity=worker_config["max_count"] if workers_separate else 0,
+        )
+        # A worker that holds runs protects itself, so scaling in stops only
+        # idle workers.
+        worker_scaling.scale_to_track_custom_metric("WorkerRunsScaling",
+            metric=cloudwatch.Metric(
+                namespace=SCALING_METRIC_NAMESPACE,
+                metric_name=SCALING_METRIC_NAME,
+                dimensions_map={SCALING_METRIC_DIMENSION: metrics_environment},
+                statistic="Average",
+                period=Duration.minutes(1),
+            ),
+            target_value=be_config["run_executor_max"] * WORKER_TARGET_SHARE,
+        )
+
         # The deploy counts as done once the new workers are healthy; the old
         # ones are stopped later, when their task protection ends (deferred
         # clean-up). aws-cdk-lib 2.261 has no option for it, so the

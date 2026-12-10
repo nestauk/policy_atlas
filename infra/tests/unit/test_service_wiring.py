@@ -36,6 +36,8 @@ API_ENVIRONMENT_NAMES = {
     "DRAIN_SECONDS",
     "RUN_RESUME",
     "EVENTS_NOTIFY",
+    "METRICS_NAMESPACE",
+    "METRICS_ENVIRONMENT",
 }
 # The worker walks runs as the API does, so it gets the API's map without the
 # names that only serve web requests.
@@ -116,6 +118,8 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["DRAIN_SECONDS"] == "300"
     assert environment["RUN_RESUME"] == "0"
     assert environment["EVENTS_NOTIFY"] == "0"
+    assert environment["METRICS_NAMESPACE"] == "PolicyAtlas"
+    assert environment["METRICS_ENVIRONMENT"] == "staging"
 
 
 def test_worker_container_walks_runs_with_the_api_settings_and_its_own_pool():
@@ -432,7 +436,7 @@ def test_migration_task_role_can_read_and_update_only_the_ops_database_secret():
     assert all("OpsDbSecret" in json.dumps(statement["Resource"]) for statements in policies for statement in statements)
 
 
-def test_alb_timeout_and_migration_deploy_export_are_present_without_autoscaling():
+def test_alb_timeout_and_migration_deploy_export_are_present():
     _, alb = _resources(TEMPLATES["network"], "AWS::ElasticLoadBalancingV2::LoadBalancer")[0]
     attributes = alb["Properties"]["LoadBalancerAttributes"]
     assert {item["Key"]: item["Value"] for item in attributes}["idle_timeout.timeout_seconds"] == "120"
@@ -442,10 +446,3 @@ def test_alb_timeout_and_migration_deploy_export_are_present_without_autoscaling
         for _, resource in _resources(TEMPLATES["app"], "AWS::SSM::Parameter")
     }
     assert "/policy_atlas_v3/deploy/migration_task_def_arn" in parameter_names
-
-    resource_types = {
-        resource["Type"]
-        for template in TEMPLATES.values()
-        for resource in template["Resources"].values()
-    }
-    assert not any(name.startswith("AWS::ApplicationAutoScaling::") for name in resource_types)
