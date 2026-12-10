@@ -1085,7 +1085,9 @@ def embed_pending_chunks(
     result-table idempotency pattern.
 
     The requests go through an :class:`AdaptivePool`, several at
-    a time; the database writes stay on the calling thread.
+    a time; the database writes stay on the calling thread. With ``connect``
+    no connection is held while a request is in flight: the vectors are
+    written after the pass's calls, one short transaction a batch.
 
     Args:
         conn: Open database connection; reads and inserts use its active
@@ -1175,17 +1177,19 @@ def embed_pending_chunks(
     if pool is None:
         pool = AdaptivePool()
 
+    # With ``connect``, each batch's rows are written once every call of the
+    # pass has returned, one short transaction a batch: no connection is open
+    # while a request is in flight, and a stop part way leaves whole batches.
+    held_batches: list[list[dict[str, object]]] = []
+
     def insert(rows: list[dict[str, object]]) -> None:
         # ON CONFLICT DO NOTHING keeps an overlapping embed pass (two runs
         # racing the same anti-join) from failing the whole component on the
         # unit unique constraint; the loser's duplicate rows are discarded.
-        statement = pg_insert(chunk_embedding).values(rows).on_conflict_do_nothing()
         if conn is not None:
-            conn.execute(statement)
+            conn.execute(pg_insert(chunk_embedding).values(rows).on_conflict_do_nothing())
         else:
-            assert connect is not None
-            with connect() as write_conn:
-                write_conn.execute(statement)
+            held_batches.append(rows)
 
     def embed_batch(
         units: list[_UnitWork],
@@ -1248,6 +1252,12 @@ def embed_pending_chunks(
             units_embedded += len(state.units)
         if batch_rows:
             insert(batch_rows)
+    for rows in held_batches:
+        assert connect is not None
+        with connect() as write_conn:
+            write_conn.execute(
+                pg_insert(chunk_embedding).values(rows).on_conflict_do_nothing()
+            )
 
     failed = sum(1 for state in states.values() if state.failed)
     deferred = sum(1 for state in states.values() if state.deferred and not state.failed)

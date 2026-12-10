@@ -2,13 +2,15 @@
 
 import threading
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 from sqlalchemy import exists, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
@@ -38,6 +40,7 @@ from policy_atlas.evidence_search.assess.classify_prompt import (
     provider_priors,
 )
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -334,7 +337,13 @@ def _run_classification_calls(
     docs: list[_ClassifyDoc],
     *,
     classification_backend: ClassificationBackend,
+    on_result: Callable[[int, ClassifyWire], None] | None = None,
 ) -> tuple[dict[int, ClassifyWire], dict[int, Exception], int, dict[str, int]]:
+    """Classify each document, at most ``MAX_CONCURRENT_CLASSIFY`` at once, holding no connection.
+
+    ``on_result`` is called in this thread for each answer once every call
+    has returned (so no connection is open while a call is in flight).
+    """
     baseline = len(docs)
     maximum = baseline * (1 + CLASSIFY_RETRY_CAP)
     log.info("classify.call_budget", baseline=baseline, maximum=maximum)
@@ -379,14 +388,16 @@ def _run_classification_calls(
             future = tracing.submit_with_context(executor, classify_in_slot, doc.payload)
             add_done_callback_in_context(future, publish_done)
             submitted.append((doc_index, future))
-        wait([future for _, future in submitted])
-        for doc_index, future in submitted:
+        index_of = {future: doc_index for doc_index, future in submitted}
+        for future in as_completed(index_of):
+            doc_index = index_of[future]
             try:
                 wire, usage = future.result()
-                results[doc_index] = wire
-                usage_totals.add(usage)
             except Exception as exc:  # noqa: BLE001 — reduced to type name after retry.
                 errors[doc_index] = exc
+                continue
+            results[doc_index] = wire
+            usage_totals.add(usage)
 
     retries = 0
     for doc_index in list(errors):
@@ -402,6 +413,10 @@ def _run_classification_calls(
             errors[doc_index] = exc
         else:
             del errors[doc_index]
+
+    if on_result is not None:
+        for doc_index in sorted(results):
+            on_result(doc_index, results[doc_index])
 
     return results, errors, retries, usage_totals.payload()
 
@@ -429,8 +444,9 @@ def _bounded_tags(tags: list[str]) -> tuple[list[str], int]:
     return accepted, rejected
 
 
+@short_transactions
 def classify_sources(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -445,6 +461,12 @@ def classify_sources(
     ``source.classified`` event per successful row. Backend failures leave no
     row, so the same source is retried by the next run.
 
+    Each document is saved, with its tags and its event, in a short
+    transaction of its own once the calls have returned; no connection is held
+    while a call runs. A rerun after a stop finds the saved documents
+    classified and calls only for the rest; a row another attempt saved first
+    is left as it is and no second event is written.
+
     ``context.context["classify"]`` may carry
     ``{"skip_task_source_snapshot_ids": [...]}`` (parsed fail-closed by
     ``_parse_classify_directive``) — documents whose type the label resolver
@@ -452,7 +474,7 @@ def classify_sources(
     counted as ``resolved_elsewhere``; with no directive nothing changes.
 
     Args:
-        conn: Open database connection; all writes use its active transaction.
+        target: The step's database access (a connection works too).
         task_id: Owning task.
         run_id: Run recording classification results.
         context: Evidence-scope context for the classify component.
@@ -465,47 +487,29 @@ def classify_sources(
     Raises:
         ClassifyDirectiveError: If ``context.context["classify"]`` is malformed.
     """
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
     if classification_backend is None:
         classification_backend = StubClassificationBackend()
 
     skip = _parse_classify_directive(context.context.get("classify"))
-    docs = _load_relevant_docs(conn, task_id=task_id, scope_id=context.scope_id, skip=skip)
-    skipped = _count_effective_skipped(conn, task_id=task_id, scope_id=context.scope_id)
-    total_relevant = _count_effective_relevant(
-        conn, task_id=task_id, scope_id=context.scope_id
-    )
-    resolved_elsewhere = (
-        _count_unclassified_in(conn, task_id=task_id, scope_id=context.scope_id, ids=skip)
-        if skip
-        else 0
-    )
+    with io.read() as conn:
+        docs = _load_relevant_docs(conn, task_id=task_id, scope_id=context.scope_id, skip=skip)
+        skipped = _count_effective_skipped(conn, task_id=task_id, scope_id=context.scope_id)
+        total_relevant = _count_effective_relevant(
+            conn, task_id=task_id, scope_id=context.scope_id
+        )
+        resolved_elsewhere = (
+            _count_unclassified_in(conn, task_id=task_id, scope_id=context.scope_id, ids=skip)
+            if skip
+            else 0
+        )
     already_classified = total_relevant - len(docs) - resolved_elsewhere
 
     by_type: dict[str, int] = {}
-    classified = 0
-    failed = 0
-    tags_written = 0
-    tags_rejected = 0
+    counts = {"classified": 0, "tags_written": 0, "tags_rejected": 0}
 
-    results, errors, retries, usage_totals = _run_classification_calls(
-        docs, classification_backend=classification_backend
-    )
-
-    for doc_index, doc in enumerate(docs):
-        error = errors.get(doc_index)
-        if error is not None:
-            failed += 1
-            log.warning(
-                "classify.doc_failed",
-                task_id=str(task_id),
-                run_id=str(run_id),
-                evidence_scope_id=str(context.scope_id),
-                task_source_snapshot_id=str(doc.tss_id),
-                error=type(error).__name__,
-            )
-            continue
-
-        wire = results[doc_index]
+    def save(doc_index: int, wire: ClassifyWire) -> None:
+        doc = docs[doc_index]
         evidence_type = wire.primary_evidence_type
         # Explicit raise, not assert: the closed-vocabulary check must
         # survive `python -O`.
@@ -524,55 +528,74 @@ def classify_sources(
             )
 
         classified_at = datetime.now(UTC)
-        conn.execute(
-            source_classification_result.insert().values(
-                source_classification_result_id=uuid.uuid4(),
-                evidence_scope_id=context.scope_id,
-                task_source_snapshot_id=doc.tss_id,
+        with io.write() as conn:
+            inserted = conn.execute(
+                pg_insert(source_classification_result)
+                .values(
+                    source_classification_result_id=uuid.uuid4(),
+                    evidence_scope_id=context.scope_id,
+                    task_source_snapshot_id=doc.tss_id,
+                    task_id=task_id,
+                    classified_by_run_id=run_id,
+                    primary_evidence_type=evidence_type,
+                    classified_at=classified_at,
+                )
+                .on_conflict_do_nothing(constraint="uq_scr_scope_source")
+            ).rowcount
+            if not inserted:
+                # Another attempt saved this document first; its row stands.
+                return
+            insert_source_tags(
+                conn,
                 task_id=task_id,
-                classified_by_run_id=run_id,
-                primary_evidence_type=evidence_type,
-                classified_at=classified_at,
+                run_id=run_id,
+                now=classified_at,
+                assertions=[(doc.tss_id, tag, "classify") for tag in written_tags],
+                tag_type=METHODOLOGICAL_STRUCTURAL,
             )
-        )
-        insert_source_tags(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            now=classified_at,
-            assertions=[(doc.tss_id, tag, "classify") for tag in written_tags],
-            tag_type=METHODOLOGICAL_STRUCTURAL,
-        )
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type="source.classified",
+                payload={
+                    "source_snapshot_id": str(doc.source_snapshot_id),
+                    "task_source_snapshot_id": str(doc.tss_id),
+                    "evidence_scope_id": str(context.scope_id),
+                    "primary_evidence_type": evidence_type,
+                    "confidence": float(wire.confidence),
+                    "reason": clamp_reason(wire.reason),
+                    "tags": written_tags,
+                },
+            )
 
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="source.classified",
-            payload={
-                "source_snapshot_id": str(doc.source_snapshot_id),
-                "task_source_snapshot_id": str(doc.tss_id),
-                "evidence_scope_id": str(context.scope_id),
-                "primary_evidence_type": evidence_type,
-                "confidence": float(wire.confidence),
-                "reason": clamp_reason(wire.reason),
-                "tags": written_tags,
-            },
-        )
-
-        classified += 1
-        tags_written += len(written_tags)
-        tags_rejected += rejected
+        counts["classified"] += 1
+        counts["tags_written"] += len(written_tags)
+        counts["tags_rejected"] += rejected
         by_type[evidence_type] = by_type.get(evidence_type, 0) + 1
 
+    _results, errors, retries, usage_totals = _run_classification_calls(
+        docs, classification_backend=classification_backend, on_result=save
+    )
+
+    for doc_index, error in errors.items():
+        log.warning(
+            "classify.doc_failed",
+            task_id=str(task_id),
+            run_id=str(run_id),
+            evidence_scope_id=str(context.scope_id),
+            task_source_snapshot_id=str(docs[doc_index].tss_id),
+            error=type(error).__name__,
+        )
+
     summary: dict[str, Any] = {
-        "classified": classified,
+        "classified": counts["classified"],
         "by_type": by_type,
         "skipped": skipped,
         "already_classified": already_classified,
-        "failed": failed,
-        "tags_written": tags_written,
-        "tags_rejected": tags_rejected,
+        "failed": len(errors),
+        "tags_written": counts["tags_written"],
+        "tags_rejected": counts["tags_rejected"],
         "retries": retries,
         "usage_totals": usage_totals,
     }
