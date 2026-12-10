@@ -18,7 +18,7 @@ a name that does not carry it.
 | `make_stub_documents.py` | Writes the test documents to a folder, to copy into our own bucket. |
 | `make_test_users.py` | Makes K test users in the copy's sign-in pool (Amazon Cognito), lifts their own run and task limits, and writes their sign-in tokens to a file outside the repository. |
 | `seed_copy.py` | Fills the copy's database to production's size from a counts file. |
-| `run_load.py` | **The load script**: starts runs, holds their event streams open, writes one CSV row for each run, and checks whether a step is "steady". |
+| `run_load.py` | **The load script**: answers the Task Agent until each plan is approved (it waits on the task's event stream for each turn to end before sending the next), starts runs, holds their event streams open, writes one CSV row for each run, and checks whether a step is "steady". |
 | `remove_copy.py` | Prints, and with `--apply` runs, every step that removes the copy. |
 | `guards.py` | The prefix checks the other scripts share. |
 
@@ -107,7 +107,7 @@ step-05.csv` repeats the steady check for two files.
 | `queue_wait_s` | Seconds the run waited for a worker (`first_claimed_at - started_at`) |
 | `time_to_first_event_s` | Seconds from Start's answer to the first progress frame on the event stream, as the browser would see it |
 | `wall_time_s` | Seconds from Start's answer to the end of the run. An Options scoping run confirms its baseline and ends with its longlist; a Theory of change run ends with the check that follows its draft |
-| `outcome` | `succeeded`, `degraded` (finished with a part missing), `failed`, `aborted`, `timeout` (still going after `--run-timeout-minutes`), `start_refused` (Start answered with an error, for example a full queue) or `error` (the script could not drive the run) |
+| `outcome` | `succeeded`, `degraded` (finished with a part missing), `failed`, `aborted`, `timeout` (still going after `--run-timeout-minutes`), `start_refused` (Start answered with an error, for example a full queue) or `error` (the script could not drive the run, for example a Task Agent turn ended in `agent_turn.failed`) |
 | `error` | A short reason, when there is one |
 | `resumes` | `run.resumed` frames seen: times a worker picked the run up again after losing it |
 | `reconnects` | Times the event stream dropped and was opened again |

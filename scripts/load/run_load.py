@@ -5,12 +5,13 @@ Run it from ``backend/`` with ``uv run python ../scripts/load/run_load.py ...`` 
 uses the backend's own ``httpx``, and ``boto3`` to renew sign-in tokens).
 
 What it does, in plain words: it signs in as the test users in a tokens file (made
-by ``make_test_users.py``), and for each run it creates a task, answers the Task
-Agent until the plan is approved, opens the task's event stream, presses Start
-and reads the stream until the run ends. An Options scoping run confirms its
-baseline when asked, so it goes on to build the longlist; a Theory of change run
-ends when the check that follows its draft ends. One row for each run goes to a
-CSV file (columns below). It never prints a token.
+by ``make_test_users.py``), and for each run it creates a task, opens the task's
+event stream, answers the Task Agent until the plan is approved (waiting on that
+stream for each turn to end before sending the next), presses Start and reads the
+stream until the run ends. An Options scoping run confirms its baseline when asked,
+so it goes on to build the longlist; a Theory of change run ends when the check that
+follows its draft ends. One row for each run goes to a CSV file (columns below). It
+never prints a token.
 
 Three ways to set the load (``--mix`` sets the share of each capability,
 ``es=80,os=10,toc=10`` by default):
@@ -240,18 +241,36 @@ def _call(
     )
 
 
-def _approve_plan(client: httpx.Client, user: User, task_id: str, capability: str) -> None:
-    """Answer the Task Agent until the plan is approved (the stub needs two or three turns)."""
+def _approve_plan(
+    client: httpx.Client,
+    user: User,
+    task_id: str,
+    capability: str,
+    turn_end: Callable[[str], Frame],
+) -> None:
+    """Answer the Task Agent until the plan is approved (the stub needs two or three turns).
+
+    The route accepts a turn at once (202); the turn ends later, on the task's event
+    stream, as ``agent_turn.completed`` or ``agent_turn.failed``. Each turn is waited
+    for before the next is sent, since the route refuses a turn while one is running.
+
+    Raises:
+        RuntimeError: A turn failed, or the plan was not approved after 8 turns.
+    """
     for turn in range(8):
         plan = _call(client, user, "GET", f"/tasks/{task_id}/plan")
         if plan.status_code == 200 and plan.json().get("status") == "approved":
             return
         message = QUESTIONS[capability] if turn == 0 else "Yes, that is right. Go ahead."
+        client_turn_id = str(uuid.uuid4())
         answer = _call(
             client, user, "POST", f"/tasks/{task_id}/task-agent-turns",
-            {"message": message, "client_turn_id": str(uuid.uuid4())},
+            {"message": message, "client_turn_id": client_turn_id},
         )
         answer.raise_for_status()
+        ended = turn_end(client_turn_id)
+        if ended.event == "agent_turn.failed":
+            raise RuntimeError(f"a Task Agent turn failed: {ended.data.get('code')}")
     raise RuntimeError("the plan was not approved after 8 Task Agent turns")
 
 
@@ -301,6 +320,19 @@ def one_run(
         frames.append(frame)
         changed.set()
 
+    def turn_end(client_turn_id: str) -> Frame:
+        give_up = time.monotonic() + timeout_s
+        while time.monotonic() < give_up:
+            for frame in list(frames):
+                if (
+                    frame.event in ("agent_turn.completed", "agent_turn.failed")
+                    and frame.data.get("client_turn_id") == client_turn_id
+                ):
+                    return frame
+            changed.wait(timeout=1.0)
+            changed.clear()
+        raise TimeoutError("a Task Agent turn did not end on the stream")
+
     try:
         created = _call(
             client, user, "POST", "/tasks",
@@ -308,10 +340,10 @@ def one_run(
         )
         created.raise_for_status()
         row.task_id = created.json()["task_id"]
-        _approve_plan(client, user, row.task_id, capability)
         stream = Stream(client, user, row.task_id, on_frame)
         stream.start()
         stream.connected.wait(30)
+        _approve_plan(client, user, row.task_id, capability, turn_end)
         started = _call(client, user, "POST", f"/tasks/{row.task_id}/runs", {})
         accepted = time.monotonic()
         if started.status_code != 201:
