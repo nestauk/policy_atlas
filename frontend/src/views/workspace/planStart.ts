@@ -6,6 +6,7 @@ import { actionFailedNotice, conflictSentences, isConflictCode } from "../../lib
 import { countOf } from "../../lib/vocabulary";
 import { activeRun, hasLonglist } from "../scopingActivity";
 import { overlayIsDirty, overlayToPlanPatch, type PlanOverlay } from "./planOverlay";
+import { runInProgress } from "../../ui/brand/taskStatus";
 
 const APPLY_FAILED_FALLBACK = "The plan edits couldn't be applied. Try again.";
 
@@ -353,8 +354,7 @@ export function useScopingPlanStart({
   const active =
     runActive ||
     activeRun(taskQuery.data) !== null ||
-    latestRun?.status === "running" ||
-    latestRun?.status === "paused";
+    runInProgress(latestRun?.status);
   if (active) return { kind: "none", buildingLonglist: confirmed || longlistExists };
   if (latestRun === null) return build;
   if (longlistExists) {

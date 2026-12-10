@@ -34,6 +34,7 @@ import { ActionLine } from "../workspace/ActionLine";
 import { formatCount } from "../../lib/format";
 import { AssessmentLine, AssessProgress } from "./assessmentParts";
 import { OptionStatusLines } from "./OptionStatusLines";
+import { runInProgress } from "../../ui/brand/taskStatus";
 
 type LonglistOut = components["schemas"]["LonglistOut"];
 type OptionSummaryOut = components["schemas"]["OptionSummaryOut"];
@@ -145,7 +146,7 @@ export function ShortlistView({ taskId, longlist }: { taskId: string; longlist: 
     assessRunId === null
       ? []
       : [...new Set([...addedByYou, ...picks, ...options])].filter((option) => option.assessment?.capability_run_id === assessRunId);
-  const lastRunAssessed = !walkActive && newest !== null && newest.purpose === "assessment" && newest.status !== "running" && newest.status !== "paused";
+  const lastRunAssessed = !walkActive && newest !== null && newest.purpose === "assessment" && !runInProgress(newest.status);
   // The card's count is the shortlist's now, not one run's: a second run
   // that assessed three more still says how many shortlisted options are assessed.
   const placedAssessed = placed.filter((option) => isAssessedNow(option.assessment)).length;

@@ -14,7 +14,19 @@ import {
   taskAgentConversationId,
   useActiveConversation,
 } from "./workspace/chat/conversationState";
-import { cardRows, currentRow, elapsedSeconds, endedLine, formatElapsed, isFinished, rowLink, walkKind } from "./workspace/runProgress";
+import { runInProgress } from "../ui/brand/taskStatus";
+import {
+  WAITING_LINE_AFTER_MS,
+  cardRows,
+  currentRow,
+  elapsedSeconds,
+  endedLine,
+  formatElapsed,
+  isFinished,
+  rowLink,
+  waitingLine,
+  walkKind,
+} from "./workspace/runProgress";
 import { useRunWords } from "./workspace/runWords";
 import { useChainStart, waitsForCheck } from "./workspace/tocWalks";
 
@@ -47,6 +59,10 @@ function useSidebarAvailable(): boolean {
 type Shown = {
   head: string;
   rest: string;
+  /** What joins `head` and `rest`: the separator, or a space between two sentences. */
+  sep: string;
+  /** The square holds still: the run waits, nothing runs yet. */
+  still: boolean;
   words: string;
   paused: boolean;
   elapsed: string;
@@ -112,10 +128,7 @@ export function RunStatusBar() {
   const task = useTask(taskId);
   const latestRun = task.data?.latest_run ?? null;
   const readSaysEnded =
-    latestRun !== null &&
-    latestRun.capability_run_id === run?.id &&
-    latestRun.status !== "running" &&
-    latestRun.status !== "paused";
+    latestRun !== null && latestRun.capability_run_id === run?.id && !runInProgress(latestRun.status);
   // A theory of change's automatic chain reads as one run:
   // the bar keeps its words between the draft and the check, and its timer
   // runs from the draft's start. Read from the stream alone: the bar has no
@@ -124,8 +137,16 @@ export function RunStatusBar() {
   const clock = useNow(tocTask && run !== null && isFinished(run.status));
   const holding = tocTask && waitsForCheck(run, stream.stages, null, false, clock);
   const chainStart = useChainStart(tocTask ? run : null, stream.stages);
+  // A run that waits to start shows once it has waited a moment, with no
+  // clock: nothing runs yet.
+  const waiting = run?.status === "queued";
+  const waitedMs = useNow(waiting) - Date.parse(run?.queuedAt ?? run?.startedAt ?? "");
   const ticking =
-    ((run?.status === "running" || run?.status === "paused") && task.data !== undefined && !readSaysEnded) || holding;
+    (runInProgress(run?.status) &&
+      task.data !== undefined &&
+      !readSaysEnded &&
+      (!waiting || waitedMs >= WAITING_LINE_AFTER_MS)) ||
+    holding;
   const conversations = useConversations(taskId, { status: "active" });
   const { activeConversationId, setActiveConversation } = useActiveConversation();
   const wide = useSidebarAvailable();
@@ -197,17 +218,22 @@ export function RunStatusBar() {
     (onLinkedView(pathname, target.href, search) || (target.href.endsWith("/result") && live?.tab === "result"));
   const link = target !== null && !here ? target : null;
 
-  const [head = "", ...restParts] = words.split(" · ");
+  const shownRun = task.data?.active_run?.capability_run_id === run?.id ? task.data?.active_run : latestRun;
+  const waitWords = waiting ? waitingLine(shownRun?.capability_run_id === run?.id ? shownRun?.waiting_reason : null) : null;
+  const barWords = waitWords ?? words;
+  const [head = "", ...restParts] = waitWords !== null ? waitWords.split(/(?<=\.) /) : words.split(" · ");
   const now: Shown | null =
     open && run !== null
       ? {
           head,
-          rest: restParts.join(" · "),
-          words,
+          rest: restParts.join(waitWords !== null ? " " : " · "),
+          sep: waitWords !== null ? " " : SEP,
+          still: waiting,
+          words: barWords,
           paused,
-          elapsed: formatElapsed(elapsedSeconds(chainStart ?? run.startedAt, run.pausedAt, nowMs, run.pausedMs)),
-          key: paused ? "paused" : (row?.key ?? "start"),
-          link,
+          elapsed: waiting ? "" : formatElapsed(elapsedSeconds(chainStart ?? run.startedAt, run.pausedAt, nowMs, run.pausedMs)),
+          key: waiting ? `waiting-${barWords}` : paused ? "paused" : (row?.key ?? "start"),
+          link: waiting ? null : link,
         }
       : null;
   // Kept as the status bar closes, so it folds away with its last words.
@@ -273,7 +299,13 @@ export function RunStatusBar() {
             >
               {/* The mark sits on the first line of the words. */}
               <span aria-hidden="true" className="flex h-[1lh] w-3.5 shrink-0 items-center justify-center">
-                {shown.paused ? <StatusMark tone="paused" /> : <LiveMark still={stream.connectionStatus !== "connected"} />}
+                {shown.paused ? (
+                  <StatusMark tone="paused" />
+                ) : shown.still ? (
+                  <StatusMark tone="running" />
+                ) : (
+                  <LiveMark still={stream.connectionStatus !== "connected"} />
+                )}
               </span>
               <span key={shown.key} className="anim-rise min-w-0 flex-1 truncate">
                 <span className="font-semibold text-navy">
@@ -281,7 +313,7 @@ export function RunStatusBar() {
                 </span>
                 {shown.rest !== "" && (
                   <span className="text-grey">
-                    {SEP}
+                    {shown.sep}
                     <Figures text={shown.rest.replaceAll(" · ", SEP)} />
                   </span>
                 )}
@@ -307,7 +339,7 @@ export function RunStatusBar() {
           while a run trace (the sidebar's) announces the same words. */}
       {traces === 0 && (
         <p role="status" aria-live="polite" className="sr-only">
-          {open ? words : finishWords}
+          {open ? barWords : finishWords}
         </p>
       )}
     </>

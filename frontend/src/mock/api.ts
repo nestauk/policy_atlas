@@ -119,6 +119,78 @@ let mockRunCancelled = false;
 /** Free-text compile results, by job id, for the caller's read. */
 let mockCompiles = new Map<string, { render: string; confirm_token: string }>();
 
+/**
+ * A demo switch for the states a run and a request can be in, read from the
+ * page's `?mockState=` in the browser, so each can be seen without a backend:
+ * - `queued`, `queued-deploy`, `queued-token`: a started run waits to start
+ *   (no reason, an update, the day's limit) and stays waiting;
+ * - `stopping`: a cancel of a running run answers while the run finishes its
+ *   step, and the run ends `aborted` a few seconds later;
+ * - `resumed`: the run is cut while screening and continues from that step;
+ * - `lost`: every request whose result arrives on the stream is lost;
+ * - `busy`: every action answers 503 `busy`;
+ * - `blocked`: the firewall answers every action and stream with 429;
+ * - `stream-limit`: the task's stream answers 429 `stream_limit`;
+ * - `access-ended`: the task's stream answers 404, and the task's read then does;
+ * - `unknown-status`: the task's last run has a status this build does not know.
+ */
+export type MockState =
+  | "queued"
+  | "queued-deploy"
+  | "queued-token"
+  | "stopping"
+  | "resumed"
+  | "lost"
+  | "busy"
+  | "blocked"
+  | "stream-limit"
+  | "access-ended"
+  | "unknown-status";
+const MOCK_STATES: readonly MockState[] = [
+  "queued",
+  "queued-deploy",
+  "queued-token",
+  "stopping",
+  "resumed",
+  "lost",
+  "busy",
+  "blocked",
+  "stream-limit",
+  "access-ended",
+  "unknown-status",
+];
+let mockState: MockState | null = null;
+/** True once the task's stream was refused under `access-ended`. */
+let mockAccessEnded = false;
+
+/** Test and demo switch: the state the mock shows (`MockState`). */
+export function setMockState(state: MockState | null) {
+  mockState = state;
+  mockAccessEnded = false;
+  if (state === "unknown-status") {
+    mockTask.latest_run = {
+      capability_run_id: MOCK_RUN_ID,
+      status: "suspended" as never,
+      started_at: "2026-07-21T09:00:00Z",
+      ended_at: null,
+      first_claimed_at: "2026-07-21T09:00:01Z",
+      stage: null,
+      stage_label: null,
+      waiting_reason: null,
+    };
+  }
+}
+
+/** The waiting reason a `queued*` state gives a started run. */
+function mockWaitingReason(): RunOut["waiting_reason"] {
+  return mockState === "queued-deploy" ? "deploy" : mockState === "queued-token" ? "token_limit" : null;
+}
+
+/** The firewall's block: 429 with no JSON body. */
+function blockedResponse(): Response {
+  return new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "60" } });
+}
+
 /** Test and demo switch: every API request answers 503 `busy` or 429 `rate_limited`. */
 export function setMockFault(status: 503 | 429 | null) {
   mockFault = status;
@@ -450,6 +522,8 @@ export function resetMockScenario() {
   resetMockShortlist();
   mockFault = null;
   mockRelease = null;
+  mockState = null;
+  mockAccessEnded = false;
   mockRunCancelled = false;
   mockCompiles = new Map();
   mockWalkStages = {};
@@ -469,6 +543,23 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const path = url.pathname;
   applyMockAssessedScene();
   if (mockFault !== null && path.includes("/api/v1/")) return faultResponse(mockFault);
+  const isAction = method !== "GET";
+  const isStream = method === "GET" && path.endsWith("/events");
+  if (mockState === "busy" && isAction) return faultResponse(503);
+  if (mockState === "blocked" && (isAction || isStream)) return blockedResponse();
+  if (mockState === "stream-limit" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {
+    return new Response(JSON.stringify({ error: { code: "stream_limit", message: "too many open event streams" } }), {
+      status: 429,
+      headers: { "Content-Type": "application/json", "Retry-After": "60" },
+    });
+  }
+  if (mockState === "access-ended" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {
+    mockAccessEnded = true;
+    return json({ detail: "resource not found" }, 404);
+  }
+  if (mockAccessEnded && method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}`)) {
+    return json({ detail: "resource not found" }, 404);
+  }
   if (method === "GET" && path.endsWith("/api/v1/me/events")) {
     return new Response(createMockUserStream(), {
       headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
@@ -909,10 +1000,11 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       task_id: MOCK_TASK_ID,
       plan_id: MOCK_PLAN_ID,
       plan_version: 1,
-      status: "running",
+      status: mockState?.startsWith("queued") === true ? "queued" : "running",
       started_at: now,
       ended_at: null,
       artefact_id: null,
+      waiting_reason: mockWaitingReason(),
     };
     mockTask.latest_run = latestRunOf(currentRun);
     mockTask.active_run = latestRunOf(currentRun);
@@ -1779,6 +1871,12 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
 
       // A new run waits in the queue until a worker takes it.
       emit(runStatus("queued", nextSequence()));
+      if (mockState?.startsWith("queued") === true) {
+        // The `queued*` demo states: the run waits for good.
+        emit({ type: "plan.updated", job_id: null, plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
+        await new Promise<void>(() => {});
+        return;
+      }
       emit(runStatus("running", nextSequence()));
       // The approved plan's steps give the card its rows to come.
       emit({ type: "plan.updated", job_id: null, plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
@@ -3040,6 +3138,8 @@ let mockTocDraft: { redraw: boolean; drafted: boolean } | null = null;
  */
 function startMockTocDraftFromPage() {
   const params = new URLSearchParams(globalThis.location?.search ?? "");
+  const state = MOCK_STATES.find((value) => value === params.get("mockState"));
+  if (state !== undefined) setMockState(state);
   const pace = Number(params.get("mockPace"));
   if (Number.isFinite(pace) && pace > 0) setMockPace(pace);
   const kind = params.get("mockToc");

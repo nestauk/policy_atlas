@@ -18,6 +18,7 @@ import { ConversationSidebar } from "./workspace/chat/ConversationSidebar";
 import { DRAFT_CHAT_ID, isTaskAgentConversation, taskAgentConversationId, useActiveConversation } from "./workspace/chat/conversationState";
 import { PlanDocument } from "./workspace/PlanDocument";
 import { TaskAgentPane } from "./workspace/TaskAgentPane";
+import { runInProgress } from "../ui/brand/taskStatus";
 
 /**
  * The Agent tab: the Task's conversations in a sidebar, the selected one in
@@ -71,7 +72,7 @@ export function WorkspaceView() {
   const openChatTitle = rows.find((row) => row.id === chatId)?.title ?? "";
   useDocumentTitle(task.data?.name, openChatTitle !== "" && chatId !== null && chatId !== DRAFT_CHAT_ID ? openChatTitle : LIFECYCLE_LABELS.agent);
 
-  const runActive = stream.run?.status === "running" || stream.run?.status === "paused";
+  const runActive = runInProgress(stream.run?.status);
   // The Plan route (this
   // view) hosts every owner-only mutation surface and is never gated by
   // `LifecycleRoute` (it's open at every run state), so `is_owner` is the

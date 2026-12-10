@@ -59,6 +59,7 @@ import { TocCodeText } from "../toc/codeLinks";
 import { CitationMarker } from "../toc/Documents";
 import { AttachFileButton, UploadPreview } from "../toc/uploads";
 import { ExternalLink } from "../../ui/brand/ExternalLink";
+import { runInProgress } from "../../ui/brand/taskStatus";
 
 /** The server page-size cap; one task_agent conversation fits comfortably. */
 const TRANSCRIPT_PAGE_SIZE = 200;
@@ -217,7 +218,7 @@ export function taskAgentComposerPlaceholder(
   if (atScopingGate) {
     return "Question the baseline…";
   }
-  if (runStatus === "running" || runStatus === "paused") {
+  if (runInProgress(runStatus)) {
     return "Replanning unlocks when this run finishes.";
   }
   // With a longlist and nothing running, the thread takes the
@@ -955,7 +956,7 @@ export function TaskAgentPane({
   );
   const streaming = transcript.isSubmitting;
 
-  const runActive = runStatus === "running" || runStatus === "paused";
+  const runActive = runInProgress(runStatus);
   // A scoping walk parked on the baseline gate keeps the
   // thread open — the turn route accepts a question or a decision at exactly
   // this pause. The fence stays for every Evidence search check-in and for a

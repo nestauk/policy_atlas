@@ -3,6 +3,7 @@ import { isScoping } from "../scopingActivity";
 import { formatCount } from "../../lib/format";
 import {
   READY_WORDS,
+  runInProgress,
   SHORTLIST_REVIEW_GUIDANCE,
   type StatusContext,
   taskStatusWord,
@@ -189,7 +190,7 @@ export function cardRows(
     row.entries.push(entry);
   }
 
-  const live = status === "running" || status === "paused";
+  const live = runInProgress(status);
   const lastActive = rows.reduce((last, row, index) => (row.entries.length > 0 ? index : last), -1);
   return rows.map((row, index) => ({ ...row, state: rowState(row, index, lastActive, planned, live) }));
 }
@@ -443,6 +444,31 @@ export function traceWords(
   // says nothing twice (via the mock's scoping walk).
   const detailWords = doing !== null && doing.trim().toLowerCase() === (row?.label ?? "").trim().toLowerCase() ? null : doing;
   return [row?.label, detailWords].filter((part): part is string => Boolean(part)).join(" · ");
+}
+
+/** Why a waiting run has not started, as the server says (`waiting_reason`). */
+export type WaitingReason = "no_worker" | "ceiling" | "token_limit" | "deploy" | null | undefined;
+
+/** A waiting run's line shows only once it has waited this long, so a run
+ *  that starts at once never flashes it. */
+export const WAITING_LINE_AFTER_MS = 5_000;
+
+/**
+ * The run status bar's line while a run waits to start.
+ *
+ * Args:
+ *   reason: The server's reason, or none.
+ *
+ * Returns:
+ *   The line: the day's limit and an update each say so; any other wait
+ *   says other runs are in progress.
+ */
+export function waitingLine(reason: WaitingReason): string {
+  if (reason === "token_limit") {
+    return "Waiting to start. Policy Atlas has reached today's usage limit; the run starts when capacity returns.";
+  }
+  if (reason === "deploy") return "Waiting to start. Policy Atlas is being updated.";
+  return "Waiting to start. Other runs are in progress.";
 }
 
 /** A degraded shortlist walk's ended words: it proposed nothing. */

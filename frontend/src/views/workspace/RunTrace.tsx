@@ -30,7 +30,7 @@ import {
   walkKind,
   type CardRow,
 } from "./runProgress";
-import { RUNNING_WORD, type WalkKind } from "../../ui/brand/taskStatus";
+import { RUNNING_WORD, WAITING_WORD, type WalkKind } from "../../ui/brand/taskStatus";
 import { LINK_CLASS, QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
 import { DisclosureChevron } from "../../ui/brand/Disclosure";
 
@@ -463,11 +463,21 @@ function TraceCard({
   const [head = "", ...restParts] = scrub(words).split(" · ");
   // Paused, or ended waiting on the owner: the state word, then who it waits on.
   const split = ended === null ? paused : ended.tone === "paused";
-  const label = split ? head : ended !== null ? scrub(ended.words) : RUNNING_WORD;
+  // A run that waits to start says so, with no clock and a still square.
+  const waiting = ended === null && status === "queued";
+  const label = split ? head : ended !== null ? scrub(ended.words) : waiting ? WAITING_WORD : RUNNING_WORD;
   const rest = split ? restParts.join(" · ") : "";
-  const time = ended !== null ? formatElapsed(seconds, { withSeconds: false }) : formatElapsed(seconds);
+  const time = waiting ? "" : ended !== null ? formatElapsed(seconds, { withSeconds: false }) : formatElapsed(seconds);
   const mark =
-    ended !== null ? <StatusMark tone={ended.tone} /> : paused ? <StatusMark tone="paused" /> : <LiveMark still={!streamOpen} />;
+    ended !== null ? (
+      <StatusMark tone={ended.tone} />
+    ) : paused ? (
+      <StatusMark tone="paused" />
+    ) : waiting ? (
+      <StatusMark tone="running" />
+    ) : (
+      <LiveMark still={!streamOpen} />
+    );
   const readIt = ended?.link ? (
     <Link to={resultHref(taskId, kind)} className={TRACE_LINK_CLASS}>
       Read it →
@@ -534,7 +544,7 @@ function TraceCard({
           rest={rest}
           time={time}
           link={readIt}
-          labelKey={ended !== null ? "ended" : paused ? "paused" : "running"}
+          labelKey={ended !== null ? "ended" : paused ? "paused" : waiting ? "waiting" : "running"}
           rise={ended !== null || paused}
         />
         {ended?.guidance !== undefined && (

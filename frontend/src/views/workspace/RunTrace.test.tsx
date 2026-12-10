@@ -642,3 +642,15 @@ describe("RunTrace — a separator never starts a line (lead, 2026-11-05)", () =
     for (const item of within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem")) check(item);
   });
 });
+
+describe("RunTrace for a run that waits to start", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says it waits, with a still square and no clock", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(trace({ status: "queued", stages: [], liveness: {} }));
+    expect(flat(header().textContent)).toContain("Waiting to start");
+    expect(liveMark()).toBeNull();
+    expect(time()).toHaveTextContent(/^$/);
+  });
+});

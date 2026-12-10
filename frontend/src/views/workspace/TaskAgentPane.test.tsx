@@ -258,6 +258,9 @@ describe("taskAgentComposerPlaceholder", () => {
     expect(taskAgentComposerPlaceholder("running")).toBe(
       "Replanning unlocks when this run finishes.",
     );
+    expect(taskAgentComposerPlaceholder("queued")).toBe(
+      "Replanning unlocks when this run finishes.",
+    );
     expect(taskAgentComposerPlaceholder("paused")).toBe(
       "Replanning unlocks when this run finishes.",
     );

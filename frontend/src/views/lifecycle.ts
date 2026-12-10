@@ -1,6 +1,7 @@
 import { LIFECYCLE_LABELS } from "../lib/vocabulary";
 import type { components } from "../api/gen/types";
 import { rememberedChoice } from "../lib/remembered";
+import { runInProgress } from "../ui/brand/taskStatus";
 
 /** The generated contract inlines the run-status union rather than naming it. */
 type RunStatus = components["schemas"]["LatestRun"]["status"];
@@ -135,7 +136,7 @@ export function sourcesLanding(
   stages: readonly { stage: string; status: string }[],
   evidenceSearch: boolean,
 ): "" | "/all" | "/landscape" {
-  if (!evidenceSearch || (status !== "running" && status !== "paused")) return "";
+  if (!evidenceSearch || !runInProgress(status)) return "";
   const done = (stage: string) => stages.some((entry) => entry.stage === stage && entry.status === "completed");
   if (done("characterise")) return "";
   // Classifying is one step of two stages (classify, then appraise): it has
