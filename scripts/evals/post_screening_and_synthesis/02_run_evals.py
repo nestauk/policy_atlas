@@ -56,15 +56,17 @@ from policy_atlas.core.openai_client import traced_parse
 from policy_atlas.core.tracing import submit_with_context
 from policy_atlas.core.prompt_fields import metadata_dict
 from policy_atlas.core.schema import (
+    artefact,
     runs,
     source_screening_result,
     source_snapshot,
+    synthesis_result,
     task_source_snapshot,
 )
 from policy_atlas.evidence_search.assess.screen import _insert_screen_row, _screen_basis
 from policy_atlas.evidence_search.sourcing.ingest_upload import ingest_upload
 from policy_atlas.runtime.agent import _write_plan_row, live_task_agent_and_backends
-from policy_atlas.runtime.inherit import _report_markdown
+from policy_atlas.runtime.inherit import report_sections_from_blocks
 from policy_atlas.runtime.runner import NullIO, RunnerBackends, RunPlanOutcome, run_plan
 from policy_atlas.runtime.task_plan import AnalysisDepth, TaskPlan, _enabled_components
 from pydantic import BaseModel
@@ -272,9 +274,29 @@ def stage2_status(engine: Engine, scope_id: uuid.UUID) -> dict[str, str]:
 
 
 def report_markdown(engine: Engine, seeded: Seeded, outcome: RunPlanOutcome) -> str:
+    """The walk's latest synthesis result as markdown, one ``## title`` per block.
+
+    Same rendering as the product's report reader. It picks the latest synthesis
+    result over every artefact of the walk, because a retried ``synthesise`` step
+    leaves the failed attempt's empty artefact beside the real one.
+    """
     with engine.connect() as conn:
-        return _report_markdown(
-            conn, source_task_id=seeded.task_id, run_id=outcome.capability_run_id
+        blocks = conn.execute(
+            select(synthesis_result.c.blocks)
+            .join(artefact, artefact.c.artefact_id == synthesis_result.c.artefact_id)
+            .where(
+                artefact.c.task_id == seeded.task_id,
+                artefact.c.capability_run_id == outcome.capability_run_id,
+            )
+            .order_by(
+                synthesis_result.c.created_at.desc(),
+                synthesis_result.c.synthesis_result_id.desc(),
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        return "\n\n".join(
+            f"## {title}\n\n{body}".rstrip()
+            for title, body in report_sections_from_blocks(conn, blocks)
         )
 
 
