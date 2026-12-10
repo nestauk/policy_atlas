@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Figures } from "../../lib/figures";
@@ -279,6 +279,25 @@ function SpineRow({
   );
 }
 
+/**
+ * Where a run that was cut went on: one line in the trace, just before the
+ * step it continued from, in the row's own frame (the spine and the rule
+ * above), with no mark of its own: it is not a step.
+ */
+function ResumeLine({ label }: { label: string }) {
+  return (
+    <li className={cn("relative flex gap-2 text-body", LINE)}>
+      <span aria-hidden="true" className={cn("absolute top-0 bottom-0 w-px bg-line-2", SPINE_X)} />
+      <span aria-hidden="true" className={cn(FIRST_LINE_BOX, "relative mt-2")} />
+      <div className={cn("min-w-0 flex-1 border-t border-line", ROW_PAD)}>
+        <p className={cn("text-meta text-grey", LINE)}>
+          The run was interrupted and continued from <span className="font-semibold text-navy">{scrub(label)}</span>.
+        </p>
+      </div>
+    </li>
+  );
+}
+
 /** The trace's last row once the reader stopped the run. */
 export const STOPPED_BY_YOU_LINE = "You stopped this run.";
 
@@ -462,6 +481,8 @@ type TraceProps = {
   stop?: { onStop: () => void; busy: boolean; notice: string | null };
   /** This tab asked to stop the run: once it has ended, the trace says so. */
   stoppedByYou?: boolean;
+  /** The steps the run continued from after it was cut (`RunRef.resumes`). */
+  resumes?: readonly (string | null)[];
 };
 
 /**
@@ -493,6 +514,7 @@ function TraceCard({
   awaitingShortlistReview = false,
   stop,
   stoppedByYou = false,
+  resumes = [],
   past = false,
 }: TraceProps & { past?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -565,8 +587,9 @@ function TraceCard({
       <div ref={stepsContent}>
       <ol aria-label="Run steps">
         {rows.map((step, index) => (
+          <Fragment key={step.key}>
+          {resumes.some((stage) => stage !== null && step.stages.includes(stage)) && <ResumeLine label={step.label} />}
           <SpineRow
-            key={step.key}
             row={step}
             context={context}
             first={index === 0}
@@ -576,6 +599,7 @@ function TraceCard({
             liveness={liveness}
             stalled={stalled && step.key === progress?.key}
           />
+          </Fragment>
         ))}
       </ol>
       </div>

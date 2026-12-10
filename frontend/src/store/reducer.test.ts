@@ -1629,6 +1629,7 @@ describe("reduceRunStreamFrame — a run that lost its worker", () => {
     expect(after.run).toMatchObject({ id: RUN, status: "running", startedAt: "2026-07-28T10:00:00Z" });
     expect(after.run?.endedAt).toBeUndefined();
     expect(after.runs[RUN]).toBe("running");
+    expect(after.run?.resumes).toEqual(["screen"]);
   });
 
   it("a restarted stage drops its live progress and shows once, fresh, when it starts again", () => {

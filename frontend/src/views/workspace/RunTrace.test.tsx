@@ -654,3 +654,14 @@ describe("RunTrace for a run that waits to start", () => {
     expect(time()).toHaveTextContent(/^$/);
   });
 });
+
+describe("RunTrace for a run that was cut and continued", () => {
+  it("says so once, just before the step it continued from, with that step's label", () => {
+    render(trace({ resumes: ["classify"] }));
+    const steps = within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem");
+    const at = steps.findIndex((item) => item.textContent === "The run was interrupted and continued from Classifying.");
+    expect(at).toBeGreaterThan(-1);
+    expect(steps[at + 1]).toHaveTextContent(/^Classifying/);
+    expect(screen.getAllByText(/was interrupted/)).toHaveLength(1);
+  });
+});

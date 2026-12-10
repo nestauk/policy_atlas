@@ -1921,6 +1921,14 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         emitTick(tick("acquire", `searching · ${withCommas(found)} found`, { done: found, unit: "documents" }));
       }
       emit(stageCompleted("acquire", { acquired: found }, nextSequence()));
+      if (mockState === "resumed") {
+        // The worker is lost while screening: the step is cut and runs again.
+        emit(stageStarted("screen", nextSequence()));
+        emitTick(tick("screen", "screening 87 abstracts · 104 relevant"));
+        await wait(MOCK_TICK_MS * 3);
+        emit({ type: "stage.restarted", capability_run_id: MOCK_RUN_ID, stage: "screen", occurred_at: frameTime(), sequence: nextSequence() });
+        emit({ type: "run.resumed", capability_run_id: MOCK_RUN_ID, stage: "screen", occurred_at: frameTime(), sequence: nextSequence() });
+      }
       await walkStage(emit, emitTick, nextSequence, "screen", wait, [
         { activity: "screening 87 abstracts · 104 relevant" },
         { activity: "screening 61 abstracts · 107 relevant" },

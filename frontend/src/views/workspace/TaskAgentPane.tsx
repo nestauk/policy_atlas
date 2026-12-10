@@ -1073,6 +1073,7 @@ export function TaskAgentPane({
         awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
         stop={stop}
         stoppedByYou={stopAsked}
+        resumes={stream.run.resumes}
       />
     );
   // The thread's block the live card stands in: its own walk's, or, for a
