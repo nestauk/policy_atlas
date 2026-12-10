@@ -9,6 +9,8 @@ from aws_cdk import (
     aws_ssm as ssm,
 )
 
+from infra.naming import prefixed
+
 SHARED_ALB_SSM_PREFIX = "/policy_atlas_v3/shared_alb"
 
 
@@ -27,7 +29,7 @@ class SharedAlbImports:
     listener: elbv2.IApplicationListener
 
 
-def import_shared_alb(stack: Stack) -> SharedAlbImports:
+def import_shared_alb(stack: Stack, name_prefix: str = "") -> SharedAlbImports:
     """Import the shared ALB, its security group and HTTPS listener from SSM.
 
     Every identifier resolves at deploy time through an
@@ -39,6 +41,7 @@ def import_shared_alb(stack: Stack) -> SharedAlbImports:
 
     Args:
         stack: The consumer stack that attaches to the shared ALB.
+        name_prefix: The environment's name prefix (infra/naming.py).
 
     Returns:
         The imported security group, load balancer and HTTPS listener.
@@ -47,7 +50,7 @@ def import_shared_alb(stack: Stack) -> SharedAlbImports:
     def parameter(name: str) -> str:
         return ssm.StringParameter.value_for_string_parameter(
             stack,
-            parameter_name=f"{SHARED_ALB_SSM_PREFIX}/{name}",
+            parameter_name=prefixed(name_prefix, f"{SHARED_ALB_SSM_PREFIX}/{name}"),
         )
 
     load_balancer_arn = parameter("arn")

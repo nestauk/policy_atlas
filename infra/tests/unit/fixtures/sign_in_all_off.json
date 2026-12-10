@@ -104,6 +104,10 @@
      }
     },
     "SmsVerificationMessage": "The verification code to your new account is {####}",
+    "UserPoolTags": {
+     "Project": "policy-atlas",
+     "Team": "data-science"
+    },
     "UsernameAttributes": [
      "email"
     ],
@@ -439,6 +443,14 @@
       {
        "Key": "Name",
        "Value": "PaV3CertStack/FrontendCertificate"
+      },
+      {
+       "Key": "Project",
+       "Value": "policy-atlas"
+      },
+      {
+       "Key": "Team",
+       "Value": "data-science"
       }
      ],
      "ValidationMethod": "DNS"

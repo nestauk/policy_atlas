@@ -56,6 +56,12 @@ RUN python -m compileall -q /app/.venv /app/src
 
 ENV PATH="/app/.venv/bin:$PATH"
 
+# The release number (scripts/deploy.sh passes the deploy workflow's run
+# number, which only grows). A worker that sees a newer release running stops
+# taking runs and drains.
+ARG RELEASE=0
+ENV RELEASE=${RELEASE}
+
 EXPOSE 8000
 
 USER app

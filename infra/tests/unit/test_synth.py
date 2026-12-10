@@ -23,11 +23,13 @@ from infra.components.nesta_ssm_endpoints import (
     SsmConnectivityMode,
     SsmVpcEndpoints,
 )
+from infra.app_tags import REQUIRED_TAGS, tag_app
 from infra.database_stack import DatabaseStack
 from infra.cert_stack import PaV3CertStack
 import infra.cognito_auth as cognito_auth
 from infra.cognito_auth import CognitoAuth
 from infra.analytics_stack import PaV3AnalyticsStack
+from infra.migrate_stack import PaV3MigrateStack
 from infra.network_stack import NetworkStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 
@@ -76,6 +78,24 @@ def _resources(template: dict, resource_type: str) -> list[tuple[str, dict]]:
     ]
 
 
+def _service(template: dict, service_name: str) -> dict:
+    """The ECS service named ``service_name``."""
+    return next(
+        resource
+        for _, resource in _resources(template, "AWS::ECS::Service")
+        if resource["Properties"]["ServiceName"] == service_name
+    )
+
+
+def _task_definition_by_family(template: dict, family: str) -> dict:
+    """The ECS task definition of ``family``."""
+    return next(
+        resource
+        for _, resource in _resources(template, "AWS::ECS::TaskDefinition")
+        if resource["Properties"]["Family"] == family
+    )
+
+
 def _port_5432_ingress(template: dict) -> list[dict]:
     return [
         resource["Properties"]
@@ -102,6 +122,8 @@ OPS_ALLOWLIST_SIZE = 5
 SIGN_IN_ALIAS_FLAG = "@aws-cdk/aws-route53-targets:userPoolDomainNameMethodWithoutCustomResource"
 CDK_CONTEXT = {SIGN_IN_ALIAS_FLAG: _load_environments("cdk.json")["context"][SIGN_IN_ALIAS_FLAG]}
 APP = cdk.App(context={**CDK_CONTEXT, "aws:cdk:bundling-stacks": []})
+# As infra/app.py tags its app root.
+tag_app(APP, PA_CONFIG["tags"])
 ENV = Environment(account=DUMMY_ACCOUNT, region=NETWORK_CONFIG["aws_region"])
 CERT_ENV = Environment(account=DUMMY_ACCOUNT, region="us-east-1")
 NETWORK_STACK = NetworkStack(
@@ -173,6 +195,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         ),
         cross_region_references=True,
     )
+    MIGRATE_STACK = PaV3MigrateStack(APP, "PaV3MigrateStack", env=ENV)
     # The same app stack pinned to each model route, to show the Bedrock key is
     # wired only on a Bedrock route, whatever route the shipped
     # config has. Not part of TEMPLATES: the namespacing and rendering checks
@@ -286,11 +309,30 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
+    # The same app stack with the worker service on and automatic rollback on,
+    # the shape production reaches at the end of its rollout.
+    service_mode_config = json.loads(json.dumps(PA_CONFIG))
+    service_mode_config["policy_atlas_config"]["worker_mode"] = "service"
+    service_mode_config["policy_atlas_config"]["auto_rollback"] = True
+    SERVICE_MODE_APP_STACK = PolicyAtlasStack(
+        APP,
+        "PaV3AppStackServiceMode",
+        pa_config=service_mode_config,
+        # Not CERT_STACK: one more reader would add an export the sign-in baseline holds.
+        certificate=AUTH_CERT_STACK.certificate,
+        auth_certificate=AUTH_CERT_STACK.auth_certificate,
+        env=ENV,
+        env_name=ENV_NAME,
+        ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+        cross_region_references=True,
+    )
     prod_config = _load_environments("pa_config.json")["prod"]
     PROD_APP_STACK = PolicyAtlasStack(
         APP,
         "PaV3AppStackProdCsp",
         pa_config=prod_config,
+        # As infra/app.py passes it for production.
+        notify_all_alarms=True,
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
@@ -333,10 +375,12 @@ TEMPLATES = {
     "cert": Template.from_stack(CERT_STACK).to_json(),
     "app": Template.from_stack(APP_STACK).to_json(),
     "analytics": Template.from_stack(ANALYTICS_STACK).to_json(),
+    "migrate": Template.from_stack(MIGRATE_STACK).to_json(),
 }
 BEDROCK_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["bedrock"]).to_json()
 OPENAI_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["openai-direct"]).to_json()
 IN_PROCESS_APP_TEMPLATE = Template.from_stack(IN_PROCESS_APP_STACK).to_json()
+SERVICE_MODE_APP_TEMPLATE = Template.from_stack(SERVICE_MODE_APP_STACK).to_json()
 EMAIL_APP_TEMPLATE = Template.from_stack(EMAIL_APP_STACK).to_json()
 NO_EMAIL_APP_TEMPLATE = Template.from_stack(NO_EMAIL_APP_STACK).to_json()
 ANNOUNCEMENTS_APP_TEMPLATE = Template.from_stack(EMAIL_SWITCH_APP_STACKS[(True, True)]).to_json()
@@ -355,6 +399,28 @@ ALL_RENDERED_TEMPLATES = "\n".join(RENDERED_TEMPLATES.values())
 
 def test_all_stacks_synth_without_aws_calls():
     assert all(template["Resources"] for template in TEMPLATES.values())
+
+
+def test_every_taggable_resource_carries_the_team_and_project_tags():
+    for environment in _load_environments("pa_config.json").values():
+        assert all(environment["tags"].get(name) for name in REQUIRED_TAGS)
+    taggable = [
+        construct
+        for construct in APP.node.find_all()
+        if isinstance(construct, cdk.CfnResource) and cdk.TagManager.is_taggable(construct)
+    ]
+    assert taggable
+    for resource in taggable:
+        tag_values = resource.tags.tag_values()
+        assert tag_values.get("Team") == PA_CONFIG["tags"]["Team"], resource.node.path
+        assert tag_values.get("Project") == PA_CONFIG["tags"]["Project"], resource.node.path
+    # And the tags reach the rendered templates.
+    for stack_name, template in TEMPLATES.items():
+        for logical_id, resource in template["Resources"].items():
+            tags = resource.get("Properties", {}).get("Tags")
+            if isinstance(tags, list):
+                keys = {tag.get("Key") for tag in tags}
+                assert set(REQUIRED_TAGS) <= keys, f"{stack_name}/{logical_id}"
 
 
 def test_analytics_is_enabled_in_every_environment_with_its_own_config():
@@ -392,14 +458,72 @@ def test_no_template_contains_a_v2_ssm_prefix_or_backend_task_family():
     assert '"Family": "policy-atlas-backend"' not in ALL_RENDERED_TEMPLATES
 
 
-def test_removed_service_discovery_and_autoscaling_resources_are_absent():
+def test_removed_service_discovery_resources_are_absent():
     resource_types = [
         resource["Type"]
         for template in TEMPLATES.values()
         for resource in template["Resources"].values()
     ]
     assert not [name for name in resource_types if name.startswith("AWS::ServiceDiscovery::")]
-    assert not [name for name in resource_types if name.startswith("AWS::ApplicationAutoScaling::")]
+
+
+def _scaling(template: dict) -> dict[str, tuple[int, int, dict]]:
+    """Each scaled service's (smallest, largest, target tracking rule), by service name."""
+    targets = dict(_resources(template, "AWS::ApplicationAutoScaling::ScalableTarget"))
+    policies = _resources(template, "AWS::ApplicationAutoScaling::ScalingPolicy")
+    scaling = {}
+    for target_id, target in targets.items():
+        properties = target["Properties"]
+        service_id = properties["ResourceId"]["Fn::Join"][1][-1]["Fn::GetAtt"][0]
+        service_name = template["Resources"][service_id]["Properties"]["ServiceName"]
+        (rule,) = [
+            policy["Properties"]["TargetTrackingScalingPolicyConfiguration"]
+            for _, policy in policies
+            if policy["Properties"]["ScalingTargetId"] == {"Ref": target_id}
+        ]
+        scaling[service_name] = (properties["MinCapacity"], properties["MaxCapacity"], rule)
+    return scaling
+
+
+def test_autoscaling_pins_the_api_and_holds_the_workers_at_zero_in_process():
+    """Worker mode "in_process": the API walks the runs, one process, no scale-in below it."""
+    # Only the app stack scales anything; it scales the API and the workers, never ops.
+    for stack_name, template in TEMPLATES.items():
+        if stack_name != "app":
+            assert not _resources(template, "AWS::ApplicationAutoScaling::ScalableTarget"), stack_name
+    scaling = _scaling(TEMPLATES["app"])
+    assert set(scaling) == {"policy-atlas-v3-api-service", "policy-atlas-v3-worker-service"}
+    assert scaling["policy-atlas-v3-api-service"][:2] == (1, 1)
+    assert scaling["policy-atlas-v3-worker-service"][:2] == (0, 0)
+
+
+def test_autoscaling_rules_and_ranges_with_the_worker_service_on():
+    scaling = _scaling(SERVICE_MODE_APP_TEMPLATE)
+    backend = PA_CONFIG["policy_atlas_config"]["backend"]
+    worker = PA_CONFIG["policy_atlas_config"]["worker"]
+
+    api_min, api_max, api_rule = scaling["policy-atlas-v3-api-service"]
+    assert (api_min, api_max) == (backend["min_count"], backend["max_count"])
+    assert api_rule["PredefinedMetricSpecification"] == {
+        "PredefinedMetricType": "ECSServiceAverageCPUUtilization"
+    }
+    assert api_rule["TargetValue"] == 60
+    assert api_rule["ScaleInCooldown"] == 600
+
+    worker_min, worker_max, worker_rule = scaling["policy-atlas-v3-worker-service"]
+    assert (worker_min, worker_max) == (worker["min_count"], worker["max_count"])
+    metric = worker_rule["CustomizedMetricSpecification"]
+    assert (metric["Namespace"], metric["MetricName"]) == ("PolicyAtlas", "RunsPerLiveWorker")
+    assert metric["Dimensions"] == [{"Name": "Environment", "Value": "staging"}]
+    assert metric["Statistic"] == "Average"
+    assert worker_rule["TargetValue"] == backend["run_executor_max"] * 0.8
+
+
+def test_each_environment_sets_a_smallest_and_largest_count_for_both_services():
+    for env_name, environment in _load_environments("pa_config.json").items():
+        app_config = environment["policy_atlas_config"]
+        for block in (app_config["backend"], app_config["worker"]):
+            assert 1 <= block["min_count"] <= block["max_count"], env_name
 
 
 def test_database_stack_only_contains_load_secret_lambda_and_no_ecs_resources():
@@ -427,20 +551,83 @@ def test_no_rendered_container_or_environment_mentions_removed_products():
 
 
 def test_app_stack_deploy_invariant_values_are_template_pinned():
-    _, service = _resources(TEMPLATES["app"], "AWS::ECS::Service")[0]
-    service_properties = service["Properties"]
-    assert service_properties["DesiredCount"] == 0
-    deployment = service_properties["DeploymentConfiguration"]
+    # Autoscaling owns the API's count, so the template names none.
+    api = _service(TEMPLATES["app"], "policy-atlas-v3-api-service")["Properties"]
+    assert "DesiredCount" not in api
+    # Worker mode "in_process": the API walks the runs, so a deploy stops the
+    # old process before it starts the new one, as before.
+    deployment = api["DeploymentConfiguration"]
     assert deployment["MinimumHealthyPercent"] == 0
     assert deployment["MaximumPercent"] == 100
+    # Rollback is off for the first deploy of the run queue (auto_rollback false).
+    assert deployment["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": False}
 
-    _, task_definition = _resources(TEMPLATES["app"], "AWS::ECS::TaskDefinition")[0]
-    assert task_definition["Properties"]["ContainerDefinitions"][0]["StopTimeout"] == 10
+    # The worker service is held at zero while the API walks the runs.
+    worker = _service(TEMPLATES["app"], "policy-atlas-v3-worker-service")["Properties"]
+    assert worker["DesiredCount"] == 0
+    assert "LoadBalancers" not in worker
+    assert worker["AvailabilityZoneRebalancing"] == "DISABLED"
+    worker_deployment = worker["DeploymentConfiguration"]
+    assert worker_deployment["MinimumHealthyPercent"] == 100
+    assert worker_deployment["MaximumPercent"] == 200
+    assert worker_deployment["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": False}
+    assert worker_deployment["EarlySuccessCriteria"] == {
+        "Enable": True, "HealthyPercent": 100, "SourceServiceRevisionCleanup": "DEFERRED",
+    }
 
-    _, target_group = _resources(
-        TEMPLATES["app"], "AWS::ElasticLoadBalancingV2::TargetGroup"
-    )[0]
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        task_definition = _task_definition_by_family(TEMPLATES["app"], family)
+        assert task_definition["Properties"]["ContainerDefinitions"][0]["StopTimeout"] == 120
+    api_task = _task_definition_by_family(TEMPLATES["app"], "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("2048", "8192")
+
+    _, target_group = next(
+        resource
+        for resource in _resources(TEMPLATES["app"], "AWS::ElasticLoadBalancingV2::TargetGroup")
+        if resource[1]["Properties"].get("Name") == "pa-v3-api-tg"
+    )
     assert target_group["Properties"]["HealthCheckPath"] == "/healthz"
+    attributes = {
+        item["Key"]: item["Value"] for item in target_group["Properties"]["TargetGroupAttributes"]
+    }
+    assert attributes["deregistration_delay.timeout_seconds"] == "60"
+
+
+def test_worker_mode_service_shrinks_the_api_and_rolls_both_services():
+    api = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-api-service")["Properties"]
+    assert "DesiredCount" not in api
+    assert api["DeploymentConfiguration"]["MinimumHealthyPercent"] == 100
+    assert api["DeploymentConfiguration"]["MaximumPercent"] == 200
+    assert api["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
+    api_task = _task_definition_by_family(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("1024", "2048")
+    worker = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-worker-service")["Properties"]
+    assert "DesiredCount" not in worker
+    assert worker["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
+
+
+def test_an_unknown_limit_setting_is_rejected_at_synth():
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["backend"]["limits"]["read_slot"] = 3
+    with pytest.raises(ValueError, match="read_slot"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadLimit", pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
+
+
+def test_an_unknown_worker_mode_is_rejected_at_synth():
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["worker_mode"] = "threads"
+    with pytest.raises(ValueError, match="worker_mode"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadWorkerMode", pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
 
 
 def test_metabase_database_is_separate_encrypted_and_guarded():
@@ -648,8 +835,9 @@ def test_aurora_security_group_has_only_expected_5432_ingress():
         "network": 0,
         "database": 2,
         "cert": 0,
-        "app": 2,
+        "app": 3,
         "analytics": 2,
+        "migrate": 0,
     }
     database_rules = rules_by_stack["database"]
     app_rules = rules_by_stack["app"]
@@ -681,6 +869,8 @@ def test_aurora_security_group_has_only_expected_5432_ingress():
     assert all(aurora_reference in json.dumps(rule["GroupId"]) for rule in app_rules)
     api_rule = next(rule for rule in app_rules if "BackendSG" in json.dumps(rule))
     ingest_rule = next(rule for rule in app_rules if "IngestSecurityGroup" in json.dumps(rule))
+    scheduled_rule = next(rule for rule in app_rules if "ScheduledSecurityGroup" in json.dumps(rule))
+    assert "ScheduledSecurityGroup" in json.dumps(scheduled_rule["SourceSecurityGroupId"])
     assert "BackendSG" in json.dumps(api_rule["SourceSecurityGroupId"])
     assert "IngestSecurityGroup" in json.dumps(ingest_rule["SourceSecurityGroupId"])
 
@@ -741,7 +931,7 @@ def test_backend_to_aurora_route_is_vpc_local_and_nat_independent():
     _, db_subnet_group = _resources(
         TEMPLATES["database"], "AWS::RDS::DBSubnetGroup"
     )[0]
-    _, backend_service = _resources(TEMPLATES["app"], "AWS::ECS::Service")[0]
+    backend_service = _service(TEMPLATES["app"], "policy-atlas-v3-api-service")
     backend_networking = backend_service["Properties"]["NetworkConfiguration"][
         "AwsvpcConfiguration"
     ]
@@ -879,7 +1069,15 @@ def test_jumpbox_networking_is_deny_by_default_and_database_scoped():
 
 def test_staging_uses_nat_without_interface_endpoints():
     assert NETWORK_STACK.ssm_connectivity.mode is SsmConnectivityMode.NAT
-    assert not _resources(TEMPLATES["network"], "AWS::EC2::VPCEndpoint")
+    endpoints = [
+        resource["Properties"]
+        for _, resource in _resources(TEMPLATES["network"], "AWS::EC2::VPCEndpoint")
+    ]
+    # Only the free S3 gateway endpoint, routed from the private subnets.
+    assert len(endpoints) == 1
+    assert endpoints[0]["VpcEndpointType"] == "Gateway"
+    assert "s3" in json.dumps(endpoints[0]["ServiceName"])
+    assert len(endpoints[0]["RouteTableIds"]) == NETWORK_CONFIG["azs"]
     assert not _resources(TEMPLATES["database"], "AWS::EC2::VPCEndpoint")
 
 
@@ -898,7 +1096,12 @@ def test_network_stack_owns_endpoints_when_configured():
     template = Template.from_stack(stack).to_json()
     assert stack.ssm_connectivity.mode is SsmConnectivityMode.INTERFACE_ENDPOINTS
     assert stack.ssm_endpoints is not None
-    assert len(_resources(template, "AWS::EC2::VPCEndpoint")) == 2
+    interface_endpoints = [
+        resource
+        for _, resource in _resources(template, "AWS::EC2::VPCEndpoint")
+        if resource["Properties"].get("VpcEndpointType") == "Interface"
+    ]
+    assert len(interface_endpoints) == 2
 
 
 def test_production_database_imports_only_the_network_managed_node_group():
@@ -924,7 +1127,12 @@ def test_production_database_imports_only_the_network_managed_node_group():
     app.synth()
     network_template = Template.from_stack(network_stack).to_json()
     database_template = Template.from_stack(database_stack).to_json()
-    assert len(_resources(network_template, "AWS::EC2::VPCEndpoint")) == 2
+    interface_endpoints = [
+        resource
+        for _, resource in _resources(network_template, "AWS::EC2::VPCEndpoint")
+        if resource["Properties"].get("VpcEndpointType") == "Interface"
+    ]
+    assert len(interface_endpoints) == 2
     assert not _resources(database_template, "AWS::EC2::VPCEndpoint")
 
     _, instance = next(
@@ -1141,6 +1349,55 @@ def test_aurora_cluster_is_encrypted_guarded_and_backed_up():
     assert properties["StorageEncrypted"] is True
     assert properties["DeletionProtection"] is True
     assert properties["BackupRetentionPeriod"] == 7
+
+
+def test_writer_logs_lock_waits_through_its_own_parameter_group():
+    (_, writer), = [
+        resource
+        for resource in _resources(TEMPLATES["database"], "AWS::RDS::DBInstance")
+        if resource[1]["Properties"].get("DBInstanceIdentifier") == "policy-atlas-v3-db-writer"
+    ]
+    group_ref = writer["Properties"]["DBParameterGroupName"]["Ref"]
+    group = TEMPLATES["database"]["Resources"][group_ref]
+    assert group["Type"] == "AWS::RDS::DBParameterGroup"
+    assert group["Properties"]["Parameters"] == {"log_lock_waits": "1", "deadlock_timeout": "1000"}
+
+
+def test_postgres_log_goes_to_a_log_group_with_a_retention_period():
+    database = TEMPLATES["database"]
+    (cluster_id, cluster), = _resources(database, "AWS::RDS::DBCluster")
+    assert cluster["Properties"]["EnableCloudwatchLogsExports"] == ["postgresql"]
+    (log_group_id, log_group), = _resources(database, "AWS::Logs::LogGroup")
+    assert log_group["Properties"]["LogGroupName"] == (
+        "/aws/rds/cluster/policy-atlas-v3-db-cluster/postgresql"
+    )
+    assert log_group["Properties"]["RetentionInDays"] == 30
+    # The group exists before the cluster starts sending to it.
+    assert log_group_id in cluster["DependsOn"]
+
+
+def test_every_log_group_the_stacks_make_has_a_retention_period():
+    for stack_name, template in TEMPLATES.items():
+        for logical_id, log_group in _resources(template, "AWS::Logs::LogGroup"):
+            assert log_group["Properties"].get("RetentionInDays"), f"{stack_name}/{logical_id}"
+
+
+def test_writer_class_is_per_environment():
+    environments = _load_environments("db_config.json")
+    assert environments["prod"]["writer_instance_size"] == "t4g.large"
+    assert environments["staging"]["writer_instance_size"] == "t3.medium"
+    (_, writer), = [
+        resource
+        for resource in _resources(TEMPLATES["database"], "AWS::RDS::DBInstance")
+        if resource[1]["Properties"].get("DBInstanceIdentifier") == "policy-atlas-v3-db-writer"
+    ]
+    assert writer["Properties"]["DBInstanceClass"] == "db.t3.medium"
+
+
+def test_aurora_engine_pin_matches_the_live_version():
+    # Read from both accounts with `aws rds describe-db-clusters`.
+    _, cluster = _resources(TEMPLATES["database"], "AWS::RDS::DBCluster")[0]
+    assert cluster["Properties"]["EngineVersion"] == "17.9"
 
 
 def test_production_aurora_cluster_keeps_35_days_of_backups():
