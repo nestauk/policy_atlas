@@ -55,7 +55,7 @@ FINDING_VETTER_EFFORT = route().effort_for("extract_vet_iof_findings")
 # a 73-finding batch at effort=high hit >16K on reasoning volume alone (018
 # step-9 replay, run 8650f28e — fail-open fired); a successful pass on the same
 # payload used 12.6K. 32K matches extract's own cap.
-FINDING_VETTER_MAX_OUTPUT_TOKENS = 32_768
+FINDING_VETTER_MAX_OUTPUT_TOKENS = 8_500
 
 FlagClass = Literal["aspiration", "deictic_naming", "vague_outcome", "self_referential"]
 
@@ -217,7 +217,7 @@ def validate_verdict_coverage(
 ICF_FINDING_VETTER_PROMPT_VERSION = "extract_icf_vetter_v2"
 ICF_FINDING_VETTER_MODEL = route().model_for("extract_vet_icf_findings")
 ICF_FINDING_VETTER_EFFORT = route().effort_for("extract_vet_icf_findings")
-ICF_FINDING_VETTER_MAX_OUTPUT_TOKENS = 32_768
+ICF_FINDING_VETTER_MAX_OUTPUT_TOKENS = 13_000
 
 ICFFlagClass = Literal[
     "recommendation", "aspiration", "vague_context", "deictic_naming",

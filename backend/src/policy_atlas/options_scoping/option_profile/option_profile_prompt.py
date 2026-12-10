@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 OPTION_PROFILE_PROMPT_VERSION = "option_profile_v5"
 
-OPTION_PROFILE_MAX_OUTPUT_TOKENS = 18_432
+OPTION_PROFILE_MAX_OUTPUT_TOKENS = 6_600
 
 #: The ceiling on one Potential impact sentence.
 #: Checked in code after the call, not on the wire: a ``max_length`` on the

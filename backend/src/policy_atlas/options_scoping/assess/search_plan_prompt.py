@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from policy_atlas.options_scoping.baseline.search_plan_prompt import PlannedQuery
 
 OPTION_SEARCH_PLAN_PROMPT_VERSION = "option_search_plan_v2"
-OPTION_SEARCH_PLAN_MAX_OUTPUT_TOKENS = 8_000
+OPTION_SEARCH_PLAN_MAX_OUTPUT_TOKENS = 7_000
 
 Lane = Literal["effects", "schemes", "here", "delivery", "against", "relatives"]
 

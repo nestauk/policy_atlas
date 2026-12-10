@@ -82,7 +82,7 @@ SEARCH_REFORMULATE_V2_OVERTON_EFFORT = route().effort_for("search_reformulate_v2
 
 # Reasoning model: the cap covers reasoning + output tokens (extract's 011
 # lesson). All three outputs are small lists; 8K leaves ample headroom.
-SEARCH_GEN_MAX_OUTPUT_TOKENS = 8_192
+SEARCH_GEN_MAX_OUTPUT_TOKENS = 1_500
 
 # Output caps, enforced in code on the parsed wire (plan-pinned).
 #

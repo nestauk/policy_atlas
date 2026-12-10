@@ -406,7 +406,7 @@
     "assistant:d5105a86b7ad6a12",
     "user:e6538ecc3943e543"
    ],
-   "max_output_tokens": 4096,
+   "max_output_tokens": 2000,
    "model": "global.openai.gpt-6.1-terra",
    "reasoning": {
     "effort": "none"
@@ -439,7 +439,7 @@
     "user:7d1c7ccd6151cfc1",
     "user:64ef5f917b289ec2"
    ],
-   "max_output_tokens": 4096,
+   "max_output_tokens": 2000,
    "model": "global.openai.gpt-6.1-terra",
    "reasoning": {
     "effort": "none"
@@ -470,7 +470,7 @@
     "function_call:56b15d8fdc960399",
     "function_call_output:0620bad7e7441d50"
    ],
-   "max_output_tokens": 4096,
+   "max_output_tokens": 2000,
    "model": "global.openai.gpt-6.1-terra",
    "parallel_tool_calls": true,
    "reasoning": {
@@ -500,7 +500,7 @@
     "system:5f844153f9b72d86",
     "user:9d6a1d4a6aa2a349"
    ],
-   "max_output_tokens": 64,
+   "max_output_tokens": 48,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -527,7 +527,7 @@
     "system:94f17f1a2995db8c",
     "user:509293ecd4162e14"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 3500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -581,7 +581,7 @@
     "system:6aabd39bc38ab191",
     "user:3a6c6b6bee350fc4"
    ],
-   "max_output_tokens": 32768,
+   "max_output_tokens": 26000,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -635,7 +635,7 @@
     "system:154282f82a522a4d",
     "user:3a6c6b6bee350fc4"
    ],
-   "max_output_tokens": 32768,
+   "max_output_tokens": 25000,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -662,7 +662,7 @@
     "system:afc0681554f6a7e5",
     "user:702aeec56fe876c7"
    ],
-   "max_output_tokens": 32768,
+   "max_output_tokens": 13000,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -689,7 +689,7 @@
     "system:f64a947b6c4e4bc9",
     "user:702aeec56fe876c7"
    ],
-   "max_output_tokens": 32768,
+   "max_output_tokens": 8500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -821,7 +821,7 @@
     "system:e7a5497acbb75447",
     "user:206b8b1cd6c06999"
    ],
-   "max_output_tokens": 16384,
+   "max_output_tokens": 13000,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -848,7 +848,7 @@
     "system:17f14e4e70f172c7",
     "user:db4a1294c5cb3939"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 2500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -902,7 +902,7 @@
     "system:0d0446db9fb33792",
     "user:e5720090280c58f4"
    ],
-   "max_output_tokens": 18432,
+   "max_output_tokens": 2400,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -929,7 +929,7 @@
     "system:db33de00c2bf7c43",
     "user:cd2e431e4e8c2cdd"
    ],
-   "max_output_tokens": 16384,
+   "max_output_tokens": 3100,
    "model": "global.openai.gpt-6.2-sol",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1037,7 +1037,7 @@
     "system:c010d145efa64a2f",
     "user:57fb70053d55d620"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 2500,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1091,7 +1091,7 @@
     "system:3dd76bc092126454",
     "user:37e2f8a7d6386f31"
    ],
-   "max_output_tokens": 16000,
+   "max_output_tokens": 14000,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1118,7 +1118,7 @@
     "system:d560a6000f27f0a1",
     "user:49ad9f85dbb487ba"
    ],
-   "max_output_tokens": 16000,
+   "max_output_tokens": 14000,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1207,7 +1207,7 @@
     "system:78a7c20dac229cdd",
     "user:3133e68fb3b37271"
    ],
-   "max_output_tokens": 12000,
+   "max_output_tokens": 7200,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1234,7 +1234,7 @@
     "system:109675dddaf5d0a9",
     "user:5d24ad14c372abd3"
    ],
-   "max_output_tokens": 8000,
+   "max_output_tokens": 1400,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1288,7 +1288,7 @@
     "system:333a060522df4be8",
     "user:14d7332a943fef1a"
    ],
-   "max_output_tokens": 18432,
+   "max_output_tokens": 6600,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1342,7 +1342,7 @@
     "system:3e645b565949e779",
     "user:19ebe5e6157cd407"
    ],
-   "max_output_tokens": 18432,
+   "max_output_tokens": 6600,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1396,7 +1396,7 @@
     "system:5324fc83fad67a8f",
     "user:9d176eaa495e9a3a"
    ],
-   "max_output_tokens": 18432,
+   "max_output_tokens": 6600,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1423,7 +1423,7 @@
     "system:2998aec05d63f139",
     "user:ba3d02a5babd49e3"
    ],
-   "max_output_tokens": 18432,
+   "max_output_tokens": 6600,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1450,7 +1450,7 @@
     "system:351022029df73502",
     "user:0a97a801ec9a1e0f"
    ],
-   "max_output_tokens": 6000,
+   "max_output_tokens": 3400,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1477,7 +1477,7 @@
     "system:06b19c94ce81cbee",
     "user:3fbf03d76a35f140"
    ],
-   "max_output_tokens": 8000,
+   "max_output_tokens": 7000,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1504,7 +1504,7 @@
     "system:2bc755eb43aab44d",
     "user:10a0f0f0a3628400"
    ],
-   "max_output_tokens": 32000,
+   "max_output_tokens": 22000,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1749,7 +1749,7 @@
     "system:5685a815840e2dad",
     "user:c8a00f9ad65a544c"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 1500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1776,7 +1776,7 @@
     "system:9fe4f760400e4b3b",
     "user:5933691bba7b6f13"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 1500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1803,7 +1803,7 @@
     "system:d532df69680f0ee5",
     "user:5933691bba7b6f13"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 1500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1830,7 +1830,7 @@
     "system:9271bd9994fb186a",
     "user:7a5d941b4d982cad"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 1500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1857,7 +1857,7 @@
     "system:9fe4f760400e4b3b",
     "user:f5ce10dcf00be1f7"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 1500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1884,7 +1884,7 @@
     "system:d532df69680f0ee5",
     "user:f5ce10dcf00be1f7"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 1500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -1911,7 +1911,7 @@
     "system:d41661fc1080212b",
     "user:66350fca9fd3d2a4"
    ],
-   "max_output_tokens": 8192,
+   "max_output_tokens": 1500,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -2532,7 +2532,7 @@
     "system:5b1f04f06b6a48f9",
     "user:cb47d9fd166be406"
    ],
-   "max_output_tokens": 18432,
+   "max_output_tokens": 1600,
    "model": "global.openai.gpt-6.1-terra",
    "reasoning": {
     "effort": "low"
@@ -2556,7 +2556,7 @@
     "system:5b1f04f06b6a48f9",
     "user:cb47d9fd166be406"
    ],
-   "max_output_tokens": 18432,
+   "max_output_tokens": 1600,
    "model": "global.openai.gpt-6.1-terra",
    "reasoning": {
     "effort": "low"
@@ -2630,7 +2630,7 @@
     "system:a2f64c29b632a7e3",
     "user:5a1a5d3758e4be65"
    ],
-   "max_output_tokens": 16384,
+   "max_output_tokens": 4100,
    "model": "global.openai.gpt-6.1-terra",
    "reasoning": {
     "effort": "medium"
@@ -2654,7 +2654,7 @@
     "system:a2f64c29b632a7e3",
     "user:5a1a5d3758e4be65"
    ],
-   "max_output_tokens": 16384,
+   "max_output_tokens": 4100,
    "model": "global.openai.gpt-6.1-terra",
    "reasoning": {
     "effort": "medium"
@@ -2679,7 +2679,7 @@
     "system:d0b10bc42a6358b1",
     "user:e8cc7d93dfa9f645"
    ],
-   "max_output_tokens": 64,
+   "max_output_tokens": 48,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -2733,7 +2733,7 @@
     "system:6ee8e451f3b588ec",
     "user:5943380cafe62f02"
    ],
-   "max_output_tokens": 12000,
+   "max_output_tokens": 1600,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -2815,7 +2815,7 @@
     "system:d39a52e3e5d4b6bd",
     "user:93a87e33a8bb7d82"
    ],
-   "max_output_tokens": 4000,
+   "max_output_tokens": 3600,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -2869,7 +2869,7 @@
     "system:b53930c31652c5ab",
     "user:871435d5f4289374"
    ],
-   "max_output_tokens": 4000,
+   "max_output_tokens": 690,
    "model": "global.openai.gpt-6.1-terra",
    "prompt_cache_options": {
     "mode": "explicit"
@@ -2950,7 +2950,7 @@
     "system:858b18bd07337bf5",
     "user:55124caabbfb6bde"
    ],
-   "max_output_tokens": 4000,
+   "max_output_tokens": 2900,
    "model": "global.openai.gpt-6-luna",
    "prompt_cache_options": {
     "mode": "explicit"

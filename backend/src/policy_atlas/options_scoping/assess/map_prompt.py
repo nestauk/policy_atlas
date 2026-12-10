@@ -17,7 +17,7 @@ from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 OPTION_MAP_PROMPT_VERSION = "option_map_v1"
-OPTION_MAP_MAX_OUTPUT_TOKENS = 12_000
+OPTION_MAP_MAX_OUTPUT_TOKENS = 7_200
 
 
 class Theme(BaseModel):

@@ -20,7 +20,7 @@ from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
 
 TOC_PICK_PROMPT_VERSION = "toc_pick_v1"
 #: gpt-6-luna reasons before answering; a cap of 1,000 ran out (eval).
-TOC_PICK_MAX_OUTPUT_TOKENS = 4_000
+TOC_PICK_MAX_OUTPUT_TOKENS = 2_900
 
 #: Documents picked per link (Find more evidence asks for twice as many),
 #: and the abstract length each candidate shows.

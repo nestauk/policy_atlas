@@ -50,7 +50,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 CONSTRAIN_PROMPT_VERSION = "constrain_v4"
 
-CONSTRAIN_MAX_OUTPUT_TOKENS = 18_432
+CONSTRAIN_MAX_OUTPUT_TOKENS = 2_400
 DISTINCT_MAX_OUTPUT_TOKENS = 18_432
 AUTHORITY_MAX_OUTPUT_TOKENS = 18_432
 # Options per call of the per-option prompt.

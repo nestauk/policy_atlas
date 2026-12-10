@@ -22,7 +22,7 @@ from policy_atlas.core.prompt_fields import sanitize_prompt_field
 from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
 
 TOC_FIGURES_PROMPT_VERSION = "toc_figures_v3"
-TOC_FIGURES_MAX_OUTPUT_TOKENS = 4_000
+TOC_FIGURES_MAX_OUTPUT_TOKENS = 3_600
 
 #: Figures one document may give for one link.
 FIGURES_PER_DOCUMENT = 3
