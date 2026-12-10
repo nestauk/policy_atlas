@@ -70,6 +70,12 @@ dependencies = [
     # group because the image leaves the `ops` group out (review finding 2); Linux
     # only, the platform the image is built for (it has no macOS build to install).
     "awslambdaric>=3,<4; sys_platform == 'linux'",
+    # PostHog's ASGI middleware requires 7.69.0+; stay on the documented 7.x SDK line.
+    "posthog[otel]>=7.69,<8",
+    "opentelemetry-api",
+    "opentelemetry-exporter-otlp",
+    "opentelemetry-instrumentation-botocore",
+    "opentelemetry-sdk",
 ]
 
 [build-system]
@@ -111,6 +117,8 @@ dev = [
     "pytest-socket>=0.8.0",
     "ipykernel>=7.3.0",
     "pytest-xdist>=3.6",
+    "plotly>=7.2.0",
+    "nbformat>=5.11.1",
 ]
 
 # Task 033 (approved dependency gate, contract rev 3.0 § 10): the operator CLI's

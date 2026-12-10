@@ -14,8 +14,9 @@ It runs at the end of the longlist walk (after ``theme``) and alone in a
 shortlist walk (an appetite change or Suggest more). It is not a spine step:
 a :class:`ShortlistFailure` ends the walk ``degraded``, and the previous places
 stay, because every write of the proposal happens after the model call. The
-one earlier write is the clearing of picks whose option was since excluded or
-merged, which stands whatever the call does.
+earlier writes are the clearing of picks whose option was since excluded or
+merged, and the clearing of the place of an option the user named at planning
+that ``constrain`` excluded, which stand whatever the call does.
 
 Code checks only the hard things (plan P5): every pick is a candidate, none
 twice, exactly as many as asked, each reason and the note present, short
@@ -42,7 +43,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core import events
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
 from policy_atlas.core.schema import event_log, longlist_result, option
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.longlist import latest_longlist
 from policy_atlas.options_scoping.scoping_backend import (
@@ -129,6 +130,27 @@ def _clear_lost_picks(conn: Connection, task_id: uuid.UUID) -> int:
         .values(shortlist_state=None, shortlist_reason=None)
     )
     return int(cleared.rowcount or 0)
+
+
+def _settle_named_places(conn: Connection, task_id: uuid.UUID) -> None:
+    """Clear the place of an option the user named at planning that ``constrain`` excluded.
+
+    Such an option is minted holding an *added by you* place (``origin =
+    "added_by_you"`` with a ``created_by_run_id``; one added at the review has
+    none). It is never merged away (``merge_protected``), so only an exclusion
+    moves that place.
+    """
+    named = (
+        (option.c.task_id == task_id)
+        & (option.c.origin == "added_by_you")
+        & option.c.created_by_run_id.is_not(None)
+        & (option.c.shortlist_state == "added_by_you")
+    )
+    conn.execute(
+        option.update()
+        .where(named & (option.c.state == "excluded"))
+        .values(shortlist_state=None, shortlist_reason=None)
+    )
 
 
 def _previous_proposal(conn: Connection, task_id: uuid.UUID) -> str:
@@ -293,6 +315,7 @@ def shortlist_scope(
         raise ShortlistFailure("shortlist: no longlist exists for this task")
 
     cleared = _clear_lost_picks(conn, task_id)
+    _settle_named_places(conn, task_id)
 
     rows = list(
         conn.execute(

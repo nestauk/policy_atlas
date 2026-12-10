@@ -37,6 +37,7 @@ vi.mock("../api/queries", async (importOriginal) => {
     useEvidence: vi.fn(),
     useFindings: vi.fn(),
     useSourceDossier: vi.fn(),
+    useSourceRecords: () => ({ data: undefined, isPending: false }),
     usePlan: vi.fn(),
     useRuns: vi.fn(),
   };
@@ -150,7 +151,8 @@ function renderReport({
   publicView = false,
   funnel,
   plan = null,
-}: { landscape?: Landscape; publicView?: boolean; funnel?: Record<string, number>; plan?: unknown } = {}) {
+  search = "",
+}: { landscape?: Landscape; publicView?: boolean; funnel?: Record<string, number>; plan?: unknown; search?: string } = {}) {
   vi.mocked(queries.useTask).mockReturnValue({
     data: {
       task_id: TASK_ID,
@@ -180,7 +182,7 @@ function renderReport({
   vi.mocked(conversationState.useConversationMutations).mockReturnValue({
     create: vi.fn(),
   } as unknown as ReturnType<typeof conversationState.useConversationMutations>);
-  const path = publicView ? `/public/${TASK_ID}/result` : `/tasks/${TASK_ID}/result`;
+  const path = `${publicView ? `/public/${TASK_ID}/result` : `/tasks/${TASK_ID}/result`}${search}`;
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <TooltipProvider>
@@ -209,6 +211,7 @@ describe("the committed report page (task 058, round 10)", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     // Each test opens the report fresh: the expand state is the task's.
     forgetReportExpand(TASK_ID);
     // An in-page link records its hash; the next page opens clean.
@@ -451,6 +454,35 @@ describe("the committed report page (task 058, round 10)", () => {
       }
     }
     expect(within(section).getAllByText(/covers only the cited sources/)).toHaveLength(1);
+  });
+
+  it("has the action row at the foot of Key findings (in-app feedback)", () => {
+    vi.stubEnv("VITE_FEEDBACK", "rating_section");
+    renderReport();
+    const findings = screen.getByRole("heading", { name: "Key findings" }).closest("section") as HTMLElement;
+    expect(within(findings).getByRole("button", { name: "Copy section" })).toBeInTheDocument();
+    expect(within(findings).getByRole("button", { name: "Good section" })).toBeInTheDocument();
+    expect(within(findings).getByRole("button", { name: "Bad section" })).toBeInTheDocument();
+  });
+
+  it("has the action row at the foot of a source's pane, and not with its flag off (in-app feedback)", () => {
+    const source = { source_id: "src-7", title: "School meals trial", url: "https://example.org/trial", origin: "search" };
+    vi.mocked(queries.useEvidence).mockReturnValue({ data: { data: [] } } as unknown as ReturnType<typeof queries.useEvidence>);
+    vi.mocked(queries.useFindings).mockReturnValue({ data: { data: [] }, isPending: false } as unknown as ReturnType<typeof queries.useFindings>);
+    vi.mocked(queries.useSourceDossier).mockReturnValue({ data: source, isLoading: false, isError: false } as unknown as ReturnType<typeof queries.useSourceDossier>);
+    const search = "?source=01234567-89ab-cdef-0123-456789abcdef";
+
+    const off = renderReport({ search });
+    const pane = () => screen.getByRole("dialog", { name: "School meals trial" });
+    expect(within(pane()).queryByRole("button", { name: "Good source" })).not.toBeInTheDocument();
+    off.unmount();
+
+    vi.stubEnv("VITE_FEEDBACK", "rating_source");
+    renderReport({ search });
+    // Always visible, with its words: not the hover form.
+    expect(within(pane()).getByRole("button", { name: "Copy source" })).toHaveTextContent("Copy");
+    expect(within(pane()).getByRole("button", { name: "Good source" })).toBeInTheDocument();
+    expect(within(pane()).getByRole("button", { name: "Bad source" })).toBeInTheDocument();
   });
 
   it("sets evidence types in sentence case, and links each source title to its dossier", () => {

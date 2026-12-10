@@ -6,15 +6,19 @@ import copy
 from typing import Any
 
 import pytest
+from posthog import Posthog
+from posthog.ai.openai import OpenAI as PostHogOpenAI
 from pydantic import BaseModel
 
 from policy_atlas.core.openai_client import (
     openai_kwargs,
     parse_structured,
+    resolve_openai_client,
+    send_turn,
     with_system_breakpoint,
 )
 from policy_atlas.evidence_search.synthesis.cache_modes import CACHE_MODES, cache_mode_for
-from tests.helpers import FakeResponsesClient, structured_response
+from tests.helpers import FakeResponsesClient, structured_response, text_response
 
 _OFF_BODY = {"prompt_cache_options": {"mode": "explicit"}}
 _MESSAGES = [
@@ -168,3 +172,41 @@ def test_cache_mode_for_known_and_unknown_steps() -> None:
     assert cache_mode_for(step) == CACHE_MODES[step]
     with pytest.raises(RuntimeError, match="no_such_step"):
         cache_mode_for("no_such_step")
+
+
+def test_resolve_openai_client_keeps_zero_retries_under_the_posthog_wrapper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With PostHog configured the wrapper is built, still with no retries of its own."""
+    posthog_client = Posthog("phc_test", host="http://127.0.0.1", disabled=True)
+    monkeypatch.setattr(
+        "policy_atlas.core.openai_client.configured_client", lambda: posthog_client
+    )
+
+    client = resolve_openai_client("test-key", backend_name="Test")
+
+    assert isinstance(client, PostHogOpenAI)
+    assert client.max_retries == 0
+
+
+def test_a_request_built_with_posthog_configured_reaches_the_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The PostHog wrapper's arguments pass the request check and reach ``responses.create``."""
+    posthog_args = {
+        "posthog_trace_id": "trace-1",
+        "posthog_properties": {"$ai_session_id": "session-1"},
+        "posthog_distinct_id": "person-1",
+    }
+    monkeypatch.setattr("policy_atlas.core.openai_client.call_kwargs", lambda: dict(posthog_args))
+    client = FakeResponsesClient(text_response("ok"))
+
+    send_turn(
+        client,
+        label="test turn",
+        messages=[{"role": "user", "content": "hello"}],
+        **openai_kwargs("m", reasoning_effort="low", prompt_cache="auto", timeout_s=60),
+    )
+
+    sent = client.calls[0]
+    assert {key: sent[key] for key in posthog_args} == posthog_args

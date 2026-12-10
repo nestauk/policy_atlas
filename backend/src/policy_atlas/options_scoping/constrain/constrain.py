@@ -115,7 +115,7 @@ from policy_atlas.core import liveness, tracing
 from policy_atlas.core.done_callbacks import add_done_callback_in_context
 from policy_atlas.core.schema import longlist_result, option, option_membership, option_relation
 from policy_atlas.core.usage import TokenUsage, UsageAccumulator
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.constrain.constrain_prompt import (
     CONSTRAIN_BATCH_SIZE,
     CONSTRAIN_PROMPT_VERSION,
@@ -228,22 +228,23 @@ def merge_protected(row: Any) -> bool:
 def _plan_data(plan: ScopingPlan) -> dict[str, object]:
     """The plan fields the per-option prompt reads.
 
-    The question, the target unit, the intended change and the outcomes as
-    the plan holds them (R4, AM7): the exact target unit, never the screen's
+    The question, the target unit, the intended change, the outcomes and
+    the assumptions as the plan holds them: the exact target unit, never the screen's
     widened sentence. Where itself is not included; the place rule is words
-    in the prompt (R74).
+    in the prompt.
 
     Args:
         plan: The validated scoping plan.
 
     Returns:
-        ``{"question", "target_unit", "intended_change", "outcomes"}``.
+        ``{"question", "target_unit", "intended_change", "outcomes", "assumptions"}``.
     """
     return {
         "question": plan.question,
         "target_unit": plan.target_unit.text,
         "intended_change": plan.intended_change.text,
         "outcomes": [outcome.text for outcome in plan.outcomes],
+        "assumptions": list(plan.assumptions),
     }
 
 
@@ -260,12 +261,14 @@ def _checks(requirements: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def _constraint_lists(
-    plan: ScopingPlan,
+    plan: ScopingPlan, *, with_transferability: bool = False
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """``(requirements + default screens, preferences minus transferability)``.
+    """``(requirements + default screens, preferences)``.
 
     The requirements are the plan's boundaries. A consideration is in
-    neither list: it never excludes an option (R34).
+    neither list: it never excludes an option. The default
+    transferability preference is left out unless ``with_transferability``:
+    ``constrain`` makes no guess on it, and the assessment checks it.
     """
     requirements = [
         {"id": f"req-{i}", "text": c.text}
@@ -278,7 +281,8 @@ def _constraint_lists(
             (
                 c
                 for c in plan.constraints
-                if c.kind == "preference" and c.default != TRANSFERABILITY_DEFAULT
+                if c.kind == "preference"
+                and (with_transferability or c.default != TRANSFERABILITY_DEFAULT)
             ),
             start=1,
         )

@@ -90,10 +90,12 @@ SECRETS_CLIENT_CONFIG = Config(
     connect_timeout=5, read_timeout=10, retries={"mode": "standard", "max_attempts": 3}
 )
 #: A message handed back for a retry comes again after this many seconds (a random
-#: value in the range), not after the queue's own 210 s wait. The first try is over
-#: by then, so the message cannot arrive while it still runs; a host that was
-#: throttling us has had time to recover, and the stage does not wait minutes.
-RETRY_DELAY_RANGE_S = (30, 60)
+#: value in the range), not after the queue's own 210 s wait. The delay is set after
+#: the first try has ended, so any value above zero stops the message arriving while
+#: that try still runs. Most refusals are fixed rules of the site and come back at
+#: once; a few seconds is enough for a host that limits by rate, and the last
+#: document of a fetch stage, often a second try, does not hold the stage for a minute.
+RETRY_DELAY_RANGE_S = (5, 15)
 #: The retry-delay call must end inside the ``DEADLINE_RESERVE_S`` kept back before
 #: Lambda stops the function: one attempt, at most 2 s to connect and 3 s to answer.
 SQS_CLIENT_CONFIG = Config(

@@ -3,7 +3,7 @@ type: System contract
 title: Prompting doctrine
 description: How Policy Atlas prompt surfaces are written, changed and validated — the family-general rules, mini-tier adjustments, the refine-replay loop method, agent-loop conventions, and the provider quarantine.
 tags: [system, prompting, llm, loop-method, evaluation, provider-neutrality]
-timestamp: 2026-07-11
+timestamp: 2026-12-08
 ---
 
 # System contract — Prompting doctrine
@@ -24,7 +24,8 @@ component. Promoted out of the task folder at 018 step 8 (owner decision, 2026-0
    poorly as a long-context *document wrapper* (structured records for untrusted fields
    are a different, security-motivated rule and stand).
 3. **Layout:** stable instructions first → tagged data → task restated last (serves
-   long-context accuracy and cache-prefix stability at once).
+   long-context accuracy and cache-prefix stability at once). A data block that sibling calls of one step share may come first, as their shared cached
+   start.
 4. **Outcomes + success criteria, not procedures**; heuristic altitude, never if-else
    rule piles.
 5. **Every hard rule carries its motivation** — models generalize from the reason; bare

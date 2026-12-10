@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isStale, READY_WORDS, taskStatusTone, taskStatusWord } from "./taskStatus";
+import { isStale, READY_WORDS, shownStatus, taskStatusTone, taskStatusWord } from "./taskStatus";
 
 const NOW = new Date("2026-08-17T00:00:00.000Z");
 
@@ -54,6 +54,23 @@ describe("taskStatusTone", () => {
     expect(taskStatusTone("aborted")).toBe("idle");
     expect(taskStatusTone(undefined)).toBe("idle");
     expect(taskStatusTone("succeeded", true)).toBe("idle");
+  });
+});
+
+describe("a shortlist waiting for its owner's review", () => {
+  it("reads as a paused task, for the owner and for another viewer", () => {
+    expect(taskStatusWord(shownStatus("succeeded", true), { isOwner: true })).toBe(
+      "Paused · waiting on you",
+    );
+    expect(
+      taskStatusWord(shownStatus("degraded", true), { isOwner: false, ownerName: "Grace Hopper" }),
+    ).toBe("Paused · waiting on Grace");
+    expect(taskStatusTone(shownStatus("succeeded", true), false)).toBe("paused");
+  });
+
+  it("reads Complete once nothing waits on the owner", () => {
+    expect(taskStatusWord(shownStatus("succeeded", false), { isOwner: true })).toBe("Complete");
+    expect(taskStatusTone(shownStatus("succeeded", false), false)).toBe("complete");
   });
 });
 

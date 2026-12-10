@@ -218,6 +218,10 @@ session. Once gate B passes, GitHub Actions owns steady-state `deploy-update` ru
    - `AWS_BEARER_TOKEN_BEDROCK`: needed only once an environment's
      `backend.model_route` in `pa_config.json` is a Bedrock route (§ 5, Switching
      to Bedrock); ECS refuses to start a task that names a missing field.
+   - `POSTHOG_PROJECT_TOKEN`: needed only once an environment's `posthog_host` is
+     set in `pa_config.json` (see `docs/posthog.md`, "On staging and production").
+     The deploy reads the field before it changes anything, and stops if the field
+     is missing.
 
 5. **`CDK_DEFAULT_ACCOUNT` exported** in the operator's shell:
 
@@ -1091,7 +1095,7 @@ app's own host.
 | `img-src` | `'self' data: blob:` | Upload previews (`blob:`) and theory-of-change image exports (`data:`). |
 | `font-src` | `'self'`, plus `https://static.captcha.awswaf.com` when the CAPTCHA is on | The self-hosted fonts under `/fonts/`; the font files that the CAPTCHA stylesheet names. |
 | `media-src` | `'self' data:`, only when the CAPTCHA is on | The audio puzzle plays its clip from a `data:` address. Without the CAPTCHA, `default-src` covers media. |
-| `connect-src` | `'self'`, `https://<backend_subdomain>.<domain_name>`, `https://cognito-idp.<aws_region>.amazonaws.com`, `https://<cognito_domain_prefix>.auth.<aws_region>.amazoncognito.com`, plus the same three regional CAPTCHA hosts as `script-src` when the CAPTCHA is on | The API (including the progress stream); the Cognito sign-in settings; the Cognito token exchange and refresh; the CAPTCHA's own calls (`problem` and `verify` on the captcha host; `inputs`, `mp_verify`, `telemetry` and `voucher` on the token host; `captcha-sdk` in case the script fetches from its own address). |
+| `connect-src` | `'self'`, `https://<backend_subdomain>.<domain_name>`, `https://cognito-idp.<aws_region>.amazonaws.com`, `https://<cognito_domain_prefix>.auth.<aws_region>.amazoncognito.com`, plus the same three regional CAPTCHA hosts as `script-src` when the CAPTCHA is on | The API (including the progress stream); the Cognito sign-in settings; the Cognito token exchange and refresh; the CAPTCHA's own calls (`problem` and `verify` on the captcha host; `inputs`, `mp_verify`, `telemetry` and `voucher` on the token host; `captcha-sdk` in case the script fetches from its own address). When `posthog_host` is set, also `https://eu.i.posthog.com` (analytics events) and `https://eu-assets.i.posthog.com` (the settings that the PostHog browser library reads). |
 | `frame-src` | `'self'`, the Cognito hosted domain | The sign-in library's hidden-frame fallback: the frame opens the Cognito domain, which sends it back to our own address. |
 | `frame-ancestors` | `'self'` | Who may show our page in a frame (same as `X-Frame-Options`). |
 | `form-action` | `'self'` | Where a form may post. |
@@ -1297,7 +1301,8 @@ in the `email` block of `infra/pa_config.json` turn the parts on:
 | `enabled` | It exists already (Cognito's email through SES). It now also adds the DMARC record `_dmarc.<sender domain>` with `v=DMARC1; p=none`. DMARC is the DNS entry that tells other mail servers what to do with email that falsely claims to come from our domain; `p=none` only asks for reports and blocks nothing. |
 | `pictures` | A private bucket for announcement pictures. The site's CloudFront distribution serves it at `/email-images/*`. Anyone with a picture's link can open it. |
 | `announcements` | The ops server may send from `updates@<sender domain>` and read the SES suppression list (the addresses that bounced or marked our email as spam). The ops container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO` and `PUBLIC_API_URL` (it always has `PUBLIC_SITE_URL`, which invite links also use). With `pictures` also true it may add pictures and gets `ANNOUNCEMENT_IMAGE_BUCKET`. |
-| `reply_to` | Where a reply to an announcement goes. Every recipient sees this address. |
+| `problem_reports` | The public API may send from `updates@<sender domain>`, to email a copy of each "Report a problem" to the `reply_to` inbox and, on request, to the user who sent it. The API container gets `ANNOUNCEMENT_FROM_ADDRESS`, `ANNOUNCEMENT_REPLY_TO`, `PUBLIC_SITE_URL` and `PUBLIC_API_URL`. It gets no access to the suppression list or to pictures. With this false, a report is stored and not emailed. (ADR 0051, amendment of 2026-12-03.) |
+| `reply_to` | Where a reply to an announcement goes. Every recipient sees this address. It is also the inbox that gets every problem report. |
 
 Both switches are true in both environments, so an environment can send from its first
 deploy of this code. With `announcements` false the send routes answer 503 and the ops
@@ -1384,6 +1389,8 @@ fixture corpus are intentionally omitted from the deployed task.
 | `POLICY_ATLAS_INGEST_QUEUE_URL` | stack value: the ingest queue's URL | backend ingest stage (task 057) |
 | `POLICY_ATLAS_FIXTURE_CORPUS` | omitted (development/test fixture override) | `evidence_search/sourcing/ingest_full_text.py` |
 | `POLICY_ATLAS_SEARCH_CACHE_TTL_S` | omitted (development tuning; application default) | `evidence_search/sourcing/search_live.py` |
+| `POSTHOG_HOST` | config value: `posthog_host`, passed only when it is set (staging only today) | `api/settings.py` |
+| `POSTHOG_PROJECT_TOKEN` | Secrets Manager field: `policy_atlas_v3/app` `POSTHOG_PROJECT_TOKEN`, passed only when `posthog_host` is set. `scripts/deploy.sh` gives the same two values to the frontend build as `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` | `api/settings.py`, `frontend/src/lib/analytics.ts` |
 | `RUN_EXECUTOR_MAX` | config value: `backend.run_executor_max` | `api/settings.py` |
 | `RUNS_PER_USER` | config value: `backend.runs_per_user` (3 in both environments; task 064a, Q7): how many runs one person may have running at once; administrators are exempt | `api/settings.py` |
 | `TASK_QUOTA_PER_YEAR` | config value: `backend.task_quota_per_year` (50 in both environments; task 064a, Q8): how many tasks one person may create in a rolling 365 days; administrators are exempt | `api/settings.py` |

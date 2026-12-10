@@ -36,7 +36,7 @@
     },
     {
      "id": "synthetic-obs-3",
-     "model": "gpt-6.1-sol",
+     "model": "gpt-6.2-sol",
      "name": "synthesise:judge_summary",
      "startTime": "2026-11-02T09:10:02.000Z",
      "traceId": "synthetic-trace-3",

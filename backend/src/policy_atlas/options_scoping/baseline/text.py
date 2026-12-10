@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,10 +29,12 @@ from policy_atlas.core.schema import (
     runs,
     synthesis_result,
 )
+from policy_atlas.options_scoping.reads.handles import without_handles
 from policy_atlas.options_scoping.reads.write import cited_prose
 
 #: The driver's size when no document gives one.
 NO_SIZE_FOUND = "no size found"
+
 
 
 @dataclass(frozen=True)
@@ -114,11 +116,21 @@ def _section(title: str, body: str) -> str:
     return fence("section", {"title": title}, body)
 
 
+def block_ids(specs: Iterable[Mapping[str, Any]]) -> list[uuid.UUID]:
+    """Return the block ids that a list of stored sections names, in order.
+
+    Args:
+        specs: Stored section entries; one without a text ``block_id`` is skipped.
+
+    Returns:
+        Each named block id.
+    """
+    return [uuid.UUID(spec["block_id"]) for spec in specs if isinstance(spec.get("block_id"), str)]
+
+
 def _sections(conn: Connection, specs: list[Mapping[str, Any]]) -> list[str]:
     """The key findings in full, then each other section's heading and summary."""
-    ids = [
-        uuid.UUID(spec["block_id"]) for spec in specs if isinstance(spec.get("block_id"), str)
-    ]
+    ids = block_ids(specs)
     stored = {
         str(row.block_id): row
         for row in conn.execute(
@@ -141,6 +153,17 @@ def _sections(conn: Connection, specs: list[Mapping[str, Any]]) -> list[str]:
     return out
 
 
+def _without_handles_in(value: Any) -> Any:
+    """:func:`without_handles` on every text inside stored JSON."""
+    if isinstance(value, str):
+        return without_handles(value)
+    if isinstance(value, list):
+        return [_without_handles_in(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _without_handles_in(item) for key, item in value.items()}
+    return value
+
+
 def measure_changed_by_user(row: Any) -> bool:
     """Whether the user added or changed a stored measure.
 
@@ -153,8 +176,17 @@ def measure_changed_by_user(row: Any) -> bool:
     return bool(row.origin == "user" or row.changed_from is not None)
 
 
-def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> list[str]:
-    """The drivers and the measures that are not removed, as two fenced blocks."""
+def _ledger_blocks(
+    conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID, *, cited: bool = True
+) -> list[str]:
+    """The drivers and the measures that are not removed, as two fenced blocks.
+
+    With ``cited=False`` no document handle is left in any of their text.
+    """
+
+    def text(value: str | None) -> str:
+        return clean_text(value) if cited else without_handles(clean_text(value))
+
     # The ledger's stored order (``ledger.load_ledger``, which this module
     # cannot import: the ledger step imports the readers' plan helper).
     measures = conn.execute(
@@ -174,11 +206,11 @@ def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> 
     drivers_json = json.dumps(
         [
             {
-                "name": clean_text(driver.name),
-                "evidence": clean_text(driver.evidence),
-                "size": clean_text(driver.size) if driver.size else NO_SIZE_FOUND,
+                "name": text(driver.name),
+                "evidence": text(driver.evidence),
+                "size": text(driver.size) if driver.size else NO_SIZE_FOUND,
                 "measures_acting_on_it": [
-                    clean_text(names[str(m)]) for m in driver.measures if str(m) in names
+                    text(names[str(m)]) for m in driver.measures if str(m) in names
                 ],
             }
             for driver in drivers
@@ -189,12 +221,12 @@ def _ledger_blocks(conn: Connection, task_id: uuid.UUID, walk_id: uuid.UUID) -> 
     measures_json = json.dumps(
         [
             {
-                "name": clean_text(row.name),
-                "what_it_does": clean_text(row.what_it_does),
-                "responsible_body": clean_text(row.responsible_body),
-                "applies_in": clean_text(row.applies_in),
+                "name": text(row.name),
+                "what_it_does": text(row.what_it_does),
+                "responsible_body": text(row.responsible_body),
+                "applies_in": text(row.applies_in),
                 "state": row.state,
-                "events": row.events,
+                "events": row.events if cited else _without_handles_in(row.events),
                 "changed_by_user": measure_changed_by_user(row),
             }
             for row in measures
@@ -217,8 +249,9 @@ def baseline_full_text(conn: Connection, task_id: uuid.UUID, *, cited: bool = Tr
         task_id: The scoping task.
         cited: Follow each checked sentence with its citations
             (:func:`~policy_atlas.options_scoping.reads.write.cited_prose`),
-            for the report; ``False`` gives the stored text with no citation,
-            for a writer that may cite only its own documents.
+            for the report; ``False`` gives the stored text with no citation
+            and no document handle anywhere (:func:`without_handles`), for a
+            writer that may cite only its own documents.
 
     Returns:
         The baseline, or a plain line when the task has none.
@@ -235,7 +268,7 @@ def baseline_full_text(conn: Connection, task_id: uuid.UUID, *, cited: bool = Tr
         texts = cited_prose(conn, ids.values())
     else:
         texts = {
-            row.block_id: scrub_nul(row.content or "")
+            row.block_id: without_handles(scrub_nul(row.content or ""))
             for row in conn.execute(
                 select(block.c.block_id, block.c.content).where(
                     block.c.block_id.in_(list(ids.values()))
@@ -247,7 +280,9 @@ def baseline_full_text(conn: Connection, task_id: uuid.UUID, *, cited: bool = Tr
         for spec in baseline.blocks
         if (key := str(spec.get("block_id"))) in ids and ids[key] in texts
     ]
-    return "\n\n".join([*sections, *_ledger_blocks(conn, task_id, baseline.walk_id)])
+    return "\n\n".join(
+        [*sections, *_ledger_blocks(conn, task_id, baseline.walk_id, cited=cited)]
+    )
 
 
 def baseline_short_form(conn: Connection, task_id: uuid.UUID) -> str:

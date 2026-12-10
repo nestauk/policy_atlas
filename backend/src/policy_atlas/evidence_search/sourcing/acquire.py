@@ -51,6 +51,10 @@ MAX_TAGS_PER_RECORD = 50
 # Bounded retention for the deep loop's backward-snowball batch (decision 16):
 # referenced_works can run into the hundreds; only the leading slice is kept.
 REFERENCED_WORKS_RETAIN_CAP = 60
+# The open copies OpenAlex lists (``locations`` marked open access) are kept as a
+# short list of addresses for the full-text fetch; the fetch's time budget lets
+# only a few be tried anyway.
+OPEN_COPY_RETAIN_CAP = 8
 
 
 @dataclass
@@ -318,6 +322,24 @@ _OVERTON_RETAIN_KEYS = (
 )
 
 
+def _open_copy_urls(locations: Any) -> list[str]:
+    """The addresses of a work's open copies: PDF links first, then landing pages.
+
+    Only locations OpenAlex marks open access count; non-web values are dropped,
+    duplicates removed, and at most ``OPEN_COPY_RETAIN_CAP`` kept.
+    """
+    if not isinstance(locations, list):
+        return []
+    open_locations = [loc for loc in locations if isinstance(loc, dict) and loc.get("is_oa")]
+    urls: list[str] = []
+    for key in ("pdf_url", "landing_page_url"):
+        for loc in open_locations:
+            url = loc.get(key)
+            if isinstance(url, str) and url.startswith(("http://", "https://")) and url not in urls:
+                urls.append(url)
+    return urls[:OPEN_COPY_RETAIN_CAP]
+
+
 def _map_openalex_work(record: dict[str, Any]) -> dict[str, Any] | None:
     """OpenAlex Work -> normalized envelope + chunk; None when unusable.
 
@@ -345,6 +367,8 @@ def _map_openalex_work(record: dict[str, Any]) -> dict[str, Any] | None:
     referenced_works = record.get("referenced_works")
     if isinstance(referenced_works, list) and referenced_works:
         provider_fields["referenced_works"] = referenced_works[:REFERENCED_WORKS_RETAIN_CAP]
+    if open_copies := _open_copy_urls(record.get("locations")):
+        provider_fields["open_copy_urls"] = open_copies
     return {
         "envelope": envelope,
         "abstract_source": "publisher_abstract" if abstract else "none",

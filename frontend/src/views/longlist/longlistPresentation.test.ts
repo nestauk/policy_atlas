@@ -308,7 +308,7 @@ describe("MATURITY_WORDS (task 055)", () => {
   it("words the four rungs", () => {
     expect(MATURITY_WORDS).toEqual({
       proposal_only: "Proposed, not yet implemented",
-      described: "Implemented, not yet evaluated",
+      described: "Described, not yet evaluated",
       evaluated: "Evaluated",
       reviewed: "Evaluated, including a review",
     });

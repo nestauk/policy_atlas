@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from datetime import date
 from math import isfinite
 from pathlib import Path
 from typing import Literal
@@ -14,6 +15,33 @@ from policy_atlas.core.schema import FEATURE_KEYS
 #: Where full-text ingestion runs: ``in_process`` on the API's own
 #: threads (the default), or ``queued`` through the cloud queue and function.
 IngestMode = Literal["in_process", "queued"]
+
+#: The in-app feedback elements. Each one has its own feature flag: an element
+#: is on only when ``POLICY_ATLAS_FEEDBACK`` names it. The frontend reads the
+#: same names from ``VITE_FEEDBACK`` at build time.
+FEEDBACK_ELEMENTS = frozenset(
+    {
+        "citation_flag",
+        "missing_paper",
+        "use_intent",
+        # The use-intent question on a theory of change, and on an options report.
+        "use_intent_toc",
+        "use_intent_scoping",
+        # "Did you use this in your work?", three weeks after an output.
+        "use_follow_up",
+        "claim_flag",
+        "problem_report",
+        "onboarding",
+        # The thumbs on the five smaller outputs. A claim's are behind ``claim_flag``.
+        "rating_chat",
+        "rating_section",
+        "rating_finding",
+        "rating_toc_link",
+        "rating_assessment",
+        # The thumbs on a source's pane.
+        "rating_source",
+    }
+)
 
 
 #: The features that are on for everyone when no one has chosen otherwise.
@@ -49,6 +77,30 @@ class Settings:
         ingest_mode: Where full-text ingestion runs (``POLICY_ATLAS_INGEST_MODE``).
         ingest_queue_url: The SQS queue the documents go to in ``queued`` mode
             (``POLICY_ATLAS_INGEST_QUEUE_URL``); None in process.
+        feedback_elements: The in-app feedback elements that are on
+            (``POLICY_ATLAS_FEEDBACK``, a comma-separated list of names from
+            :data:`FEEDBACK_ELEMENTS`). Empty by default: every element is off.
+        follow_up_delay_days: How many days after an output is completed its
+            follow-up question becomes due
+            (``POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS``). 0 makes a new output due
+            at once, for a test on staging.
+        follow_up_window_days: How many days after an output is completed its
+            follow-up stops being due (``POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS``).
+            More than the delay.
+        follow_up_release_date: The first day whose outputs get a follow-up
+            (``POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE``, an ISO date; the day
+            starts at 00:00 UTC). None by default: no output is ever due, so a
+            missing value never opens the feature.
+        correction_scores: Whether a user's correction of a model output is
+            copied to Langfuse as a score
+            (``POLICY_ATLAS_CORRECTION_SCORES=1``; off by default). See
+            :mod:`policy_atlas.api.correction_scores`.
+        pa_version: The version of the running application
+            (``POLICY_ATLAS_VERSION``, set from the git tag or commit at
+            deploy time). Stored on each feedback event. None when unset.
+        posthog_project_token: Public PostHog project token, optional so analytics
+            configuration never prevents the API from starting.
+        posthog_host: PostHog ingestion host, optional with the project token.
         service_role: Whether this process serves the public API or the isolated
             operations service (``POLICY_ATLAS_SERVICE_ROLE``; ``api`` by default).
         self_signup_enabled: Whether the operations service runs its waitlist
@@ -95,6 +147,14 @@ class Settings:
     features_on: frozenset[str] = STARTING_FEATURES
     ingest_mode: IngestMode = "in_process"
     ingest_queue_url: str | None = None
+    feedback_elements: frozenset[str] = frozenset()
+    follow_up_delay_days: int = 21
+    follow_up_window_days: int = 60
+    follow_up_release_date: date | None = None
+    correction_scores: bool = False
+    pa_version: str | None = None
+    posthog_project_token: str | None = None
+    posthog_host: str | None = None
     service_role: Literal["api", "ops"] = "api"
     self_signup_enabled: bool = False
     self_signup_max_per_hour: int = 100
@@ -139,6 +199,14 @@ def load_settings() -> Settings:
     ingest_mode = ingest_mode_from_env()
     service_role = service_role_from_env()
 
+    follow_up_delay_days = _nonnegative_int("POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS", default=21)
+    follow_up_window_days = _positive_int("POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS", default=60)
+    if follow_up_window_days <= follow_up_delay_days:
+        raise RuntimeError(
+            "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS must be more than "
+            "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"
+        )
+
     jwks_path = Path(jwks_path_value) if jwks_path_value is not None else None
     if jwks_path is not None and not jwks_path.is_file():
         raise RuntimeError("OIDC_JWKS_PATH must name an existing JWKS file")
@@ -161,6 +229,14 @@ def load_settings() -> Settings:
         features_on=features_on_from_env(),
         ingest_mode=ingest_mode,
         ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
+        feedback_elements=feedback_elements_from_env(),
+        follow_up_delay_days=follow_up_delay_days,
+        follow_up_window_days=follow_up_window_days,
+        follow_up_release_date=follow_up_release_date_from_env(),
+        correction_scores=_optional("POLICY_ATLAS_CORRECTION_SCORES") == "1",
+        pa_version=_optional("POLICY_ATLAS_VERSION"),
+        posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
+        posthog_host=_optional("POSTHOG_HOST"),
         service_role=service_role,
         self_signup_enabled=_optional("POLICY_ATLAS_SELF_SIGNUP") == "1",
         self_signup_max_per_hour=_positive_int(
@@ -175,6 +251,48 @@ def load_settings() -> Settings:
         public_api_url=_url("PUBLIC_API_URL"),
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
     )
+
+
+def feedback_elements_from_env() -> frozenset[str]:
+    """Read ``POLICY_ATLAS_FEEDBACK``: the feedback elements that are on.
+
+    Returns:
+        The named elements. Empty when the variable is unset or blank.
+
+    Raises:
+        RuntimeError: The variable names an element that does not exist, so a
+            spelling mistake fails at startup and does not leave an element
+            silently off.
+    """
+    value = _optional("POLICY_ATLAS_FEEDBACK") or ""
+    elements = frozenset(name.strip() for name in value.split(",") if name.strip())
+    unknown = elements - FEEDBACK_ELEMENTS
+    if unknown:
+        raise RuntimeError(
+            f"POLICY_ATLAS_FEEDBACK names unknown elements {sorted(unknown)}; "
+            f"the elements are {sorted(FEEDBACK_ELEMENTS)}"
+        )
+    return elements
+
+
+def follow_up_release_date_from_env() -> date | None:
+    """Read ``POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE``: the first day with follow-ups.
+
+    Returns:
+        The date, or ``None`` when the variable is unset or blank.
+
+    Raises:
+        RuntimeError: The value is not an ISO date (``2027-01-12``).
+    """
+    value = _optional("POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE")
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise RuntimeError(
+            "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE must be an ISO date, for example 2027-01-12"
+        ) from exc
 
 
 def features_on_from_env() -> frozenset[str]:

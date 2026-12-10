@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "../ui/radix/Tooltip";
 import { SourceDossier } from "./ArtefactView";
 import * as queries from "../api/queries";
+import { track } from "../lib/analytics";
 
 const TASK_ID = "02da1b53-7104-4724-9944-f145e165b847";
 const SOURCE_ID = "c930515b-a383-4e58-bdb6-d43d47f2bdd3";
@@ -20,6 +21,8 @@ vi.mock("../api/queries", async (importOriginal) => {
     useTask: vi.fn(),
   };
 });
+
+vi.mock("../lib/analytics", () => ({ track: vi.fn() }));
 
 function mockQueries({
   evidencePending,
@@ -133,5 +136,23 @@ describe("SourceDossier on an options-scoping task", () => {
     expect(screen.getByText("England")).toBeInTheDocument();
     expect(screen.queryByText("Setting")).not.toBeInTheDocument();
     expect(screen.queryByText("Findings from this source")).not.toBeInTheDocument();
+  });
+});
+
+// The last step of the claim-checking funnel (docs/posthog.md).
+describe("SourceDossier outbound links", () => {
+  it("sends source_original_opened for a link to the original and for no other click", () => {
+    mockQueries({ evidencePending: false, dossierFetching: false });
+    vi.mocked(queries.useSourceDossier).mockReturnValue({
+      isPending: false,
+      isLoading: false,
+      isError: false,
+      data: { source_id: SOURCE_ID, title: "A document", origin: "OpenAlex", tags: [], url: "https://example.org/paper" },
+    } as unknown as ReturnType<typeof queries.useSourceDossier>);
+    renderDossier(SOURCE_ID);
+    fireEvent.click(screen.getByText("Origin"));
+    expect(track).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("link", { name: /^Open original\s*\(opens in new tab\)$/ }));
+    expect(track).toHaveBeenCalledWith("source_original_opened", { source_id: SOURCE_ID });
   });
 });

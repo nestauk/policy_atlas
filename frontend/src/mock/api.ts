@@ -1306,7 +1306,8 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/options`)) {
     const body = await requestBody(request, init);
     const text = isRecord(body) && typeof body.text === "string" ? body.text : "";
-    const option = buildMockAddedOption(text);
+    // As the server: the added option holds an "added by you" place at once; no pick moves.
+    const option = { ...buildMockAddedOption(text), shortlist: { state: "added_by_you" as const, reason: null } };
     mockLonglistOptionCards[option.option_id] = option;
     mockLonglistExtraOptionIds.push(option.option_id);
     return json(

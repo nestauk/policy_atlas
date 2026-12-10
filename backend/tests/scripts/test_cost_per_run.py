@@ -88,7 +88,7 @@ def test_cache_write_and_reasoning_buckets() -> None:
     assert cpr.bucket_cost("gpt-6.1-terra", only_reasoning) == pytest.approx(5.00)
     assert cpr.bucket_cost("gpt-6-luna", only_write) == pytest.approx(0.125)
     assert cpr.bucket_cost("mystery-model-1", only_write) is None
-    assert cpr.normalise_model("global.openai.gpt-6.1-sol") == "gpt-6.1-sol"
+    assert cpr.normalise_model("global.openai.gpt-6.2-sol") == "gpt-6.2-sol"
     buckets = cpr.usage_buckets(
         "gpt-6.1-terra",
         {

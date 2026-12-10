@@ -13,6 +13,8 @@ sources:
     title: "[038-vocabulary-alignment/prompt-diff.md](../tasks/038-vocabulary-alignment/prompt-diff.md)"
   - resource: "../tasks/038-vocabulary-alignment/verification.md"
     title: "[038-vocabulary-alignment/verification.md](../tasks/038-vocabulary-alignment/verification.md) (\u00a7 Phase 3.3 \"Minor deviation flagged\")"
+  - resource: backend/tests/core/test_request_capture.py
+    title: "the request capture and `REQUEST_CAPTURE_UPDATE`"
   - resource: "../../AGENTS.md"
     title: "[AGENTS.md](../../AGENTS.md) \u00a7 Landmines (prompt text is hash-pinned)"
 ---
@@ -42,6 +44,12 @@ sources:
   that says "every other hash unchanged" then fails on a comment (044 kept
   `runtime/agent_prompt.py`'s stale `planner_prompt.py` pointer for exactly
   this reason).
+- **A prompt edit has a second pin: the request capture.**
+  `backend/tests/core/data/request_capture_responses.json` holds a fingerprint of every model
+  request the product builds. Any edit to prompt text or to a request's shape (a part, a field, a
+  breakpoint) fails `backend/tests/core/test_request_capture.py` until the capture is
+  regenerated with `REQUEST_CAPTURE_UPDATE=1` on that test. Plan both steps for every prompt
+  phase: the hash re-pin and the capture refresh.
 
 # Why
 

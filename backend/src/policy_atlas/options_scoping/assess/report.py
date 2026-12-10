@@ -10,7 +10,7 @@ one writer pattern (:func:`~policy_atlas.options_scoping.reads.write.write_secti
 
 **What the writer reads**, as values: the plan's question, place and
 outcomes; the whole stored baseline, uncut
-(:func:`~policy_atlas.options_scoping.baseline.short_form.baseline_full_text`);
+(:func:`~policy_atlas.options_scoping.baseline.text.baseline_full_text`);
 for each covered option a short id (``O1``, ``O2`` ...), its design, its page
 as text with each checked sentence's citations, and its six working papers;
 the names of the shortlisted options whose assessment failed. Document
@@ -42,6 +42,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from itertools import chain
 from typing import Any
 
 import structlog
@@ -67,14 +68,21 @@ from policy_atlas.options_scoping.assess.store import (
     stored_for_option,
 )
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
-from policy_atlas.options_scoping.baseline.short_form import (
+from policy_atlas.options_scoping.baseline.text import (
     baseline_full_text,
+    block_ids,
     clean_text,
     fence,
+    stored_baseline,
 )
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.options_scoping.reads.write import SummaryJudge, cited_prose, write_sections
+from policy_atlas.options_scoping.reads.write import (
+    SummaryJudge,
+    cited_prose,
+    flagged_sentences,
+    write_sections,
+)
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 
 log = structlog.get_logger()
@@ -292,6 +300,13 @@ def scoping_report_scope(
         return {"written": 0, "covered": len(scope.covered), "reason": "fewer_than_two"}
     plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     short_ids = [f"O{index}" for index in range(1, len(scope.covered) + 1)]
+    baseline = stored_baseline(conn, task_id)
+    earlier = block_ids(
+        chain(
+            baseline.blocks if baseline else [],
+            *((row.sections or []) for _, row in scope.covered),
+        )
+    )
     messages = build_scoping_report_messages(
         question=plan.question,
         where=plan.where.text,
@@ -305,6 +320,7 @@ def scoping_report_scope(
         failed_json=json.dumps(
             [clean_text(place.name) for place in scope.failed], ensure_ascii=False
         ),
+        flagged=[clean_text(text) for text in flagged_sentences(conn, earlier)],
     )
     walk_id = capability_run_of(conn, run_id)
     result = write_sections(

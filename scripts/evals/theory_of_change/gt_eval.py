@@ -11,7 +11,7 @@ pack (``datasets/ground_truth_v1/datasets/gt_<case>.md``) it
    (``02_evaluation_protocol.md`` §3-§4): an LLM judge (gpt-6.1-terra, the protocol's
    prompt verbatim) matches each published box to one of ours, then code computes box
    recall, link recall, a shape score, weak-link recall and the confidence gradient;
-3. **reviews** it qualitatively (the headline result): one gpt-6.1-sol call reads both
+3. **reviews** it qualitatively (the headline result): one gpt-6.2-sol call reads both
    theories side by side and answers five questions plus a verdict, which the lead then
    checks by hand;
 4. writes ``out/gt/<label>/report.md``.
@@ -58,7 +58,7 @@ DATASETS = HERE / "datasets" / "ground_truth_v1" / "datasets"
 OUT = HERE / "out" / "gt"
 
 JUDGE_MODEL = "gpt-6.1-terra"
-REVIEW_MODEL = "gpt-6.1-sol"
+REVIEW_MODEL = "gpt-6.2-sol"
 HARD_STOP_USD = 5.0
 RUN_TIMEOUT_S = 20 * 60
 FOLLOW_UP = (
@@ -1133,7 +1133,7 @@ def report(
     )
     out = [
         f"# Ground-truth eval: {label}\n",
-        "Verdicts and answers are a gpt-6.1-sol draft for the lead to correct by hand. "
+        "Verdicts and answers are a gpt-6.2-sol draft for the lead to correct by hand. "
         "Numbers are supporting evidence only (C33). Assumption recall and the quality "
         "checklist are not built in version 1.\n",
     ]
@@ -1315,7 +1315,7 @@ def main() -> None:
     scoring = sum(r.get("score_usd") or 0 for r in rows)
     facts = {
         "date": dt.datetime.now().isoformat(timespec="minutes"),
-        "app route": "openai-direct (fast gpt-6-luna, standard gpt-6.1-terra, frontier gpt-6.1-sol)",
+        "app route": "openai-direct (fast gpt-6-luna, standard gpt-6.1-terra, frontier gpt-6.2-sol)",
         "judge": JUDGE_MODEL,
         "reviewer": REVIEW_MODEL,
         "app time, all cases (s)": round(sum(r.get("t_total_s") or 0 for r in rows), 1),

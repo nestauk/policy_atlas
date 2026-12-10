@@ -352,8 +352,12 @@ export function useOpenWhenNavigated(id: string, setOpen: (open: boolean) => voi
 
 /** Scroll when the contents sidebar or hash targets a block that is always visible. */
 export function useScrollWhenNavigated(id: string): void {
-  useOpenWhenNavigated(id, () => {});
+  useOpenWhenNavigated(id, NOTHING_TO_OPEN);
 }
+
+/** One function for every render: a new one each time would run the hook's
+ *  effect again, and with the hash on this block that never stops. */
+const NOTHING_TO_OPEN = () => {};
 
 /** Expand or collapse when the full-report Expand all / Collapse all control is used. */
 export function useExpandAll(setOpen: (open: boolean) => void, enabled = true): void {

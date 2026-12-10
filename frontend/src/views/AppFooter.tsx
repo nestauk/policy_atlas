@@ -1,3 +1,4 @@
+import { createContext, useContext, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { cn } from "../ui/brand/cn";
@@ -12,13 +13,21 @@ export const NESTA_TAGLINE =
   "Nesta is the research and innovation foundation that designs, tests and scales solutions for the biggest challenges of our time.";
 
 /** Footer link: white and underlined, since colour alone cannot mark a link on navy. */
-const FOOTER_LINK = "w-max text-meta text-white underline hover:text-aqua";
+export const FOOTER_LINK = "w-max text-meta text-white underline hover:text-aqua";
+
+/**
+ * One more item for the footer's list of links, from the page that shows the
+ * footer. The signed-in shell gives "Report a problem" (in-app feedback,
+ * element E); a public page gives nothing.
+ */
+export const FooterActionContext = createContext<ReactNode>(null);
 
 /**
  * Site footer in Nesta's standard style (the navy footer of Nesta's web
  * apps): logo, semibold tagline and the AI/Nesta disclaimer on the left, a
- * white rule, then the project page, the Substack, Privacy policy and Terms
- * of use on the right. On a narrow screen it is one column, the links last.
+ * white rule, then What's new, the FAQ, Privacy policy, Terms of use and the page's own
+ * item (`FooterActionContext`) on the right, with
+ * the project page and the Substack on one line below them. On a narrow screen it is one column, the links last.
  * Its type is a step below the page's (Body and Meta), so it does not read
  * louder than the content above it. The splash page uses it too.
  *
@@ -27,6 +36,7 @@ const FOOTER_LINK = "w-max text-meta text-white underline hover:text-aqua";
  *     already pins the footer inside a scroll pane).
  */
 export function AppFooter({ className }: { className?: string } = {}) {
+  const action = useContext(FooterActionContext);
   return (
     <footer
       className={cn(
@@ -43,18 +53,28 @@ export function AppFooter({ className }: { className?: string } = {}) {
       </div>
       <div aria-hidden="true" className="my-4 mr-4 ml-16 hidden w-0.5 shrink-0 bg-white lg:block" />
       <div className="flex flex-wrap gap-x-8 gap-y-3 lg:flex-col lg:justify-center lg:py-4">
-        <ExternalLink href="https://www.nesta.org.uk/project/policy-atlas/" className={FOOTER_LINK}>
-          Policy Atlas project page
-        </ExternalLink>
-        <ExternalLink href="https://substack.com/@policyatlas1" className={FOOTER_LINK}>
-          Policy Atlas Substack
-        </ExternalLink>
+        <Link to="/whats-new" className={FOOTER_LINK}>
+          What&apos;s new
+        </Link>
+        <Link to="/faq" className={FOOTER_LINK}>
+          FAQ
+        </Link>
         <Link to="/privacy" className={FOOTER_LINK}>
           Privacy policy
         </Link>
         <Link to="/terms" className={FOOTER_LINK}>
           Terms of use
         </Link>
+        {action}
+        <p className="text-meta">
+          <ExternalLink href="https://www.nesta.org.uk/project/policy-atlas/" className={FOOTER_LINK}>
+            Policy Atlas project page
+          </ExternalLink>
+          <span aria-hidden="true"> · </span>
+          <ExternalLink href="https://substack.com/@policyatlas1" className={FOOTER_LINK}>
+            Substack
+          </ExternalLink>
+        </p>
       </div>
     </footer>
   );
