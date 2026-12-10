@@ -173,6 +173,7 @@ describe("the longlist and the scoping readers (task 045)", () => {
     stage: null,
     stage_label: null,
     waiting_reason: null,
+    end_reason: null,
   };
   const CHILD = {
     capability_run_id: "run-child",
@@ -183,6 +184,7 @@ describe("the longlist and the scoping readers (task 045)", () => {
     stage: null,
     stage_label: null,
     waiting_reason: null,
+    end_reason: null,
   };
 
   it("a longlist opens Result whatever the walk's ending, like a baseline", () => {

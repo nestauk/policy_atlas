@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { Figures } from "../../lib/figures";
 import { STALL_AFTER_MS, useFreshness, useNow } from "../../lib/freshness";
 import { scrub } from "../../lib/scrub";
-import type { PlanDraft, RunStatus, StageEntry, StageLiveness, TaskAgentThreadRun } from "../../store";
+import type { PlanDraft, Resume, RunStatus, StageEntry, StageLiveness, TaskAgentThreadRun } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { Card, LiveMark, StatusMark, type StatusTone } from "../../ui/brand/Card";
 import { cn } from "../../ui/brand/cn";
@@ -14,7 +14,9 @@ import { useEasedHeight } from "../streamPacing";
 import { useRegisterTrace } from "../taskLive";
 import { RUN_BLOCK_STATUS } from "./planVocabulary";
 import {
+  RESUMES_EXHAUSTED_LINE,
   STALLED_LINE,
+  STOPPING_LINE,
   cardRows,
   currentRow,
   elapsedSeconds,
@@ -298,6 +300,13 @@ function ResumeLine({ label }: { label: string }) {
   );
 }
 
+/** The resume line before a step the run continued from: the server's label
+ *  for the stage when the frame carried one, else the step's own. */
+function resumeLine(step: CardRow, resumes: readonly Resume[]): ReactNode {
+  const resume = resumes.find(({ stage }) => stage !== null && step.stages.includes(stage));
+  return resume === undefined ? null : <ResumeLine label={resume.label ?? step.label} />;
+}
+
 /** The trace's last row once the reader stopped the run. */
 export const STOPPED_BY_YOU_LINE = "You stopped this run.";
 
@@ -482,10 +491,16 @@ type TraceProps = {
    *  no stop was asked yet: the press, whether it is on its way, and its
    *  failure's notice. */
   stop?: { onStop: () => void; busy: boolean; notice: string | null };
-  /** This tab asked to stop the run: once it has ended, the trace says so. */
+  /** A stop was asked of the running run (the run's read says so): the slot
+   *  that held Stop says the run stops after its step. */
+  stopping?: boolean;
+  /** The run ended because the reader stopped it: the trace says so. */
   stoppedByYou?: boolean;
-  /** The steps the run continued from after it was cut (`RunRef.resumes`). */
-  resumes?: readonly (string | null)[];
+  /** The run was interrupted too often to continue (its read's end reason):
+   *  the trace says so and how to carry on. */
+  resumesExhausted?: boolean;
+  /** Where the run continued from after it was cut (`RunRef.resumes`). */
+  resumes?: readonly Resume[];
 };
 
 /**
@@ -516,7 +531,9 @@ function TraceCard({
   streamOpen = true,
   awaitingShortlistReview = false,
   stop,
+  stopping = false,
   stoppedByYou = false,
+  resumesExhausted = false,
   resumes = [],
   past = false,
 }: TraceProps & { past?: boolean }) {
@@ -591,7 +608,7 @@ function TraceCard({
       <ol aria-label="Run steps">
         {rows.map((step, index) => (
           <Fragment key={step.key}>
-          {resumes.some((stage) => stage !== null && step.stages.includes(stage)) && <ResumeLine label={step.label} />}
+          {resumeLine(step, resumes)}
           <SpineRow
             row={step}
             context={context}
@@ -626,6 +643,7 @@ function TraceCard({
       {!past && (
         <p role="status" aria-live="polite" className="sr-only">
           {scrub(words)}
+          {ended === null && stopping && ` ${STOPPING_LINE}`}
         </p>
       )}
       <div
@@ -647,7 +665,14 @@ function TraceCard({
         {ended !== null && status === "aborted" && stoppedByYou && (
           <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{STOPPED_BY_YOU_LINE}</p>
         )}
-        {ended === null && stop !== undefined && <StopControl {...stop} />}
+        {ended !== null && status === "interrupted" && resumesExhausted && (
+          <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{RESUMES_EXHAUSTED_LINE}</p>
+        )}
+        {ended === null && stopping ? (
+          <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{STOPPING_LINE}</p>
+        ) : (
+          ended === null && stop !== undefined && <StopControl {...stop} />
+        )}
         {/* Ended, the steps fold behind one quiet control under the words.
             It stays where it is when the rows open below
             it, so the pointer that opened them can close them. */}

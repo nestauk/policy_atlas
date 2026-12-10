@@ -1624,12 +1624,12 @@ describe("reduceRunStreamFrame — a run that lost its worker", () => {
     const after = fold(createInitialRunStreamState(), [
       { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
       { type: "run.status", capability_run_id: RUN, status: "interrupted", occurred_at: "2026-07-28T10:00:05Z", sequence: 2 },
-      { type: "run.resumed", capability_run_id: RUN, stage: "screen", occurred_at: "2026-07-28T10:00:09Z", sequence: 3 },
+      { type: "run.resumed", capability_run_id: RUN, stage: "screen", label: "Screening", occurred_at: "2026-07-28T10:00:09Z", sequence: 3 },
     ]);
     expect(after.run).toMatchObject({ id: RUN, status: "running", startedAt: "2026-07-28T10:00:00Z" });
     expect(after.run?.endedAt).toBeUndefined();
     expect(after.runs[RUN]).toBe("running");
-    expect(after.run?.resumes).toEqual(["screen"]);
+    expect(after.run?.resumes).toEqual([{ stage: "screen", label: "Screening" }]);
   });
 
   it("a restarted stage drops its live progress and shows once, fresh, when it starts again", () => {

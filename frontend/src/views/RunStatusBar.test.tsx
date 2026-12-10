@@ -14,13 +14,8 @@ import type { LifecycleTab } from "./lifecycle";
 /** The task's run read (round 14): loaded by default, no latest run. */
 const taskRead = vi.hoisted(() => ({
   loaded: true,
-  latestRun: null as { capability_run_id: string; status: string; waiting_reason?: string | null } | null,
+  latestRun: null as { capability_run_id: string; status: string; waiting_reason?: string | null; stop_requested?: boolean } | null,
 }));
-
-/** The runs this tab asked to stop, with the status the cancel answered. */
-const stopsAsked = vi.hoisted(() => new Map<string, string>());
-
-vi.mock("../api/mutations", () => ({ useStopsAsked: () => stopsAsked }));
 
 vi.mock("../api/queries", () => ({
   useTask: () => ({
@@ -496,13 +491,12 @@ describe("RunStatusBar after a stop was asked", () => {
     stubWide(false);
   });
   afterEach(() => {
-    stopsAsked.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it("says the run stops after this step while it finishes the step", () => {
-    stopsAsked.set("r1", "running");
+  it("says the run stops after this step while it finishes the step, from the run's read alone", () => {
+    taskRead.latestRun = { capability_run_id: "r1", status: "running", stop_requested: true };
     live("sources", stream("running"));
     renderStrip();
     expect(flat(within(statusBar()).getByRole("button").children[1]?.textContent)).toBe("Stopping after this step.");

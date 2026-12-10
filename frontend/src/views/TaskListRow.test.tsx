@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { TaskListRow } from "./TaskListRow";
 
 /** The run fields a test leaves at their quiet values. */
-const RUN_DEFAULTS = { ended_at: null, first_claimed_at: null, stage: null, stage_label: null, waiting_reason: null };
+const RUN_DEFAULTS = { ended_at: null, first_claimed_at: null, stage: null, stage_label: null, waiting_reason: null, end_reason: null };
 
 function renderRow(props: Partial<Parameters<typeof TaskListRow>[0]> = {}) {
   return render(

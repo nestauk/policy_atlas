@@ -426,13 +426,13 @@ describe("RunTrace — ended", () => {
   });
 
   it.each([
-    ["failed", "Failed"],
-    ["aborted", "Stopped"],
-    ["interrupted", "Stopped"],
-  ] as const)("reads a %s run as '%s' with the failed mark and no link, the same card", (status, words) => {
+    ["failed", "Failed", "failed"],
+    ["aborted", "Stopped", "idle"],
+    ["interrupted", "Stopped", "failed"],
+  ] as const)("reads a %s run as '%s' with the %s mark and no link, the same card", (status, words, tone) => {
     render(trace({ status, stages: SEARCHED, liveness: {}, endedAt: ago(0) }));
     expect(flat(header().textContent)).toBe(`${words}6 minShow steps`);
-    expect(mark()).toHaveAttribute("data-tone", "failed");
+    expect(mark()).toHaveAttribute("data-tone", tone);
     expect(screen.queryByRole("link", { name: "Read it →" })).toBeNull();
   });
 });
@@ -657,11 +657,17 @@ describe("RunTrace for a run that waits to start", () => {
 
 describe("RunTrace for a run that was cut and continued", () => {
   it("says so once, just before the step it continued from, with that step's label", () => {
-    render(trace({ resumes: ["classify"] }));
+    render(trace({ resumes: [{ stage: "classify", label: null }] }));
     const steps = within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem");
     const at = steps.findIndex((item) => item.textContent === "The run was interrupted and continued from Classifying.");
     expect(at).toBeGreaterThan(-1);
     expect(steps[at + 1]).toHaveTextContent(/^Classifying/);
     expect(screen.getAllByText(/was interrupted/)).toHaveLength(1);
+  });
+
+  it("names the step with the label the server sent with the resume", () => {
+    render(trace({ resumes: [{ stage: "appraise", label: "Appraising" }] }));
+    const steps = within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem");
+    expect(steps.some((item) => item.textContent === "The run was interrupted and continued from Appraising.")).toBe(true);
   });
 });

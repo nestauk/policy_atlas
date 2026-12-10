@@ -126,7 +126,13 @@ let mockCompiles = new Map<string, { render: string; confirm_token: string }>();
  *   (no reason, an update, the day's limit) and stays waiting;
  * - `stopping`: a cancel of a running run answers while the run finishes its
  *   step, and the run ends `aborted` a few seconds later;
+ * - `stop-requested`: the run's read says a stop was asked (in another tab, or
+ *   before a reload) from the start; the run ends `aborted` after its search;
+ * - `cancelled`: the run ends `aborted`, cancelled, after its search, with no
+ *   stop asked in this tab;
  * - `resumed`: the run is cut while screening and continues from that step;
+ * - `resumes-exhausted`: the run ends `interrupted`, out of resumes, while the
+ *   report is written;
  * - `lost`: every request whose result arrives on the stream is lost;
  * - `busy`: every action answers 503 `busy`;
  * - `blocked`: the firewall answers every action and stream with 429;
@@ -139,7 +145,10 @@ export type MockState =
   | "queued-deploy"
   | "queued-token"
   | "stopping"
+  | "stop-requested"
+  | "cancelled"
   | "resumed"
+  | "resumes-exhausted"
   | "lost"
   | "busy"
   | "blocked"
@@ -151,7 +160,10 @@ const MOCK_STATES: readonly MockState[] = [
   "queued-deploy",
   "queued-token",
   "stopping",
+  "stop-requested",
+  "cancelled",
   "resumed",
+  "resumes-exhausted",
   "lost",
   "busy",
   "blocked",
@@ -183,6 +195,7 @@ export function setMockState(state: MockState | null) {
       stage: null,
       stage_label: null,
       waiting_reason: null,
+      end_reason: null,
     };
   }
 }
@@ -1037,6 +1050,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       ended_at: null,
       artefact_id: null,
       waiting_reason: mockWaitingReason(),
+      stop_requested: mockState === "stop-requested",
     };
     mockTask.latest_run = latestRunOf(currentRun);
     mockTask.active_run = latestRunOf(currentRun);
@@ -1051,13 +1065,16 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     }
     // A repeated cancel, or one of an ended run, answers with the run as it is.
     const stopNow = () => {
-      finishRun("aborted");
+      finishRun("aborted", "cancelled");
       mockRunCancelled = true;
       const runId = currentRun?.capability_run_id ?? MOCK_RUN_ID;
       broadcastTask((nextSequence) => runStatus("aborted", nextSequence(), runId));
     };
     if (mockState === "stopping" && currentRun.status === "running") {
       // A running run finishes its step first: the answer still says running.
+      currentRun = { ...currentRun, stop_requested: true };
+      mockTask.latest_run = latestRunOf(currentRun);
+      mockTask.active_run = latestRunOf(currentRun);
       const answer = json(currentRun, 202);
       mockStopAsked = true;
       void pace(8000).then(stopNow);
@@ -1954,13 +1971,27 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         emitTick(tick("acquire", `searching · ${withCommas(found)} found`, { done: found, unit: "documents" }));
       }
       emit(stageCompleted("acquire", { acquired: found }, nextSequence()));
+      if (mockState === "stop-requested" || mockState === "cancelled") {
+        // The stop takes effect where the step ends.
+        finishRun("aborted", "cancelled");
+        emit(runStatus("aborted", nextSequence()));
+        // The stream stays open, as the server's does after a run ends.
+        return;
+      }
       if (mockState === "resumed") {
         // The worker is lost while screening: the step is cut and runs again.
         emit(stageStarted("screen", nextSequence()));
         emitTick(tick("screen", "screening 87 abstracts · 104 relevant"));
         await wait(MOCK_TICK_MS * 3);
         emit({ type: "stage.restarted", capability_run_id: MOCK_RUN_ID, stage: "screen", occurred_at: frameTime(), sequence: nextSequence() });
-        emit({ type: "run.resumed", capability_run_id: MOCK_RUN_ID, stage: "screen", occurred_at: frameTime(), sequence: nextSequence() });
+        emit({
+          type: "run.resumed",
+          capability_run_id: MOCK_RUN_ID,
+          stage: "screen",
+          label: STAGE_PRESENTATION.screen[0],
+          occurred_at: frameTime(),
+          sequence: nextSequence(),
+        });
       }
       await walkStage(emit, emitTick, nextSequence, "screen", wait, [
         { activity: "screening 87 abstracts · 104 relevant" },
@@ -2070,6 +2101,14 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       // the section fills — the demo journey's skeleton -> writing -> filled
       // check.
       await pace(500);
+
+      if (mockState === "resumes-exhausted") {
+        // The worker is lost once too often: the run ends with its draft so far.
+        finishRun("interrupted", "resumes_exhausted");
+        emit(runStatus("interrupted", nextSequence()));
+        // The stream stays open, as the server's does after a run ends.
+        return;
+      }
 
       if (scenario === "failed-partial") {
         emit({
@@ -2368,10 +2407,10 @@ function setRunArtefact(artefactId: string) {
 /** Keep the REST-visible run/task state in step with the stream's
  *  terminal frame, so the landing card and nav badge stop claiming
  *  "Analysing…" once the scripted run has actually finished. */
-function finishRun(status: "succeeded" | "failed" | "aborted") {
+function finishRun(status: "succeeded" | "failed" | "aborted" | "interrupted", endReason: RunOut["end_reason"] = null) {
   if (currentRun === null || mockRunCancelled) return;
   const endedAt = new Date().toISOString();
-  currentRun = { ...currentRun, status, ended_at: endedAt };
+  currentRun = { ...currentRun, status, ended_at: endedAt, stop_requested: false, end_reason: endReason };
   mockTask.latest_run = latestRunOf(currentRun);
   mockTask.active_run = null;
   notifyUserStreams(currentRun);
@@ -2394,7 +2433,7 @@ function frameTime(): string {
   return new Date().toISOString();
 }
 
-function runStatus(status: "queued" | "running" | "paused" | "succeeded" | "failed" | "aborted", sequence: number, runId: string = MOCK_RUN_ID): SseFrame {
+function runStatus(status: "queued" | "running" | "paused" | "succeeded" | "failed" | "aborted" | "interrupted", sequence: number, runId: string = MOCK_RUN_ID): SseFrame {
   return { type: "run.status", capability_run_id: runId, status, occurred_at: frameTime(), sequence };
 }
 
@@ -2680,6 +2719,8 @@ function latestRunOf(run: RunOut): components["schemas"]["LatestRun"] {
     stage: null,
     stage_label: null,
     waiting_reason: run.waiting_reason ?? null,
+    stop_requested: run.stop_requested ?? false,
+    end_reason: run.end_reason ?? null,
   };
 }
 

@@ -302,7 +302,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
       // A run whose worker was lost goes on: it is running again.
       const runs = { ...base.runs, [frame.capability_run_id]: "running" as const };
       if (base.run?.id !== frame.capability_run_id) return { ...base, runs };
-      const run = { ...base.run, status: "running" as const, resumes: [...(base.run.resumes ?? []), frame.stage ?? null] };
+      const run = { ...base.run, status: "running" as const, resumes: [...(base.run.resumes ?? []), { stage: frame.stage ?? null, label: frame.label ?? null }] };
       delete run.endedAt;
       return { ...base, run, runs };
     }

@@ -1,7 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
-import { useStopsAsked } from "../api/mutations";
 import { useNetworkBlocked } from "../api/networkBlocked";
 import { useConversations, useTask } from "../api/queries";
 import { Figures } from "../lib/figures";
@@ -18,6 +17,7 @@ import {
 } from "./workspace/chat/conversationState";
 import { runInProgress } from "../ui/brand/taskStatus";
 import {
+  STOPPING_LINE,
   WAITING_LINE_AFTER_MS,
   cardRows,
   currentRow,
@@ -26,6 +26,7 @@ import {
   formatElapsed,
   isFinished,
   rowLink,
+  runRead,
   waitingLine,
   walkKind,
 } from "./workspace/runProgress";
@@ -38,9 +39,6 @@ const NO_STREAM = createInitialRunStreamState();
 /** The separator between items. A no-break space binds each "·" to the word
  *  before it, so a separator never starts a line. */
 const SEP = " · ";
-
-/** The line while a running run finishes its step after a stop was asked. */
-export const STOPPING_LINE = "Stopping after this step.";
 
 /** The sidebar shows from `md` up (`ChatSidePanel` is `max-md:hidden`);
  *  below it the Agent tab is the way to the agent. */
@@ -224,11 +222,10 @@ export function RunStatusBar() {
     (onLinkedView(pathname, target.href, search) || (target.href.endsWith("/result") && live?.tab === "result"));
   const link = target !== null && !here ? target : null;
 
-  const shownRun = task.data?.active_run?.capability_run_id === run?.id ? task.data?.active_run : latestRun;
-  const waitWords = waiting ? waitingLine(shownRun?.capability_run_id === run?.id ? shownRun?.waiting_reason : null) : null;
-  // A stop asked of a running run: it finishes its step first.
-  const stopsAsked = useStopsAsked(taskId);
-  const stopping = run?.status === "running" && stopsAsked.get(run.id) === "running";
+  const shownRun = runRead(task.data, run?.id);
+  const waitWords = waiting ? waitingLine(shownRun?.waiting_reason) : null;
+  // A stop asked of a running run, in any tab: it finishes its step first.
+  const stopping = run?.status === "running" && shownRun?.stop_requested === true;
   const lineWords = waitWords ?? (stopping ? STOPPING_LINE : null);
   const barWords = lineWords ?? words;
   const [head = "", ...restParts] = lineWords !== null ? lineWords.split(/(?<=\.) /) : words.split(" · ");

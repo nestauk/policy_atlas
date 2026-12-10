@@ -436,7 +436,21 @@ describe("LiveArtefactBody", () => {
     },
   );
 
-  it("drops a closed-empty section slot (hide, never fake)", () => {
+  it("says a run interrupted too often to continue could not go on, and how to carry on", () => {
+    render(<LiveArtefactBody stream={streamWith(LIVE_SECTIONS, "interrupted")} endReason="resumes_exhausted" />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This run was interrupted several times and could not continue. Start it again to carry on from the plan.",
+    );
+  });
+
+  it("keeps the usual words for a run interrupted for another reason", () => {
+    render(<LiveArtefactBody stream={streamWith(LIVE_SECTIONS, "interrupted")} endReason={null} />);
+    const banner = screen.getByRole("alert");
+    expect(banner).toHaveTextContent("Start a fresh run to produce the full artefact.");
+    expect(banner).not.toHaveTextContent("interrupted several times");
+  });
+
+    it("drops a closed-empty section slot (hide, never fake)", () => {
     const withEmpty: LiveSection[] = [
       ...LIVE_SECTIONS,
       { index: 3, title: "Empty key findings", focus: "", state: "filled", prose: "" },
@@ -1216,6 +1230,7 @@ describe("showLiveArtefact", () => {
     stage: null,
     stage_label: null,
     waiting_reason: null,
+    end_reason: null,
   };
 
   it("does not swap to LiveArtefactBody while replaying a succeeded run", () => {

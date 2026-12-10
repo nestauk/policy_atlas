@@ -323,19 +323,14 @@ export function useStartRun(taskId: string) {
   });
 }
 
-/** The cancels asked in this tab, by task: the run strip and the trace both read them. */
-const cancelRunKey = (taskId: string) => ["cancelRun", taskId] as const;
-
 /** `POST .../runs/{run_id}/cancel` — stop a run. A waiting or paused run
- *  ends at once; a running run answers still `running` and ends as `aborted`
- *  at its step end. Kept for the tab's life, so the run's views can say a
- *  stop was asked (the run's read does not say so). */
+ *  ends at once; a running run answers still `running`, with `stop_requested`,
+ *  and ends as `aborted` at its step end. The answer's stop flag goes into the
+ *  task's read at once, until the read fetched again confirms it. */
 export function useCancelRun(taskId: string) {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationKey: cancelRunKey(taskId),
-    gcTime: Infinity,
     mutationFn: async (runId: string) => {
       const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/runs/{run_id}/cancel", {
         params: { path: { task_id: taskId, run_id: runId } },
@@ -343,26 +338,16 @@ export function useCancelRun(taskId: string) {
       if (data === undefined) raise(error, response.status);
       return data;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
+    onSuccess: (run) => {
+      queryClient.setQueryData<components["schemas"]["TaskOut"]>(queryKeys.task(taskId), (task) => {
+        if (task === undefined || run.stop_requested !== true) return task;
+        const flagged = (read: components["schemas"]["LatestRun"] | null | undefined) =>
+          read?.capability_run_id === run.capability_run_id ? { ...read, stop_requested: true } : read;
+        return { ...task, active_run: flagged(task.active_run), latest_run: flagged(task.latest_run) };
+      });
+      return queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) });
+    },
   });
-}
-
-/**
- * The runs of a task this tab asked to stop, each with the status the
- * cancel answered: `running` means the run finishes its step first.
- *
- * Args:
- *   taskId: The task.
- *
- * Returns:
- *   The status each cancelled run had when the cancel answered, by run id.
- */
-export function useStopsAsked(taskId: string): ReadonlyMap<string, string> {
-  const answered = useMutationState({
-    filters: { mutationKey: cancelRunKey(taskId), status: "success" },
-    select: (mutation) => [mutation.state.variables as string, (mutation.state.data as { status: string }).status] as const,
-  });
-  return new Map(answered);
 }
 
 /** `POST .../plan/confirm-baseline` — record that a plan version was

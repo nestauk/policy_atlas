@@ -51,7 +51,6 @@ vi.mock("../../api/mutations", async (importOriginal) => {
     usePatchPlan: vi.fn(),
     useAnswerCheckIn: vi.fn(),
     useCancelRun: vi.fn(() => ({ mutate: vi.fn(), isPending: false, isError: false, error: null })),
-    useStopsAsked: vi.fn(() => new Map()),
   };
 });
 
@@ -1150,6 +1149,7 @@ describe("TaskAgentPane — the run trace", () => {
     vi.mocked(mutations.useStartRun).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<typeof mutations.useStartRun>);
     vi.mocked(mutations.usePatchPlan).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<typeof mutations.usePatchPlan>);
     vi.mocked(mutations.useAnswerCheckIn).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<typeof mutations.useAnswerCheckIn>);
+    vi.mocked(mutations.useCancelRun).mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false, error: null } as unknown as ReturnType<typeof mutations.useCancelRun>);
   });
 
   function liveStream(overrides: Partial<RunStreamState> = {}): RunStreamState {
@@ -1218,16 +1218,51 @@ describe("TaskAgentPane — the run trace", () => {
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 
-  it("takes Stop away once a stop was asked, and says the reader stopped the run when it ends", () => {
-    vi.mocked(mutations.useStopsAsked).mockReturnValue(new Map([[LIVE, "running"]]));
-    const view = renderPane();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    view.unmount();
+  /** The task read, carrying the live run as its active or latest run. */
+  function taskReadOf(read: Partial<components["schemas"]["LatestRun"]>, slot: "active_run" | "latest_run") {
+    const runRead = { capability_run_id: LIVE, status: "running", started_at: "2026-11-05T09:30:00Z", ...read };
+    vi.mocked(queries.useTask).mockReturnValue({ data: { [slot]: runRead } } as unknown as ReturnType<typeof queries.useTask>);
+  }
+
+  it("says the run stops after its step, in Stop's place, when its read says a stop was asked", () => {
+    // No press in this tab: the stop was asked in another tab or before a reload.
+    taskReadOf({ stop_requested: true }, "active_run");
+    renderPane();
+    const trace = screen.getByRole("region", { name: "Analysis run" });
+    expect(within(trace).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(trace).toHaveTextContent("Stopping after this step.");
+  });
+
+  it("says the reader stopped the run when its read says it ended cancelled", () => {
+    taskReadOf({ status: "aborted", ended_at: "2026-11-05T09:31:00Z", end_reason: "cancelled" }, "latest_run");
     renderPane({ runStatus: "aborted", stream: liveStream({ run: { id: LIVE, status: "aborted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } }) });
     const trace = screen.getByRole("region", { name: "Analysis run" });
     expect(trace).toHaveTextContent("Stopped");
     expect(trace).toHaveTextContent("You stopped this run.");
-    vi.mocked(mutations.useStopsAsked).mockReturnValue(new Map());
+  });
+
+  it("says nothing of a stop for a stopped run whose read gives no cancel", () => {
+    taskReadOf({ status: "aborted", ended_at: "2026-11-05T09:31:00Z", end_reason: null }, "latest_run");
+    renderPane({ runStatus: "aborted", stream: liveStream({ run: { id: LIVE, status: "aborted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } }) });
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("You stopped this run.");
+  });
+
+  it("says a run interrupted too often could not continue, and another interruption does not", () => {
+    const interrupted = liveStream({ run: { id: LIVE, status: "interrupted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } });
+    const line = "This run was interrupted several times and could not continue. Start it again to carry on from the plan.";
+    taskReadOf({ status: "interrupted", ended_at: "2026-11-05T09:31:00Z", end_reason: "resumes_exhausted" }, "latest_run");
+    const view = renderPane({ isOwner: false, runStatus: "interrupted", stream: interrupted });
+    expect(screen.getByRole("region", { name: "Analysis run" })).toHaveTextContent(line);
+    view.unmount();
+    taskReadOf({ status: "interrupted", ended_at: "2026-11-05T09:31:00Z", end_reason: null }, "latest_run");
+    renderPane({ runStatus: "interrupted", stream: interrupted });
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("interrupted several times");
+  });
+
+  it("says the run could not be stopped when the stop fails", () => {
+    vi.mocked(mutations.useCancelRun).mockReturnValue({ mutate: vi.fn(), isPending: false, isError: true, error: new Error("network") } as unknown as ReturnType<typeof mutations.useCancelRun>);
+    renderPane();
+    expect(screen.getByRole("alert")).toHaveTextContent("The run could not be stopped. Try again.");
   });
 
   it("folds a past run to its status word, wall time and Read it", () => {

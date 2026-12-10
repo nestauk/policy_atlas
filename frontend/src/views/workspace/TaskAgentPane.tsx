@@ -2,7 +2,7 @@ import { PaperclipIcon } from "../../ui/brand/icons";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { UPLOAD_MESSAGE, uploadMessage, useCancelRun, useStopsAsked, useTocUpload, useTocUploading } from "../../api/mutations";
+import { UPLOAD_MESSAGE, uploadMessage, useCancelRun, useTocUpload, useTocUploading } from "../../api/mutations";
 import { useCheckIns, useDecisions, useFunnel, usePlan, useRuns, useTask, useToc, useTocUploadFile, useTocUploads } from "../../api/queries";
 import { useComposerSeed } from "../../lib/composerSeed";
 import { scrub } from "../../lib/scrub";
@@ -51,7 +51,7 @@ import { GrowBox } from "./GrowBox";
 import { PlanCard } from "./PlanCard";
 import type { PlanOverlay } from "./planOverlay";
 import { PastRunLine, RunTrace } from "./RunTrace";
-import { isFinished, threadRunStages } from "./runProgress";
+import { isFinished, runRead, threadRunStages } from "./runProgress";
 import { usePacedText, PacedReply } from "./PacedReply";
 import { joinTocWalks, pendingLead, waitsForCheck } from "./tocWalks";
 import { useNow } from "../../lib/freshness";
@@ -1035,10 +1035,11 @@ export function TaskAgentPane({
     waitsForCheck(stream.run, stream.stages, liveRead?.toc_walk, liveRunId !== undefined && tocChain.joined.has(liveRunId), nowMs);
 
   // Stop, for the owner, until a stop is asked: a running run then finishes
-  // its step, and the run status bar says so.
+  // its step, and the trace and the run status bar say so. The run's read
+  // says whether a stop was asked and why the run ended, in every tab.
   const cancel = useCancelRun(taskId);
-  const stopsAsked = useStopsAsked(taskId);
-  const stopAsked = liveRunId !== undefined && stopsAsked.has(liveRunId);
+  const liveRunRead = runRead(taskQuery.data, liveRunId);
+  const stopAsked = liveRunRead?.stop_requested === true;
   const stop =
     isOwner && liveRunId !== undefined && runInProgress(stream.run?.status) && !stopAsked
       ? {
@@ -1073,7 +1074,9 @@ export function TaskAgentPane({
         streamOpen={stream.connectionStatus === "connected"}
         awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
         stop={stop}
-        stoppedByYou={stopAsked}
+        stopping={stopAsked && stream.run.status === "running"}
+        stoppedByYou={isOwner && liveRunRead?.end_reason === "cancelled"}
+        resumesExhausted={liveRunRead?.end_reason === "resumes_exhausted"}
         resumes={stream.run.resumes}
       />
     );
