@@ -35,9 +35,9 @@ from policy_atlas.evidence_search.assess.screen import ScreenContext, screen_in
 from policy_atlas.evidence_search.corpus.ranking import (
     RankingBackend,
 )
-from policy_atlas.evidence_search.sourcing.ingest_queue import inline_connect
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
     TOC_LINKS_KEY,
@@ -142,8 +142,9 @@ def neighbour_lines(graph: Graph, key: str) -> str:
     )
 
 
+@short_transactions
 def toc_judge_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -156,14 +157,17 @@ def toc_judge_scope(
 ) -> dict[str, Any]:
     """Judge each link against its top documents, both questions at once.
 
-    Each link's evidence rows are written as soon as its last judge call
-    finishes, in a short transaction of their own, so the canvas
-    colours the link while the other links are still being judged. The step's
-    one ``toc.changed`` event, the whole programme's judgements and the
-    screening of documents no link found on topic still wait for the end.
+    Everything the step needs is read in short transactions; the reranks,
+    the query embeddings and the judge calls hold no connection. Each link's
+    evidence rows are written as soon as its last judge call finishes, in a
+    short transaction of their own, so the canvas colours the link while the
+    other links are still being judged, and a step run again after a stop
+    leaves those links alone. The step's one ``toc.changed`` event, the whole
+    programme's judgements and the screening of documents no link found on
+    topic are written in the step's end transaction.
 
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (a connection works too).
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -173,68 +177,64 @@ def toc_judge_scope(
             for a link with no search of its own, or ``None``.
         only: The links the second search covers, or ``None``.
         connect: Opens one short committed transaction for a link's rows
-            (``engine.begin``); ``None`` writes them inside ``conn``, as one
-            transaction with the rest of the step.
+            (``engine.begin``); ``None`` uses the step's own short writes.
 
     Returns:
         Link, call and judgement counts, ``unverified_dropped`` and the usage.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
-    graph, rows = store.load_graph(conn, task_id)
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
     named = context.context.get(TOC_LINKS_KEY)
-    link_keys, left_out = links_to_check(graph, list(named) if named else None)
-    if only is not None:
-        # The second search: these links only, no programme judgements.
-        link_keys, named = [key for key in link_keys if key in only], list(only)
-    pool = screened_documents(conn, task_id=task_id, scope_id=context.scope_id)
-    pool_by_id = {doc.tss_id: doc for doc in pool}
-    # Each link reads what toc_select picked for it. When no link's search
-    # found anything, a link with a search of its own judges nothing.
+    with io.read() as conn:
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
+        graph, rows = store.load_graph(conn, task_id)
+        link_keys, left_out = links_to_check(graph, list(named) if named else None)
+        if only is not None:
+            # The second search: these links only, no programme judgements.
+            link_keys, named = [key for key in link_keys if key in only], list(only)
+        pool = screened_documents(conn, task_id=task_id, scope_id=context.scope_id)
+        pool_by_id = {doc.tss_id: doc for doc in pool}
+        # Each link reads what toc_select picked for it. When no link's search
+        # found anything, a link with a search of its own judges nothing.
+        own = _walk_picks(conn, task_id=task_id, walk_id=walk_id) or {
+            key: set() for key in _child_links(conn, task_id=task_id, walk_id=walk_id).values()
+        }
+        hashes: dict[str, str] = {}
+        for key in link_keys:
+            link = graph.links[key]
+            source_box, target_box = graph.boxes[link.source], graph.boxes[link.target]
+            hashes[key] = item_hash(link, source_box.text, target_box.text)
+        # A retried step leaves alone the links an earlier attempt already wrote.
+        done = _written_by_this_step(
+            conn, task_id=task_id, run_id=run_id, walk_id=walk_id, hashes=hashes
+        )
+        todo = [key for key in link_keys if key not in done]
+        judged = _judged_at_wording(conn, task_id=task_id, hashes={k: hashes[k] for k in todo})
+        # Added by discovery after the fan-out: those links read the closest pool documents.
+        vectors = _document_vectors(conn, pool_by_id) if any(key not in own for key in todo) else {}
+        found = (
+            _link_candidates(conn, task_id=task_id, walk_id=walk_id, programme=True)
+            if not named
+            else {}
+        )
+        carried = _user_decisions(conn, task_id, set(todo))
     # Find more evidence reads more documents per link.
     top_k = documents_per_link(context.context)
-    own = _walk_picks(conn, task_id=task_id, walk_id=walk_id) or {
-        key: set() for key in _child_links(conn, task_id=task_id, walk_id=walk_id).values()
-    }
-    vectors: dict[uuid.UUID, list[list[float]]] | None = None  # read once, when needed
     usage = UsageAccumulator()
     place = plan.where
     jobs: list[_JudgeJob] = []
-    hashes: dict[str, str] = {}
-    for key in link_keys:
+    for key in todo:
         link = graph.links[key]
-        source, target = graph.boxes[link.source], graph.boxes[link.target]
-        hashes[key] = item_hash(link, source.text, target.text)
-    # A retried step leaves alone the links an earlier attempt already wrote.
-    done = _written_by_this_step(
-        conn, task_id=task_id, run_id=run_id, walk_id=walk_id, hashes=hashes
-    )
-    for key in link_keys:
-        if key in done:
-            continue
-        link = graph.links[key]
-        current = hashes[key]
         text = _link_item_text(graph, key, plan)
-        judged = set(
-            conn.execute(
-                select(toc_item_evidence.c.task_source_snapshot_id)
-                .where(toc_item_evidence.c.task_id == task_id)
-                .where(toc_item_evidence.c.link_id == uuid.UUID(key))
-                .where(toc_item_evidence.c.item_hash == current)
-            ).scalars()
-        )
         if key in own:
             candidates = [
                 pool_by_id[tss]
                 for tss in sorted(own[key], key=str)
-                if tss in pool_by_id and tss not in judged
+                if tss in pool_by_id and tss not in judged.get(key, set())
             ]
             chosen = rerank(ranker, candidates, intent=text, usage=usage)[:top_k]
         else:
-            # Added by discovery after the fan-out: the closest pool documents.
-            if vectors is None:
-                vectors = _document_vectors(conn, pool_by_id)
-            candidates = [doc for doc in pool if doc.tss_id not in judged]
+            candidates = [doc for doc in pool if doc.tss_id not in judged.get(key, set())]
             chosen = nearest(embedder, candidates, vectors, text=text, k=top_k)
         for document in chosen:
             jobs.append(
@@ -242,7 +242,7 @@ def toc_judge_scope(
                     key,
                     document,
                     text,
-                    current,
+                    hashes[key],
                     link.source,
                     link.target,
                     neighbour_lines(graph, key),
@@ -252,7 +252,6 @@ def toc_judge_scope(
     # The whole programme, on a full check: its own search's documents, judged
     # in the same pool as the connections' (no extra wait).
     if not named:
-        found = _link_candidates(conn, task_id=task_id, walk_id=walk_id, programme=True)
         candidates = [
             pool_by_id[c.tss_id] for c in found.get(PROGRAMME_KEY, []) if c.tss_id in pool_by_id
         ]
@@ -284,11 +283,9 @@ def toc_judge_scope(
         find_more=find_more,
         started_by=context.context.get(TOC_STARTED_BY_KEY),
         study_links=set(context.context.get(TOC_STUDIES_KEY) or {}),
-        carried=_user_decisions(
-            conn, task_id, {job.link_key for job in jobs if job.link_key != PROGRAMME_KEY}
-        ),
+        carried=carried,
         usage=usage,
-        connect=connect if connect is not None else inline_connect(conn),
+        connect=connect if connect is not None else io.write,
     )
     # A link's rows go in once its last call is back.
     waiting = Counter(job.link_key for job in jobs if job.link_key != PROGRAMME_KEY)
@@ -347,45 +344,20 @@ def toc_judge_scope(
             }
         )
 
-    # Every covered link now counts the judgements of its current wording;
-    # a link with no call to make is moved here, the others moved with their
-    # rows. Find more evidence leaves that alone: what it found waits as pending.
-    log_ = writer.log
-    for key in link_keys if not find_more else []:
-        if key in writer.written or key in done:
-            continue
-        row = rows.links[key]
-        store.update(
-            conn,
-            log_,
-            toc_link,
-            row.link_id,
-            observed_revision=row.revision,
-            values={"counted_hash": hashes[key], "kept_hash": None, "kept_by": None},
-        )
-    # One change record for the whole step, whatever the links committed.
-    store.record(conn, task_id=task_id, run_id=run_id, step="toc_judge", log=log_)
     # Classify and appraise run after the judge, on what it found on topic:
-    # every other document is screened out here. The links' rows are committed
-    # by now, so this read (read committed) sees them.
-    on_topic = set(
-        conn.execute(
-            select(toc_item_evidence.c.task_source_snapshot_id)
-            .where(toc_item_evidence.c.task_id == task_id)
-            .where(toc_item_evidence.c.task_source_snapshot_id.in_(list(pool_by_id)))
-            .where(toc_item_evidence.c.support != "not_about")
-        ).scalars()
-    )
-    if programme:
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type=PROGRAMME_EVENT,
-            payload={"walk_id": str(walk_id), "judgements": programme},
+    # every other document is screened out at the end. The links' rows are
+    # committed by now, so this read sees them.
+    with io.read() as conn:
+        on_topic = set(
+            conn.execute(
+                select(toc_item_evidence.c.task_source_snapshot_id)
+                .where(toc_item_evidence.c.task_id == task_id)
+                .where(toc_item_evidence.c.task_source_snapshot_id.in_(list(pool_by_id)))
+                .where(toc_item_evidence.c.support != "not_about")
+            ).scalars()
         )
-        # Kept for classify and appraise, which weigh them like any document.
-        on_topic |= {uuid.UUID(j["tss"]) for j in programme if j["support"] != "not_about"}
+    # Kept for classify and appraise, which weigh them like any document.
+    on_topic |= {uuid.UUID(j["tss"]) for j in programme if j["support"] != "not_about"}
     # Only the documents this call read can be screened out: a judge on named
     # links or on the second search does not read the whole programme's
     # documents, whose on-topic judgements live in the programme event, not in
@@ -395,19 +367,49 @@ def toc_judge_scope(
         tss for written in done.values() for tss, _ in written
     }
     off_topic = read - on_topic
-    if off_topic:
-        screen_in(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            context=ScreenContext(
-                scope_id=context.scope_id, intent=context.intent, context=context.context
-            ),
-            tss_ids=off_topic,
-            status="not_relevant",
-            reason=NOT_ABOUT_REASON,
-            rescreen=True,
-        )
+
+    def write(conn: Connection) -> None:
+        # Every covered link now counts the judgements of its current wording;
+        # a link with no call to make is moved here, the others moved with their
+        # rows. Find more evidence leaves that alone: what it found waits as pending.
+        log_ = writer.log
+        for key in link_keys if not find_more else []:
+            if key in writer.written or key in done:
+                continue
+            row = rows.links[key]
+            store.update(
+                conn,
+                log_,
+                toc_link,
+                row.link_id,
+                observed_revision=row.revision,
+                values={"counted_hash": hashes[key], "kept_hash": None, "kept_by": None},
+            )
+        # One change record for the whole step, whatever the links committed.
+        store.record(conn, task_id=task_id, run_id=run_id, step="toc_judge", log=log_)
+        if programme:
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type=PROGRAMME_EVENT,
+                payload={"walk_id": str(walk_id), "judgements": programme},
+            )
+        if off_topic:
+            screen_in(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                context=ScreenContext(
+                    scope_id=context.scope_id, intent=context.intent, context=context.context
+                ),
+                tss_ids=off_topic,
+                status="not_relevant",
+                reason=NOT_ABOUT_REASON,
+                rescreen=True,
+            )
+
+    io.at_end(write)
     earlier = [support for written in done.values() for _, support in written]
     summary = {
         "links": len(link_keys),
@@ -426,6 +428,27 @@ def toc_judge_scope(
     }
     log.info("toc_judge.done", **{k: v for k, v in summary.items() if k != "usage_totals"})
     return summary
+
+
+def _judged_at_wording(
+    conn: Connection, *, task_id: uuid.UUID, hashes: dict[str, str]
+) -> dict[str, set[uuid.UUID]]:
+    """Link → the documents already judged for it at its current wording (any walk)."""
+    out: dict[str, set[uuid.UUID]] = {}
+    if not hashes:
+        return out
+    for link_id, item, tss_id in conn.execute(
+        select(
+            toc_item_evidence.c.link_id,
+            toc_item_evidence.c.item_hash,
+            toc_item_evidence.c.task_source_snapshot_id,
+        )
+        .where(toc_item_evidence.c.task_id == task_id)
+        .where(toc_item_evidence.c.link_id.in_([uuid.UUID(key) for key in hashes]))
+    ):
+        if hashes.get(str(link_id)) == item:
+            out.setdefault(str(link_id), set()).add(tss_id)
+    return out
 
 
 @dataclass
@@ -614,8 +637,9 @@ def _written_by_this_step(
     return out
 
 
+@short_transactions
 def toc_search_again_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -633,9 +657,11 @@ def toc_search_again_scope(
     that would test the step, with the link's earlier queries ruled out. This
     step picks each such link's new documents, leaving out those already
     judged, and judges them; their judgements count like the first round's.
+    The picks are saved before the judge starts, so a step run again after a
+    stop does not pick again, and the judge leaves alone the links it wrote.
 
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (a connection works too).
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -647,16 +673,18 @@ def toc_search_again_scope(
     Returns:
         The links searched again, the select counts and the judge counts.
     """
-    walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
-    retried = {
-        link
-        for child, link in _child_links(conn, task_id=task_id, walk_id=walk_id).items()
-        if child in _retry_children(conn, task_id=task_id, walk_id=walk_id)
-    }
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
+        retried = {
+            link
+            for child, link in _child_links(conn, task_id=task_id, walk_id=walk_id).items()
+            if child in _retry_children(conn, task_id=task_id, walk_id=walk_id)
+        }
     if not retried:
         return {"links": 0, "backend_mode": backend.mode}
     picked = toc_select_scope(
-        conn,
+        io,
         task_id=task_id,
         run_id=run_id,
         context=context,
@@ -666,7 +694,7 @@ def toc_search_again_scope(
         exclude_judged=True,
     )
     judged = toc_judge_scope(
-        conn,
+        io,
         task_id=task_id,
         run_id=run_id,
         context=context,

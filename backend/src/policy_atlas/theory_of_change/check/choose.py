@@ -21,6 +21,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.grade import (
@@ -32,9 +33,11 @@ from policy_atlas.theory_of_change.check.shared import (
     _ask,
     _flag_values,
     _short_keys,
+    already_saved,
     appraisals_for,
     counted_judgements,
     link_verdict_of,
+    saved_by_slot,
 )
 from policy_atlas.theory_of_change.draft import _norm, plan_data, walk_toc_plan
 from policy_atlas.theory_of_change.graph import (
@@ -88,8 +91,9 @@ def critical_link(graph: Graph, verdicts: Mapping[str, LinkVerdict]) -> str | No
 CRITICAL_ABOVE = "leaning_supports"
 
 
+@short_transactions
 def toc_choose_scope(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -102,8 +106,13 @@ def toc_choose_scope(
     recorded a condition its link does not name. Code enforces the 6 / 3
     limits whatever the model says.
 
+    Reads in a short transaction, calls the model holding no connection,
+    then writes its changes and the step's change record in one short
+    transaction. Run again in the same slot after that write, it writes
+    nothing more.
+
     Args:
-        conn: Open connection inside the component transaction.
+        target: The step's database access (a connection works too).
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -112,12 +121,18 @@ def toc_choose_scope(
     Returns:
         Counts, whether the model was called, and the usage totals.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    graph, rows = store.load_graph(conn, task_id)
-    counted = counted_judgements(conn, task_id=task_id)
-    appraisals = appraisals_for(
-        conn, task_id=task_id, evidence_rows=[row for group in counted.values() for row in group]
-    )
+    io = as_step_io(target, task_id=task_id, run_id=run_id)
+    with io.read() as conn:
+        if saved_by_slot(conn, io, store.TOC_CHANGED_EVENT, step="toc_choose") is not None:
+            return already_saved(backend)
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        graph, rows = store.load_graph(conn, task_id)
+        counted = counted_judgements(conn, task_id=task_id)
+        appraisals = appraisals_for(
+            conn,
+            task_id=task_id,
+            evidence_rows=[row for group in counted.values() for row in group],
+        )
     verdicts = {key: link_verdict_of(counted.get(key, []), appraisals) for key in graph.links}
     short, back = _short_keys(graph)
     kept_paths = [p for p in graph.pathways if p.status == "kept"]
@@ -190,75 +205,80 @@ def toc_choose_scope(
             if a.link in recorded_links and a.condition.strip()
         ]
 
-    log_ = store.ChangeLog()
-    changes: list[store.Change] = []
-    set_aside = 0
-    for kind_paths, limit in ((success, MAX_SUCCESS_PATHWAYS), (failure, MAX_FAILURE_PATHWAYS)):
-        if len(kind_paths) <= limit:
-            continue
-        # The model's keeps first, in pathway order, then the rest, up to the limit.
-        preferred = [p for p in kind_paths if model_keep and p.key in model_keep]
-        rest = [p for p in kind_paths if p not in preferred]
-        keep = {p.key for p in (preferred + rest)[:limit]}
-        for p in kind_paths:
-            if p.key in keep:
+    with io.write() as conn:
+        log_ = store.ChangeLog()
+        changes: list[store.Change] = []
+        set_aside = 0
+        for kind_paths, limit in ((success, MAX_SUCCESS_PATHWAYS), (failure, MAX_FAILURE_PATHWAYS)):
+            if len(kind_paths) <= limit:
                 continue
-            row = rows.pathways[p.key]
-            reason = reasons.get(p.key) or f"Over the limit of {limit} {p.kind} pathways."
+            # The model's keeps first, in pathway order, then the rest, up to the limit.
+            preferred = [p for p in kind_paths if model_keep and p.key in model_keep]
+            rest = [p for p in kind_paths if p not in preferred]
+            keep = {p.key for p in (preferred + rest)[:limit]}
+            for p in kind_paths:
+                if p.key in keep:
+                    continue
+                row = rows.pathways[p.key]
+                reason = reasons.get(p.key) or f"Over the limit of {limit} {p.kind} pathways."
+                if store.update(
+                    conn,
+                    log_,
+                    toc_pathway,
+                    row.pathway_id,
+                    observed_revision=row.revision,
+                    values={"status": "set_aside", "reason": reason, **_flag_values(row, reason)},
+                ):
+                    p.status = "set_aside"
+                    set_aside += 1
+                    changes.append(
+                        {
+                            "text": f"Set aside pathway “{row.label}”: {reason}",
+                            "pathway_id": str(row.pathway_id),
+                        }
+                    )
+
+        conditions_added = conditions_skipped = 0
+        # The conditions rule: at most two per link, none on two links.
+        taken = {_norm(c) for other in graph.links.values() for c in other.conditions}
+        for key, condition in added:
+            link = graph.links[key]
+            if len(link.conditions) >= MAX_CONDITIONS_PER_LINK or _norm(condition) in taken:
+                conditions_skipped += 1
+                continue
+            row = rows.links[key]
+            new_conditions = [*link.conditions, condition]
+            new_link = replace(link, conditions=new_conditions)
+            new_hash = item_hash(
+                new_link, graph.boxes[link.source].text, graph.boxes[link.target].text
+            )
+            reason = f"Added a condition the evidence recorded: {condition}"
+            # kept_by = choose: the condition came from evidence already judged, so
+            # the link stays checked, not pending.
             if store.update(
                 conn,
                 log_,
-                toc_pathway,
-                row.pathway_id,
+                toc_link,
+                row.link_id,
                 observed_revision=row.revision,
-                values={"status": "set_aside", "reason": reason, **_flag_values(row, reason)},
+                values={
+                    "conditions": new_conditions,
+                    "kept_hash": new_hash,
+                    "kept_by": "choose",
+                    **_flag_values(row, reason),
+                },
             ):
-                p.status = "set_aside"
-                set_aside += 1
-                changes.append(
-                    {
-                        "text": f"Set aside pathway “{row.label}”: {reason}",
-                        "pathway_id": str(row.pathway_id),
-                    }
-                )
+                link.conditions = new_conditions
+                taken.add(_norm(condition))
+                conditions_added += 1
+                changes.append(f"Added a condition to “{link.sentence}”: {condition}")
 
-    conditions_added = conditions_skipped = 0
-    # The conditions rule: at most two per link, none on two links.
-    taken = {_norm(c) for other in graph.links.values() for c in other.conditions}
-    for key, condition in added:
-        link = graph.links[key]
-        if len(link.conditions) >= MAX_CONDITIONS_PER_LINK or _norm(condition) in taken:
-            conditions_skipped += 1
-            continue
-        row = rows.links[key]
-        new_conditions = [*link.conditions, condition]
-        new_link = replace(link, conditions=new_conditions)
-        new_hash = item_hash(new_link, graph.boxes[link.source].text, graph.boxes[link.target].text)
-        reason = f"Added a condition the evidence recorded: {condition}"
-        # kept_by = choose: the condition came from evidence already judged, so
-        # the link stays checked, not pending.
-        if store.update(
-            conn,
-            log_,
-            toc_link,
-            row.link_id,
-            observed_revision=row.revision,
-            values={
-                "conditions": new_conditions,
-                "kept_hash": new_hash,
-                "kept_by": "choose",
-                **_flag_values(row, reason),
-            },
-        ):
-            link.conditions = new_conditions
-            taken.add(_norm(condition))
-            conditions_added += 1
-            changes.append(f"Added a condition to “{link.sentence}”: {condition}")
-
-    critical_changed = _pick_critical(
-        conn, log_, task_id=task_id, graph=graph, verdicts=verdicts, changes=changes
-    )
-    store.record(conn, task_id=task_id, run_id=run_id, step="toc_choose", log=log_, changes=changes)
+        critical_changed = _pick_critical(
+            conn, log_, task_id=task_id, graph=graph, verdicts=verdicts, changes=changes
+        )
+        store.record(
+            conn, task_id=task_id, run_id=run_id, step="toc_choose", log=log_, changes=changes
+        )
     summary = {
         "called_model": called,
         # The done row's "kept": the pathways still kept after this step.
