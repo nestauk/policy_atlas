@@ -11,23 +11,26 @@ alone.
 
 from __future__ import annotations
 
+import contextvars
 import uuid
-from typing import Annotated
+from concurrent.futures import ThreadPoolExecutor
+from typing import Annotated, Any
 
 import structlog
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.api import model_jobs
 from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.assessment_start import AssessmentRefused, open_assessment_walk
 from policy_atlas.api.assessment_start import http_error as assessment_http_error
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract import (
     AssessmentsStartedOut,
+    JobAcceptedOut,
     LatestRun,
     LonglistOut,
-    OptionAddedOut,
     OptionAddIn,
     OptionAssessmentOut,
     OptionExcludeIn,
@@ -43,7 +46,9 @@ from policy_atlas.api.deps import (
     get_conn,
     get_current_user,
     get_engine,
+    get_job_executor,
     get_optional_user,
+    get_process_id,
     get_runner_backends,
     get_settings,
 )
@@ -145,9 +150,7 @@ def get_option(
     return result
 
 
-@router.post(
-    "/{task_id}/options", response_model=OptionAddedOut, status_code=status.HTTP_201_CREATED
-)
+@router.post("/{task_id}/options", response_model=JobAcceptedOut, status_code=202)
 def post_option(
     task_id: uuid.UUID,
     payload: OptionAddIn,
@@ -157,14 +160,19 @@ def post_option(
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> OptionAddedOut:
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> JobAcceptedOut:
     """Add an option by hand: propose its design, mint it, open its option search.
 
-    The design is proposed back from the user's words (``option_design_v1``)
-    outside any transaction; the option is minted *added by you* and its
-    option search opened as a walk with no parent (:func:`add_option`). The
-    fence is read twice: before the model call, so a refused add costs no
-    call, and again under the lock.
+    Answers 202 with a job id once the add is allowed; the model call runs
+    after the answer. The design is proposed back from the user's words
+    (``option_design_v1``) outside any transaction; then the option is minted
+    *added by you* and its option search opened as a walk with no parent
+    (:func:`add_option`). The result arrives on the task's stream as
+    ``option.designed`` (with the new option's id) or ``option.design_failed``.
+    The fence is read twice: here, so a refused add costs no call and answers
+    its usual error, and again under the lock when the option is minted.
     """
     words = " ".join(payload.text.split())
     if not words:
@@ -179,31 +187,42 @@ def post_option(
             plan_row = current_plan_row(conn, task_id=task_id)
         except LonglistRefused as exc:
             raise http_error(exc) from None
-    try:
-        with tracing.trace_scope(user_id=user.user_id):
-            design = propose_design(
-                agent, plan_payload=plan_row["payload"], words=words, session_id=task_id
-            )
-    except (RuntimeError, ValueError) as exc:
-        log.warning("option.design_failed", error_type=type(exc).__name__)
-        raise HTTPException(status_code=503, detail=_DESIGN_UNAVAILABLE) from None
-    try:
-        added = add_option(
-            engine,
-            task_id=task_id,
-            words=words,
-            design=design,
-            backends=backends,
-            user_id=user.user_id,
-            user_cap=cap,
-        )
-    except LonglistRefused as exc:
-        raise http_error(exc) from None
-    capture_event(request, "option_added", properties={"opened_search": True})
-    return OptionAddedOut(
-        option=_card(engine, task_id, added.option_id),
-        opened_run=opened_run(engine, task_id=task_id, capability_run_id=added.capability_run_id),
+    job_id = model_jobs.create(
+        engine,
+        task_id=task_id,
+        kind="option_design",
+        caller=user.user_id,
+        owner_process=process_id,
     )
+    # The job runs on another thread: carry this request's context (analytics, logs) there.
+    context = contextvars.copy_context()
+
+    def design_and_add() -> dict[str, Any]:
+        try:
+            with tracing.trace_scope(user_id=user.user_id):
+                design = propose_design(
+                    agent, plan_payload=plan_row["payload"], words=words, session_id=task_id
+                )
+        except (RuntimeError, ValueError) as exc:
+            log.warning("option.design_failed", error_type=type(exc).__name__)
+            raise RuntimeError(_DESIGN_UNAVAILABLE) from None
+        try:
+            added = add_option(
+                engine,
+                task_id=task_id,
+                words=words,
+                design=design,
+                backends=backends,
+                user_id=user.user_id,
+                user_cap=cap,
+            )
+        except LonglistRefused as exc:
+            raise http_error(exc) from None
+        context.run(capture_event, request, "option_added", properties={"opened_search": True})
+        return {"option_id": str(added.option_id)}
+
+    model_jobs.submit(engine, executor, job_id, design_and_add)
+    return JobAcceptedOut(job_id=job_id)
 
 
 @router.post("/{task_id}/options/{option_id}/exclude", response_model=OptionOut)

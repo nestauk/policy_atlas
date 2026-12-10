@@ -59,10 +59,14 @@ from policy_atlas.api.contract.sse import (
     AgentTurnFailedFrame,
     CheckinCompiledFrame,
     CheckinCompileFailedFrame,
+    OptionDesignedFrame,
+    OptionDesignFailedFrame,
     PlanPatchFailedFrame,
     RunResumedFrame,
     StageRestartedFrame,
     TocReviewChangedFrame,
+    TocUploadFailedFrame,
+    TocUploadReadFrame,
     UserRunStatusFrame,
 )
 from policy_atlas.api.deps import get_current_user, get_engine, get_settings
@@ -603,6 +607,10 @@ _JOB_FRAMES: dict[str, type[BaseModel]] = {
     "plan.patch_failed": PlanPatchFailedFrame,
     "checkin.compiled": CheckinCompiledFrame,
     "checkin.compile_failed": CheckinCompileFailedFrame,
+    "option.designed": OptionDesignedFrame,
+    "option.design_failed": OptionDesignFailedFrame,
+    "toc.upload_read": TocUploadReadFrame,
+    "toc.upload_failed": TocUploadFailedFrame,
 }
 
 #: A run status event and the status it sets; ``run.finished`` carries its own.

@@ -16,7 +16,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .sse import DecidedBy
 from .task_agent import ExtractProfile, OptionDesignOut, ScopingRiskAppetite
-from .tasks import LatestRun
 
 #: The longest user text an option route accepts (the option's words, a reason).
 OPTION_TEXT_MAX = 1_000
@@ -1954,20 +1953,6 @@ class OptionIncludeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str | None = Field(default=None, max_length=OPTION_TEXT_MAX)
-
-
-class OptionAddedOut(BaseModel):
-    """An option added by hand, and the option search it opened.
-
-    Args:
-        option: The new option's card.
-        opened_run: The option search (a walk with no parent) it opened, or
-            ``None`` while that search is still queued on the option-search
-            pool (task 045, A4).
-    """
-
-    option: OptionOut
-    opened_run: LatestRun | None = None
 
 
 #: Where an option's own search stands: no child walk yet,

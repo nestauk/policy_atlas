@@ -33,7 +33,7 @@ from policy_atlas.theory_of_change.review import REVIEW_FINISHED
 
 log = structlog.get_logger()
 
-JobKind = Literal["compile", "plan_patch", "review"]
+JobKind = Literal["compile", "plan_patch", "review", "option_design", "upload"]
 
 #: Jobs one process runs at once. They wait on a model, not on this machine;
 #: more wait in the pool's queue.
@@ -47,13 +47,22 @@ _DONE_EVENT: dict[str, str | None] = {
     "compile": "checkin.compiled",
     "plan_patch": None,
     "review": REVIEW_FINISHED,
+    "option_design": "option.designed",
+    "upload": "toc.upload_read",
 }
 #: The event written when a job of each kind fails.
 _FAILED_EVENT: dict[str, str] = {
     "compile": "checkin.compile_failed",
     "plan_patch": "plan.patch_failed",
     "review": REVIEW_FINISHED,
+    "option_design": "option.design_failed",
+    "upload": "toc.upload_failed",
 }
+#: The payload field that names a job's ``subject_id``, for the kinds that have one.
+_SUBJECT_FIELD = {"compile": "check_in_id", "upload": "upload_id"}
+#: The kinds whose stored result is public to every reader of the task, so it
+#: goes in the success event (a compile's result is for its caller alone).
+_RESULT_IN_EVENT = frozenset({"option_design", "upload"})
 AGENT_TURN_COMPLETED = "agent_turn.completed"
 AGENT_TURN_FAILED = "agent_turn.failed"
 
@@ -78,12 +87,16 @@ def error_code(exc: BaseException) -> str:
     return "model_failed"
 
 
-def _event_payload(row: Any, *, code: str | None) -> dict[str, Any]:
+def _event_payload(
+    row: Any, *, code: str | None, result: dict[str, Any] | None
+) -> dict[str, Any]:
     payload: dict[str, Any] = {"job_id": str(row.job_id)}
     if row.subject_id is not None:
-        payload["check_in_id"] = str(row.subject_id)
+        payload[_SUBJECT_FIELD[row.kind]] = str(row.subject_id)
     if code is not None:
         payload["code"] = code
+    elif row.kind in _RESULT_IN_EVENT and result is not None:
+        payload.update(result)
     return payload
 
 
@@ -106,10 +119,10 @@ def create(
     Args:
         engine: Database engine.
         task_id: The task the job belongs to.
-        kind: ``compile``, ``plan_patch`` or ``review``.
+        kind: ``compile``, ``plan_patch``, ``review``, ``option_design`` or ``upload``.
         caller: The user id that asked.
         owner_process: The id of the process that will run it.
-        subject_id: The check-in a compile is for.
+        subject_id: The check-in a compile is for, or the upload a read is for.
 
     Returns:
         The new job's id.
@@ -143,6 +156,8 @@ def finish(
         conn: A connection inside the caller's transaction.
         job_id: The job.
         result: What the work produced (stored on the row), for a success.
+            An option design's or an upload read's result also goes in the
+            success event, whose frame every reader of the task sees.
         code: The failure code; set means the job failed.
 
     Returns:
@@ -170,7 +185,11 @@ def finish(
             task_id=row.task_id,
             run_id=None,
             event_type=event_type,
-            payload=_event_payload(row, code=code) if event_type != REVIEW_FINISHED else {},
+            payload=(
+                _event_payload(row, code=code, result=result)
+                if event_type != REVIEW_FINISHED
+                else {}
+            ),
         )
     return True
 
