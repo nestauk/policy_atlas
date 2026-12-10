@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createQueryClient } from "../api/readPolicy";
 import type { SseFrame } from "../api/sseFrame";
 import {
   INGEST_REFRESH_THROTTLE_MS,
@@ -66,55 +67,6 @@ describe("RunStreamProvider / useRunStream", () => {
     expect(sseState.onFrame).not.toBeNull();
   });
 
-  it("coalesces stage.completed invalidations into one trailing refresh", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const invalidateQueries = vi.spyOn(client, "invalidateQueries").mockResolvedValue(undefined);
-
-    renderHook(() => useRunStream(TASK_ID), {
-      wrapper: ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>
-          <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
-        </QueryClientProvider>
-      ),
-    });
-    expect(sseState.onFrame).not.toBeNull();
-
-    act(() => {
-      sseState.onFrame?.({
-        type: "stage.completed", capability_run_id: null,
-        stage: "screen",
-        label: "Screening",
-        summary: { included: 10 },
-        seconds: 5,
-        occurred_at: "2026-07-21T10:00:05Z",
-        sequence: 1,
-      });
-      sseState.onFrame?.({
-        type: "stage.completed", capability_run_id: null,
-        stage: "classify",
-        label: "Classifying",
-        summary: {},
-        seconds: 2,
-        occurred_at: "2026-07-21T10:00:07Z",
-        sequence: 2,
-      });
-      sseState.onFrame?.({
-        type: "run.status",
-        capability_run_id: "r1",
-        status: "succeeded",
-        occurred_at: "2026-07-21T10:00:08Z",
-        sequence: 3,
-      });
-    });
-
-    expect(invalidateQueries).not.toHaveBeenCalled();
-    await act(async () => {
-      vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
-    });
-    expect(invalidateQueries).toHaveBeenCalledTimes(1);
-  });
-
   function mountWithSpy() {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -154,8 +106,11 @@ describe("RunStreamProvider / useRunStream", () => {
     ephemeral: true,
   });
 
-  it("a parent stage.completed refreshes every query under the task", async () => {
-    const { invalidatedKeys } = mountWithSpy();
+  const key = (...rest: string[]) => ["tasks", TASK_ID, ...rest];
+  const sorted = (keys: unknown[][]) => keys.map((entry) => JSON.stringify(entry)).sort();
+
+  it("a stage frame refreshes only what its stage changes, once per window", async () => {
+    const { invalidateQueries, invalidatedKeys } = mountWithSpy();
     act(() => {
       sseState.onFrame?.(status("walk", "running", 1));
       sseState.onFrame?.({
@@ -164,10 +119,16 @@ describe("RunStreamProvider / useRunStream", () => {
         occurred_at: "2026-07-21T10:00:03Z", sequence: 2,
       });
     });
+    expect(invalidateQueries).not.toHaveBeenCalled();
     await act(async () => {
       vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
     });
-    expect(invalidatedKeys()).toEqual([["tasks", TASK_ID]]);
+    expect(sorted(invalidatedKeys())).toEqual(
+      sorted([
+        key("detail"), key("runs"), key("decisions"), key("check-ins"),
+        key("funnel"), key("landscape"), key("evidence"), key("coverage"), key("source-dossier"),
+      ]),
+    );
   });
 
   it("a child walk's frames refresh the options queries and the longlist only", async () => {
@@ -176,7 +137,7 @@ describe("RunStreamProvider / useRunStream", () => {
     await act(async () => {
       vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
     });
-    expect(invalidatedKeys()).toEqual([["tasks", TASK_ID]]);
+    const before = invalidatedKeys().length;
 
     act(() => {
       sseState.onFrame?.(status("child", "running", 2));
@@ -190,19 +151,54 @@ describe("RunStreamProvider / useRunStream", () => {
     await act(async () => {
       vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
     });
-    expect(invalidatedKeys()).toEqual([["tasks", TASK_ID], ["tasks", TASK_ID, "options"], ["tasks", TASK_ID, "longlist"]]);
+    expect(sorted(invalidatedKeys().slice(before))).toEqual(sorted([key("longlist"), key("options")]));
   });
 
-  it("a window with both parent and child frames refreshes everything once", async () => {
-    const { invalidatedKeys } = mountWithSpy();
-    act(() => {
-      sseState.onFrame?.(status("walk", "running", 1));
-      sseState.onFrame?.(status("child", "running", 2));
-    });
+  it("opening a task reads each query once; a reconnect's backlog reads what it touched once", async () => {
+    vi.useFakeTimers();
+    const client = createQueryClient();
+    const reads = vi.fn(async () => ({ rows: [] }));
+    function Sources() {
+      useQuery({ queryKey: key("evidence"), queryFn: reads });
+      return null;
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <RunStreamProvider taskId={TASK_ID}>
+          <Sources />
+        </RunStreamProvider>
+      </QueryClientProvider>,
+    );
     await act(async () => {
-      vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
+      await vi.advanceTimersByTimeAsync(10);
     });
-    expect(invalidatedKeys()).toEqual([["tasks", TASK_ID]]);
+    expect(reads).toHaveBeenCalledTimes(1);
+
+    const acquired = (sequence: number): SseFrame => ({
+      type: "stage.completed", capability_run_id: "walk",
+      stage: "acquire", label: "Searching", summary: {}, seconds: 3,
+      occurred_at: "2026-07-21T10:00:03Z", sequence,
+    });
+    // The first connection's backlog: its history, then the end comment.
+    await act(async () => {
+      sseState.options?.onConnected?.();
+      sseState.onFrame?.(status("walk", "running", 1));
+      sseState.onFrame?.(acquired(2));
+      sseState.options?.onReplayDone?.();
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(reads).toHaveBeenCalledTimes(1);
+
+    // A reconnect later: what was missed is read again, once.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      sseState.options?.onConnected?.();
+      sseState.onFrame?.(acquired(3));
+      sseState.onFrame?.(acquired(4));
+      sseState.options?.onReplayDone?.();
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(reads).toHaveBeenCalledTimes(2);
   });
 
   it("ingest ticks refresh the sources list and the landscape once per 5 s window (task 058, N16)", async () => {
