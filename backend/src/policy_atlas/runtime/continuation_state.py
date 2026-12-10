@@ -1,9 +1,15 @@
-"""Read-only reconstruction of a parked runner walk's continuation state."""
+"""Read-only rebuild of a walk's state, to go on with it: after a pause, or on another worker.
+
+The one reader of a walk's stored state (``capability_run.run_state``, written
+by the runner at each step's end). A walk paused before that state was stored
+is read from its ``run.parked`` snapshot instead. What can be found again in
+rows (the plan, the chain, the latest attempts, the children) is read from them.
+"""
 
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -74,6 +80,18 @@ class ContinuationState:
         parked_component: Component of the parked steering pause.
         most_recent_attempted_run_id: Latest attempted run id.
         session_id: Persisted trace-session id.
+        capability: The task's capability.
+        scope_context: The walk's intent-record context.
+        parent_capability_run_id: The walk's parent, for a child walk.
+        option_search_children: The option searches its fan-out started, if it ran.
+        toc_children: The item searches its first Theory of change fan-out
+            started, if it ran.
+        follow_on: The walk to open after this one ends.
+        agent_on: Whether the walk runs with the watch agent; ``None`` for a
+            walk paused before its state was stored (the caller decides).
+        unattended: Whether the walk runs its stored plan unattended.
+        joins: Each join that has ended (``runner.JOINS``).
+        boundary: The finished step whose after-step boundary has not run yet.
     """
 
     capability_run_id: uuid.UUID
@@ -99,6 +117,15 @@ class ContinuationState:
     # Last, with a default, so the Evidence search constructions in the parity
     # tests stay as they are; :func:`build` always passes the task's own value.
     capability: str = EVIDENCE_SEARCH
+    scope_context: dict[str, Any] = field(default_factory=dict)
+    parent_capability_run_id: uuid.UUID | None = None
+    option_search_children: list[uuid.UUID] | None = None
+    toc_children: list[uuid.UUID] | None = None
+    follow_on: str | None = None
+    agent_on: bool | None = None
+    unattended: bool = False
+    joins: dict[str, bool] = field(default_factory=dict)
+    boundary: dict[str, Any] | None = None
 
 
 def build(
@@ -107,23 +134,35 @@ def build(
     task_id: uuid.UUID,
     capability_run_id: uuid.UUID,
 ) -> ContinuationState:
-    """Build a continuation state using only persisted plan, run, and event rows.
+    """Build a walk's state from its stored state and its rows, to go on with it.
 
-    Ordering is solely ``event_log.sequence``. Steering records are scoped by
-    their payload capability-run key, never by their run-id attachment.
+    The step outcomes, flags, finished steps, follow-on, switches, joins and
+    current plan come from the walk's stored state; a walk paused before that
+    state was stored gives its outcomes, flags and finished steps from its
+    ``run.parked`` snapshot and runs the task's latest approved plan. Ordering
+    is solely ``event_log.sequence``. Steering records are scoped by their
+    payload capability-run key, never by their run-id attachment. The latest
+    attempt of each step leaves out attempts that were ``cut``.
 
     Args:
         engine: Engine used for read-only durable reconstruction.
-        task_id: Task owning the parked run.
-        capability_run_id: Parked capability-run identity.
+        task_id: Task owning the walk.
+        capability_run_id: The walk.
 
     Returns:
         Complete state suitable for ``runner.run_plan(resume_from=...)``.
 
     Raises:
-        LookupError: If the capability run, approved plan, or park snapshot is absent.
+        LookupError: If the walk or its plan is absent, or it has neither a
+            stored state nor a park snapshot.
     """
     # Local imports intentionally avoid a runner -> reducer import cycle.
+    from policy_atlas.runtime.option_search import (
+        OPTION_SEARCHES_STAGE,
+        TOC_ITEM_SEARCHES_STAGE,
+        dispatched_children,
+        unattended_plan,
+    )
     from policy_atlas.runtime.runner import (
         DISCRETIONARY_REQUIREMENTS,
         NullIO,
@@ -141,19 +180,32 @@ def build(
         ).one_or_none()
         if cap_row is None:
             raise LookupError(f"capability run {capability_run_id} does not exist")
-        # Latest-approved is the walk's own lineage BY CONSTRUCTION, not by
-        # accident: steering amendments
-        # supersede within the walk's lineage, and the task_agent router 409s
-        # any turn while a walk is running or parked — so no unrelated plan
-        # can become latest-approved between park and continuation.
-        plan_row = conn.execute(
-            select(task_plan)
-            .where(task_plan.c.task_id == task_id)
-            .where(task_plan.c.status == "approved")
-            .order_by(task_plan.c.version.desc())
-        ).first()
+        stored = dict(cap_row.run_state or {})
+        has_state = isinstance(stored.get("outcomes"), list)
+        # A paused walk goes on with the plan its answer left (an answer can
+        # amend it while the walk waits); any other with its own current plan.
+        stored_plan = stored.get("plan") if has_state and not stored.get("parked") else None
+        if isinstance(stored_plan, dict):
+            # An amendment mints a new plan id, which the walk stores, while the
+            # row's ``plan_id`` stays its first.
+            plan_row = conn.execute(
+                select(task_plan)
+                .where(task_plan.c.task_id == task_id)
+                .where(task_plan.c.plan_id == uuid.UUID(str(stored_plan["id"])))
+            ).first()
+        else:
+            # Latest-approved is the walk's own lineage by construction: steering
+            # amendments supersede
+            # within the walk's lineage, and the task_agent router 409s any turn
+            # while a walk is running or parked.
+            plan_row = conn.execute(
+                select(task_plan)
+                .where(task_plan.c.task_id == task_id)
+                .where(task_plan.c.status == "approved")
+                .order_by(task_plan.c.version.desc())
+            ).first()
         if plan_row is None:
-            raise LookupError("parked walk has no approved task plan")
+            raise LookupError("walk has no task plan to go on with")
         capability = capability_of_task(conn, task_id)
         purpose = purpose_of_scope(
             conn, task_id=task_id, evidence_scope_id=cap_row.evidence_scope_id
@@ -161,6 +213,12 @@ def build(
         scope_context = context_of_scope(
             conn, task_id=task_id, evidence_scope_id=cap_row.evidence_scope_id
         )
+        children = {
+            stage: dispatched_children(
+                conn, task_id=task_id, parent_id=capability_run_id, stage=stage
+            )
+            for stage in (OPTION_SEARCHES_STAGE, TOC_ITEM_SEARCHES_STAGE)
+        }
         event_rows = events.read(conn, task_id)
         run_rows = [
             dict(row._mapping)
@@ -177,7 +235,13 @@ def build(
     # and which chain it composes to; it is read inside the connection
     # above rather than guessed from the walk row, because the task row is the
     # single authority.
-    plan = validate_plan(capability, plan_data["payload"])
+    unattended = bool(stored.get("unattended")) if has_state else False
+    # The plan as the walk ran it: unattended over its stored mode, or as stored.
+    plan = (
+        unattended_plan(plan_data["payload"])
+        if unattended
+        else validate_plan(capability, plan_data["payload"])
+    )
     # The walk's own intent record picks the chain: a parked
     # longlist walk resumes on the longlist chain, not the baseline one.
     chain = compose_plan(capability, plan, purpose=purpose, context=scope_context)
@@ -191,20 +255,29 @@ def build(
         (entry for entry in reversed(scoped_events) if entry["event_type"] == "run.parked"),
         None,
     )
-    if parked is None:
-        raise LookupError("parked walk has no run.parked snapshot")
+    if parked is None and not has_state:
+        raise LookupError("walk has neither a stored state nor a run.parked snapshot")
+    paused = cap["status"] == "paused"
     pause = next(
         (entry for entry in reversed(scoped_events) if entry["event_type"] == "steering.pause"),
         None,
     )
-    pause_payload = pause["payload"] if pause is not None else {}
+    pause_payload = pause["payload"] if pause is not None and paused else {}
     parked_boundary = pause_payload.get("boundary") if isinstance(pause_payload, dict) else None
     parked_component = pause_payload.get("component") if isinstance(pause_payload, dict) else None
     if not isinstance(parked_boundary, str):
         parked_boundary = None
     if not isinstance(parked_component, str):
         parked_component = None
-    snapshot = parked["payload"]
+    snapshot: dict[str, Any] = (
+        {
+            "step_outcomes": stored["outcomes"],
+            "flagged_events": stored.get("flags") or [],
+            "completed_components": stored.get("completed") or [],
+        }
+        if has_state
+        else parked["payload"]  # type: ignore[index]
+    )
     outcomes = [
         _outcome_from_snapshot(value, RunStepOutcome) for value in snapshot["step_outcomes"]
     ]
@@ -298,16 +371,27 @@ def build(
         outcome = outcomes[-1]
         headline_counts = _headline_counts_for_outcome(event_rows, outcome)
         last_check_in_payload = _check_in(NullIO(), outcome, headline_counts=headline_counts)
-    most_recent = parked["run_id"]
+    # A paused walk's latest run is the one its pause is attached to; any
+    # other walk's is its latest attempt that was not cut.
+    most_recent = parked["run_id"] if parked is not None and (paused or not has_state) else None
     if not isinstance(most_recent, uuid.UUID):
         most_recent = attempts[-1][1]["run_id"] if attempts else None
+    plan_id: uuid.UUID = plan_data["plan_id"]
+    plan_version: int = plan_data["version"]
+    plan_row_id: uuid.UUID | None = plan_data["plan_id"]
+    if isinstance(stored_plan, dict):
+        plan_version = int(stored_plan["version"])
+        row_id = stored_plan.get("row_id")
+        plan_row_id = uuid.UUID(str(row_id)) if row_id else None
+    joins = stored.get("joins") if has_state else None
+    boundary = stored.get("boundary") if has_state else None
     return ContinuationState(
         capability_run_id=capability_run_id,
         capability=capability,
         plan=plan,
-        plan_id=plan_data["plan_id"],
-        plan_version=plan_data["version"],
-        plan_row_id=plan_data["plan_id"],
+        plan_id=plan_id,
+        plan_version=plan_version,
+        plan_row_id=plan_row_id,
         chain=chain,
         pause_points=pause_points(plan.steering_mode, chain, lattice_for(capability)),
         pending_overlays=overlays,
@@ -323,6 +407,15 @@ def build(
         parked_component=parked_component,
         most_recent_attempted_run_id=most_recent,
         session_id=cap["session_id"],
+        scope_context=dict(scope_context),
+        parent_capability_run_id=cap["parent_capability_run_id"],
+        option_search_children=children[OPTION_SEARCHES_STAGE],
+        toc_children=children[TOC_ITEM_SEARCHES_STAGE],
+        follow_on=stored.get("follow_on") if has_state else None,
+        agent_on=bool(stored.get("agent")) if has_state else None,
+        unattended=unattended,
+        joins={key: bool(value) for key, value in (joins or {}).items()},
+        boundary=dict(boundary) if isinstance(boundary, dict) else None,
     )
 
 

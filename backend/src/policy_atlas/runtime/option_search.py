@@ -224,6 +224,7 @@ class ChildSearchRequest:
         pool: The pool it runs on; ``None`` is the option-search pool.
         purpose: The intent record's purpose: ``targeted`` for a search, or
             ``assessment`` for an option's assessment walk.
+        unattended: Whether ``plan`` is the stored plan run unattended.
     """
 
     intent: str
@@ -232,6 +233,7 @@ class ChildSearchRequest:
     plan_id: uuid.UUID
     pool: Callable[[], ThreadPoolExecutor] | None = None
     purpose: str = TARGETED_PURPOSE
+    unattended: bool = False
 
 
 def _option_search_request(
@@ -250,6 +252,7 @@ def _option_search_request(
         context=scope_context,
         plan=unattended_plan(plan_row["payload"]),
         plan_id=uuid.UUID(str(plan_row["plan_id"])),
+        unattended=True,
     )
 
 
@@ -328,6 +331,7 @@ def _submit_child(
         parent_capability_run_id=parent_capability_run_id,
         backends=backends,
         user_id=user_id,
+        unattended=child.request.unattended,
     )
 
 
@@ -423,14 +427,25 @@ def _run_child(
     parent_capability_run_id: uuid.UUID | None,
     backends: RunnerBackends,
     user_id: str | None,
+    unattended: bool = False,
 ) -> None:
     """Run one child walk on an option-search pool worker."""
     # Imported here: the runner imports this module, and ``api.run_io``
     # imports the runner.
     from policy_atlas.api.run_io import ParkIO
+    from policy_atlas.runtime import continuation_state, step_io
     from policy_atlas.runtime.runner import run_plan
 
     try:
+        with engine.connect() as conn:
+            stored = step_io.stored_run_state(conn, capability_run_id)
+        # A child a resumed parent takes again goes on from its own last
+        # finished step; one that never finished a step starts.
+        resume_from = (
+            continuation_state.build(engine, task_id=task_id, capability_run_id=capability_run_id)
+            if isinstance(stored.get("outcomes"), list)
+            else None
+        )
         with tracing.trace_scope(user_id=user_id):
             run_plan(
                 engine,
@@ -445,6 +460,8 @@ def _run_child(
                 session_id=task_id,
                 capability_run_id=capability_run_id,
                 parent_capability_run_id=parent_capability_run_id,
+                unattended=unattended,
+                resume_from=resume_from,
             )
     except Exception:
         # A raise outside the runner's own handling would leave the child
@@ -982,6 +999,7 @@ def join_option_searches(
     timeout: float | None = None,
     walk_timeout: float | None = None,
     on_walks_cut: Callable[[list[uuid.UUID]], None] | None = None,
+    on_end: Callable[[Connection, JoinOutcome], None] | None = None,
 ) -> JoinOutcome:
     """The join barrier: wait for every child, outside any transaction.
 
@@ -1006,6 +1024,8 @@ def join_option_searches(
             reported to ``on_walks_cut``, or ``None``.
         on_walks_cut: Called with the children ``walk_timeout`` cut off, as
             soon as they are marked ``interrupted``.
+        on_end: Called inside the transaction that writes the stage's
+            completion, with the counts (the parent stores its state there).
 
     Returns:
         The counts.
@@ -1079,6 +1099,8 @@ def join_option_searches(
                 "sources": sources,
             },
         )
+        if on_end is not None:
+            on_end(conn, outcome)
     log.info(
         "option_search.joined",
         task_id=str(task_id),
@@ -1442,10 +1464,11 @@ def take_children_as_found(
                 .where(option_assessment.c.state.in_(UNFINISHED_STATES))
                 .values(state="queued")
             )
+        unattended = _STAGE_POOLS[stage] is not toc_item_pool
         plan = (
-            validate_plan(THEORY_OF_CHANGE, row.payload)
-            if _STAGE_POOLS[stage] is toc_item_pool
-            else unattended_plan(row.payload)
+            unattended_plan(row.payload)
+            if unattended
+            else validate_plan(THEORY_OF_CHANGE, row.payload)
         )
         _submit_child(
             engine,
@@ -1453,7 +1476,12 @@ def take_children_as_found(
                 child_id=child,
                 scope_id=row.evidence_scope_id,
                 request=ChildSearchRequest(
-                    intent="", context={}, plan=plan, plan_id=row.plan_id, pool=_STAGE_POOLS[stage]
+                    intent="",
+                    context={},
+                    plan=plan,
+                    plan_id=row.plan_id,
+                    pool=_STAGE_POOLS[stage],
+                    unattended=unattended,
                 ),
             ),
             task_id=task_id,

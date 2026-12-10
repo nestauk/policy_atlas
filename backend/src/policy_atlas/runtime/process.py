@@ -14,12 +14,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import structlog
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import runner_backends_for
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events, limits, tick_store
+from policy_atlas.core import db, events, limits, tick_store
 from policy_atlas.runtime import fencing
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.worker import Worker, WorkerConfig
@@ -67,10 +67,11 @@ def build_runtime(settings: Settings) -> WalkRuntime:
     from policy_atlas.api import run_queue
 
     run_queue.configure(ceiling=settings.run_ceiling, lease_s=settings.lease_seconds)
-    engine = create_engine(
+    # Bound values (user text) are kept out of error logs; each session runs
+    # with the connect, lock and idle-in-transaction limits.
+    engine = db.create(
         settings.database_url,
         pool_pre_ping=True,
-        hide_parameters=True,  # keep bound values (user text) out of error logs
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
     )

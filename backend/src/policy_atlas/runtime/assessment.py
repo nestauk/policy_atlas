@@ -27,7 +27,7 @@ stage.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -96,6 +96,7 @@ def _walk_request(row: Any, *, plan: Any, plan_row: Mapping[str, Any]) -> ChildS
         plan_id=uuid.UUID(str(plan_row["plan_id"])),
         pool=assess_pool,
         purpose=ASSESSMENT_PURPOSE,
+        unattended=True,
     )
 
 
@@ -108,11 +109,13 @@ def run_option_assessments(
     plan_row: Mapping[str, Any],
     backends: RunnerBackends,
     session_id: uuid.UUID | None,
+    on_end: Callable[[Connection], None] | None = None,
 ) -> JoinOutcome:
     """Start an option walk for each queued row of the run, wait for all, record the ends.
 
     Idempotent: a fan-out that already ran (its stage event is stored) is not
-    run again; its children are waited for.
+    run again; its children are waited for. The rows the wait leaves
+    unfinished end in the transaction that records the wait's end.
 
     Args:
         engine: Database engine.
@@ -122,6 +125,7 @@ def run_option_assessments(
         plan_row: The plan version (``plan_id``, ``version``, ``payload``).
         backends: The runner backend bundle, passed to every child.
         session_id: The walk's tracing session.
+        on_end: Called inside that same transaction (the parent stores its state there).
 
     Returns:
         The wait's counts.
@@ -174,30 +178,13 @@ def run_option_assessments(
             log_event="assessment.fan_out",
         )
     now_limits = limits.current()
-    joined = join_option_searches(
-        engine,
-        task_id=task_id,
-        parent_id=parent_id,
-        child_ids=children,
-        stage=OPTION_ASSESSMENTS_STAGE,
-        timeout=now_limits.assess_wait_ceiling_s,
-        walk_timeout=now_limits.assess_walk_limit_s,
-        on_walks_cut=lambda walks: _fail_rows_of_walks(
-            engine,
-            task_id=task_id,
-            walk_ids=walks,
-            reason=(
-                "Stopped: this option was still being assessed "
-                f"{round(now_limits.assess_walk_limit_s / 60)} minutes after it started, "
-                "the most one option may take."
-            ),
-        ),
-    )
-    with engine.begin() as conn:
+    left: list[Any] = []
+
+    def end_rows(conn: Connection, _outcome: JoinOutcome) -> None:
         # A walk the wait's ceiling cut off, or one that never opened, leaves
         # its row on its way: it ends here. A child's own end, or its own time
         # limit, has already failed the rest.
-        left = list(
+        left.extend(
             conn.execute(
                 select(
                     option_assessment.c.option_assessment_id,
@@ -223,6 +210,29 @@ def run_option_assessments(
             ids=[row.option_assessment_id for row in left if row.capability_run_id is None],
             reason="This option's assessment did not start.",
         )
+        if on_end is not None:
+            on_end(conn)
+
+    joined = join_option_searches(
+        engine,
+        task_id=task_id,
+        parent_id=parent_id,
+        child_ids=children,
+        stage=OPTION_ASSESSMENTS_STAGE,
+        timeout=now_limits.assess_wait_ceiling_s,
+        walk_timeout=now_limits.assess_walk_limit_s,
+        on_walks_cut=lambda walks: _fail_rows_of_walks(
+            engine,
+            task_id=task_id,
+            walk_ids=walks,
+            reason=(
+                "Stopped: this option was still being assessed "
+                f"{round(now_limits.assess_walk_limit_s / 60)} minutes after it started, "
+                "the most one option may take."
+            ),
+        ),
+        on_end=end_rows,
+    )
     log.info(
         "assessment.joined",
         task_id=str(task_id),

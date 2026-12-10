@@ -30,13 +30,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import create_engine, delete, func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.elements import ColumnElement
 
-from policy_atlas.core import events
+from policy_atlas.core import db, events
 from policy_atlas.core.liveness import (
     HubMessage,
     LiveState,
@@ -316,9 +316,7 @@ def install(database_url: Any, *, notify: bool, start: bool = True) -> TickWrite
         else:
             if _writer is not None:
                 _writer.stop()
-            engine = create_engine(
-                url, pool_size=1, max_overflow=0, pool_pre_ping=True, hide_parameters=True
-            )
+            engine = db.create(url, pool_size=1, max_overflow=0, pool_pre_ping=True)
             _writer = TickWriter(engine, notify=notify)
         tick_hub.fence_hook = fencing.current
         if start:

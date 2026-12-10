@@ -22,12 +22,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from sqlalchemy import create_engine, delete, insert, text, update
+from sqlalchemy import delete, insert, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
-from policy_atlas.core import tracing
+from policy_atlas.core import db, tracing
 from policy_atlas.core.schema import worker as worker_table
 from policy_atlas.runtime import fencing, step_io
 
@@ -230,9 +230,7 @@ class Worker:
         self.runs_walks = runs_walks
         self.clock = clock
         self.worker_id = worker_id or uuid.uuid4()
-        self._heartbeat_engine = heartbeat_engine or create_engine(
-            engine.url, poolclass=NullPool, hide_parameters=True
-        )
+        self._heartbeat_engine = heartbeat_engine or db.create(engine.url, poolclass=NullPool)
         self._heartbeat_conn: Connection | None = None
         self._last_ok: float | None = None
         self._streak_since: float | None = None

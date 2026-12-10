@@ -142,7 +142,7 @@ from policy_atlas.runtime.inherit import inherit_documents
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Config
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, short_transactions, takes_step_io
+from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions, takes_step_io
 from policy_atlas.runtime.task_plan import registry_component_for
 from policy_atlas.theory_of_change import report as toc_report
 from policy_atlas.theory_of_change.backend import StubTocBackend, TocBackend
@@ -557,15 +557,21 @@ def _run_extract_interventions(state: HarnessState) -> HarnessState:
     return _run_scope_component(state, context_cls, sources_fn)
 
 
+@short_transactions
 def _inherit_sources(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
     context: ScopeContext,
 ) -> dict[str, Any]:
+    """Inherit the linked tasks' documents in one short write (no slow work).
+
+    Safe to run again: a document the task already holds is left alone.
+    """
     del context  # inherit reads the task's links, not the scope
-    return inherit_documents(conn, task_id=task_id, run_id=run_id).as_summary()
+    with as_step_io(target, task_id=task_id, run_id=run_id).write() as conn:
+        return inherit_documents(conn, task_id=task_id, run_id=run_id).as_summary()
 
 
 #: The options-scoping nodes: the step and the state key of its backend.

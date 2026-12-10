@@ -10,18 +10,20 @@ from __future__ import annotations
 
 import functools
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
 from sqlalchemy import func, select, text, update
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import IntegrityError
 
-from policy_atlas.api.contract.runs import WaitingReason
+from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events, token_day, tracing
-from policy_atlas.core.schema import capability_run, task, task_plan
-from policy_atlas.runtime import fencing, stops
+from policy_atlas.core.schema import capability_run, event_log, task, task_plan
+from policy_atlas.runtime import fencing, option_search, stops
+from policy_atlas.runtime.continuation_state import ContinuationState
 from policy_atlas.runtime.runner import WalkEnd
 from policy_atlas.runtime.worker import (
     QUEUE_PAYLOAD_VERSION,
@@ -191,6 +193,28 @@ def queue_run(
         start_surface=start_surface,
     )
     return run_id
+
+
+def run_end_facts(row: Mapping[str, Any] | RowMapping) -> dict[str, Any]:
+    """What a run's row says about a stop asked for and how the run ended, for the reads.
+
+    Read from stored facts only: the stop flag, the status and the
+    crash-resume count against :data:`CRASH_RESUME_LIMIT`.
+
+    Args:
+        row: A ``capability_run`` row (``status``, ``stop_reason``, ``crash_resumes``).
+
+    Returns:
+        ``stop_requested`` and ``end_reason`` (see ``RunOut``).
+    """
+    status = row["status"]
+    cancelled = row.get("stop_reason") == stops.CANCEL
+    end_reason: RunEndReason | None = None
+    if status == "aborted" and cancelled:
+        end_reason = "cancelled"
+    elif status == "interrupted" and int(row.get("crash_resumes") or 0) > CRASH_RESUME_LIMIT:
+        end_reason = "resumes_exhausted"
+    return {"stop_requested": status == "running" and cancelled, "end_reason": end_reason}
 
 
 def wake() -> None:
@@ -476,7 +500,9 @@ def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> Non
     _interrupt_tree(engine, claim)
 
 
-def _interrupt_tree(engine: Engine, claim: Claim, *, children: bool = True) -> None:
+def _interrupt_tree(
+    engine: Engine, claim: Claim, *, children: bool = True, reason: str | None = None
+) -> None:
     """End a run and every walk under it that has not ended, ``interrupted``, in one transaction.
 
     With ``children`` false the run alone ends (a walk that raised: the runner
@@ -496,6 +522,7 @@ def _interrupt_tree(engine: Engine, claim: Claim, *, children: bool = True) -> N
             root_id=claim.capability_run_id,
             status="interrupted",
             children=children,
+            reason=reason,
         )
         _write_waiting_checks(conn, task_id=claim.task_id, ended_run_id=claim.capability_run_id)
 
@@ -509,37 +536,147 @@ def _interrupt_tree(engine: Engine, claim: Claim, *, children: bool = True) -> N
         )
 
 
-def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
-    """Carry on a run whose worker died; the one place a true resume will go.
+#: How many times a run is taken again after a lost worker before it ends
+#: ``interrupted`` (the crash-resume count; a pause or a deploy stop does not count).
+CRASH_RESUME_LIMIT = 3
 
-    For now only a run with a stored pause snapshot can carry on: it is
-    continued from that pause with the decision it was continued with, as a
-    check-in answer continues it.
+#: The ``run.interrupted`` reason of a run that lost its worker too often.
+RESUME_LIMIT_REASON = "resume_limit"
+
+#: Each fan-out stage and the join (in ``run_state``) that ends it.
+_FAN_OUTS = (
+    (option_search.OPTION_SEARCHES_STAGE, "option_searches"),
+    (option_search.TOC_ITEM_SEARCHES_STAGE, "toc"),
+    (option_search.TOC_NEW_LINK_SEARCHES_STAGE, "toc_new"),
+    (option_search.TOC_RETRY_SEARCHES_STAGE, "toc_retry"),
+    (option_search.OPTION_ASSESSMENTS_STAGE, "options_assessed"),
+)
+
+
+def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
+    """Go on with a run whose worker died, from its last finished step; the one resume path.
+
+    In order: a run taken again more than :data:`CRASH_RESUME_LIMIT` times
+    ends ``interrupted`` and the person is told (the event carries the
+    reason). A run that was paused and continued, and lost before it stored a
+    step, is continued from that pause with its decision, as a check-in
+    answer continues it. Any other run: the attempts the dead worker left
+    open are closed as ``cut``, ``run.resumed`` names the step that runs
+    again, each fan-out whose join had not ended takes its children as it
+    finds them, and the walk goes on from its stored state (from its start
+    when no step had ended yet).
 
     Args:
         engine: Database engine.
-        claim: The claim of the run whose lease ran out.
+        claim: The claim of the run whose worker was lost.
         backends: The process's runner backends.
 
     Returns:
-        Whether the run was carried on; ``False`` leaves it to be interrupted.
+        Whether the run was carried on (or ended for the limit); ``False``
+        leaves it to be interrupted.
     """
     from policy_atlas.api import continuation
 
     with engine.connect() as conn:
+        row = conn.execute(
+            select(capability_run.c.crash_resumes, capability_run.c.run_state).where(
+                capability_run.c.capability_run_id == claim.capability_run_id
+            )
+        ).one()
+        stored = dict(row.run_state or {})
         parked = continuation.has_pause_snapshot(
             conn, task_id=claim.task_id, capability_run_id=claim.capability_run_id
         )
-    if not parked:
-        return False
-    try:
-        _execute_continuation(engine, claim, backends=backends)
-    except stops.WalkStopped:
-        raise
-    except Exception:
-        log.exception("run.resume_failed", capability_run_id=str(claim.capability_run_id))
-        _interrupt_tree(engine, claim)
+    if row.crash_resumes > CRASH_RESUME_LIMIT:
+        log.warning(
+            "run.resume_limit",
+            task_id=str(claim.task_id),
+            capability_run_id=str(claim.capability_run_id),
+            crash_resumes=row.crash_resumes,
+        )
+        _interrupt_tree(engine, claim, reason=RESUME_LIMIT_REASON)
+        return True
+    has_state = isinstance(stored.get("outcomes"), list)
+    if parked and (not has_state or stored.get("parked")):
+        try:
+            _execute_continuation(engine, claim, backends=backends)
+        except stops.WalkStopped:
+            raise
+        except Exception:
+            log.exception("run.resume_failed", capability_run_id=str(claim.capability_run_id))
+            _interrupt_tree(engine, claim)
+        return True
+    _resume_from_state(engine, claim, backends=backends, has_state=has_state)
     return True
+
+
+def _resume_from_state(engine: Engine, claim: Claim, *, backends: Any, has_state: bool) -> None:
+    """Close what the dead worker left open, say so, take the children, go on with the walk."""
+    from policy_atlas.api.stage_vocabulary import STAGE_BY_REGISTRY
+    from policy_atlas.runtime import continuation_state, step_io
+    from policy_atlas.runtime.task_plan import registry_component_for
+
+    root = claim.capability_run_id
+
+    def cut(conn: Connection) -> list[str | None]:
+        """Close the open attempts; the stage of each, as its ``component.cut`` names it."""
+        closed = step_io.cut_open_attempts(conn, capability_run_id=root)
+        if not closed:
+            return []
+        return [
+            payload.get("stage")
+            for payload in conn.execute(
+                select(event_log.c.payload)
+                .where(event_log.c.task_id == claim.task_id)
+                .where(event_log.c.event_type == "component.cut")
+                .where(event_log.c.run_id.in_(closed))
+            ).scalars()
+        ]
+
+    cut_stages = fencing.fenced_write(engine, cut, name="run.cut")
+    state = (
+        continuation_state.build(engine, task_id=claim.task_id, capability_run_id=root)
+        if has_state
+        else None
+    )
+    # The step that runs again: the one the dead worker was in, else the next
+    # (a finished last step whose boundary is still to run, or the first).
+    if state is None:
+        first: str | None = _first_step(engine, claim)
+    elif state.remaining_steps:
+        first = state.remaining_steps[0].component
+    else:
+        first = (state.boundary or {}).get("component")
+    stage = next(
+        (each for each in cut_stages if each),
+        STAGE_BY_REGISTRY.get(registry_component_for(first)) if first else None,
+    )
+    fencing.fenced_write(
+        engine,
+        lambda conn: events.append(
+            conn,
+            task_id=claim.task_id,
+            run_id=None,
+            event_type="run.resumed",
+            payload={"capability_run_id": str(root), "stage": stage},
+        ),
+        name="run.resumed",
+    )
+    log.info(
+        "run.resumed",
+        task_id=str(claim.task_id),
+        capability_run_id=str(root),
+        stage=stage,
+        cut=len(cut_stages),
+        from_start=state is None,
+    )
+    joins = state.joins if state is not None else {}
+    for fan_out, join in _FAN_OUTS:
+        if not joins.get(join):
+            option_search.take_children_as_found(
+                engine, task_id=claim.task_id, parent_id=root, stage=fan_out, backends=backends
+            )
+    _walk(engine, claim, backends=backends, resume_from=state)
 
 
 def _continue_paused(engine: Engine, claim: Claim, *, backends: Any) -> None:
@@ -579,8 +716,48 @@ def _execute_continuation(engine: Engine, claim: Claim, *, backends: Any) -> Non
         )
 
 
-def _walk(engine: Engine, claim: Claim, *, backends: Any) -> None:
-    """Walk a new run from its own plan version, then post a Theory of change walk's chat line."""
+def _first_step(engine: Engine, claim: Claim) -> str:
+    """The first step of a run's chain, as its walk composes it from its stored plan."""
+    from policy_atlas.runtime.capability_registry import (
+        compose_plan,
+        context_of_scope,
+        purpose_of_scope,
+        validate_plan,
+    )
+    from policy_atlas.runtime.option_search import unattended_plan
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(capability_run.c.evidence_scope_id, task_plan.c.payload)
+            .select_from(
+                capability_run.join(task_plan, task_plan.c.plan_id == capability_run.c.plan_id)
+            )
+            .where(capability_run.c.capability_run_id == claim.capability_run_id)
+        ).one()
+        scope = {"task_id": claim.task_id, "evidence_scope_id": row.evidence_scope_id}
+        purpose = purpose_of_scope(conn, **scope)
+        context = context_of_scope(conn, **scope)
+    plan = (
+        unattended_plan(row.payload)
+        if claim.queue_payload.get("unattended")
+        else validate_plan(claim.capability, row.payload)
+    )
+    return compose_plan(claim.capability, plan, purpose=purpose, context=context).steps[0].component
+
+
+def _walk(
+    engine: Engine,
+    claim: Claim,
+    *,
+    backends: Any,
+    resume_from: ContinuationState | None = None,
+) -> None:
+    """Walk a run from its own plan version, then post a Theory of change walk's chat line.
+
+    With ``resume_from``, the walk goes on from that stored state instead
+    (its worker was lost), with the watch agent as the walk stored it.
+    """
+    from policy_atlas.api.deps import get_agent_backend
     from policy_atlas.api.run_io import ParkIO
     from policy_atlas.runtime.capability_registry import THEORY_OF_CHANGE, validate_plan
     from policy_atlas.runtime.option_search import unattended_plan
@@ -595,23 +772,39 @@ def _walk(engine: Engine, claim: Claim, *, backends: Any) -> None:
             .where(capability_run.c.capability_run_id == claim.capability_run_id)
         ).mappings().one()
     with tracing.trace_scope(session_id=claim.task_id, user_id=claim.started_by):
-        outcome = run_plan(
-            engine,
-            task_id=claim.task_id,
-            evidence_scope_id=row["evidence_scope_id"],
-            plan=(
-                unattended_plan(row["payload"])
-                if claim.queue_payload.get("unattended")
-                else validate_plan(claim.capability, row["payload"])
-            ),
-            plan_id=row["plan_id"],
-            plan_version=row["version"],
-            plan_row_id=row["plan_id"],
-            backends=backends,
-            io=ParkIO(),
-            session_id=claim.task_id,
-            capability_run_id=claim.capability_run_id,
-        )
+        if resume_from is not None:
+            outcome = run_plan(
+                engine,
+                task_id=claim.task_id,
+                evidence_scope_id=row["evidence_scope_id"],
+                plan=resume_from.plan,
+                plan_id=resume_from.plan_id,
+                plan_version=resume_from.plan_version,
+                plan_row_id=resume_from.plan_row_id,
+                backends=backends,
+                io=ParkIO(),
+                agent=get_agent_backend() if resume_from.agent_on else None,
+                resume_from=resume_from,
+            )
+        else:
+            outcome = run_plan(
+                engine,
+                task_id=claim.task_id,
+                evidence_scope_id=row["evidence_scope_id"],
+                plan=(
+                    unattended_plan(row["payload"])
+                    if claim.queue_payload.get("unattended")
+                    else validate_plan(claim.capability, row["payload"])
+                ),
+                plan_id=row["plan_id"],
+                plan_version=row["version"],
+                plan_row_id=row["plan_id"],
+                backends=backends,
+                io=ParkIO(),
+                session_id=claim.task_id,
+                capability_run_id=claim.capability_run_id,
+                unattended=bool(claim.queue_payload.get("unattended")),
+            )
     if claim.capability == THEORY_OF_CHANGE:
         from policy_atlas.api.toc_start import post_walk_message
 

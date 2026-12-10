@@ -58,6 +58,8 @@ class RunResumedFrame(_PersistedFrameBase):
     type: Literal["run.resumed"]
     capability_run_id: uuid.UUID
     stage: StageKey | None = None
+    #: The stage's label, as the stage frames carry it; `None` with no stage.
+    label: str | None = None
 
 
 class StageRestartedFrame(_PersistedFrameBase):

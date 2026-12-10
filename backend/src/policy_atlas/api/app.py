@@ -23,7 +23,7 @@ from posthog import Posthog
 from posthog import contexts as posthog_contexts
 from posthog.integrations.asgi import PosthogASGIMiddleware
 from psycopg.errors import LockNotAvailable
-from sqlalchemy import create_engine, event
+from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as SqlPoolTimeout
@@ -40,7 +40,7 @@ from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
 from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import Settings, load_settings
 from policy_atlas.api.streams import StreamLimit, StreamRegistry, chain_stop_signal, listen
-from policy_atlas.core import tracing
+from policy_atlas.core import db, tracing
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
 from policy_atlas.core.posthog_logs import (
@@ -131,9 +131,10 @@ BUSY_RETRY_AFTER_SECONDS = 5
 #: Seconds a request may wait for a lock (a task's row or its event log) before it
 #: answers "busy".
 REQUEST_LOCK_WAIT_SECONDS = 5.0
-#: Set while a request runs: the lock wait its database sessions get, in milliseconds.
+#: The lock wait a connection's session gets, in milliseconds: the request's
+#: own limit while a request runs, else every session's (``db.LOCK_TIMEOUT_MS``).
 _request_lock_wait_ms: contextvars.ContextVar[int] = contextvars.ContextVar(
-    "policy_atlas_request_lock_wait", default=0
+    "policy_atlas_request_lock_wait", default=db.LOCK_TIMEOUT_MS
 )
 
 
@@ -142,9 +143,11 @@ def limit_request_lock_waits(engine: Engine) -> None:
 
     A walk's open transaction can hold a task's row and its next event number;
     a request must not wait on it for long. When a connection leaves the pool
-    for a request, its session gets ``lock_timeout`` (0, no limit, for any other
-    use); past the limit the database refuses the wait and the request answers
-    503 ``busy``. The value is set only when it changes for that connection.
+    for a request, its session gets ``lock_timeout`` of a few seconds; for any
+    other use (a walk on the in-process worker) it goes back to every session's
+    limit, ``db.LOCK_TIMEOUT_MS``, which the connection starts with. Past the
+    limit the database refuses the wait and the request answers 503 ``busy``.
+    The value is set only when it changes for that connection.
 
     Args:
         engine: The process's engine.
@@ -153,7 +156,7 @@ def limit_request_lock_waits(engine: Engine) -> None:
     @event.listens_for(engine, "checkout")
     def set_lock_wait(dbapi_connection: Any, record: Any, _proxy: Any) -> None:
         wanted = _request_lock_wait_ms.get()
-        if record.info.get("lock_timeout_ms", 0) == wanted:
+        if record.info.get("lock_timeout_ms", db.LOCK_TIMEOUT_MS) == wanted:
             return
         # Outside any transaction, so a rollback cannot undo it.
         dbapi_connection.autocommit = True
@@ -788,14 +791,13 @@ def _ops_lifespan(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = create_engine(
+        # A database error's traceback must not carry bound parameters: on
+        # this host they can be email addresses (``db.create`` hides them).
+        engine = db.create(
             settings.database_url,
             pool_pre_ping=True,
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
-            # A database error's traceback must not carry bound parameters:
-            # on this host they can be email addresses.
-            hide_parameters=True,
         )
         http_client = httpx.Client(timeout=httpx.Timeout(5.0), follow_redirects=False)
         app.state.engine = engine

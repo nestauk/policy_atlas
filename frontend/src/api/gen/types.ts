@@ -1454,10 +1454,13 @@ export interface paths {
          *
          *     Owner only. Only when the note is stale (written against other places,
          *     or missing beside a proposal); otherwise the shortlist comes back as it
-         *     is. The note's one writer (:func:`write_shortlist_note`) runs with no
-         *     changes: it reads the plan's outcomes, the option list and the places,
-         *     never a document line. History says "Policy Atlas updated the shortlist
-         *     note".
+         *     is. The note is written from the plan's outcomes, the option list and
+         *     the places, never a document line, with no changes. The model call runs
+         *     between two short transactions and holds no lock or connection: the
+         *     first reads what the call is sent, the second writes the note only if
+         *     the places are still the ones it was written for (else the shortlist
+         *     comes back with its note still stale). History says "Policy Atlas
+         *     updated the shortlist note".
          *
          *     Raises:
          *         HTTPException: 404 with no longlist, 409 while a walk runs, 503 when
@@ -4796,6 +4799,10 @@ export interface components {
          *         first_claimed_at: When a worker first took that run, or `None` while
          *             it is `queued`.
          *         waiting_reason: Why a `queued` run still waits, or `None`.
+         *         stop_requested: Whether a person asked that run to stop while it
+         *             runs and it has not ended yet.
+         *         end_reason: For an ended run, why, when it is one the page names
+         *             (`cancelled`, `resumes_exhausted`); `None` otherwise.
          *         ended_at: When that run reached a terminal status, or `None` while
          *             still running or paused.
          *         paused_seconds: On `TaskOut.active_run` only: seconds that run spent
@@ -4813,6 +4820,11 @@ export interface components {
              * Format: uuid
              */
             capability_run_id: string;
+            /**
+             * End Reason
+             * @default null
+             */
+            end_reason: ("cancelled" | "resumes_exhausted") | null;
             /**
              * Ended At
              * @default null
@@ -4845,6 +4857,8 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            /** Stop Requested */
+            stop_requested?: boolean;
             /**
              * Waiting Reason
              * @default null
@@ -7014,6 +7028,10 @@ export interface components {
          *         first_claimed_at: When a worker first took the run, or `None` while
          *             it is `queued`.
          *         waiting_reason: Why a `queued` run still waits, or `None`.
+         *         stop_requested: Whether a person asked a running run to stop and it
+         *             has not ended yet (it stops after its current step).
+         *         end_reason: For an ended run, why, when it is one the page names
+         *             (`cancelled`, `resumes_exhausted`); `None` otherwise.
          *         ended_at: When the run reached a terminal status, or `None` while
          *             still running or paused.
          *         paused_seconds: Seconds the run spent in finished pauses at
@@ -7043,6 +7061,8 @@ export interface components {
              * Format: uuid
              */
             capability_run_id: string;
+            /** End Reason */
+            end_reason?: ("cancelled" | "resumes_exhausted") | null;
             /** Ended At */
             ended_at?: string | null;
             /** First Claimed At */
@@ -7074,6 +7094,8 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            /** Stop Requested */
+            stop_requested?: boolean;
             /**
              * Task Id
              * Format: uuid
@@ -7094,6 +7116,11 @@ export interface components {
              * Format: uuid
              */
             capability_run_id: string;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
             /**
              * Occurred At
              * Format: date-time

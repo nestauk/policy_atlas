@@ -22,7 +22,7 @@ from policy_atlas.api.contract import LatestRun, RunOut, StageKey, TaskLinkOut, 
 from policy_atlas.api.contract.runs import TocWalkKind, WaitingReason
 from policy_atlas.api.identity import owner_display_for
 from policy_atlas.api.routers.access import readable_task_leg
-from policy_atlas.api.run_queue import waiting_reason
+from policy_atlas.api.run_queue import run_end_facts, waiting_reason
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import presentation, stage_for_payload
 from policy_atlas.core.schema import (
@@ -569,6 +569,7 @@ def _latest_run_out(
         ended_at=walk["ended_at"],
         paused_seconds=paused_seconds,
         waiting_reason=waiting,
+        **run_end_facts(walk),
         stage=stage,
         stage_label=presentation(stage)[0] if stage is not None else None,
     )
@@ -778,6 +779,7 @@ def run_out(row: RowMapping | dict[str, Any]) -> RunOut:
         purpose=row.get("purpose"),
         toc_walk=toc_walk,
         follows_capability_run_id=follows,
+        **run_end_facts(row),
     )
 
 

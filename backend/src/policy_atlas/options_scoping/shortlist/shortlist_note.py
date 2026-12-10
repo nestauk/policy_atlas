@@ -2,13 +2,14 @@
 
 The shortlist step writes its note with its picks and the
 places it was written against (``places_at`` in ``longlist_result.shortlist``).
-The note has one writer, :func:`write_shortlist_note` and the
-``shortlist_note`` step (one implementation): the shortlist
-step calls it after its picks, with the proposal's changes; when the reader
-then adds or removes places by hand the note goes stale (:func:`note_stale`)
-and ``POST /tasks/{id}/shortlist/note`` calls it again with no changes. It
-reads the plan's outcomes, the option list and the places, never a document
-line.
+The note is written by one call in three parts, so no transaction is held
+across the model call: :func:`note_request` reads what the call is sent,
+:func:`call_note` makes it, :func:`note_fields` is what is stored. The
+shortlist step uses them after its picks, with the proposal's changes; when
+the reader then adds or removes places by hand the note goes stale
+(:func:`note_stale`) and ``POST /tasks/{id}/shortlist/note`` uses them again
+with no changes. They read the plan's outcomes, the option list and the
+places, never a document line.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
-from policy_atlas.core.schema import longlist_result, option
+from policy_atlas.core.schema import option
 from policy_atlas.options_scoping.shortlist.shortlist_note_prompt import (
     SHORTLIST_NOTE_MAX_CHARS,
     SHORTLIST_NOTE_PROMPT_VERSION,
@@ -206,60 +207,3 @@ def note_fields(note: str, places: Sequence[uuid.UUID]) -> dict[str, Any]:
         "places_at": [str(place) for place in places],
         "note_prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
     }
-
-
-def write_shortlist_note(
-    conn: Connection,
-    task_id: uuid.UUID,
-    backend: LonglistBackend,
-    *,
-    outcomes: Sequence[str],
-    changes: Sequence[Mapping[str, object]] = (),
-) -> str:
-    """Write the not-covered note for the places as they stand, with the places.
-
-    Runs the ``shortlist_note`` step and stores ``note`` and ``places_at`` on
-    the latest ``longlist_result.shortlist``, beside what is there.
-
-    Args:
-        conn: The caller's transaction (it holds the task row lock).
-        task_id: The options-scoping task.
-        backend: The scoping backend (its ``shortlist_note``).
-        outcomes: The plan's outcomes.
-        changes: The proposal's changes when the shortlist step has just run:
-            one per place added or removed (``option_id``, ``name``,
-            ``change``: ``added`` | ``removed``, ``reason``); none on a refresh.
-
-    Returns:
-        The note written.
-
-    Raises:
-        LookupError: When the task has no longlist.
-        Exception: The step's failure; nothing is written.
-    """
-    row = conn.execute(
-        select(longlist_result.c.longlist_result_id, longlist_result.c.shortlist)
-        .where(longlist_result.c.task_id == task_id)
-        .order_by(
-            longlist_result.c.created_at.desc(), longlist_result.c.longlist_result_id.desc()
-        )
-        .limit(1)
-        .with_for_update()
-    ).one_or_none()
-    if row is None:
-        raise LookupError(f"no longlist for task {task_id}")
-    places = current_places(conn, task_id)
-    options, short_places, data_changes = note_request(
-        conn, task_id, places=places, changes=changes
-    )
-    note = call_note(
-        backend, task_id, outcomes=outcomes, options=options, places=short_places,
-        changes=data_changes,
-    )
-    stored = dict(row.shortlist) if isinstance(row.shortlist, Mapping) else {}
-    conn.execute(
-        longlist_result.update()
-        .where(longlist_result.c.longlist_result_id == row.longlist_result_id)
-        .values(shortlist={**stored, **note_fields(note, places)})
-    )
-    return note

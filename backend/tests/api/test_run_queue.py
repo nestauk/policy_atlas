@@ -348,14 +348,12 @@ def _lost_run(engine: Engine) -> tuple[uuid.UUID, uuid.UUID, Worker, list[float]
     ), clock
 
 
-@pytest.mark.parametrize("resume", [False, True])
-def test_a_run_whose_worker_died_is_interrupted_by_the_claim_when_it_cannot_resume(
-    engine: Engine, resume: bool
+def test_with_resume_off_a_run_whose_worker_died_is_interrupted_by_the_claim(
+    engine: Engine,
 ) -> None:
-    """Resume off, or resume on with no pause to carry on from: interrupted, with its event."""
     task_id, walk_id, taker, clock = _lost_run(engine)
     taker.execute = lambda w, c: execute_claim(
-        w, c, backends=None, run_resume=resume
+        w, c, backends=None, run_resume=False
     )
     taker.register()
     try:
@@ -380,6 +378,45 @@ def test_a_run_whose_worker_died_is_interrupted_by_the_claim_when_it_cannot_resu
                 .where(event_log.c.task_id == task_id)
                 .where(event_log.c.event_type == "run.interrupted")
             ).first() is not None
+    finally:
+        taker.stop()
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+
+def test_the_fourth_take_over_after_a_lost_worker_ends_the_run_interrupted_and_says_why(
+    engine: Engine,
+) -> None:
+    task_id, walk_id, taker, clock = _lost_run(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.capability_run_id == walk_id)
+            .values(crash_resumes=3)
+        )
+    taker.execute = lambda w, c: execute_claim(w, c, backends=None, run_resume=True)
+    taker.register()
+    try:
+        for _ in range(10):
+            clock[0] += 10
+            assert taker.heartbeat()
+        assert len(taker.scan()) == 1
+        taker.wait_idle()
+        row = _row(engine, walk_id)
+        assert (row["status"], row["crash_resumes"]) == ("interrupted", 4)
+        with engine.connect() as conn:
+            interrupted = conn.execute(
+                select(event_log.c.payload)
+                .where(event_log.c.task_id == task_id)
+                .where(event_log.c.event_type == "run.interrupted")
+            ).scalars().all()
+            children = conn.execute(
+                select(capability_run.c.status).where(
+                    capability_run.c.parent_capability_run_id == walk_id
+                )
+            ).scalars().all()
+        assert {"capability_run_id": str(walk_id), "reason": "resume_limit"} in interrupted
+        assert children == ["interrupted"]
     finally:
         taker.stop()
         with engine.begin() as conn:
