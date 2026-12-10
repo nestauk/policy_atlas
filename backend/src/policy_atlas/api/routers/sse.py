@@ -833,7 +833,11 @@ def _plan_frame(
     # A scoping plan travels on its own field; the other is null.
     draft = spec_for(capability).task_agent.draft_from_plan(validated)
     return PlanUpdatedFrame(
-        type="plan.updated", **plan_slot(draft), version=version, **persisted
+        type="plan.updated",
+        **plan_slot(draft),
+        version=version,
+        job_id=_uuid(payload.get("job_id")),
+        **persisted,
     )
 
 

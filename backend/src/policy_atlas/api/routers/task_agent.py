@@ -1565,7 +1565,11 @@ def _latest_completed_turn(conn: Connection, task_id: uuid.UUID) -> int | None:
 
 
 def _persist_version(
-    conn: Connection, task_id: uuid.UUID, plan: AnyPlan, conversation_id: uuid.UUID | None
+    conn: Connection,
+    task_id: uuid.UUID,
+    plan: AnyPlan,
+    conversation_id: uuid.UUID | None,
+    job_id: uuid.UUID | None = None,
 ) -> RowMapping:
     """Persist ``plan`` as the next approved version, stamped with the latest turn.
 
@@ -1577,7 +1581,9 @@ def _persist_version(
         plan.source_turn_index = latest_turn
     if conversation_id is None:
         conversation_id = ensure_active_task_agent_conversation(conn, task_id=task_id, now=_now())
-    persist_approved_plan(conn, task_id=task_id, plan=plan, conversation_id=conversation_id)
+    persist_approved_plan(
+        conn, task_id=task_id, plan=plan, conversation_id=conversation_id, job_id=job_id
+    )
     return cast(RowMapping, latest_approved_plan_row(conn, task_id))
 
 
@@ -1809,7 +1815,9 @@ def patch_plan(
     def designed_patch() -> dict[str, Any]:
         # The model call stays outside the locked transaction of the edit.
         designs = propose()
-        out = _apply_patch(engine, task_id, payload, user, designs, titles, settings)
+        out = _apply_patch(
+            engine, task_id, payload, user, designs, titles, settings, job_id=job_id
+        )
         return out.model_dump(mode="json")
 
     model_jobs.submit(engine, executor, job_id, designed_patch)
@@ -1826,8 +1834,14 @@ def _apply_patch(
     designs: dict[str, OptionDesign],
     titles: TitleWriter,
     settings: Settings,
+    *,
+    job_id: uuid.UUID | None = None,
 ) -> PlanOut:
-    """Apply the edits under the task row lock, with option designs already proposed."""
+    """Apply the edits under the task row lock, with option designs already proposed.
+
+    ``job_id`` names the stored job of an edit answered with 202; the new
+    version's ``plan.updated`` frame carries it.
+    """
     scoped: tuple[ScopingPlan, ScopingPlan] | None = None
     edited_question: str | None = None
     with engine.begin() as conn:
@@ -1876,7 +1890,7 @@ def _apply_patch(
             if payload.scoping is None:
                 raise HTTPException(status_code=422, detail="scoping edits are required")
             previous, current_scoping, out = _patch_scoping_plan(
-                conn, task_id, payload.scoping, designs=designs
+                conn, task_id, payload.scoping, designs=designs, job_id=job_id
             )
             scoped = (previous, current_scoping)
         else:
@@ -2031,7 +2045,7 @@ def _patch_toc_plan(conn: Connection, task_id: uuid.UUID, patch: TocPlanPatch) -
 
 
 def _persist_new_scoping_version(
-    conn: Connection, task_id: uuid.UUID, plan: ScopingPlan
+    conn: Connection, task_id: uuid.UUID, plan: ScopingPlan, job_id: uuid.UUID | None = None
 ) -> PlanOut:
     """Write one new approved scoping plan version and return it.
 
@@ -2047,7 +2061,9 @@ def _persist_new_scoping_version(
         .order_by(task_plan.c.version.desc())
         .limit(1)
     ).scalar_one_or_none()
-    return _plan_out(OPTIONS_SCOPING, plan, _persist_version(conn, task_id, plan, conversation_id))
+    return _plan_out(
+        OPTIONS_SCOPING, plan, _persist_version(conn, task_id, plan, conversation_id, job_id)
+    )
 
 
 def _patch_design_call(
@@ -2106,6 +2122,7 @@ def _patch_scoping_plan(
     patch: Any,
     *,
     designs: dict[str, OptionDesign] | None = None,
+    job_id: uuid.UUID | None = None,
 ) -> tuple[ScopingPlan, ScopingPlan, PlanOut]:
     """Apply typed scoping edits and persist a new approved version.
 
@@ -2123,7 +2140,7 @@ def _patch_scoping_plan(
         )
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return current, patched, _persist_new_scoping_version(conn, task_id, patched)
+    return current, patched, _persist_new_scoping_version(conn, task_id, patched, job_id)
 
 
 @router.post("/{task_id}/plan/confirm-baseline", response_model=PlanOut)

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import get_agent_backend, get_task_agent_backend
@@ -29,6 +30,7 @@ from policy_atlas.core.schema import (
     longlist_result,
     model_job,
     runs,
+    task,
     task_plan,
 )
 from policy_atlas.runtime.agent_backend import StubAgentBackend
@@ -50,6 +52,7 @@ from tests.api.resource_support import (
     task_agent_turn_ok,
     to_ready,
 )
+from tests.api.test_sse import _api_session
 from tests.helpers import seed_walk
 
 
@@ -229,6 +232,39 @@ def test_a_patch_rewording_an_option_drops_and_re_proposes_its_design(
         assert patched["your_options"][1]["design"]["name"] == "apprenticeship levy"
         assert agent.option_design_words[-1] == "apprenticeship levy"
         assert agent.option_design_calls == 3
+
+
+def test_the_plan_update_from_a_patch_job_names_the_job(engine: Engine, tmp_path: Path) -> None:
+    """``plan.updated`` carries the job id of the 202 edit that made it, and null otherwise."""
+    scoping, agent = _OptionsScopingAgent(), StubAgentBackend()
+    scoping.options = ["a youth guarantee"]
+    with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
+        task_id = create_scoping_task(client, owner)
+        to_ready(client, owner, task_id)
+        accepted = client.patch(
+            f"/api/v1/tasks/{task_id}/plan",
+            headers=owner,
+            json={"scoping": {"your_options": [{"text": "apprenticeship levy"}]}},
+        )
+        assert accepted.status_code == 202, accepted.text
+        job_id = accepted.json()["job_id"]
+        assert _job_status(engine, job_id) == "completed"
+
+    async def replay() -> list[Any]:
+        async with _api_session(tmp_path / "stream") as api:
+            with engine.begin() as conn:
+                conn.execute(
+                    update(task)
+                    .where(task.c.task_id == uuid.UUID(task_id))
+                    .values(owner_user_id=api.owner_id)
+                )
+            stream = await api.open_stream(uuid.UUID(task_id))
+            items = await stream.collect_until(lambda item: item.comment == "replay.done")
+            await stream.aclose()
+            return [item.data for item in items if item.event == "plan.updated"]
+
+    updates = asyncio.run(replay())
+    assert [update_["job_id"] for update_ in updates][-2:] == [None, job_id]
 
 
 def test_a_patch_may_not_edit_another_users_options(engine: Engine, tmp_path: Path) -> None:

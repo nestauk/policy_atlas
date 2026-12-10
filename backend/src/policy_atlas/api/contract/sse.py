@@ -279,13 +279,18 @@ class CheckinResolvedFrame(_PersistedFrameBase):
 
 
 class PlanUpdatedFrame(_PersistedFrameBase):
-    """A plan row supersession (new draft turn, or approval)."""
+    """A plan row supersession (new draft turn, or approval).
+
+    ``job_id`` names the stored job of a plan edit that answered 202; null for
+    every other new version.
+    """
 
     type: Literal["plan.updated"]
     plan: PlanDraft | None = None
     scoping: ScopingPlanDraft | None = None
     toc: TocPlanDraft | None = None
     version: int
+    job_id: uuid.UUID | None = None
 
 
 class TaskUpdatedFrame(_PersistedFrameBase):
