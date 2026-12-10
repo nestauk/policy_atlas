@@ -1,0 +1,210 @@
+# Verification: 074-scaling-robustness
+
+Evidence for the build of [contract.md](contract.md) by [plan.md](plan.md). Public-safe: no
+account ids, addresses, keys or user data. Raw proof output is in `research/proofs/`
+(gitignored).
+
+## Progress log (hand-over)
+
+A fresh conversation can go on from this table. One row for each phase of plan § 6.
+
+| Phase | State | Commit | Gate | Open questions |
+|---|---|---|---|---|
+| Merge of `dev` (a673b8a0, PostHog analytics) into the branch | Done 2026-12-09 | 3b482fde | — | — |
+| 0 baseline, proofs, baselines | Done but P7, P11, P14 and the staging baselines (see the table) | — | Baseline green in two parts (see Commands run) | P7 to P11 wait for the owner (AWS sign-ins; approval of P8 and P9; a person runs annex § 12) |
+| Added by the owner, 9 December: model call sites use the Responses vocabulary | Done; merged into the task branch | 44bebf65, merge a2bd9adc | With Phase 1's gate (one conflict, in a test) | Owner item 11 |
+| 1 foundations | Done | 889b0d3e, 5331d1da, 3279130a | Full `make verify` on the merge commit a2bd9adc: 5,684 passed, 1 failed (the timing test `test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time`, which passes alone and also fails under load on the commit before this task); the steps after the tests run by hand, all pass | Owner item 12 |
+| 2 the migration | Done. Revision `216c9b734c10`, marked not compatible with the release before | 046f3769 (schema, run models, the 16 status places, the migration lock), 7c1f9566 (generated files, one frontend line) | Full `make verify` on 7c1f9566: 5,690 passed, 1 failed (the same timing test, passes alone); the remaining steps by hand, all pass | P14 on a restored copy of staging is still owed (a local stand-in ran) |
+| 3 queue, lease, fencing | Not started | | | |
+| 4 follow-ons, stop flag, cancel | Not started | | | |
+| 5a common step frame | Not started | | | |
+| 5b three lanes | Not started | | | |
+| 6 stored state, resume | Not started | | | |
+| 7 limiter, pacers, caps | Not started | | | |
+| 8 notices, ticks, streams, jobs | Not started | | | |
+| 9 the browser | Not started | | | |
+| 10 infrastructure and deploy | Infra side built on two branches, not yet merged into the task branch: group 1 on `task/074-config` (off `dev`, for its own pull request); group 2 on `task/074-infra` (on top of group 1). The app side (worker entry point, drain, protection calls, the scheduled handler, the three one-off commands, tracing set-up) belongs to the backend phases | Group 1: 7b2737b1 to 4227574f (6). Group 2: 183e78f1 to 7f1d04c0 (13) | On 7f1d04c0: `make -C infra test` 229 passed; deploy shell tests, `audit-paths`, `rules-check` pass. Staging `cdk diff` saved for each group in `research/proofs/` | Owner items 7 to 10, 13, 14 |
+| 11 metrics, logs, tracing, runbooks | Runbooks written (21 alarms and a README in `docs/runbooks/`, on `task/074-infra`); metrics, log lines and tracing not started | 82cfd527 | infra tests 229 passed; `audit-paths`, `rules-check` clean | The lead's read of the runbooks is owed |
+| 12 load-test tooling | Not started | | | |
+| 13 join, simplify, exit | Not started | | | |
+| 14 staging | Not started | | | |
+
+How the gates run in this worktree: `COMPOSE_PROJECT_NAME=policy_atlas make verify
+TEST_DATABASE_URL=postgresql+psycopg://policy_atlas:policy_atlas@localhost:5432/policy_atlas_074_test`
+(the worktree's folder name differs from the compose project, and the main folder's suite owns
+`policy_atlas_test`).
+
+## Phase 0: proofs
+
+Each proof's note is `research/proofs/<id>.md`. A "no" is a stop.
+
+| # | Proof | Answer | Gates |
+|---|---|---|---|
+| P1 | State-field table; stored size | **Pass, with two fields added to Decision 4.** 46 fields carried between steps: 14 stored, 21 rebuilt from rows, 11 built by the worker. Over 189 step boundaries of 11 stub chains the largest stored state is 4,731 bytes (limit 256 KB). The two additions: the "run unattended" switch and the walk's current plan id and version (an amendment mints a new plan id, and the row's `plan_id` is written once) | Phase 6 |
+| P2 | A parent re-joins its children | **Feasible.** With a shim of about 40 lines, no child ran twice to completion and none was lost, whether the parent died before or after the fan-out record. Today's code loses 2 of 3 children in the first case, and in the second leaves a child row `running` for ever, which blocks the next start. The note lists the ten things today's code lacks; annex § 4.2 plans most | Phase 5a |
+| P3 | What a cut step leaves | **Matches the annex, but for one row.** `toc_judge` writes each link's counted hash in that link's own transaction, not at the end (`theory_of_change/check/judge.py:474-486`). Not run: a `first_read` cut and the assessments fan-out (their siblings were) | Phase 5a |
+| P4 | Notice cost; `LISTEN` across a reconnect; unlogged table | **The cost part fails the 5% mark as written; the other three parts pass.** A separate `SELECT pg_notify` adds about 40% to a small transaction for one writer (+1.09 ms). Sent inside the insert statement it adds 5.5% mean and 2.2% at the 95th percentile (+0.26 ms) for one writer, and 14.4% mean with 8 writers, because Postgres takes one database-wide lock for notices at commit. A killed listener was detected in 24 ms and the notices sent in the gap were lost, so a stream reads the table once after every reconnect; a frozen backend is caught only by a ping with its own timeout. An unlogged table was no faster than a logged one (18.7 ms against 21.2 ms for a 200-row upsert, within noise); Aurora support not proven locally. A payload of 7,999 bytes passes and 8,000 is refused. Laptop figures. Owner item 6 | Phase 8 |
+| P5 | Appended section text after a reconnect | **Fails with today's frame; a fix is proven.** Today's reducer joins text on with no check. Once the draft is a database row read beside notices, a delta already inside the snapshot, a delta sent twice, and a restart sent as appends all duplicate or keep stale text. A frame with a restart counter and a character offset (`attempt`, `start`) and a five-line reducer rule is right in every case tried. This adds two fields to `artefact.section_delta`: owner item 1 below | Phase 8 |
+| P6 | Stream and frontend with `component.completed` in the step transaction | **Pass.** Three stub chains (Evidence search, a longlist with 3 child walks, a Theory of change check with 6), completion written in the step's transaction, before and after `run.completed`: stage frames for each walk and `walk_stages` equal today's in all 9 runs. The real frontend reducer gives the same state after every frame (16 cases, and 200 random reorderings of child frames). One reader of the old order: the synthesise summary pass adds its usage to the later append; Decision 3 already moves that pass into the step | Phase 1 |
+| P7 | Counts of old-shape data in staging and production | Waits for a person | § 9 |
+| P8 | AWS task protection, rollback, long deploy, no pinned count | **Yes to all five** (owner approved 9 December; a throwaway service in staging, removed after). A: a protected worker stayed up through a rolling deploy at a wanted count of 1 and was stopped 20 min 5 s after it asked for protection; the new task's protection was not refused; CloudFormation accepted the raw `EarlySuccessCriteria` override on `aws-cdk-lib` 2.261.0 and the deploy took 119 s. B: a scale-down stopped no protected task before its protection ended (the unprotected task that was stopped was also the older one, so the choice is not proven). C: a failing image rolled back with no person, and the old protected task stayed up. D, shortened: with a task protected for 200 minutes, two more deploys finished in under 3 minutes each, and the task was still up 30 minutes later; the 3-hour mark was not watched. E: with no pinned count the count held at 1; it went to 0 only when the scalable target was set to 0 and stayed 0 after a no-change deploy, so the deploy script must restore the range itself. Three facts for the script: `aws ecs wait services-stable` hangs while an old worker drains (wait on the service deployment); `runningCount` reads 0 while a stopping task still runs (use `list-tasks`); the laptop's AWS CLI does not show `earlySuccessCriteria` | Phase 10 |
+| P9 | Staging account calls each model; retention; role credentials | **Pass** (owner approved 9 December). Luna, Terra and Sol answered on the Responses endpoint and Cohere embeddings answered, from the staging account with role credentials and no stored key (a short-term Bedrock key made from the role). Retention mode reads `inherit`; nothing was changed. No single weighted-token metric exists: `InputTokenCount`, `CacheWriteInputTokenCount` and `OutputTokenCount` exist account-wide and sum for a UTC day (production, 8 December: 34,799,577 weighted) | E4 |
+| P10 | State of the Omni space on staging | **Partly read.** Transaction Search is on; log group `aws/spans` exists (30 days, empty); the two Omni roles of 25 November exist. The space, domain and dataset integration were not listed: the installed AWS CLI has no Omni commands | G6 |
+| P11 | What a firewall block does in a browser today | Waits for an AWS sign-in | L5 |
+| P12 | The lease in an outage | **Pass for the outage the plan names, with one hole found and closed.** In a simulated 180 s outage no run stopped, none was resumed, and the 4 waiting step-end writes landed after it. The hole: a claim statement in flight when the outage starts can land right after it, before the owner renews. Fix taken (no schema): the claim judges the "90 s of own heartbeats" rule again just before its commit and rolls back if it no longer holds. Also pinned: the rule uses heartbeat completion times; the allowed gap between heartbeats stays under 50 s; the heartbeat opens a fresh connection after a failure. A simulation with injected time, not real leases | Phase 3 |
+| P13 | Query plans for the D9 pages and candidate indexes | **Done.** 12 indexes justified, 9 candidates not (list in `research/proofs/P13-query-plans.md`). Seed size assumed (150 tasks, 5 large), because no production row counts were on file. The three D9 page faults are confirmed with file and line. Two found items outside the list: `child_acquired_total` reads the whole event log; the link-label join's plan shape | Phase 2 |
+| P14 | The migration on a restored copy of staging's database | **A local stand-in passed; the real proof is owed** (it needs a restored copy of staging, at the rehearsal). On a seeded local database with old-shape rows added: up, down and up again ran; before, 1 task held two active runs; after, none, and the older run was ended as `interrupted`; 70 tables became 75 and back. Laptop times: about 2 s each way | Phase 2 |
+| P15 | The limiter with a parent that waits on children | **Pass, with one rule sharpened.** No deadlock at a limit of 1 under the rule "a walk holds no slot while it waits on children"; holding one does deadlock. The fairness figures of C5 hold only when the limiter serves the task that holds the fewest places first, then in turn order; pure turn order fails them at 2 and 3 tasks on a limit of 5. The prototype is about 90 lines | Phase 7 |
+| P16 | Server shutdown with open streams | **Fails today, passes with the limit.** Today's flags: the shutdown code never runs and the server is killed at 120 s. With a graceful limit of 100 s: shutdown code at 100.2 s, but every stop takes 100 s and streams end with a broken read. With streams that watch a shutdown event (scratch stand-in): exit in 0.3 s. Phase 8 adds the event to the stream routes. Laptop times | Phase 10 |
+| P17 | Langfuse and the tracing library: one tracer or two | **One today; the fix is proven.** Langfuse registers the global tracer provider, so a second exporter would receive every model-call span with prompt text. Giving Langfuse its own provider (`Langfuse(tracer_provider=…)`) and making the app's provider global sends spans where intended; model-call spans reach the second exporter only when a setting adds it | Phase 11 |
+| P18 | Fonts as `woff2` | **Yes.** Zosia is already `woff2`; the five Averta files convert with `fonttools` (143,584 → 68,024 bytes for one). A person uploads the converted files to each environment's fonts bucket; the licence's terms on conversion are the owner's to confirm | L10 |
+| P19 | A throttle in the middle of a streamed answer | **Recorded.** A 429 before the stream opens is a `RateLimitError` and is retried. A throttle after text has started arrives as a plain `openai.APIError`, which today's classifier does not retry. Chat and the Task Agent retry once before the first text only; after text went out the user keeps the partial text and a failed line with Retry. Synthesise and Theory of change streams wipe the partial text and fall back to one call without streaming. The three steps that stream a structured answer have no call-level retry: only the runner's second try of the step. Effect on Decision 7, resolved inside it: the one retry layer learns the mid-stream throttle shape, and retries it as a throttle when no text has reached a user | Decision 7 |
+| P20 | Fencing under load | **Pass.** 48 writer threads for 60 s (45,363 commits): heartbeat wait at most 51 ms, claim scan at most 334 ms, fence check at most 149 ms, 0 deadlocks, cancels 17 of 17, 30 stale writes refused, no sequence gap. Three statement details the build must follow: the claim's lease test is a `NOT EXISTS` subquery (a join with `FOR UPDATE` locks worker rows and stalls heartbeats); the claim and the cancel lock the run row `FOR NO KEY UPDATE` (a child insert's foreign-key lock blocks `FOR UPDATE`); a cancel follows the lock order, task row then run row (the other order deadlocked with a walk write). Laptop figures | Phase 3 |
+
+## Items for the owner's ruling
+
+Found in the build. The lead recommends; the owner rules. Nothing here is built until ruled,
+unless the row says it is inside the contract.
+
+| # | Item | Found in | Recommendation |
+|---|---|---|---|
+| 1 | `artefact.section_delta` gains two fields, `attempt` (a restart counter) and `start` (the character offset of the text). A public frame change that plan § 2 does not list. Without it, streamed section text can show twice after a reconnect once ticks come from the database. `mode` stays, so the release before still reads the frame | P5 | Yes. Additive, so it follows the two-release rule of § S5 |
+| 2 | `child_acquired_total` (`runtime/option_search.py:591`) reads the whole event log on each progress poll (30,172 pages on the seeded copy): no `task_id` filter and no index by attempt | P13 | Yes, in Phase 5a with the join: add the task filter (no schema) |
+| 3 | The link-label join (`options_scoping/labels.py:153-170`) reads about 8,000 pages because of its plan shape, not a missing index | P13 | Measure on staging first; fix only if it shows there |
+| 4 | The staging deployment can call Bedrock by its task role with no stored key, if the app makes the short-term key itself: about 30 lines of request signing with `botocore` (installed), renewed before 12 hours. The plan's § 4 item 11 allowed the role "if P9 shows the path accepts it"; P9 shows it does | P9 | Yes, with `botocore` and no new package |
+| 6 | Notices cost more than the plan's mark of 5% (P4): 5.5% for one writer and 14% with 8 writers at the same moment, about a quarter of a millisecond for each event write, and notifying commits queue behind one database-wide lock. The plan's own answers stand: the notify setting (off is today's behaviour) and a repeat on the load-test copy | P4 | Go on as planned, with the notice inside the insert statement; decide on the load-test copy's numbers. The absolute cost is small against a step that takes seconds |
+| 7 | The `Team` tag's value. The build set `data-science` as a placeholder; no `Team` tag exists in either account today, and a later change re-tags every resource | Phase 10 | The DevOps engineer names the value before the first deploy |
+| 8 | The monthly budget amount, set to 1,000 USD in both environments as a placeholder. Recent months: staging about 710 to 725 USD; production 280 (October), 542 (November), 479 for 1 to 9 December | Phase 10 | The owner sets both numbers |
+| 9 | The number of developer Bedrock identities on staging (3 as a placeholder) | Phase 10 | The owner sets the number |
+| 10 | `cdk diff` marks the database writer "may be replaced" in both environments, because the parameter group is newly set. AWS's reference says this property updates in place with a restart, and the writer's fixed name means a true replacement would fail and roll back, not swap the database | Phase 10 | Read the change set on the first staging deploy before it runs; then production in a quiet hour |
+| 11 | After the rename to the Responses vocabulary, three things still use the older words. (a) Langfuse trace inputs keep the `{"messages": …}` shape, converted at the edge, so that traces before and after compare. (b) `TokenUsage(prompt=, completion=)`. (c) The prompt builders are still named `build_*_messages`, because their items are role messages, which Responses also calls messages | The rename | (a) keep, for trace continuity; (b) rename to `input` and `output` in this task, if the owner wants it (stored usage keys would stay); (c) keep |
+| 12 | The rubric's E1 says a model call that times out is requested "at most 3 times in total across all layers". The contract's E1 stops the runner's second try of a step only for a throttle. As built: the call layer sends at most 3 requests, and a step that fails on a timeout is still run once more by the runner, so up to 6 requests | Phase 1 | Keep as built: the second try of a step is what saves a run from one bad minute at a provider, and it is the contract's text. Reword the rubric row to "across the call layers" |
+| 13 | Every deploy rolls every service, workers included, because each image carries its release number. The plan's Decision 10 said a deploy that changes only the API drains no worker; that cannot hold. Effect: on each deploy, workers that hold runs drain (up to 30 minutes in production, 5 on staging) and a run still going then stops at its step end and resumes | Phase 10 | Accept. It is OD2 and OD16 as ruled, applied to every deploy |
+| 14 | Alarm thresholds, all provisional until the load test (21 alarms; the table is in `infra/DEPLOYMENT.md`). Examples: API errors over 5% for 15 minutes; failed or interrupted runs over 20% in an hour; queue wait at the 95th percentile over 600 s; database free memory under 512 MiB; the day's tokens over 85% of the cap | Phase 10 | Keep as provisional; the owner sets the numbers after H3 (contract G2, G9) |
+| 5 | Fonts: a person converts the five Averta files to `woff2` and uploads them to each environment's fonts bucket; the licence's terms on conversion need the owner's confirmation | P18 | Owner confirms the licence; then yes |
+
+## Alarms that can mislead, as built
+
+Found while the runbooks were written. Each runbook says so; the rows marked "fix" are changed
+in the build.
+
+| Alarm | What misleads | Answer |
+|---|---|---|
+| `api-no-tasks`, `worker-no-tasks` | Fire during a normal full-stop deploy (up to 30 minutes of drain in production) | Said first in both runbooks |
+| `runs-failed-rate` | Counts interrupted runs, so a deploy with runs in progress can trip it while resume is off | Runbook; gone once resume is on |
+| `queue-wait-p95` | Can fire after a full-stop deploy, when held runs start with long waits | Runbook |
+| `token-day-share` | Is "act this week", but users feel it at once: new runs wait | Runbook |
+| `token-day-stale` | Stayed quiet if the scheduled function stopped altogether (no data counted as healthy) | Fix: no data now breaches |
+| `api-5xx-rate` | Counts only errors the API sends; in a full outage the load balancer's own errors are not counted | Runbook points to `api-no-tasks` |
+| `deploy-failed` | Cannot see the certificate stack, which lives in another region | Runbook; deferred candidate |
+
+## Phase 0: baselines
+
+Laptop measurements, taken while other suites ran (load average 30 to 100); staging decides.
+Source: `research/proofs/baseline-stub-runs.json`. Re-run for the after-comparison, from
+`backend/`, with a new `--name`:
+`DATABASE_URL=<own test database> uv run python ../docs/tasks/074-scaling-robustness/research/proofs/baseline_stub_runs.py --name <name>`.
+
+One stub run of each capability alone, 3 repeats:
+
+| Capability | Median wall time (s) | Peak pool connections in use | Peak Postgres connections |
+|---|---:|---:|---:|
+| Evidence search | 10.795 | 2 | 3 |
+| Options scoping baseline | 6.894 | 2 | 2 |
+| Options scoping longlist (3 child searches) | 11.584 | 5 | 6 |
+| Options scoping assessment (3 options) | 17.654 | 10 | 12 |
+| Theory of change Start (draft, then check) | 17.103 | 7 | 7 |
+
+SQL statements for one request (D9):
+
+| Page | Size | Statements |
+|---|---|---:|
+| Evidence page | 2, 20 and 200 documents | 10 each |
+| Findings page | 2, 60 and 600 findings | 5 each |
+| Task list | 5 tasks | 22 |
+| Task list | page of 20 | 74 |
+| Task list | 50 rows (`page_size` 200) | 172 |
+
+The evidence and findings pages already run a fixed number of statements; their D9 fault is
+that they load the whole task and cut the page in Python (P13). The task list runs about 3.3
+more statements for each row.
+
+Release fixtures of today's code (events, replay frames, run and task responses for five
+capabilities, and `openapi-before.json`) are in `research/proofs/fixtures/`. They hold finished
+walks only; Phase 3 commits the ones its test needs under `backend/tests/`.
+
+Not taken yet: requests in 5 minutes for each tab on staging, and the wall time and peak
+connections of one real run of each capability (they need a browser session and real runs on
+staging).
+
+## Commands run
+
+| Command | Result | Notes |
+|---|---:|---|
+| `make verify` at build open (3b482fde), first run | 8 failed, 5,601 passed | All 8 failed with Postgres "too many clients already": the proof builders shared the local database (limit 100). The run stopped at the test step |
+| The three test files that hold those 8 tests, run alone | 75 passed | |
+| The verify steps the first run did not reach: `typecheck`, `lint`, `build`, `eval-check`, `audit-paths`, `rules-check`, `prompt-guard`, `font-guard`, `drift-check`, `make -C infra test`, `frontend-verify`, `okf-validate` | pass | Run one by one on the same commit |
+
+## Diff summary
+
+## Simplification (build step 5c)
+
+## Intent & assumptions
+
+## Known unverified items
+
+## Public safety
+
+## Review handoff (step-7/8 inputs)
+
+- **Executor provenance** (all Claude; Codex is at its spend cap, so the second-family review is owed):
+  - Phase 0 proofs: `builder` agents; P9, P10 and P18 by the lead.
+  - Phase 10 commit group 1 (`infra/` on `task/074-config`): `deep-reasoner`.
+  - The rename to the Responses vocabulary (123 files): `deep-reasoner`. Proof that no provider request changed: 153 tests with 295 captured calls equal before and after; 112 of 112 HTTP request bodies equal (one for each route step and variant). 60 prompt files were re-pinned for a changed import, type or docstring that the model does not see; the list is in the scratch folder of the build and the two captures are the evidence that no prompt text moved. One model-facing docstring (`section_prompt.py`, `CaseStudyClaimWire`) was left with the old word on purpose, because changing it would change the schema the model sees.
+  - Phase 1 (50 files): `deep-reasoner`. It also edited `api/app.py` (the lifespan uses `build_runtime`; a middleware marks a request as "a person is waiting"), which the plan gives to the lead for wiring; the lead read and accepted it.
+  - Phase 10 group 2, both halves (`infra/`, `scripts/deploy.sh`, the deploy workflows, `backend/Dockerfile`): `deep-reasoner`.
+  - Phase 2 (the migration, run models, `make openapi-sync` and one frontend line, delegated by the lead for this phase): `deep-reasoner`.
+- **Actions by hand that the build needs** (each a named exception of the contract unless marked):
+  - Store the alarm address in Parameter Store (`/policy_atlas_v3/alerts/email`) in each account before the config deploy; without it the network stack's deploy fails. Then confirm the subscription email and send a test alarm.
+  - Make one Bedrock key for each staging identity (`create-service-specific-credential`, 90 days).
+  - Reboot staging's writer once, so its new parameter group applies.
+  - The DevOps engineer adds rights to the GitHub deploy role: application autoscaling (register and describe scalable targets), reads of ECS service deployments and tasks, `ecs:RunTask` on the migration task definition with `iam:PassRole` for its roles, and a read of the new Parameter Store name. The list is in `infra/DEPLOYMENT.md` § 4.
+  - Production, when the owner turns tracing on: `aws xray update-trace-segment-destination --destination CloudWatchLogs`.
+  - Not in the contract's list: three log groups of CDK helper functions in each account have no retention period, and no stack owns them. Set by hand, or leave (a few KB).
+- **Flagged deviations** (each resolved inside the plan's own decision; none changes a contract shape):
+  - Decision 4 (P1): `run_state` also holds the "run unattended" switch and the walk's current plan id and version. `build` reads the plan from the stored id, because the row's `plan_id` is never updated after an amendment.
+  - Decision 6 (P15): the limiter's order is "the task with the fewest places held first, then turn order", not turn order alone.
+  - Decision 2 (P12, P20): the claim re-judges the 90 s rule just before its commit; its lease test is a `NOT EXISTS` subquery; the claim and the cancel lock the run row `FOR NO KEY UPDATE`; a cancel takes the task row before the run row; the heartbeat reconnects on a fresh connection and the rule counts completion times.
+  - Decision 8 (P4): the notice is sent inside the event insert statement; the listener's ping has its own timeout and drops the connection when it passes.
+  - Decision 7 (P19): the retry layer also classes a throttle that arrives inside a stream (`openai.APIError` with a rate-limit code, or a rate-limited `response.failed`) and retries it when no text has reached a user.
+  - Decision 10 and Phase 8 (P16): stream routes end on a process-wide shutdown event set at the stop signal; the graceful limit stays as the backstop.
+  - Annex § 1.3, `toc_judge`: counted hashes are written for each link, not at the end.
+  - Decision 6 and 7: the model tiers are the route file's names (`fast`, `standard`, `frontier`) plus `embed`, not the plan's `mid` and `deep`.
+  - Decision 7: the throttle budget of 90 s is not shortened by a step's request timeout (`timeout_s` in the route file is the limit of one request). The plan's sentence "where a step's timeout is shorter than 90 s the wait ends with it" would have given most steps 60 s, under the contract's "at least 90 s".
+  - Phase 1 left as they are: the fetch cap (set in `infra/`, read by no app code); the Bedrock embedding throttle loops; the clustering repair's resend of a failed batch; the Theory of change review's budget (it becomes a job in Phase 8).
+  - Decision 10: every deploy rolls the workers (owner item 13). In worker mode `in_process` the worker service keeps a template count of 0 and the API deploys stop-then-start; the API's pool stays 15 + 10 until the load test sets it.
+  - The contract between the deploy script and the backend: `python -m policy_atlas.worker` and `--healthy`; `python -m policy_atlas.ops.deploy_stop --wait <seconds>`, `deploy_resume`, `takeover`, each run in the migration task's container with only the database settings; `compatible_with_previous` in each migration file; a session-level advisory lock in `backend/alembic/env.py`; the metric `RunsPerLiveWorker` published also when it is 0.
+  - § S3: the firewall's 429 answer uses the existing error envelope with a new code, `rate_limited`, and `Retry-After: 300`.
+  - K1: the "snapshot pruning" is the existing script that prunes unlinked document-store rows after 90 days, not database snapshots. The scheduled function runs from the backend image (it needs the Postgres driver), with its handler in `policy_atlas/ops/scheduled.py`.
+  - G6: Transaction Search and the Omni space stay hand actions on staging: both exist there already, made by hand, and a CloudFormation create would collide (one for each account and region). The CloudWatch agent's config uses the long-standing OTLP form.
+  - G2: the alarm "API has no tasks" fires during every full-stop deploy.
+  - Plan § 3: `live_tick` and `model_job` delete with their walk or task (ON DELETE CASCADE), because the two task-removal scripts delete those rows and do not know the new tables. The revision adds 14 indexes: P13's 12, the unique rule and the claim scan.
+  - Decision 10: the migration lock is a session-level advisory lock in `backend/alembic/env.py`, not a transaction lock: each revision runs in its own transaction, which would release a transaction lock between revisions.
+  - Access triggers: on `task` for `owner_user_id`, `org_id`, `visibility`, `is_public` and `status`; on `app_user` for `org_id`, `is_admin` and `deactivated_at`. No other table decides who may read a task. No access check reads `deactivated_at` today.
+  - Until Phase 3 lands, a start that races another start answers 500, not 409: the database now refuses the second run and the start route does not catch it yet.
+  - Until the browser states are built, a `queued` run shows the word "Not started" (the status word falls through).
+  - Faults in today's resume path that Phase 6 must fix, found by P1: a resumed walk always gets the watch agent, even when it started without one; resume never sets `scope_context` (a resumed Theory of change walk would raise at `runner.py:1072`); a child's parent id is not rebuilt, so a resumed option walk would skip its cut-off check; `follow_on` is dropped on resume.
+- **Knowledge candidates:**
+  - A notice sent as its own statement costs about 40% of a small transaction; inside the insert statement about 5%. Postgres takes one database-wide lock for notices at commit.
+  - A `FOR UPDATE` on a parent row waits behind a child insert's foreign-key lock; `FOR NO KEY UPDATE` does not, and still conflicts with `FOR SHARE`.
+  - A claim that joins to the worker table with `FOR UPDATE` locks worker rows and stalls heartbeats; use a `NOT EXISTS` subquery.
+  - Langfuse registers the global OpenTelemetry tracer provider; any exporter added later receives prompt text unless Langfuse gets its own provider.
+  - uvicorn runs the lifespan's shutdown only after connections close, so open event streams block it until the graceful limit.
+  - A throttle inside a stream arrives as a plain `openai.APIError`, not `RateLimitError`.
+  - The local Postgres allows 100 connections by default; parallel suites and agents need more (raised to 400 on this laptop on 10 December).
+  - `log_lock_waits` and `deadlock_timeout` are instance parameters on Aurora PostgreSQL 17, not cluster parameters.
+  - `aws ecs wait services-stable` hangs while a protected task drains; `runningCount` reads 0 while a stopping task still runs.
+  - `docs/knowledge/child-walks-outlive-their-parent.md` names the removed constant `ASSESS_WIDTH`; step 8 updates it.
+  - The commit hook that blocks commits on `dev` reads the branch of the session's folder, so it blocks commits in every worktree while that folder is on `dev`.
+- **Deferred candidates:**
+  - Two timing tests fail under machine load and pass alone (`test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time`, `test_option_searches_run_at_the_configured_width`). They fail the same way on the commit before this task. They make a full `make verify` stop early on a loaded laptop.

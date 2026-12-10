@@ -1,0 +1,175 @@
+# Design annex: 074-scaling-robustness
+
+The script for the new states that this task adds to the product's pages (contract L9, L12,
+L13). The contract pins the behaviours; where each state shows and its words live here.
+
+> **Version:** 1, draft by the lead, 2026-12-09. **Not yet seen by the owner.** The states
+> are built only after the owner has seen this file (plan Phase 9). No mock: every state
+> reuses a part that exists. Polish rounds: _log below_.
+
+## Rules for this slice
+
+- No new look and no new component. A state is shown by a part the page already has: the
+  status mark and word, the run strip's stage line, the stage row, the notice line under a
+  control, the page's retry card.
+- A state adds a word only where nothing on the page already says it. No pill, no eyebrow
+  text, no explainer under a label.
+- Copy is one plain sentence: what is happening, then what the person can do, if anything.
+  No apology, no "please", no exclamation mark, no fragment for effect.
+- The person never sees the words "worker", "queue", "lease", "process", "deploy" or a status
+  code. A run "waits to start", "continues" and "was stopped".
+- A state that ends by itself says so and shows no button. A state the person must act on
+  has one action.
+- Times are not promised. "Shortly" is not used for a wait that can last minutes.
+- The status mark's tones today are running, paused, complete, failed and idle. No tone is
+  added.
+
+## States
+
+Each state has a frontend test (rubric L9). "Run strip" is `RunStatusBar`; "status word" is
+`taskStatusWord`; "notice" is the line an action shows when it fails.
+
+### 1. A run waits to start (`queued`)
+
+| Where | What shows |
+|---|---|
+| Task list row; task header | Status word **"Waiting to start"**, tone running, no stage label |
+| Run strip | Shown, not ticking. Stage line: "Waiting to start. Other runs are in progress." With a reason from the server: `token_limit` gives state 13; `deploy` gives "Waiting to start. Policy Atlas is being updated."; no reason and `no_worker` give the plain line |
+| Agent pane composer | As for a running run ("Replanning unlocks…") |
+| Tabs | As for a running run |
+| Finish alerts | Tracked, as a running run |
+| Theory of change canvas | Its "Queued" state, as today |
+
+The line appears only after the run has waited 5 s, so a run that starts at once never
+flashes it.
+
+### 2. A paused run continues and waits
+
+The same as state 1. The person answered a check-in; the card closes as today. The words are
+state 1's: nothing says "continuing", because the stage line will say what runs next.
+
+### 3. Cancel a run
+
+| Where | What shows |
+|---|---|
+| Run strip, for the task's owner, while the run is waiting, running or paused | One quiet text button at the strip's end: **"Stop"** |
+| On press | A confirm in the strip itself (no dialog): "Stop this run? Work finished so far is kept." with **"Stop run"** and "Keep running" |
+
+Theory of change keeps its own "Stop the check" control; it calls the same route. A reader
+who is not the owner sees no button.
+
+### 4. Cancel requested, the run is finishing its step
+
+Run strip stage line: "Stopping after this step." The Stop button goes. The stage row keeps
+ticking until the step ends. A waiting or paused run skips this state.
+
+### 5. A run the person stopped (`aborted` after a cancel)
+
+Status word **"Stopped"**, tone idle (as `aborted` today). The run's last row in the Agent
+pane: "You stopped this run." No banner. The plan is open to change, as after a check-in
+abort today.
+
+### 6. A run that resumed
+
+| Where | What shows |
+|---|---|
+| Stage list | The cut step's row is replaced by its new attempt (`stage.restarted` drops the partial output; the row starts again). No second row |
+| Agent pane, one line in the run's trace at the point of the resume | "The run was interrupted and continued from **Screening**." (the step's own label) |
+| Status word, run strip | Unchanged: the run is running |
+
+No toast and no banner: the person lost nothing.
+
+### 7. A run interrupted after three resumes
+
+Status word **"Stopped"**, tone failed (as `interrupted` today). The partial banner that an
+interrupted run shows today, with this sentence: "This run was interrupted several times and
+could not continue. Start it again to carry on from the plan." Finish alert, as today:
+"stopped before finishing".
+
+### 8. A request to the assistant was lost
+
+One sentence under the control that sent it, with the control enabled again. It shows when
+the failure frame arrives, or when the browser has waited 3 minutes with no result.
+
+| Request | Sentence |
+|---|---|
+| Task Agent turn | The turn shows its failed line with Retry, as today |
+| Plan change | "The plan change did not finish. Try again." |
+| Check-in free text | "Your answer could not be prepared. Send it again." |
+| Add an option | "The option was added, but its design did not finish. Open it to try again." |
+| Theory of change diagram upload | "The diagram could not be read. Upload it again." |
+| Theory of change review | "The review did not finish. Run it again." |
+
+### 9. The server is busy (503 `busy`)
+
+- **A read:** nothing shows while the two retries run. After them, the view's retry card,
+  with its usual words.
+- **An action:** notice "Policy Atlas is busy. Try again in a moment." The control stays
+  enabled.
+
+### 10. Blocked by the firewall (429)
+
+One line in the app shell's connection notice (where "Reconnecting…" shows today): "Too many
+requests from your network. Policy Atlas will reconnect by itself." It clears when a
+request succeeds. Reads and the stream back off and recover with no action from the person.
+An action pressed while blocked gets the notice "Too many requests from your network. Try
+again in a minute."
+
+### 11. Access ended on the stream (403 or 404)
+
+The page's existing "not found or no access" view replaces the task view, as a reload would
+show. No extra sentence.
+
+### 12. Too many open tabs (the 11th stream)
+
+Nothing shows. The tab falls back to a slow timer. Task lists and finish alerts still update,
+later.
+
+### 13. The day's limit is reached (`token_limit`)
+
+State 1's places, with the stage line: "Waiting to start. Policy Atlas has reached today's
+usage limit; the run starts when capacity returns." Runs in progress show nothing new.
+
+### 14. Reconnecting, with busy and blocked
+
+One connection notice at a time, in this order of precedence: blocked (state 10), then
+"Reconnecting…" as today. Busy never shows there.
+
+### 15. A planned update is announced
+
+Uses the announcements banner of the ops pages (task 068). No new surface. The text is the
+operator's.
+
+### 16. An open tab with old code
+
+When the tab learns of a newer release (a version field on a response it already makes), it
+reloads at the next moment that loses nothing: on a route change, or when the tab becomes
+visible again. It never reloads while a form holds unsent text. Nothing is shown. A run
+status the tab does not know shows as **"In progress"**, tone running.
+
+### 17. The service cannot be reached
+
+Reads show their retry card after the retries. The connection notice shows "Reconnecting…"
+as today. During the first deploy of this task the API is down for some minutes; the
+operator's announcement (state 15) says so beforehand.
+
+### L12. The agent pane's conflict sentences
+
+No new words: the sentences in `conflictSentences` show, as they were always meant to.
+
+## Words that change or go
+
+- `conflictSentences.capacity` and the Theory of change line for the same code are deleted
+  (the code no longer exists).
+- `user_capacity` keeps its sentence; it now also counts runs that wait.
+
+## Questions for the owner
+
+1. "Waiting to start" as the status word, or keep "Running" and let the stage line carry it?
+2. The Stop control: in the run strip (proposed), or only in the Agent pane?
+3. State 16 reloads silently. The other choice is a line "A new version is ready. Reload."
+   with a button.
+
+## Polish log
+
+_None yet._
