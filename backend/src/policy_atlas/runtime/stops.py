@@ -54,6 +54,63 @@ def reason(engine: Engine, *, capability_run_id: uuid.UUID) -> str | None:
         ).scalar_one_or_none()
 
 
+def run_handed_back(engine: Engine) -> bool:
+    """Whether the run this thread works for is being given back by its worker.
+
+    A child walk asks this before each step and at each look of a join: when
+    its run has the ``deploy`` flag, has gone back to the queue, or is held by
+    another worker now, the child leaves without ending its row, and the
+    worker that takes the run next takes the child as it finds it. With no
+    fence set (a walk not run by a worker) the answer is ``False``.
+
+    Args:
+        engine: Database engine.
+
+    Returns:
+        Whether the child should leave now.
+    """
+    from policy_atlas.runtime import fencing
+
+    held = fencing.current()
+    if held is None:
+        return False
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(
+                capability_run.c.status,
+                capability_run.c.stop_reason,
+                capability_run.c.claimed_by,
+                capability_run.c.fence,
+            ).where(capability_run.c.capability_run_id == held.root_id)
+        ).one_or_none()
+    return row is not None and (
+        row.stop_reason == DEPLOY
+        or row.status == "queued"
+        or row.claimed_by != held.worker_id
+        or row.fence != held.number
+    )
+
+
+def flag_held_runs(conn: Connection, *, worker_id: uuid.UUID) -> int:
+    """Set ``deploy`` on the running runs a worker holds; a cancel keeps its flag.
+
+    Args:
+        conn: A connection inside the caller's transaction.
+        worker_id: The worker.
+
+    Returns:
+        How many runs got the flag.
+    """
+    return conn.execute(
+        text(
+            "UPDATE capability_run SET stop_reason = 'deploy' "
+            "WHERE claimed_by = :me AND parent_capability_run_id IS NULL "
+            "AND status = 'running' AND stop_reason IS NULL"
+        ),
+        {"me": worker_id},
+    ).rowcount
+
+
 #: A run and every walk under it, at any depth.
 _TREE = """
     WITH RECURSIVE tree AS (

@@ -29,7 +29,7 @@ from sqlalchemy.pool import NullPool
 
 from policy_atlas.core import db, tracing
 from policy_atlas.core.schema import worker as worker_table
-from policy_atlas.runtime import fencing, step_io
+from policy_atlas.runtime import fencing, step_io, stops
 
 log = structlog.get_logger()
 
@@ -84,6 +84,27 @@ _CLAIM = text(
               c.queue_payload, c.started_by, c.start_surface, c.stop_reason
     """
 )
+
+#: Whether a worker of a newer release runs walks, is not draining and is
+#: alive (a heartbeat younger than :data:`NEWER_FRESH_S`): then this one drains.
+_NEWER_RELEASE = text(
+    """
+    SELECT EXISTS (
+        SELECT 1 FROM worker
+        WHERE runs_walks AND NOT draining AND release > :mine
+          AND heartbeat_at > now() - make_interval(secs => :fresh)
+    )
+    """
+)
+#: How fresh a newer worker's heartbeat must be to start a drain (seconds).
+NEWER_FRESH_S = 30.0
+#: A draining worker that has seen no newer live release for this long (a
+#: rollback) takes runs again (seconds).
+UNDRAIN_AFTER_S = 60.0
+#: On the stop signal, how long held runs get to reach their step end before
+#: the process gives them up (seconds). The container is killed 120 s after
+#: the signal; the rest is for the flush and the exit.
+STOP_SIGNAL_STEP_END_S = 90.0
 
 #: Parentless runs that are running under a live lease: what the ceiling counts.
 _LIVE_RUNS = text(
@@ -149,6 +170,8 @@ class WorkerConfig:
         streak_s: Unbroken heartbeats needed before taking a run whose
             worker's lease ran out.
         release: The image's release number.
+        drain_s: How long a worker that sees a newer release keeps its runs
+            before it stops them at their step end.
     """
 
     cap: int
@@ -158,6 +181,7 @@ class WorkerConfig:
     scan_s: float = 15.0
     streak_s: float = 90.0
     release: int = 0
+    drain_s: float = 300.0
 
     @classmethod
     def from_settings(cls, settings: Any) -> WorkerConfig:
@@ -170,6 +194,7 @@ class WorkerConfig:
             scan_s=settings.claim_scan_seconds,
             streak_s=settings.claim_streak_seconds,
             release=settings.release,
+            drain_s=settings.drain_seconds,
         )
 
 
@@ -241,6 +266,12 @@ class Worker:
             max_workers=config.cap, thread_name_prefix="policy-atlas-walk"
         )
         self._wake = threading.Event()
+        # Claims end for good at the stop signal; a drain closes them until
+        # a rollback leaves no newer release.
+        self._closing = threading.Event()
+        self._draining_since: float | None = None
+        self._newer_seen: float | None = None
+        self._flagged = False
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -455,7 +486,7 @@ class Worker:
             The runs claimed by this scan.
         """
         claimed: list[Claim] = []
-        while self.runs_walks and not self._stopping.is_set():
+        while self.runs_walks and not self._stopping.is_set() and self.claims_open:
             claim = self.claim()
             if claim is None:
                 break
@@ -466,6 +497,119 @@ class Worker:
                 self._futures.add(future)
             future.add_done_callback(self._forget)
         return claimed
+
+    @property
+    def claims_open(self) -> bool:
+        """Whether this worker takes new runs: not draining and not stopping."""
+        return self._draining_since is None and not self._closing.is_set()
+
+    # --- drain and stop ----------------------------------------------------
+
+    def check_drain(self) -> None:
+        """Start or end a drain by what the other workers' rows say.
+
+        A worker that sees a live worker of a newer release takes no new run
+        and marks its row ``draining``. Its runs go on; once it has drained
+        for ``drain_s`` seconds it sets the ``deploy`` stop flag on the runs
+        it still holds, and each stops at its step end and goes back to the
+        queue. If no newer release has been seen for
+        :data:`UNDRAIN_AFTER_S` seconds (a rollback), it takes runs again.
+        """
+        if not self.runs_walks or self._closing.is_set():
+            return
+        with self.engine.connect() as conn:
+            newer = bool(
+                conn.execute(
+                    _NEWER_RELEASE, {"mine": self.config.release, "fresh": NEWER_FRESH_S}
+                ).scalar_one()
+            )
+        now = self.clock()
+        if newer:
+            self._newer_seen = now
+            if self._draining_since is None:
+                self._draining_since = now
+                self._mark_draining(True)
+                log.info("worker.draining", worker_id=str(self.worker_id), held=self.held)
+        elif (
+            self._draining_since is not None
+            and self._newer_seen is not None
+            and now - self._newer_seen >= UNDRAIN_AFTER_S
+        ):
+            self._draining_since = None
+            self._flagged = False
+            self._mark_draining(False)
+            log.info("worker.drain_ended", worker_id=str(self.worker_id))
+            self.wake()
+        if (
+            self._draining_since is not None
+            and not self._flagged
+            and now - self._draining_since >= self.config.drain_s
+            and self.held
+        ):
+            self._flagged = True
+            self.flag_held_runs()
+
+    @property
+    def drain_ends_at(self) -> float | None:
+        """When this worker's drain time runs out (its own clock), or ``None``."""
+        if self._draining_since is None:
+            return None
+        return self._draining_since + self.config.drain_s
+
+    def _mark_draining(self, draining: bool) -> None:
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    update(worker_table)
+                    .where(worker_table.c.worker_id == self.worker_id)
+                    .values(draining=draining)
+                )
+        except Exception:  # noqa: BLE001 - the row is written again at the next look
+            log.warning("worker.draining_not_written", worker_id=str(self.worker_id))
+
+    def flag_held_runs(self) -> int:
+        """Set the ``deploy`` stop flag on the runs this worker holds.
+
+        Each run stops at the end of the step it is in (a join at once) and
+        goes back to the queue (``release_for_deploy`` in the run queue).
+
+        Returns:
+            How many runs got the flag.
+        """
+        with self.engine.begin() as conn:
+            flagged = stops.flag_held_runs(conn, worker_id=self.worker_id)
+        log.info("worker.runs_flagged", worker_id=str(self.worker_id), runs=flagged)
+        return flagged
+
+    def shutdown(self, *, step_end_s: float = STOP_SIGNAL_STEP_END_S) -> int:
+        """Stop on the stop signal: no new run, held runs stopped at a step end, then stop.
+
+        The heartbeat goes on while the runs reach their step end, so no other
+        worker takes them early. A run that has not reached its step end in
+        ``step_end_s`` seconds is given up with the process: the worker's row
+        is deleted, so another worker takes the run at once and goes on from
+        its last finished step (or marks it interrupted, with resume off).
+
+        Args:
+            step_end_s: The longest wait for the step ends.
+
+        Returns:
+            How many runs were still held when the wait ended.
+        """
+        self._closing.set()
+        if self.runs_walks and self.held:
+            try:
+                self.flag_held_runs()
+            except Exception:  # noqa: BLE001 - the runs are then taken over after the stop
+                log.exception("worker.flag_failed", worker_id=str(self.worker_id))
+            with self._lock:
+                pending = set(self._futures)
+            wait(pending, timeout=step_end_s)
+        left = self.held
+        if left:
+            log.warning("worker.stopped_with_runs", worker_id=str(self.worker_id), runs=left)
+        self.stop(remove=True, wait_for_runs=False)
+        return left
 
     def _forget(self, future: Future[None]) -> None:
         with self._lock:
@@ -521,6 +665,11 @@ class Worker:
                 # After an outage the heartbeat is the first statement sent.
                 beating = self.heartbeat()
                 next_heartbeat = now + self.config.heartbeat_s
+                if beating:
+                    try:
+                        self.check_drain()
+                    except Exception:  # noqa: BLE001 - the next heartbeat looks again
+                        log.warning("worker.drain_check_failed", worker_id=str(self.worker_id))
             woken = self._wake.is_set()
             if beating and self.runs_walks and (woken or now >= next_scan):
                 self._wake.clear()

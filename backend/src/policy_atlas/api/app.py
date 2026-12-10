@@ -7,6 +7,7 @@ import atexit
 import contextvars
 import os
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
@@ -696,6 +697,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from policy_atlas.runtime.process import build_runtime, build_worker
+        from policy_atlas.runtime.worker import STOP_SIGNAL_STEP_END_S
 
         runtime = build_runtime(settings)
         engine = runtime.engine
@@ -729,7 +731,13 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         streams = app.state.streams = StreamRegistry()
         # On the stop signal every stream ends at once, before the server waits
         # for open responses (it would wait for ever on a stream).
-        put_back_signals = chain_stop_signal(streams.stop)
+        signalled: list[float] = []
+
+        def on_stop_signal() -> None:
+            signalled.append(time.monotonic())
+            streams.stop()
+
+        put_back_signals = chain_stop_signal(on_stop_signal)
         listener: asyncio.Task[None] | None = None
         # Jobs of a process that died are failed by every live process's sweep.
         sweeper = (
@@ -760,7 +768,10 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             # elsewhere must not fail a job this process is finishing.
             job_executor.shutdown(wait=True)
             executor.shutdown(wait=True)
-            worker.stop()
+            # Its runs stop at their step end and go back to the queue, inside
+            # the time the stop signal left.
+            waited = time.monotonic() - signalled[0] if signalled else 0.0
+            worker.shutdown(step_end_s=max(0.0, STOP_SIGNAL_STEP_END_S - waited))
             http_client.close()
             if langfuse_client is not None:
                 # Drains the span queue inside the ECS 10 s stop window.
