@@ -11,9 +11,10 @@ from typing import cast
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 
+from policy_atlas.core import events
 from policy_atlas.core.schema import (
     capability_run,
     evidence_scope,
@@ -466,3 +467,54 @@ def test_an_evidence_search_task_never_awaits_a_shortlist_review(
         body = client.get(f"/api/v1/tasks/{task_id}", headers=owner).json()
         assert body["latest_run"]["status"] == "succeeded"
         assert body["awaiting_shortlist_review"] is False
+
+
+def test_a_task_list_page_reads_in_the_same_number_of_statements_whatever_its_size(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A page of 20 tasks costs the database as many statements as a page of 5."""
+    with api_client(tmp_path) as (client, owner, _other):
+        for index in range(20):
+            kind = index % 4
+            task_id = uuid.UUID(
+                create_task(
+                    client, owner, capability="options_scoping" if kind == 3 else None
+                )
+            )
+            with engine.begin() as conn:
+                if kind == 1:
+                    seed_walk(conn, task_id, capability="evidence_search", status="succeeded")
+                elif kind == 2:
+                    walk = seed_walk(conn, task_id, capability="evidence_search", status="paused")
+                    for event_type in ("run.started", "run.parked"):
+                        events.append(
+                            conn,
+                            task_id=task_id,
+                            run_id=None,
+                            event_type=event_type,
+                            payload={
+                                "capability_run_id": str(walk.walk_id),
+                                "component": "search",
+                            },
+                        )
+                elif kind == 3:
+                    seed_walk(conn, task_id, status="succeeded")
+
+        statements: list[str] = []
+
+        def count(*_args: object) -> None:
+            statements.append("statement")
+
+        def page_cost(page_size: int) -> int:
+            statements.clear()
+            event.listen(Engine, "before_cursor_execute", count)
+            try:
+                response = client.get(f"/api/v1/tasks?page_size={page_size}", headers=owner)
+            finally:
+                event.remove(Engine, "before_cursor_execute", count)
+            assert response.status_code == 200, response.text
+            assert len(response.json()["data"]) == page_size
+            return len(statements)
+
+        assert page_cost(5) == page_cost(20)
+
