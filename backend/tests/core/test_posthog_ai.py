@@ -10,6 +10,7 @@ IP address.
 
 from __future__ import annotations
 
+import contextlib
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -243,3 +244,26 @@ def test_bedrock_spans_go_to_posthog_when_another_tracer_is_already_global(
 
     assert instrument_kwargs["tracer_provider"] is posthog_ai._bedrock_provider
     assert trace.get_tracer_provider() is global_provider
+
+
+def test_a_handled_error_in_an_ai_context_is_not_an_exception_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The AI context turns off exception capture: a retried model call is not an error."""
+    asked: list[dict[str, Any]] = []
+
+    class _ContextClient(_RecordingClient):
+        def new_context(self, **kwargs: Any) -> Any:
+            """Keep the arguments, and give a context that does nothing."""
+            asked.append(kwargs)
+            return contextlib.nullcontext()
+
+        def tag(self, key: str, value: Any) -> None:
+            """Do nothing: the tag is not under test."""
+
+    monkeypatch.setattr(posthog_ai, "_client", _ContextClient())
+
+    with posthog_ai.context(session_id="session", user_id=None):
+        pass
+
+    assert asked == [{"capture_exceptions": False}]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -67,9 +68,14 @@ def _doc(title: str) -> _Stage1Doc:
 @pytest.fixture
 def fast_limit(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setitem(limits.WIDEST_CALL_SITE, "fast", 1)
+    # This process alone: an earlier test can leave a count of live processes that
+    # would cut the process's share below the limit.
+    before = limits.live_workers()
+    limits.refresh(1)
     limits.install(limits.Limits(fast_calls=_PLACES))
     yield
     limits.install(limits.Limits())
+    limits.refresh(before)
 
 
 @pytest.mark.usefixtures("fast_limit")
@@ -92,10 +98,12 @@ def test_three_abstract_screens_at_once_stay_within_the_tiers_share() -> None:
     limiter = limits.model_limiter("fast")
     assert limiter is not None
     calls = 3 * docs_per_run  # the first read of each abstract
+    # The limiter does not notify when a call joins its queue, so look again often.
+    deadline = time.monotonic() + _WAIT_S
     with limiter._cv:
-        assert limiter._cv.wait_for(
-            lambda: sum(len(q) for q in limiter._waiting.values()) == calls - _PLACES, _WAIT_S
-        )
+        while sum(len(q) for q in limiter._waiting.values()) != calls - _PLACES:
+            assert time.monotonic() < deadline, "the calls over the share never queued"
+            limiter._cv.wait(0.05)
     with backend._lock:
         assert backend._lock.wait_for(lambda: backend.in_flight == _PLACES, _WAIT_S)
     backend.go.set()

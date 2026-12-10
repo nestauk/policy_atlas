@@ -97,6 +97,17 @@ text of a button. Use named events for the numbers you care about.
 | `claim_opened` | Browser | A person selects a claim in a report, and the "Evidence for this claim" sheet opens. | `task_id`. `claim_id`. `claim_type`: for example `citation`, `gap`. |
 | `source_opened` | Browser | A person selects a source in the claim sheet, and the source dossier opens. | `task_id`. `from`: `claim`. |
 | `source_original_opened` | Browser | A person selects a link to the original document in a source dossier. | `source_id`. |
+| `finding_opened` | Browser | A person expands a finding on the Findings page. | `task_id`. |
+| `toc_link_opened` | Browser | A person selects a link of a theory of change, and its details open. | `task_id`. |
+| `assessment_opened` | Browser | A person opens the assessment page of an option. | `task_id`. |
+| `output_copied` | Browser | A person selects "Copy" in the action row of an output, and the text is on the clipboard. | `task_id`. `output_type`: `claim`, `chat_answer`, `section`, `finding`, `toc_link`, `assessment` or `source`. Never the copied text. |
+| `planner_opened` | Browser | A person opens the Agent tab of a task. | `task_id`. |
+| `sources_tab_opened` | Browser | A signed-in person opens the Sources tab of a task. | `task_id`. |
+| `taskplan_approved`, `run_started` | API | A person starts a run. The app has no separate approval step, so the two events go together. | `task_id`. `capability`. |
+| `run_completed`, `run_failed` | API | A run that a person started ends. An aborted or interrupted run sends nothing. | `task_id`. `status`: `succeeded`, `degraded` or `failed`. |
+| `feedback_submitted` | API | A person submits in-app feedback. | `kind`. `surface`. Never the text of the feedback. |
+| `onboarding_completed` | API | A person completes the onboarding form for the first time. It also sets the person properties `jobs` and `source` (codes, not typed text). A later edit only updates the two properties. | `source`. |
+| `onboarding_skipped` | API | A person selects "Skip for now" on the onboarding form. | None. |
 
 `report_viewed`, `claim_opened`, `source_opened` and `source_original_opened` are the steps of
 the claim-checking funnel, in that order. To split the

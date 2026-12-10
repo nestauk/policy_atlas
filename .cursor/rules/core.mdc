@@ -3,8 +3,8 @@ description: Core Cursor agent rules
 alwaysApply: true
 ---
 
-- Follow `AGENTS.md`.
+- Follow `CLAUDE.md`.
 - Use `.cursor/plans/` for Cursor-native working plans.
-- Promote accepted plans that matter into `docs/tasks/<task-id>/` (see `AGENTS.md`).
+- Promote accepted plans that matter into `docs/tasks/<task-id>/` (see `CLAUDE.md`).
 - Keep changes scoped to the task.
 - Produce verification evidence before review.

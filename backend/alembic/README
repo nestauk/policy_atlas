@@ -1,7 +1,7 @@
 Database migrations, made with Alembic (a migration tool for SQLAlchemy).
 
 - The tables are defined in src/policy_atlas/core/schema.py. Each file in versions/ is one
-  migration with an upgrade() and a downgrade(). A schema change needs approval (AGENTS.md).
+  migration with an upgrade() and a downgrade(). A schema change needs approval (CLAUDE.md).
 - To make a new migration, change schema.py, then run this from backend/:
   uv run alembic revision -m "what the change does"
   Then write upgrade() and downgrade() in the new file. A migration keeps its own copy of

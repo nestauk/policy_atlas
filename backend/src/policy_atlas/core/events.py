@@ -23,8 +23,9 @@ from sqlalchemy import Text, cast, event, func, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from policy_atlas.api import analytics
 from policy_atlas.core import metrics
-from policy_atlas.core.schema import capability_run, event_log, task
+from policy_atlas.core.schema import capability_run, event_log, evidence_scope, task
 
 log = structlog.get_logger()
 
@@ -167,14 +168,15 @@ def append(
 
 
 def _on_run_end(conn: Connection, payload: dict[str, Any]) -> None:
-    """Write a parentless run's end line and count it in ``RunsFinished``, once the end commits.
+    """Log, count and report to analytics a parentless run's end, once the end commits.
 
     Every path that ends a run writes ``run.finished`` or ``run.interrupted``
     in the transaction that sets its end status, so this is the one place
     that sees them all. A walk under another run is neither logged nor
     counted. The line names the run, its task, who started it (the opaque
     user id of the sign-in token, never a name), the capability and where the
-    run was started.
+    run was started. The product analytics event (``run_completed`` or
+    ``run_failed``) goes to the task's owner.
     """
     row = conn.execute(
         select(
@@ -184,7 +186,17 @@ def _on_run_end(conn: Connection, payload: dict[str, Any]) -> None:
             capability_run.c.capability,
             capability_run.c.started_by,
             capability_run.c.start_surface,
-        ).where(capability_run.c.capability_run_id == payload.get("capability_run_id"))
+            task.c.owner_user_id,
+            evidence_scope.c.purpose,
+        )
+        .select_from(
+            capability_run.join(task, task.c.task_id == capability_run.c.task_id).outerjoin(
+                evidence_scope,
+                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                & (evidence_scope.c.task_id == capability_run.c.task_id),
+            )
+        )
+        .where(capability_run.c.capability_run_id == payload.get("capability_run_id"))
     ).one_or_none()
     if row is None or row.parent_capability_run_id is not None or row.status not in RUN_OUTCOMES:
         return
@@ -207,6 +219,18 @@ def _on_run_end(conn: Connection, payload: dict[str, Any]) -> None:
             metrics.count, "RunsFinished", outcome=typing.cast("metrics.Outcome", row.status)
         ),
     )
+    # The chat verb *add*'s option search has no parent but is not a run the
+    # user started: it ends inside the longlist the user is watching.
+    if row.purpose != "targeted":
+        on_commit(
+            conn,
+            functools.partial(
+                analytics.capture_run_finished,
+                owner_user_id=row.owner_user_id,
+                task_id=row.task_id,
+                status=row.status,
+            ),
+        )
 
 
 def on_commit(conn: Connection, publish: Callable[[], object]) -> None:

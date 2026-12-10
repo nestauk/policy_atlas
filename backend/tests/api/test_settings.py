@@ -8,6 +8,7 @@ in this file, which drives the real lifespan through `TestClient`.
 from __future__ import annotations
 
 import os
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,100 @@ def test_an_unknown_feature_key_stops_the_server(monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(RuntimeError, match="mapping_stakeholders"):
         load_settings()
+
+
+@pytest.mark.parametrize(
+    ("value", "elements"),
+    [
+        (None, frozenset()),
+        ("", frozenset()),
+        ("citation_flag", frozenset({"citation_flag"})),
+        (" onboarding , problem_report,", frozenset({"onboarding", "problem_report"})),
+    ],
+)
+def test_the_feedback_setting_is_a_list_of_element_names(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, elements: frozenset[str]
+) -> None:
+    """`POLICY_ATLAS_FEEDBACK`: every element is off unless the list names it."""
+    _set_required_env(monkeypatch)
+    if value is None:
+        monkeypatch.delenv("POLICY_ATLAS_FEEDBACK", raising=False)
+    else:
+        monkeypatch.setenv("POLICY_ATLAS_FEEDBACK", value)
+
+    assert load_settings().feedback_elements == elements
+
+
+def test_an_unknown_feedback_element_fails_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A spelling mistake must not leave an element silently off."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_FEEDBACK", "citation_flag,thumbs")
+
+    with pytest.raises(RuntimeError, match="unknown elements \\['thumbs'\\]"):
+        load_settings()
+
+
+def test_the_follow_up_settings_default_to_three_weeks_and_no_release_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unset, and as the deploy sends them: an empty release date opens nothing."""
+    _set_required_env(monkeypatch)
+    for name in ("DELAY_DAYS", "WINDOW_DAYS"):
+        monkeypatch.delenv(f"POLICY_ATLAS_FOLLOW_UP_{name}", raising=False)
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE", "")
+
+    settings = load_settings()
+
+    assert (settings.follow_up_delay_days, settings.follow_up_window_days) == (21, 60)
+    assert settings.follow_up_release_date is None
+
+
+def test_the_follow_up_settings_are_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Staging sets the delay to 0, so that a new output is due at once."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS", "0")
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS", "7")
+    monkeypatch.setenv("POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE", "2027-01-12")
+
+    settings = load_settings()
+
+    assert (settings.follow_up_delay_days, settings.follow_up_window_days) == (0, 7)
+    assert settings.follow_up_release_date == date(2027, 1, 12)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("WINDOW_DAYS", "21", "WINDOW_DAYS must be more than"),
+        ("DELAY_DAYS", "-1", "DELAY_DAYS must be a non-negative integer"),
+        ("RELEASE_DATE", "12 January", "RELEASE_DATE must be an ISO date"),
+    ],
+)
+def test_a_wrong_follow_up_setting_fails_at_startup(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str, message: str
+) -> None:
+    """A window that never opens, or a date that cannot be read, must not start."""
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv(f"POLICY_ATLAS_FOLLOW_UP_{name}", value)
+
+    with pytest.raises(RuntimeError, match=message):
+        load_settings()
+
+
+@pytest.mark.parametrize(("value", "version"), [(None, None), ("", None), ("v3.2.0", "v3.2.0")])
+def test_the_version_setting_is_optional(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, version: str | None
+) -> None:
+    """`POLICY_ATLAS_VERSION` is stored on feedback events; blank means unknown."""
+    _set_required_env(monkeypatch)
+    if value is None:
+        monkeypatch.delenv("POLICY_ATLAS_VERSION", raising=False)
+    else:
+        monkeypatch.setenv("POLICY_ATLAS_VERSION", value)
+
+    assert load_settings().pa_version == version
 
 
 def test_db_pool_size_zero_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
