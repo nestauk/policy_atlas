@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from policy_atlas.api import assessment_start
 from policy_atlas.api.assessment_start import follow_on_assessment
 from policy_atlas.api.continuation import mark_interrupted_best_effort
 from policy_atlas.api.deps import get_executor, get_runner_backends
-from policy_atlas.core import events
+from policy_atlas.core import events, limits
 from policy_atlas.core.schema import (
     artefact,
     capability_run,
@@ -40,7 +41,6 @@ from policy_atlas.core.schema import (
     task_plan,
     task_source_snapshot,
 )
-from policy_atlas.options_scoping.assess.limits import ASSESS_WALK_LIMIT_S
 from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, STOPPED_RUN_REASON
 from policy_atlas.runtime import assessment, harness
 from policy_atlas.runtime.capability_registry import latest_approved_plan_row
@@ -74,6 +74,12 @@ def _client(
         get_runner_backends: _runner_backends,
     }
     return tenancy_client(tmp_path, overrides=overrides)
+
+
+def _set_limits(monkeypatch: pytest.MonkeyPatch, **changes: Any) -> None:
+    """Put changed limits in force, kept when the test app starts and installs its own."""
+    monkeypatch.setattr(limits, "_current", replace(limits.current(), **changes))
+    monkeypatch.setattr(limits, "install", lambda _limits: None)
 
 
 def _shortlist(engine: Engine, built: _Built, *names: str) -> list[uuid.UUID]:
@@ -646,7 +652,7 @@ def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
     walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(assessment, "ASSESS_WALK_LIMIT_S", 1.0)
+    _set_limits(monkeypatch, assess_walk_limit_s=1.0)
     mapped: list[uuid.UUID] = []
     original_map, map_key = harness._SCOPING_STEPS["option_map"]
 
@@ -690,7 +696,10 @@ def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
             other.execute(
                 capability_run.update()
                 .where(capability_run.c.capability_run_id == walk)
-                .values(started_at=now() - timedelta(seconds=ASSESS_WALK_LIMIT_S + 60))
+                .values(
+                    started_at=now()
+                    - timedelta(seconds=limits.current().assess_walk_limit_s + 60)
+                )
             )
         result = dict(write_when_cut_off(conn, **kwargs))
         written.append(uuid.UUID(result["artefact_id"]))
@@ -742,7 +751,7 @@ def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
     # the eight-second limit; timed from its own start it does not.
     one_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-assess")
     monkeypatch.setattr(assessment, "assess_pool", lambda: one_worker)
-    monkeypatch.setattr(assessment, "ASSESS_WALK_LIMIT_S", 8.0)
+    _set_limits(monkeypatch, assess_walk_limit_s=8.0)
     original, key = harness._SCOPING_STEPS["option_search_plan"]
 
     def slow(conn: Any, **kwargs: Any) -> dict[str, Any]:
@@ -769,7 +778,7 @@ def test_the_wait_running_out_fails_the_option_still_being_assessed(
     walk_executor: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(assessment, "ASSESS_WAIT_CEILING_S", 1.0)
+    _set_limits(monkeypatch, assess_wait_ceiling_s=1.0)
     monkeypatch.setitem(
         harness._SCOPING_STEPS,
         "option_search_plan",

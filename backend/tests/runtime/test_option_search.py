@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers import sse
-from policy_atlas.core import events
+from policy_atlas.core import events, limits
 from policy_atlas.core.schema import capability_run, conversation, evidence_scope, option, runs
 from policy_atlas.evidence_search.assess import classify as classify_module
 from policy_atlas.evidence_search.assess.classify import MAX_CONCURRENT_CLASSIFY
@@ -34,7 +34,6 @@ from policy_atlas.runtime.conversation_lifecycle import ensure_active_task_agent
 from policy_atlas.runtime.runner import NullIO, RunPlanOutcome, run_plan
 from policy_atlas.runtime.scoping_plan import (
     OPTION_SEARCH_CAP,
-    OPTION_SEARCH_WIDTH,
     ScopingPlan,
     YourOption,
 )
@@ -982,7 +981,7 @@ def test_a_finished_child_never_closes_the_task_agent_conversation(
 def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_plan: Any) -> None:
     """The cross-walk bound: more searches than the width, never more at once than it.
 
-    The width is ``OPTION_SEARCH_WIDTH`` (4 until task 057, 10 since); the test seeds two
+    The width is the ``option_search_width`` limit (10 by default); the test seeds two
     more options than the width so the pool's ceiling, not the option count, sets the peak.
     """
     task_id: uuid.UUID | None = None
@@ -1004,7 +1003,8 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
         plan = _longlist_plan()
         task_id, scope_id, plan_id = _seed_longlist(engine, plan)
         parent = _seed_walk(engine, task_id, scope_id, plan_id)
-        option_count = OPTION_SEARCH_WIDTH + 2
+        width = limits.current().option_search_width
+        option_count = width + 2
         for i in range(option_count):
             _seed_option(engine, task_id, f"Own {i}", "added_by_you")
         children = option_search.dispatch_option_searches(
@@ -1025,8 +1025,8 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
             option_search._ended(child, None) for child in children
         ):
             time.sleep(0.05)
-        assert peak == OPTION_SEARCH_WIDTH
-        assert walk_pool.option_search_pool()._max_workers == OPTION_SEARCH_WIDTH
+        assert peak == width
+        assert walk_pool.option_search_pool()._max_workers == width
     finally:
         _cleanup(engine, task_id)
 
@@ -1072,16 +1072,13 @@ def test_the_classify_slots_bound_every_walk_together() -> None:
     for thread in threads:
         thread.join(timeout=30)
     assert peak == MAX_CONCURRENT_CLASSIFY
-    assert walk_pool.CLASSIFY_SLOTS._value == MAX_CONCURRENT_CLASSIFY
+    assert limits.slots("classify")._value == MAX_CONCURRENT_CLASSIFY
 
 
 def test_the_ingest_slots_are_all_returned() -> None:
     """Each parse job holds one slot while it runs and gives it back, including
     a job killed at its timeout (task 057: one process per document)."""
-    from policy_atlas.evidence_search.sourcing.ingest_full_text import (
-        DEFAULT_MAX_WORKERS,
-        run_parse_worker,
-    )
+    from policy_atlas.evidence_search.sourcing.ingest_full_text import run_parse_worker
     from tests.evidence_search.sourcing.test_ingest_full_text import _sleep_by_marker_parse
 
     fast = run_parse_worker(
@@ -1092,7 +1089,7 @@ def test_the_ingest_slots_are_all_returned() -> None:
     )
     assert fast["status"] == "ok"
     assert slow == {"status": "error", "reason": "timeout"}
-    assert walk_pool.INGEST_SLOTS._value == DEFAULT_MAX_WORKERS
+    assert limits.slots("ingest")._value == limits.current().ingest_slots
 
 
 # --- the parent's end cleans up its children (A2, A6, A11) -------------------

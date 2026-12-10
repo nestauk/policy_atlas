@@ -117,3 +117,50 @@ def test_an_append_that_collides_once_logs_one_retry_and_a_clean_one_logs_nothin
         }
     ]
     assert [e["sequence"] for e in events.read(conn, pid)] == [1, 2]
+
+
+class _AlwaysBehindMax:
+    """A connection whose sequence read always lags: every insert collides."""
+
+    def __init__(self, conn: Connection) -> None:
+        self._conn = conn
+
+    def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        result = self._conn.execute(statement, *args, **kwargs)
+        if isinstance(statement, Select):
+            behind = int(result.scalar_one()) - 1
+
+            class _Behind:
+                def scalar_one(self) -> int:
+                    return behind
+
+            return _Behind()
+        return result
+
+    def begin_nested(self) -> Any:
+        return self._conn.begin_nested()
+
+
+def test_an_append_that_keeps_colliding_waits_a_random_time_then_raises(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, rid = seed_task_and_run(conn)
+    events.append(conn, task_id=pid, run_id=rid, event_type="run.started", payload={})
+    waits: list[float] = []
+    monkeypatch.setattr(events, "_sleep", waits.append)
+
+    with pytest.raises(IntegrityError):
+        events.append(
+            cast("Connection", _AlwaysBehindMax(conn)),
+            task_id=pid,
+            run_id=rid,
+            event_type="run.completed",
+            payload={},
+        )
+
+    assert len(waits) == events.APPEND_ATTEMPTS - 1
+    assert all(0.0 <= wait <= events.APPEND_RETRY_WAIT_S for wait in waits)
+    assert len(set(waits)) > 1
+    # The failed append rolled back to its savepoint; the next one takes max + 1.
+    events.append(conn, task_id=pid, run_id=rid, event_type="run.failed", payload={})
+    assert [e["sequence"] for e in events.read(conn, pid)] == [1, 2]

@@ -12,7 +12,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import events, liveness, tracing
+from policy_atlas.core import events, limits, liveness, tracing
 from policy_atlas.core.done_callbacks import add_done_callback_in_context
 from policy_atlas.core.prompt_fields import clamp_reason, metadata_dict
 from policy_atlas.core.schema import (
@@ -341,12 +341,11 @@ def _run_classification_calls(
 
     # The process-wide classify slots: every walk in the
     # process shares one budget of provider calls, so a longlist walk and its
-    # option searches do not each take twelve. Imported here, not at module
-    # level: the slots module sizes itself from this module's constant.
-    from policy_atlas.runtime.walk_pool import CLASSIFY_SLOTS
+    # option searches do not each take their own.
+    classify_slots = limits.slots("classify")
 
     def classify_in_slot(payload: ClassifyEnvelopePayload) -> Any:
-        with CLASSIFY_SLOTS:
+        with classify_slots:
             return classification_backend.classify(payload)
 
     results: dict[int, ClassifyWire] = {}

@@ -27,7 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import get_executor, get_runner_backends
-from policy_atlas.core import events
+from policy_atlas.core import events, limits
 from policy_atlas.core.schema import (
     capability_run,
     chunk,
@@ -62,7 +62,7 @@ from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
 from policy_atlas.options_scoping.assess.search_plan import planned_groups
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
 from policy_atlas.options_scoping.reads.analyst_prompt import build_analyst_messages
-from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
+from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.reads_backend import (
     OpenAIReadsBackend,
     StubReadsBackend,
@@ -702,14 +702,15 @@ def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
         target=_run,
         args=(engine, tmp_path, walk_executor, _Analysts(answers={"option_screen": screen})),
     )
+    read_slots = limits.slots("read")
     for _ in range(FIRST_READ_WIDTH):
-        READ_SLOTS.acquire()
+        read_slots.acquire()
     try:
         walk.start()
         assert screened.wait(timeout=120)
     finally:
         for _ in range(FIRST_READ_WIDTH):
-            READ_SLOTS.release()
+            read_slots.release()
         walk.join(timeout=300)
     assert not walk.is_alive()
 

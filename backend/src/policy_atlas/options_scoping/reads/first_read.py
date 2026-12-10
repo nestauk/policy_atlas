@@ -39,7 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import liveness, tracing
+from policy_atlas.core import limits, liveness, tracing
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import (
@@ -62,7 +62,6 @@ from policy_atlas.options_scoping.reads.limits import (
     BASELINE_READ_LIMIT,
     FIRST_READ_MAX_LINES,
     FIRST_READ_WIDTH,
-    READ_SLOTS,
 )
 from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
@@ -190,7 +189,7 @@ def _call(
     backend: ReadsBackend, messages: list[ChatCompletionMessageParam]
 ) -> CallOutcome[FirstReadWire]:
     def once() -> UsageResult[FirstReadWire]:
-        with READ_SLOTS:
+        with limits.slots("read"):
             return backend.first_read(messages)
 
     return call_with_retry(FIRST_READ_STEP, once, lambda wire: wire, event="first_read")

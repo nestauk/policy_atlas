@@ -56,6 +56,7 @@ from sqlalchemy import and_, func, not_, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
+from policy_atlas.core import limits
 from policy_atlas.core.embeddings import (
     AdaptivePool,
     EmbeddingBackend,
@@ -122,17 +123,9 @@ FETCH_BYTE_CAP = 100 * 1024 * 1024  # generous guard, never a scissor (decision 
 PARSE_TIMEOUT_SECONDS = 120.0  # hard per-document parse timeout; worker is terminated
 # (120s: generous for a 200+-page report; fan-out absorbs the tail)
 THIN_TEXT_MIN_CHARS = 200  # below this, parsed text is a failure, never "ok" (decision 7)
-# Parse workers are separate processes doing CPU-bound work, so the width follows
-# the cores: 4 on the 2-vCPU staging task, up to 8 on a developer machine.
-# In process the ingest threads
-# are ``ingest_queue.IN_PROCESS_INGEST_THREADS`` (10); this
-# count still bounds the parse step through ``INGEST_SLOTS``.
-DEFAULT_MAX_WORKERS = max(4, min(8, os.cpu_count() or 4))
-#: Live parse-job worker processes across every walk in the process.
-#: Defined here, beside the width it is sized from, so the cloud function's
-#: handler takes it without importing the runtime (``runtime.walk_pool``
-#: re-exports it).
-INGEST_SLOTS = threading.BoundedSemaphore(DEFAULT_MAX_WORKERS)
+# Live parse-job worker processes across every walk in the process are bounded
+# by the ``ingest_slots`` limit (``policy_atlas.core.limits``); in process the
+# ingest threads (``ingest_threads``) run wider, and this bounds their parse step.
 # How often the stage reads the documents' statuses while they are being ingested.
 STAGE_POLL_SECONDS = 3.0
 # The per-document deadline, as a ``time.monotonic()`` value, for
@@ -1150,7 +1143,7 @@ def run_parse_worker(
         "reason": "timeout"}`` when the worker was killed.
     """
     ctx = _parse_process_context()
-    with INGEST_SLOTS:
+    with limits.slots("ingest"):
         recv_conn, send_conn = ctx.Pipe(duplex=False)
         proc = ctx.Process(
             target=_worker_entry, args=(send_conn, parse_fn, body, content_type, thin_min)

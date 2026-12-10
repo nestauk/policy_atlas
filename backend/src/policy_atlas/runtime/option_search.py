@@ -26,7 +26,7 @@ holds none of them (P1):
 - :func:`join_option_searches` — before ``screen_abstract`` (the
   children only acquire): wait, outside any
   transaction, for every child to reach a terminal status, bounded by
-  :data:`OPTION_SEARCH_JOIN_TIMEOUT`; stragglers are marked ``interrupted``
+  the ``option_search_join_timeout_s`` limit; stragglers are marked ``interrupted``
   and counted failed; emit the stage's completion with
   ``{total, finished, failed}``.
 - :func:`abandon_children` — on every end of the longlist walk: a child the
@@ -59,7 +59,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import events, tracing
+from policy_atlas.core import events, limits, tracing
 from policy_atlas.core.liveness import tick_hub
 from policy_atlas.core.schema import capability_run, event_log, evidence_scope, option, runs
 from policy_atlas.options_scoping.design import OptionDesign
@@ -78,7 +78,7 @@ from policy_atlas.runtime.scoping_plan import (
     scoping_scope_context,
 )
 from policy_atlas.runtime.toc_plan import TOC_LINK_SCALE_KEY, TOC_REFORMULATE_KEY
-from policy_atlas.runtime.walk_pool import TOC_ITEM_WIDTH, option_search_pool, toc_item_pool
+from policy_atlas.runtime.walk_pool import option_search_pool, toc_item_pool
 
 if TYPE_CHECKING:
     from policy_atlas.runtime.runner import RunnerBackends
@@ -101,15 +101,6 @@ TOC_RETRY_SEARCHES_STAGE = "toc_retry_searches"
 
 #: The stage an assessment run's option walks run under.
 OPTION_ASSESSMENTS_STAGE = "option_assessments"
-
-#: How long the longlist walk waits for its option searches, counted from the
-#: join (the parent's own broad chain has already run by then). Fifteen
-#: option searches at width 4 are four waves of one small walk each (acquire
-#: at 10 per backend → screen → classify → appraise → ingest → profile); half
-#: an hour leaves room for a slow wave without letting a stuck child hold the
-#: longlist forever. After it, the remaining children are marked
-#: ``interrupted`` and counted as failed entrants.
-OPTION_SEARCH_JOIN_TIMEOUT = 1800.0
 
 #: How often the join re-reads the children's statuses.
 OPTION_SEARCH_JOIN_POLL = 0.5
@@ -780,8 +771,16 @@ def _fan_out[T](
 
 
 def toc_join_timeout(children: int) -> float:
-    """The item-search join timeout: ``max(1800, ceil(n / width) × 300)`` seconds."""
-    return float(max(1800, math.ceil(children / TOC_ITEM_WIDTH) * 300))
+    """The item-search join timeout: ``max(floor, ceil(n / width) × round)`` seconds.
+
+    The floor, the round and the width are the ``toc_join_floor_s``,
+    ``toc_join_round_s`` and ``toc_item_width`` limits (1,800 s, 300 s and 8
+    by default).
+    """
+    now = limits.current()
+    return float(
+        max(now.toc_join_floor_s, math.ceil(children / now.toc_item_width) * now.toc_join_round_s)
+    )
 
 
 def dispatch_toc_item_searches(
@@ -912,7 +911,8 @@ def join_option_searches(
         parent_id: The walk that fanned out.
         child_ids: The children the fan-out dispatched.
         stage: The barrier stage the completion is emitted under.
-        timeout: Seconds to wait; ``None`` uses :data:`OPTION_SEARCH_JOIN_TIMEOUT`.
+        timeout: Seconds to wait; ``None`` uses the
+            ``option_search_join_timeout_s`` limit.
         walk_timeout: Seconds each child may run from its row's start, or
             ``None`` for no limit of its own.
         on_walks_cut: Called with the children ``walk_timeout`` cut off, as
@@ -921,7 +921,8 @@ def join_option_searches(
     Returns:
         The counts.
     """
-    deadline = time.monotonic() + (OPTION_SEARCH_JOIN_TIMEOUT if timeout is None else timeout)
+    wait_s = limits.current().option_search_join_timeout_s if timeout is None else timeout
+    deadline = time.monotonic() + wait_s
     statuses: dict[uuid.UUID, str] = {}
     pending: list[uuid.UUID] = list(child_ids)
     sources = 0
@@ -1061,7 +1062,7 @@ def _start_progress_poll(
     searches done · 0 sources") at once, then a daemon thread re-reads every
     :data:`OPTION_SEARCH_JOIN_POLL` seconds. It stops when the join or
     :func:`abandon_children` stops it, when every child has ended, or after
-    :data:`OPTION_SEARCH_JOIN_TIMEOUT` (a walk resumed past its join never
+    the ``option_search_join_timeout_s`` limit (a walk resumed past its join never
     joins again). A failed read never touches the walk: the poll logs and
     stops.
 
@@ -1076,7 +1077,7 @@ def _start_progress_poll(
         return
     _stop_progress_poll(parent_id)
     stop = threading.Event()
-    deadline = time.monotonic() + OPTION_SEARCH_JOIN_TIMEOUT
+    deadline = time.monotonic() + limits.current().option_search_join_timeout_s
 
     def publish() -> bool:
         """Publish once; whether the poll should go on."""

@@ -8,10 +8,9 @@ import os
 import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
@@ -35,7 +34,7 @@ from policy_atlas.api.auth import JwtAuthenticator
 from policy_atlas.api.body_limit import BodyLimitMiddleware
 from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
 from policy_atlas.api.deps import Identity
-from policy_atlas.api.settings import IngestMode, Settings, load_settings
+from policy_atlas.api.settings import Settings, load_settings
 from policy_atlas.core import tracing
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
@@ -48,6 +47,9 @@ from policy_atlas.core.posthog_logs import (
 from policy_atlas.core.uploads import DIR_ENV, LocalUploadStore, S3UploadStore, UploadStore
 from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
+
+if TYPE_CHECKING:
+    from policy_atlas.runtime.runner import RunnerBackends
 
 log = structlog.get_logger()
 
@@ -598,17 +600,11 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = create_engine(
-            settings.database_url,
-            pool_pre_ping=True,
-            hide_parameters=True,  # keep bound values (user text) out of error logs
-            pool_size=settings.db_pool_size,
-            max_overflow=settings.db_max_overflow,
-        )
-        executor = ThreadPoolExecutor(
-            max_workers=settings.run_executor_max,
-            thread_name_prefix="policy-atlas-walk",
-        )
+        from policy_atlas.runtime.process import build_runtime
+
+        runtime = build_runtime(settings)
+        engine = runtime.engine
+        executor = runtime.executor
         http_client = httpx.Client(timeout=httpx.Timeout(5.0), follow_redirects=False)
         # Built once at boot so a bad Langfuse configuration fails the start,
         # not the first traced request. Per-request get_langfuse() calls return
@@ -630,8 +626,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                     candidate.task_id,
                     candidate.capability_run_id,
                     claim_first=True,
-                    ingest_mode=settings.ingest_mode,
-                    ingest_queue_url=settings.ingest_queue_url,
+                    backends=runtime.backends,
                 )
             for candidate in report.reexecute:
                 # Already claimed before the previous process died, never
@@ -642,8 +637,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                     candidate.task_id,
                     candidate.capability_run_id,
                     claim_first=False,
-                    ingest_mode=settings.ingest_mode,
-                    ingest_queue_url=settings.ingest_queue_url,
+                    backends=runtime.backends,
                 )
             log_api_ready(ingest_mode=settings.ingest_mode)
             yield
@@ -802,17 +796,17 @@ def _claim_and_execute(
     capability_run_id: Any,
     *,
     claim_first: bool,
-    ingest_mode: IngestMode = "in_process",
-    ingest_queue_url: str | None = None,
+    backends: RunnerBackends,
 ) -> None:
     """Claim (unless pre-claimed) and execute one durable continuation.
 
-    Builds the SAME key-driven backends as the request path, so the drainer
-    never falls through to run_plan's stub bundle and NullIO — which would run
-    a redispatched real continuation against deterministic stubs and
+    Runs on the process's own backends (built by ``build_runtime`` with the
+    same key-driven rule as the request path), so the drainer never falls
+    through to run_plan's stub bundle and NullIO — which would run a
+    redispatched real continuation against deterministic stubs and
     auto-continue every subsequent pause.
     """
-    from policy_atlas.api.deps import get_agent_backend, runner_backends_for
+    from policy_atlas.api.deps import get_agent_backend
     from policy_atlas.api.run_io import ParkIO
 
     try:
@@ -828,9 +822,7 @@ def _claim_and_execute(
             engine,
             task_id=task_id,
             capability_run_id=capability_run_id,
-            backends=runner_backends_for(
-                engine, ingest_mode=ingest_mode, ingest_queue_url=ingest_queue_url
-            ),
+            backends=backends,
             io=ParkIO(),
             agent=get_agent_backend(),
         )

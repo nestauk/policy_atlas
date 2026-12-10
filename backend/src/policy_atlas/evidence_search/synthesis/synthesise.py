@@ -24,7 +24,7 @@ import structlog
 from sqlalchemy import case as sa_case
 from sqlalchemy import select as sa_select
 from sqlalchemy import update as sa_update
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import liveness
@@ -6334,24 +6334,25 @@ def synthesise_scope(
 SUMMARY_REGENERATE_CAP = 2
 
 
-def write_summaries_after_commit(
-    engine: Engine,
+def write_summaries(
+    conn: Connection,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
     synthesis_backend: SynthesisBackend,
 ) -> dict[str, Any]:
-    """Write navigation summaries after the synthesise transaction commits.
+    """Write navigation summaries inside the synthesise step's own transaction.
 
-    Every summary operates over persisted raw prose and annotations, and every
-    status write owns a short transaction. This deliberately sits outside the
-    component transaction: provider or summary-storage failure cannot roll back
-    a grounded artefact or fail its run.
+    Every summary operates over the saved prose and annotations, which the step
+    has written on ``conn`` but not yet committed. Each status write runs in its
+    own savepoint (a point inside the transaction that a failure rolls back
+    to), so a provider or summary-storage failure cannot undo the grounded
+    artefact or fail its run.
 
     Args:
-        engine: Database engine used for independent summary transactions.
+        conn: The synthesise step's open connection.
         task_id: Owning task.
-        run_id: Completed synthesise run.
+        run_id: The synthesise run.
         synthesis_backend: Shared live or stub writer/judge seam.
 
     Returns:
@@ -6359,7 +6360,8 @@ def write_summaries_after_commit(
         are persisted under ``synthesis_provenance.summaries``.
     """
     try:
-        source = _summary_source(engine, task_id=task_id, run_id=run_id)
+        with conn.begin_nested():
+            source = _summary_source(conn, task_id=task_id, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 - summaries must never fail a run
         log.warning(
             "synthesise.summary_source_failed",
@@ -6403,10 +6405,10 @@ def write_summaries_after_commit(
                 }
             )
             _safe_persist_summary_status(
-                engine, target="block", target_id=uuid.UUID(spec["block_id"]), status="failed"
+                conn, target="block", target_id=uuid.UUID(spec["block_id"]), status="failed"
             )
             continue
-        detail = _block_summary_detail(engine, spec)
+        detail = _block_summary_detail(conn, spec)
         result = _write_and_judge_summary(
             synthesis_backend=synthesis_backend,
             seed=detail,
@@ -6443,7 +6445,7 @@ def write_summaries_after_commit(
         }
         records.append(record)
         _safe_persist_summary_status(
-            engine,
+            conn,
             target="block",
             target_id=uuid.UUID(spec["block_id"]),
             status=status,
@@ -6454,7 +6456,7 @@ def write_summaries_after_commit(
         title=artefact_title,
         question=question,
         block_specs=block_specs,
-        engine=engine,
+        conn=conn,
     )
     if provider_disabled:
         artefact_result = _disabled_summary_result("provider_disabled")
@@ -6491,7 +6493,7 @@ def write_summaries_after_commit(
         }
     )
     _safe_persist_summary_status(
-        engine,
+        conn,
         target="artefact",
         target_id=artefact_id,
         status=artefact_status,
@@ -6509,7 +6511,7 @@ def write_summaries_after_commit(
         "provider_disabled": provider_disabled,
     }
     _persist_summary_provenance(
-        engine, task_id=task_id, run_id=run_id, accounting=accounting
+        conn, task_id=task_id, run_id=run_id, accounting=accounting
     )
     return accounting
 
@@ -6529,27 +6531,26 @@ def _empty_summary_accounting(*, source_error: bool) -> dict[str, Any]:
 
 
 def _summary_source(
-    engine: Engine, *, task_id: uuid.UUID, run_id: uuid.UUID
+    conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID
 ) -> tuple[uuid.UUID, str, str, list[dict[str, str]]] | None:
-    with engine.connect() as conn:
-        row = conn.execute(
-            sa_select(
-                synthesis_result.c.artefact_id,
-                artefact.c.title,
-                evidence_scope.c.intent,
-                synthesis_result.c.blocks,
+    row = conn.execute(
+        sa_select(
+            synthesis_result.c.artefact_id,
+            artefact.c.title,
+            evidence_scope.c.intent,
+            synthesis_result.c.blocks,
+        )
+        .select_from(
+            synthesis_result.join(
+                artefact, artefact.c.artefact_id == synthesis_result.c.artefact_id
+            ).join(
+                evidence_scope,
+                evidence_scope.c.evidence_scope_id == synthesis_result.c.evidence_scope_id,
             )
-            .select_from(
-                synthesis_result.join(
-                    artefact, artefact.c.artefact_id == synthesis_result.c.artefact_id
-                ).join(
-                    evidence_scope,
-                    evidence_scope.c.evidence_scope_id == synthesis_result.c.evidence_scope_id,
-                )
-            )
-            .where(synthesis_result.c.task_id == task_id)
-            .where(synthesis_result.c.run_id == run_id)
-        ).first()
+        )
+        .where(synthesis_result.c.task_id == task_id)
+        .where(synthesis_result.c.run_id == run_id)
+    ).first()
     if row is None:
         return None
     raw_blocks = row.blocks if isinstance(row.blocks, list) else []
@@ -6565,28 +6566,27 @@ def _summary_source(
     return row.artefact_id, row.title, row.intent, specs
 
 
-def _block_summary_detail(engine: Engine, spec: dict[str, str]) -> dict[str, Any]:
+def _block_summary_detail(conn: Connection, spec: dict[str, str]) -> dict[str, Any]:
     block_id = uuid.UUID(spec["block_id"])
-    with engine.connect() as conn:
-        prose = conn.execute(
-            sa_select(block.c.content).where(block.c.block_id == block_id)
-        ).scalar_one()
-        annotations = conn.execute(
-            sa_select(
-                addressable_unit.c.content,
-                annotation.c.annotation_type,
-                annotation.c.payload,
+    prose = conn.execute(
+        sa_select(block.c.content).where(block.c.block_id == block_id)
+    ).scalar_one()
+    annotations = conn.execute(
+        sa_select(
+            addressable_unit.c.content,
+            annotation.c.annotation_type,
+            annotation.c.payload,
+        )
+        .select_from(
+            annotation.join(
+                addressable_unit,
+                (addressable_unit.c.block_id == annotation.c.block_id)
+                & (addressable_unit.c.unit_id == annotation.c.unit_id),
             )
-            .select_from(
-                annotation.join(
-                    addressable_unit,
-                    (addressable_unit.c.block_id == annotation.c.block_id)
-                    & (addressable_unit.c.unit_id == annotation.c.unit_id),
-                )
-            )
-            .where(annotation.c.block_id == block_id)
-            .order_by(annotation.c.created_at, annotation.c.annotation_id)
-        ).all()
+        )
+        .where(annotation.c.block_id == block_id)
+        .order_by(annotation.c.created_at, annotation.c.annotation_id)
+    ).all()
     epistemic_annotations: list[dict[str, Any]] = []
     for row in annotations:
         payload = dict(row.payload) if isinstance(row.payload, dict) else {}
@@ -6620,9 +6620,9 @@ def _artefact_summary_detail(
     title: str,
     question: str,
     block_specs: Sequence[dict[str, str]],
-    engine: Engine,
+    conn: Connection,
 ) -> dict[str, Any]:
-    blocks = [_block_summary_detail(engine, spec) for spec in block_specs]
+    blocks = [_block_summary_detail(conn, spec) for spec in block_specs]
     return {
         "title": title,
         "question": question,
@@ -6759,7 +6759,7 @@ def _disabled_summary_result(reason: str) -> dict[str, Any]:
 
 
 def _persist_summary_status(
-    engine: Engine,
+    conn: Connection,
     *,
     target: str,
     target_id: uuid.UUID,
@@ -6767,7 +6767,7 @@ def _persist_summary_status(
     summary: str | None = None,
 ) -> None:
     try:
-        with engine.begin() as conn:
+        with conn.begin_nested():
             table = block if target == "block" else artefact
             identifier = table.c.block_id if target == "block" else table.c.artefact_id
             conn.execute(
@@ -6785,7 +6785,7 @@ def _persist_summary_status(
 
 
 def _safe_persist_summary_status(
-    engine: Engine,
+    conn: Connection,
     *,
     target: str,
     target_id: uuid.UUID,
@@ -6795,7 +6795,7 @@ def _safe_persist_summary_status(
     """Contain unexpected status-transaction faults to one summary target."""
     try:
         _persist_summary_status(
-            engine,
+            conn,
             target=target,
             target_id=target_id,
             status=status,
@@ -6811,14 +6811,14 @@ def _safe_persist_summary_status(
 
 
 def _persist_summary_provenance(
-    engine: Engine,
+    conn: Connection,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
     accounting: dict[str, Any],
 ) -> None:
     try:
-        with engine.begin() as conn:
+        with conn.begin_nested():
             row = conn.execute(
                 sa_select(synthesis_result.c.synthesis_provenance)
                 .where(synthesis_result.c.task_id == task_id)

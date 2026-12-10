@@ -10,10 +10,10 @@ its context listing the run's ``option_assessment`` rows). Just before its
   child runs under its own intent record (purpose ``assessment``, context
   naming its row), so its steps find their option and row there;
 - one wait for all of them, outside any transaction, publishing the built
-  tick ("n of M options done"). Each child may run ``ASSESS_WALK_LIMIT_S``
+  tick ("n of M options done"). Each child may run ``assess_walk_limit_s``
   from when a pool worker starts it (time queued for the shared pool does not
   count); a child over it is marked ``interrupted`` and its row ``failed``
-  with that reason at once. The whole wait stops at ``ASSESS_WAIT_CEILING_S``;
+  with that reason at once. The whole wait stops at ``assess_wait_ceiling_s``;
   a child still running then ends the same way, and one that never started
   is failed as not started.
 
@@ -34,9 +34,9 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.core import limits
 from policy_atlas.core.schema import evidence_scope, option, option_assessment
 from policy_atlas.options_scoping.assess.inputs import option_text
-from policy_atlas.options_scoping.assess.limits import ASSESS_WAIT_CEILING_S, ASSESS_WALK_LIMIT_S
 from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_KEY,
     UNFINISHED_STATES,
@@ -180,21 +180,23 @@ def run_option_assessments(
             start=start,
             log_event="assessment.fan_out",
         )
+    now_limits = limits.current()
     joined = join_option_searches(
         engine,
         task_id=task_id,
         parent_id=parent_id,
         child_ids=children,
         stage=OPTION_ASSESSMENTS_STAGE,
-        timeout=ASSESS_WAIT_CEILING_S,
-        walk_timeout=ASSESS_WALK_LIMIT_S,
+        timeout=now_limits.assess_wait_ceiling_s,
+        walk_timeout=now_limits.assess_walk_limit_s,
         on_walks_cut=lambda walks: _fail_rows_of_walks(
             engine,
             task_id=task_id,
             walk_ids=walks,
             reason=(
-                f"Stopped: this option was still being assessed {round(ASSESS_WALK_LIMIT_S / 60)} "
-                "minutes after it started, the most one option may take."
+                "Stopped: this option was still being assessed "
+                f"{round(now_limits.assess_walk_limit_s / 60)} minutes after it started, "
+                "the most one option may take."
             ),
         ),
     )
@@ -219,7 +221,7 @@ def run_option_assessments(
             ids=[row.option_assessment_id for row in left if row.capability_run_id is not None],
             reason=(
                 "Stopped: this option was still being assessed after "
-                f"{round(ASSESS_WAIT_CEILING_S / 3600)} hours, the most the run waits."
+                f"{round(now_limits.assess_wait_ceiling_s / 3600)} hours, the most the run waits."
             ),
         )
         fail_unfinished(

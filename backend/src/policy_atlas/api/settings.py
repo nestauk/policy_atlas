@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from policy_atlas.core.limits import Limits
 from policy_atlas.core.schema import FEATURE_KEYS
 
 #: Where full-text ingestion runs: ``in_process`` on the API's own
@@ -79,6 +80,11 @@ class Settings:
             (``PUBLIC_API_URL``); the one-click unsubscribe header points there.
         announcement_image_bucket: The storage bucket (Amazon S3) that holds
             announcement pictures (``ANNOUNCEMENT_IMAGE_BUCKET``).
+        limits: The limits walks share in this process: model-call slots, walk
+            pool widths and how long a walk waits for its child walks. One
+            environment variable each; see :func:`limits_from_env`.
+        events_notify: Whether each appended event also sends a Postgres notice
+            (``EVENTS_NOTIFY=1``; off by default).
     """
 
     oidc_issuer: str
@@ -111,6 +117,8 @@ class Settings:
     public_site_url: str | None = None
     public_api_url: str | None = None
     announcement_image_bucket: str | None = None
+    limits: Limits = field(default_factory=Limits)
+    events_notify: bool = False
 
 
 def load_settings() -> Settings:
@@ -181,6 +189,64 @@ def load_settings() -> Settings:
         public_site_url=public_site_url_from_env(required=service_role == "ops"),
         public_api_url=_url("PUBLIC_API_URL"),
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
+        limits=limits_from_env(),
+        events_notify=_flag("EVENTS_NOTIFY"),
+    )
+
+
+def limits_from_env() -> Limits:
+    """Read the shared limits, one environment variable each.
+
+    A variable that is not set keeps the value the code had before it became a
+    setting (:class:`~policy_atlas.core.limits.Limits`). Counts are whole
+    numbers above zero; times are seconds above zero.
+
+    ======================================  ==================================
+    Variable                                Limit
+    ======================================  ==================================
+    ``READ_SLOTS``                          first reads in flight (12)
+    ``CLASSIFY_SLOTS``                      classifications in flight (48)
+    ``INGEST_SLOTS``                        parse jobs at once (4 to 8, by cores)
+    ``INGEST_THREADS``                      in-process ingest threads (10)
+    ``OPTION_SEARCH_WIDTH``                 option searches at once (10)
+    ``TOC_ITEM_WIDTH``                      item searches at once (8)
+    ``ASSESS_WIDTH``                        option assessments at once (5)
+    ``OPTION_SEARCH_JOIN_TIMEOUT_S``        longlist wait for searches (1,800)
+    ``TOC_JOIN_FLOOR_S``                    shortest item-search wait (1,800)
+    ``TOC_JOIN_ROUND_S``                    wait added per round (300)
+    ``ASSESS_WALK_LIMIT_S``                 one option walk's run time (5,400)
+    ``ASSESS_WAIT_CEILING_S``               an assessment's whole wait (43,200)
+    ======================================  ==================================
+
+    Returns:
+        The limits.
+
+    Raises:
+        RuntimeError: A value is not a number above zero; the message names
+            the variable, so the process stops at start.
+    """
+    default = Limits()
+    return Limits(
+        read_slots=_positive_int("READ_SLOTS", default=default.read_slots),
+        classify_slots=_positive_int("CLASSIFY_SLOTS", default=default.classify_slots),
+        ingest_slots=_positive_int("INGEST_SLOTS", default=default.ingest_slots),
+        ingest_threads=_positive_int("INGEST_THREADS", default=default.ingest_threads),
+        option_search_width=_positive_int(
+            "OPTION_SEARCH_WIDTH", default=default.option_search_width
+        ),
+        toc_item_width=_positive_int("TOC_ITEM_WIDTH", default=default.toc_item_width),
+        assess_width=_positive_int("ASSESS_WIDTH", default=default.assess_width),
+        option_search_join_timeout_s=_positive_float(
+            "OPTION_SEARCH_JOIN_TIMEOUT_S", default=default.option_search_join_timeout_s
+        ),
+        toc_join_floor_s=_positive_float("TOC_JOIN_FLOOR_S", default=default.toc_join_floor_s),
+        toc_join_round_s=_positive_float("TOC_JOIN_ROUND_S", default=default.toc_join_round_s),
+        assess_walk_limit_s=_positive_float(
+            "ASSESS_WALK_LIMIT_S", default=default.assess_walk_limit_s
+        ),
+        assess_wait_ceiling_s=_positive_float(
+            "ASSESS_WAIT_CEILING_S", default=default.assess_wait_ceiling_s
+        ),
     )
 
 
@@ -349,6 +415,16 @@ def _nonnegative_int(name: str, *, default: int) -> int:
     if parsed < 0:
         raise RuntimeError(f"{name} must be a non-negative integer")
     return parsed
+
+
+def _flag(name: str) -> bool:
+    """Load an on/off environment value: ``1`` for on, ``0`` or unset for off."""
+    value = _optional(name)
+    if value is None or value == "0":
+        return False
+    if value == "1":
+        return True
+    raise RuntimeError(f"{name} must be 1 (on) or 0 (off)")
 
 
 def _positive_float(name: str, *, default: float) -> float:

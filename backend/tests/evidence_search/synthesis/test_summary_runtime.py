@@ -18,7 +18,7 @@ from policy_atlas.evidence_search.synthesis.section_prompt import (
 from policy_atlas.evidence_search.synthesis.synthesis_backend import StubSynthesisBackend
 from policy_atlas.evidence_search.synthesis.synthesise import (
     SUMMARY_REGENERATE_CAP,
-    write_summaries_after_commit,
+    write_summaries,
 )
 from tests.helpers import delete_task_data, now, seed_scope, seed_task_and_run
 
@@ -36,8 +36,14 @@ class _ScriptedSummaryBackend(StubSynthesisBackend):
         return SummaryWire(summary=self._summaries.pop(0)), None
 
 
+
+def _summarise(engine: Engine, **kwargs: Any) -> dict[str, Any]:
+    """Run the summary pass in one transaction, as the synthesise step does."""
+    with engine.begin() as conn:
+        return write_summaries(conn, **kwargs)
+
 def _seed_summary_source(engine: Engine) -> tuple[uuid.UUID, uuid.UUID, list[uuid.UUID]]:
-    """Commit a minimal completed synthesis result for post-commit tests."""
+    """Commit a minimal completed synthesis result for the summary pass."""
     with engine.begin() as conn:
         task_id, run_id = seed_task_and_run(conn)
         scope_id = seed_scope(conn, task_id)
@@ -107,14 +113,14 @@ def _summary_rows(
         )
 
 
-def test_summaries_are_post_commit_and_absent_when_synthesis_does_not_commit(
+def test_summaries_need_a_saved_synthesis_result(
     engine: Engine,
 ) -> None:
     """No roll-up means no summary work; a committed roll-up is summarised."""
     task_id: uuid.UUID | None = None
     try:
         task_id, run_id, block_ids = _seed_summary_source(engine)
-        result = write_summaries_after_commit(
+        result = _summarise(
             engine,
             task_id=task_id,
             run_id=run_id,
@@ -126,13 +132,13 @@ def test_summaries_are_post_commit_and_absent_when_synthesis_does_not_commit(
         with engine.begin() as conn:
             failed_run_id = uuid.uuid4()
             # A block without a committed synthesis_result is the rollback/failure
-            # shape: the post-commit runner cannot discover or touch it.
+            # shape: the summary pass cannot discover or touch it.
             conn.execute(
                 block.update()
                 .where(block.c.block_id == block_ids[0])
                 .values(summary=None, summary_status=None)
             )
-        write_summaries_after_commit(
+        _summarise(
             engine,
             task_id=task_id,
             run_id=failed_run_id,
@@ -153,7 +159,7 @@ def test_provider_failures_degrade_disable_and_leave_the_component_data_intact(
     try:
         task_id, run_id, block_ids = _seed_summary_source(engine)
         backend = StubSynthesisBackend(summary_fail=True)
-        result = write_summaries_after_commit(
+        result = _summarise(
             engine, task_id=task_id, run_id=run_id, synthesis_backend=backend
         )
         assert result["provider_disabled"] is True
@@ -187,7 +193,7 @@ def test_summary_transaction_failure_is_isolated_to_its_block(
             original(*args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(synthesise_module, "_persist_summary_status", _fail_first_block)
-        write_summaries_after_commit(
+        _summarise(
             engine,
             task_id=task_id,
             run_id=run_id,
@@ -218,7 +224,7 @@ def test_judge_fail_regenerates_then_persists_only_failed_status(engine: Engine)
                 SummaryJudgeWire(verdict="fail", reason="third"),
             ]
         )
-        result = write_summaries_after_commit(
+        result = _summarise(
             engine, task_id=task_id, run_id=run_id, synthesis_backend=backend
         )
         first = next(
@@ -373,7 +379,7 @@ def test_artefact_summary_seed_is_anchored_on_key_findings_and_conclusions(engin
     try:
         task_id, run_id, _block_ids = _seed_summary_source(engine)
         backend = StubSynthesisBackend()
-        write_summaries_after_commit(
+        _summarise(
             engine, task_id=task_id, run_id=run_id, synthesis_backend=backend
         )
         artefact_seed = backend.summary_seeds[-1]
@@ -408,7 +414,7 @@ def test_the_summaries_pass_moves_its_line_section_by_section(engine: Engine) ->
             patch.setattr(liveness.tick_hub, "publish_tick", capture)
             walk = uuid.uuid4()
             with liveness.task_liveness(task_id, stage="synthesise", run_id=walk):
-                write_summaries_after_commit(
+                _summarise(
                     engine,
                     task_id=task_id,
                     run_id=run_id,

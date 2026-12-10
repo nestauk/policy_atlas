@@ -68,7 +68,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
 )
 from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseContext,
-    write_summaries_after_commit,
+    write_summaries,
 )
 from policy_atlas.options_scoping.labels import labels_for_snapshots
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
@@ -5908,103 +5908,108 @@ def _finish_run(
         # for, before the walk itself. After a join, a no-op.
         # A theory-of-change check walk's item searches end the same way.
         option_search.abandon_children(engine, task_id=task_id, parent_id=capability_run_id)
-    with engine.begin() as conn:
-        # A run's end is work on the task. First in the
-        # transaction, before the walk row is locked: the API takes the task
-        # row before run rows, and one order means no deadlock. Only a walk
-        # the user started: an option search ends inside its parent's run.
-        if walk_scope is not None and walk_scope.parent_capability_run_id is None:
-            touch_task(conn, task_id)
-        ended_at = datetime.now(UTC)
-        walk = conn.execute(
-            select(
-                capability_run.c.parent_capability_run_id,
-                capability_run.c.status,
-                evidence_scope.c.purpose,
-            )
-            .select_from(
-                capability_run.outerjoin(
-                    evidence_scope,
-                    (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
-                    & (evidence_scope.c.task_id == capability_run.c.task_id),
+    def write_end() -> None:
+        with engine.begin() as conn:
+            # A run's end is work on the task. First in the
+            # transaction, before the walk row is locked: the API takes the task
+            # row before run rows, and one order means no deadlock. Only a walk
+            # the user started: an option search ends inside its parent's run.
+            if walk_scope is not None and walk_scope.parent_capability_run_id is None:
+                touch_task(conn, task_id)
+            ended_at = datetime.now(UTC)
+            walk = conn.execute(
+                select(
+                    capability_run.c.parent_capability_run_id,
+                    capability_run.c.status,
+                    evidence_scope.c.purpose,
                 )
-            )
-            .where(capability_run.c.capability_run_id == capability_run_id)
-            .where(capability_run.c.task_id == task_id)
-            # Locked: the join's ``_end_child`` updates only an active row, so
-            # the two can never both write a terminal status.
-            .with_for_update(of=capability_run)
-        ).one_or_none()
-        is_child = walk is not None and walk.parent_capability_run_id is not None
-        # The verb *add*'s option search has no parent by design
-        # but is still an option search: the thread the user is watching
-        # is the longlist's, and its end must not close it either (P3).
-        is_option_search = walk is not None and walk.purpose == TARGETED_PURPOSE
-        cut_off = (
-            (is_child or is_option_search)
-            and walk is not None
-            and walk.status not in ("running", "paused")
-        )
-        if cut_off:
-            # The parent's join (or its end) cut this option search off and
-            # counted it failed; its late finish keeps that
-            # record and appends no second terminal event.
-            log.info(
-                "runner.child_finished_after_interrupt",
-                capability_run_id=str(capability_run_id),
-                status=status,
-            )
-        else:
-            conn.execute(
-                capability_run.update()
+                .select_from(
+                    capability_run.outerjoin(
+                        evidence_scope,
+                        (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                        & (evidence_scope.c.task_id == capability_run.c.task_id),
+                    )
+                )
                 .where(capability_run.c.capability_run_id == capability_run_id)
                 .where(capability_run.c.task_id == task_id)
-                .values(status=status, ended_at=ended_at)
+                # Locked: the join's ``_end_child`` updates only an active row, so
+                # the two can never both write a terminal status.
+                .with_for_update(of=capability_run)
+            ).one_or_none()
+            is_child = walk is not None and walk.parent_capability_run_id is not None
+            # The verb *add*'s option search has no parent by design
+            # but is still an option search: the thread the user is watching
+            # is the longlist's, and its end must not close it either (P3).
+            is_option_search = walk is not None and walk.purpose == TARGETED_PURPOSE
+            cut_off = (
+                (is_child or is_option_search)
+                and walk is not None
+                and walk.status not in ("running", "paused")
             )
-            finished: dict[str, Any] = {
-                "capability_run_id": str(capability_run_id),
-                "status": status,
-            }
-            if purpose == TOC_PURPOSE and not is_child:
-                # The run-level cost line: tokens per step, US dollars.
-                finished["cost"] = walk_cost(conn, task_id=task_id, walk_id=capability_run_id)
+            if cut_off:
+                # The parent's join (or its end) cut this option search off and
+                # counted it failed; its late finish keeps that
+                # record and appends no second terminal event.
                 log.info(
-                    "toc_check.cost",
+                    "runner.child_finished_after_interrupt",
                     capability_run_id=str(capability_run_id),
-                    **finished["cost"],
+                    status=status,
                 )
-            events.append(
-                conn,
-                task_id=task_id,
-                run_id=None,
-                event_type="run.finished",
-                payload=finished,
-            )
-        # A completed run closes its task_agent conversation atomically with the
-        # terminal status + run.finished event (029 strand 2): a crash can
-        # never leave a succeeded run with an active task_agent conversation.
-        # A child walk never does (P3): the thread the user is
-        # watching belongs to its parent. Nor does any option search.
-        # Nor does a theory-of-change walk: the thread stays open
-        # through the check and after it.
-        if purpose == ASSESSMENT_PURPOSE and walk_scope is not None and not cut_off:
-            # An assessment the walk leaves on its way ends ``failed``, with why.
-            # A walk cut off by its parent leaves that to the parent, which
-            # gives the reason it was cut.
-            assessment.end_assessment_walk(
-                conn,
-                task_id=task_id,
-                scope_context=walk_scope.context,
-                status=status,
-                outcomes=outcomes,
-            )
-        if (
-            status in ("succeeded", "degraded")
-            and not is_child
-            and not is_option_search
-            and purpose != TOC_PURPOSE
-        ):
-            close_task_agent_conversation(conn, task_id=task_id, closed_at=ended_at)
+            else:
+                conn.execute(
+                    capability_run.update()
+                    .where(capability_run.c.capability_run_id == capability_run_id)
+                    .where(capability_run.c.task_id == task_id)
+                    .values(status=status, ended_at=ended_at)
+                )
+                finished: dict[str, Any] = {
+                    "capability_run_id": str(capability_run_id),
+                    "status": status,
+                }
+                if purpose == TOC_PURPOSE and not is_child:
+                    # The run-level cost line: tokens per step, US dollars.
+                    finished["cost"] = walk_cost(conn, task_id=task_id, walk_id=capability_run_id)
+                    log.info(
+                        "toc_check.cost",
+                        capability_run_id=str(capability_run_id),
+                        **finished["cost"],
+                    )
+                events.append(
+                    conn,
+                    task_id=task_id,
+                    run_id=None,
+                    event_type="run.finished",
+                    payload=finished,
+                )
+            # A completed run closes its task_agent conversation atomically with the
+            # terminal status + run.finished event (029 strand 2): a crash can
+            # never leave a succeeded run with an active task_agent conversation.
+            # A child walk never does (P3): the thread the user is
+            # watching belongs to its parent. Nor does any option search.
+            # Nor does a theory-of-change walk: the thread stays open
+            # through the check and after it.
+            if purpose == ASSESSMENT_PURPOSE and walk_scope is not None and not cut_off:
+                # An assessment the walk leaves on its way ends ``failed``, with why.
+                # A walk cut off by its parent leaves that to the parent, which
+                # gives the reason it was cut.
+                assessment.end_assessment_walk(
+                    conn,
+                    task_id=task_id,
+                    scope_context=walk_scope.context,
+                    status=status,
+                    outcomes=outcomes,
+                )
+            if (
+                status in ("succeeded", "degraded")
+                and not is_child
+                and not is_option_search
+                and purpose != TOC_PURPOSE
+            ):
+                close_task_agent_conversation(conn, task_id=task_id, closed_at=ended_at)
+
+    # The run's end must not be lost to a passing database error: the walk
+    # would stay ``running`` with nothing left to finish it.
+    events.retry_transaction(write_end, name="run.finished")
     tick_hub.end_run(task_id, capability_run_id)
     collation = render_collation(flagged_events)
     log.info("runner.collation", render=collation)
@@ -6144,72 +6149,78 @@ def _run_step_attempt(
         overlay=overlay,
     )
 
-    with engine.begin() as conn:
-        stamped = _stamped_stage(
-            conn,
-            task_id=task_id,
-            evidence_scope_id=evidence_scope_id,
-            registry_component=registry_component,
-        )
-        stamp: dict[str, Any] = {"stage": stamped} if stamped is not None else {}
-        conn.execute(
-            runs.insert().values(
-                run_id=run_id,
-                task_id=task_id,
-                status="running",
-                started_at=datetime.now(UTC),
-                capability_run_id=capability_run_id,
-            )
-        )
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="run.started",
-            payload={
-                "component": step.component,
-                "registry_component": registry_component,
-                "plan_id": str(plan_id),
-                "plan_version": plan_version,
-                # The Langfuse session key, persisted so a DB row joins
-                # straight to its trace session (None on session-less
-                # paths, e.g. replay drivers).
-                "session_id": str(session_id) if session_id is not None else None,
-                **stamp,
-            },
-        )
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="plan.compiled",
-            payload=plan_payload,
-        )
-
-    # Lifecycle events deliberately bracket, rather than participate in, the
-    # component transaction. This makes stage.started visible to the live SSE
-    # tail while work is in flight and leaves started->failed coherent if the
-    # component transaction is rolled back before its node can record failure.
-    with engine.begin() as conn:
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="component.started",
-            payload={"component": registry_component, **stamp},
-        )
-    log.info(
-        "component.started",
-        component=step.component,
-        registry_component=registry_component,
-        run_id=str(run_id),
-    )
-
+    stamp: dict[str, Any] = {}
     started = time.monotonic()
     component_summary: dict[str, Any] | None = None
     try:
+        # The step's opening writes sit inside its error handling: a write
+        # that fails here (an event number that could not be taken, a lost
+        # connection) fails the step through the backstop below, as any
+        # other failure does.
+        with engine.begin() as conn:
+            stamped = _stamped_stage(
+                conn,
+                task_id=task_id,
+                evidence_scope_id=evidence_scope_id,
+                registry_component=registry_component,
+            )
+            stamp = {"stage": stamped} if stamped is not None else {}
+            conn.execute(
+                runs.insert().values(
+                    run_id=run_id,
+                    task_id=task_id,
+                    status="running",
+                    started_at=datetime.now(UTC),
+                    capability_run_id=capability_run_id,
+                )
+            )
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type="run.started",
+                payload={
+                    "component": step.component,
+                    "registry_component": registry_component,
+                    "plan_id": str(plan_id),
+                    "plan_version": plan_version,
+                    # The Langfuse session key, persisted so a DB row joins
+                    # straight to its trace session (None on session-less
+                    # paths, e.g. replay drivers).
+                    "session_id": str(session_id) if session_id is not None else None,
+                    **stamp,
+                },
+            )
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type="plan.compiled",
+                payload=plan_payload,
+            )
+
+        # Lifecycle events deliberately bracket, rather than participate in, the
+        # component transaction. This makes stage.started visible to the live SSE
+        # tail while work is in flight and leaves started->failed coherent if the
+        # component transaction is rolled back before its node can record failure.
+        with engine.begin() as conn:
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type="component.started",
+                payload={"component": registry_component, **stamp},
+            )
+        log.info(
+            "component.started",
+            component=step.component,
+            registry_component=registry_component,
+            run_id=str(run_id),
+        )
+
+        started = time.monotonic()
         # One trace per run: the span opens before the component transaction
-        # and closes after the post-commit summary pass.
+        # and closes after it.
         with tracing.component_span(
             backends.langfuse_client,
             run_id=run_id,
@@ -6222,6 +6233,9 @@ def _run_step_attempt(
                 # A bundle built without the construction paths (tests, stubs):
                 # the in-process queue over this runner's engine.
                 ingest_backends = with_ingest_queue(backends, engine, ingest_mode="in_process")
+            # The step's transaction. Its commit is the step's checkpoint: the
+            # step's results, the attempt's status and ``component.completed``
+            # land together or not at all.
             with engine.begin() as conn:
                 _apply_directive(
                     conn,
@@ -6291,71 +6305,35 @@ def _run_step_attempt(
                         summary=component_summary,
                         root_span=run_span,
                     )
+                if registry_component == "synthesise" and component_summary is not None:
+                    _write_synthesis_summaries(
+                        conn,
+                        task_id=task_id,
+                        run_id=run_id,
+                        capability_run_id=capability_run_id,
+                        backends=backends,
+                        component_summary=component_summary,
+                    )
+                if component_summary is not None:
+                    events.append(
+                        conn,
+                        task_id=task_id,
+                        run_id=run_id,
+                        event_type="component.completed",
+                        payload={
+                            "component": registry_component,
+                            "wall_clock_s": time.monotonic() - started,
+                            **component_summary,
+                            **stamp,
+                        },
+                    )
                 # An option walk cut off while this step ran leaves none of
                 # the step's writes behind: the raise rolls the transaction back.
                 if option_search.child_walk_cut_off_before_commit(
                     conn, task_id=task_id, capability_run_id=capability_run_id
                 ):
                     raise _WalkCutOff
-            if registry_component == "synthesise" and component_summary is not None:
-                try:
-                    # Deliberately outside the component transaction (a summary
-                    # failure must not fail the run) but inside its run span, so
-                    # the summaries trace as the tail of the run, not as root
-                    # traces of their own.
-                    # Bound to the task, the stage and the walk: the
-                    # harness's binding has ended by now, and without this the
-                    # pass's lines reach nobody.
-                    with task_liveness(
-                        task_id, stage="synthesise", run_id=capability_run_id
-                    ):
-                        summary_accounting = write_summaries_after_commit(
-                            engine,
-                            task_id=task_id,
-                            run_id=run_id,
-                            synthesis_backend=(
-                                backends.synthesis
-                                if backends.synthesis is not None
-                                else StubSynthesisBackend()
-                            ),
-                        )
-                    component_usage = component_summary.get("usage_totals")
-                    if isinstance(component_usage, dict):
-                        merged_usage = UsageAccumulator()
-                        merged_usage.add_payload(component_usage)
-                        summary_usage = summary_accounting.get("usage_totals")
-                        if isinstance(summary_usage, dict):
-                            merged_usage.add_payload(summary_usage)
-                        component_summary["usage_totals"] = merged_usage.payload()
-                    component_summary["summary_usage_totals"] = summary_accounting.get(
-                        "usage_totals", UsageAccumulator().payload()
-                    )
-                except Exception as exc:  # noqa: BLE001 - summaries never fail a component
-                    log.warning(
-                        "runner.summaries_degraded",
-                        task_id=str(task_id),
-                        run_id=str(run_id),
-                        error=_bounded_error(exc),
-                        exc_info=True,
-                    )
-        # A successful harness result has committed with the component work;
-        # append its terminal lifecycle event separately so the payload remains
-        # byte-identical to the former node-level append.
         if component_summary is not None:
-            completed_wall_clock_s = time.monotonic() - started
-            with engine.begin() as conn:
-                events.append(
-                    conn,
-                    task_id=task_id,
-                    run_id=run_id,
-                    event_type="component.completed",
-                    payload={
-                        "component": registry_component,
-                        "wall_clock_s": completed_wall_clock_s,
-                        **component_summary,
-                        **stamp,
-                    },
-                )
             log.info(
                 "component.completed",
                 component=step.component,
@@ -6373,6 +6351,7 @@ def _run_step_attempt(
             registry_component=registry_component,
             error="The walk was cut off before this step finished.",
             stamp=stamp,
+            capability_run_id=capability_run_id,
         )
         raise
     except Exception as exc:
@@ -6393,9 +6372,14 @@ def _run_step_attempt(
             registry_component=registry_component,
             error=error,
             stamp=stamp,
+            capability_run_id=capability_run_id,
         )
-        with engine.connect() as conn:
-            log_entries = events.read_for_run(conn, task_id, run_id)
+        try:
+            with engine.connect() as conn:
+                log_entries = events.read_for_run(conn, task_id, run_id)
+        except Exception:  # noqa: BLE001 - the step has failed either way
+            log.warning("runner.failed_step_unread", run_id=str(run_id), exc_info=True)
+            log_entries = []
         headline_counts = _headline_counts(log_entries, registry_component, run_id=run_id)
         usage_totals = _usage_totals(log_entries, registry_component, run_id=run_id)
         _record_component_timing(
@@ -6464,6 +6448,62 @@ def _run_step_attempt(
     )
 
 
+def _write_synthesis_summaries(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    backends: RunnerBackends,
+    component_summary: dict[str, Any],
+) -> None:
+    """Run the synthesise summary pass inside the step's transaction.
+
+    Its summaries and its token usage are written with the step's results, so
+    the step's one commit holds them. The completion payload's
+    ``usage_totals`` gains the pass's usage, and ``summary_usage_totals`` holds
+    the pass's own. A failure of the pass is logged and swallowed: its writes
+    roll back to a savepoint and synthesise still succeeds.
+    """
+    try:
+        # Bound to the task, the stage and the walk: the harness's binding
+        # has ended by now, and without this the pass's lines reach nobody.
+        with (
+            task_liveness(task_id, stage="synthesise", run_id=capability_run_id),
+            conn.begin_nested(),
+        ):
+            summary_accounting = write_summaries(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                synthesis_backend=(
+                    backends.synthesis
+                    if backends.synthesis is not None
+                    else StubSynthesisBackend()
+                ),
+            )
+    except Exception as exc:  # noqa: BLE001 - summaries never fail a component
+        log.warning(
+            "runner.summaries_degraded",
+            task_id=str(task_id),
+            run_id=str(run_id),
+            error=_bounded_error(exc),
+            exc_info=True,
+        )
+        return
+    component_usage = component_summary.get("usage_totals")
+    if isinstance(component_usage, dict):
+        merged_usage = UsageAccumulator()
+        merged_usage.add_payload(component_usage)
+        summary_usage = summary_accounting.get("usage_totals")
+        if isinstance(summary_usage, dict):
+            merged_usage.add_payload(summary_usage)
+        component_summary["usage_totals"] = merged_usage.payload()
+    component_summary["summary_usage_totals"] = summary_accounting.get(
+        "usage_totals", UsageAccumulator().payload()
+    )
+
+
 def _record_component_timing(
     engine: Engine,
     *,
@@ -6484,14 +6524,17 @@ def _record_component_timing(
         "usage_totals": usage_totals,
         "headline_counts": headline_counts,
     }
-    with engine.begin() as conn:
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="component.timing",
-            payload=payload,
-        )
+    try:
+        with engine.begin() as conn:
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type="component.timing",
+                payload=payload,
+            )
+    except Exception:  # noqa: BLE001 - timing never changes how the step ended
+        log.warning("runner.component_timing_unwritten", run_id=str(run_id), exc_info=True)
     log.info(
         "runner.component_usage",
         component=component,
@@ -6548,14 +6591,62 @@ def _record_failure_backstop(
     run_id: uuid.UUID,
     registry_component: str,
     error: str,
+    capability_run_id: uuid.UUID,
     stamp: dict[str, Any] | None = None,
+) -> None:
+    """Record a failed step: its failure events and its attempt's status.
+
+    Never raises: when even this write fails (the database is out of reach),
+    the failure is logged and the step still ends failed in memory, so the
+    walk handles it as any other failed step.
+    """
+    try:
+        _write_failure_backstop(
+            engine,
+            task_id=task_id,
+            run_id=run_id,
+            registry_component=registry_component,
+            error=error,
+            capability_run_id=capability_run_id,
+            stamp=stamp,
+        )
+    except Exception:  # noqa: BLE001 - the step's failure must not escape the step
+        log.warning("runner.failure_backstop_unwritten", run_id=str(run_id), exc_info=True)
+
+
+def _write_failure_backstop(
+    engine: Engine,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    registry_component: str,
+    error: str,
+    capability_run_id: uuid.UUID,
+    stamp: dict[str, Any] | None,
 ) -> None:
     with engine.begin() as conn:
         run_row = conn.execute(
             select(runs.c.status, runs.c.ended_at)
             .where(runs.c.task_id == task_id)
             .where(runs.c.run_id == run_id)
-        ).one()
+        ).one_or_none()
+        if run_row is None:
+            # The step failed before its attempt row was written: write it
+            # now, so the failure events have an attempt to belong to.
+            now = datetime.now(UTC)
+            conn.execute(
+                runs.insert().values(
+                    run_id=run_id,
+                    task_id=task_id,
+                    status="failed",
+                    started_at=now,
+                    ended_at=now,
+                    capability_run_id=capability_run_id,
+                )
+            )
+            run_row = conn.execute(
+                select(runs.c.status, runs.c.ended_at).where(runs.c.run_id == run_id)
+            ).one()
         component_failed_exists = (
             conn.execute(
                 select(event_log.c.event_id)

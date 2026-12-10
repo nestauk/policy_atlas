@@ -9,17 +9,19 @@ Separate from LangGraph execution checkpoints (audit plane ≠ telemetry plane).
 # event_log(run_id, task_id) → runs(run_id, task_id) when run_id is set.
 """
 
+import random
+import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, select
 from sqlalchemy.engine import Connection
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from policy_atlas.core.schema import event_log
+from policy_atlas.core.schema import event_log, task
 
 log = structlog.get_logger()
 
@@ -31,6 +33,40 @@ log = structlog.get_logger()
 #: the same task) and the API: five was too few — measured on the stub
 #: longlist walk, a child's ``run.started`` exhausted it.
 APPEND_ATTEMPTS = 32
+#: The longest random wait, in seconds, before an append reads the sequence
+#: again after a collision. Random, so writers that collided do not read and
+#: collide again in step.
+APPEND_RETRY_WAIT_S = 0.05
+#: Times a whole write transaction is tried by :func:`retry_transaction`.
+TRANSACTION_ATTEMPTS = 5
+#: The longest random wait, in seconds, before the second try of a whole
+#: transaction; each later try may wait up to this much longer again.
+TRANSACTION_RETRY_WAIT_S = 0.5
+
+#: The Postgres channel every event notice is sent on.
+NOTIFY_CHANNEL = "policy_atlas_events"
+#: Events that change a run's status. Their notice also names the task's
+#: owner, so a stream of that person's runs needs no query to route it.
+RUN_STATUS_EVENTS = frozenset(
+    {"run.opened", "run.parked", "run.interrupted", "run.finished", "continuation.claimed"}
+)
+
+_sleep = time.sleep
+_notify = False
+
+
+def configure(*, notify: bool) -> None:
+    """Set whether :func:`append` sends a notice with each event.
+
+    Called once when a process starts (``build_runtime``), from the
+    ``EVENTS_NOTIFY`` setting. Off by default.
+
+    Args:
+        notify: Send a notice (``pg_notify``) on :data:`NOTIFY_CHANNEL` with
+            each appended event.
+    """
+    global _notify
+    _notify = notify
 
 
 def append(
@@ -49,6 +85,8 @@ def append(
     read the same max — the ``(task_id, sequence)`` unique constraint turns
     that into an ``IntegrityError`` we retry, never silent misordering. An
     append that needed retries logs ``event_log.append_retried`` with the count.
+    Each retry first waits a short random time (up to
+    :data:`APPEND_RETRY_WAIT_S`).
 
     Args:
         conn: Open database connection.
@@ -78,17 +116,16 @@ def append(
         ).scalar_one()
         savepoint = conn.begin_nested()
         try:
-            conn.execute(
-                event_log.insert().values(
-                    event_id=event_id,
-                    run_id=run_id,
-                    task_id=task_id,
-                    sequence=current_max + 1,
-                    event_type=event_type,
-                    occurred_at=datetime.now(UTC),
-                    payload=payload,
-                )
+            insert = event_log.insert().values(
+                event_id=event_id,
+                run_id=run_id,
+                task_id=task_id,
+                sequence=current_max + 1,
+                event_type=event_type,
+                occurred_at=datetime.now(UTC),
+                payload=payload,
             )
+            conn.execute(_with_notice(insert, event_type) if _notify else insert)
             savepoint.commit()
             if attempt:
                 log.info(
@@ -102,6 +139,63 @@ def append(
             savepoint.rollback()
             if attempt == APPEND_ATTEMPTS - 1:
                 raise
+            _sleep(random.uniform(0.0, APPEND_RETRY_WAIT_S))
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _with_notice(insert: Any, event_type: str) -> Any:
+    """The insert and its notice as one statement (one round trip to the database).
+
+    The notice carries ids only: the task and the event number, and for a
+    run-status event the task owner's user id. Postgres sends it when the
+    transaction commits, and never when it rolls back.
+    """
+    appended = insert.returning(event_log.c.task_id, event_log.c.sequence).cte("appended")
+    fields: list[Any] = ["task_id", appended.c.task_id, "sequence", appended.c.sequence]
+    if event_type in RUN_STATUS_EVENTS:
+        owner = (
+            select(task.c.owner_user_id)
+            .where(task.c.task_id == appended.c.task_id)
+            .scalar_subquery()
+        )
+        fields += ["user_id", owner]
+    notice = cast(func.json_build_object(*fields), Text)
+    return select(func.pg_notify(NOTIFY_CHANNEL, notice)).select_from(appended)
+
+
+def retry_transaction[T](write: Callable[[], T], *, name: str) -> T:
+    """Run a whole write transaction, trying it again after a database error.
+
+    For a write that must not be lost to a passing failure, such as the end of
+    a run: an event number that stayed taken through every append retry, or a
+    dropped connection. ``write`` opens and commits its own transaction, so a
+    failed try leaves nothing behind. Each try after the first waits a random
+    time that grows with the try number.
+
+    Args:
+        write: Opens, writes and commits one transaction.
+        name: What is written, for the log line.
+
+    Returns:
+        What ``write`` returned.
+
+    Raises:
+        DBAPIError: The last try's database error, after
+            :data:`TRANSACTION_ATTEMPTS` tries.
+    """
+    for attempt in range(1, TRANSACTION_ATTEMPTS + 1):
+        try:
+            return write()
+        except DBAPIError as exc:
+            if attempt == TRANSACTION_ATTEMPTS:
+                raise
+            log.warning(
+                "event_log.transaction_retried",
+                write=name,
+                attempt=attempt,
+                error=type(exc).__name__,
+            )
+            _sleep(random.uniform(0.0, TRANSACTION_RETRY_WAIT_S * attempt))
     raise AssertionError("unreachable")  # pragma: no cover
 
 

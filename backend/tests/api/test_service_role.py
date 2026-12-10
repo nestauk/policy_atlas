@@ -19,8 +19,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import Engine
 
-import policy_atlas.api.app as app_module
 import policy_atlas.api.deps as deps_module
+import policy_atlas.runtime.process as process_module
 from policy_atlas.api import continuation
 from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
@@ -158,7 +158,7 @@ def test_ops_lifespan_does_not_start_api_work(
     executor = MagicMock(spec=ThreadPoolExecutor)
     sweep = MagicMock()
     warning = MagicMock()
-    monkeypatch.setattr(app_module, "ThreadPoolExecutor", executor)
+    monkeypatch.setattr(process_module, "ThreadPoolExecutor", executor)
     monkeypatch.setattr(continuation, "startup_sweep", sweep)
     monkeypatch.setattr(deps_module, "warn_on_partial_live_keys", warning)
 

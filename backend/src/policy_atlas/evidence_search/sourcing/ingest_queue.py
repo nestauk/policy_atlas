@@ -37,6 +37,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy.engine import Connection
 
+from policy_atlas.core import limits
 from policy_atlas.evidence_search.sourcing.ingest_document import (
     DocumentOutcome,
     ingest_document,
@@ -165,13 +166,6 @@ def make_ingest_handler(
 
     return handle
 
-
-#: Threads for the in-process client:
-#: 10, not the parse worker count (4 on
-#: the 2-vCPU production task). Each thread fetches, parses and writes one
-#: document; the parse step is still bounded by ``INGEST_SLOTS`` (the parse
-#: worker count), so only fetching and writing run wider than the cores.
-IN_PROCESS_INGEST_THREADS = 10
 
 
 class LocalQueueClient:
@@ -387,7 +381,7 @@ def build_queue_client(
     *,
     connect: ConnectFactory,
     fetcher: DocumentFetcher,
-    workers: int = IN_PROCESS_INGEST_THREADS,
+    workers: int | None = None,
     queue_url: str | None = None,
     sqs: SqsClient | None = None,
 ) -> QueueClient:
@@ -397,7 +391,8 @@ def build_queue_client(
         mode: ``in_process`` or ``queued``.
         connect: Opens one short transaction that commits on exit (``engine.begin``).
         fetcher: The ``DocumentFetcher`` seam the in-process handler fetches with.
-        workers: Threads for the in-process client.
+        workers: Threads for the in-process client; ``None`` takes the
+            ``ingest_threads`` limit.
         queue_url: The SQS queue URL; required for ``queued``.
         sqs: The SQS client for ``queued`` (a test seam); None builds one.
 
@@ -409,7 +404,11 @@ def build_queue_client(
         ValueError: An unknown mode.
     """
     if mode == "in_process":
-        return LocalQueueClient(make_ingest_handler(fetcher), connect, workers)
+        return LocalQueueClient(
+            make_ingest_handler(fetcher),
+            connect,
+            limits.current().ingest_threads if workers is None else workers,
+        )
     if mode == "queued":
         if not queue_url:
             raise RuntimeError(

@@ -175,11 +175,6 @@ OPTION_SEARCH_TARGET = 10
 #: options and the report-derived ones always run, suggestions fill the rest.
 OPTION_SEARCH_CAP = 15
 
-#: How many option searches run at once (the cross-walk bound's width).
-#: Each child walk holds one database connection, so the width is part of
-#: the connection budget.
-OPTION_SEARCH_WIDTH = 10
-
 #: The suggest step proposes at most this many options, within the cap.
 #: The prompt module's constant is the value; re-exported here beside the
 #: other compile constants.
