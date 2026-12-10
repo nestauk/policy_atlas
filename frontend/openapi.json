@@ -9041,6 +9041,27 @@
             "title": "Reasons",
             "type": "array"
           },
+          "section_key": {
+            "anyOf": [
+              {
+                "enum": [
+                  "summary",
+                  "pathways",
+                  "how_it_could_fail",
+                  "tests",
+                  "found_routes",
+                  "supporting_activities",
+                  "assumptions"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which section of the theory-of-change report. Required for the target type ``toc_section``. Absent for each other output.",
+            "title": "Section Key"
+          },
           "surface": {
             "enum": [
               "report_claim_sidebar",
@@ -9055,7 +9076,7 @@
             "type": "string"
           },
           "target_id": {
-            "description": "The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, or a source id (``task_source_snapshot_id``).",
+            "description": "The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, a source id (``task_source_snapshot_id``), or the task id for a section of a theory-of-change report.",
             "format": "uuid",
             "title": "Target Id",
             "type": "string"
@@ -9068,7 +9089,8 @@
               "finding",
               "toc_link",
               "assessment",
-              "source"
+              "source",
+              "toc_section"
             ],
             "title": "Target Type",
             "type": "string"
@@ -15949,6 +15971,17 @@
             ],
             "title": "Verdict Reason"
           },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
           "whole_programme": {
             "anyOf": [
               {
@@ -16896,7 +16929,7 @@
       },
       "UserProfileIn": {
         "additionalProperties": false,
-        "description": "Inbound body for ``PUT /api/v1/me/profile``.\n\nThe first three questions (the workplace, the role and the uses) are\nrequired. ``profession`` and ``panel_opt_in`` are optional.",
+        "description": "Inbound body for ``PUT /api/v1/me/profile``.\n\nThe first three questions (the workplace, the role and the uses) are\nrequired. ``jobs_other``, ``profession`` and ``panel_opt_in`` are optional.",
         "properties": {
           "department": {
             "description": "Where the user works, as typed. Free text.",
@@ -16926,6 +16959,19 @@
             "title": "Jobs",
             "type": "array"
           },
+          "jobs_other": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the user typed for the use ``other``. Free text. Optional.",
+            "title": "Jobs Other"
+          },
           "panel_opt_in": {
             "anyOf": [
               {
@@ -16941,6 +16987,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "none",
                   "operational_delivery",
                   "policy",
                   "actuary",
@@ -16981,7 +17028,7 @@
                 "type": "null"
               }
             ],
-            "description": "The user's government profession, if any. Optional.",
+            "description": "The user's government profession. ``none`` is the answer \"No profession\". Null: no answer. Optional.",
             "title": "Profession"
           },
           "role": {
@@ -17051,6 +17098,17 @@
             ],
             "title": "Jobs"
           },
+          "jobs_other": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobs Other"
+          },
           "panel_opt_in": {
             "anyOf": [
               {
@@ -17066,6 +17124,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "none",
                   "operational_delivery",
                   "policy",
                   "actuary",
@@ -18174,7 +18233,7 @@
         ]
       },
       "put": {
-        "description": "Complete the caller's profile, or edit a completed one.\n\n``completed_at`` keeps the time of the first completion. A later edit\nreplaces the answers and leaves that time unchanged.\n\nThe profile is mirrored to PostHog person properties: ``jobs`` and\n``source``. Each holds codes. The workplace (``department``) and the\n``role`` hold typed text and are not sent.\n\nArgs:\n    payload: The validated answers.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    conn: Open database connection.\n\nReturns:\n    The stored profile.",
+        "description": "Complete the caller's profile, or edit a completed one.\n\n``completed_at`` keeps the time of the first completion. A later edit\nreplaces the answers and leaves that time unchanged.\n\nThe profile is mirrored to PostHog person properties: ``jobs`` and\n``source``. Each holds codes. The workplace (``department``), the ``role``\nand the typed use (``jobs_other``) hold typed text and are not sent.\n\nArgs:\n    payload: The validated answers.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    conn: Open database connection.\n\nReturns:\n    The stored profile.",
         "operationId": "save_profile_api_v1_me_profile_put",
         "requestBody": {
           "content": {

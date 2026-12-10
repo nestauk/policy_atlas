@@ -147,6 +147,7 @@ from policy_atlas.theory_of_change.review import (
     edits_since_review,
     latest_report,
     report_stale,
+    report_version,
     reviewing,
     run_review,
 )
@@ -211,6 +212,7 @@ def _report(conn: Connection, task_id: uuid.UUID) -> TocReportOut | None:
         return None
     out = report_out(report)
     out.stale = report_stale(conn, task_id)
+    out.version = report_version(report)
     return out
 
 

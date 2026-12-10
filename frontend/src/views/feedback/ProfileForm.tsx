@@ -3,10 +3,11 @@
  *
  * Five questions. Three are required: where the user works (typed text), the
  * user's role, and the uses of Policy Atlas (one or more). The government
- * profession and the research panel are optional. The same form edits a
+ * profession and the research panel are optional. The use "Something else"
+ * opens an optional box for the user's own words. The same form edits a
  * completed profile from the account menu.
  */
-import { useId, useState, type FormEvent } from "react";
+import { Fragment, useId, useState, type FormEvent } from "react";
 
 import { useSaveProfile, type UserProfile } from "../../api/feedback";
 import {
@@ -21,16 +22,9 @@ import { Select, type SelectOption } from "../../ui/brand/Select";
 import { ChoiceChip } from "../../ui/feedback/ChoiceChip";
 
 const JOBS = Object.keys(JOB_LABELS) as ProfileJob[];
-/** The value of the choice that removes the profession. */
-const NO_PROFESSION = "__none__";
-const PROFESSION_OPTIONS: SelectOption<ProfileProfession | typeof NO_PROFESSION>[] = [
-  { value: NO_PROFESSION, label: "No profession" },
-  ...(Object.keys(PROFESSION_LABELS) as ProfileProfession[]).map((value) => ({
-    value,
-    label: PROFESSION_LABELS[value],
-    sub: professionType(value),
-  })),
-];
+const PROFESSION_OPTIONS: SelectOption<ProfileProfession>[] = (
+  Object.keys(PROFESSION_LABELS) as ProfileProfession[]
+).map((value) => ({ value, label: PROFESSION_LABELS[value], sub: professionType(value) }));
 /** The API's limit for a typed answer (`PROFILE_TEXT_MAX` in the contract). */
 const TEXT_MAX = 200;
 
@@ -164,6 +158,8 @@ export function ProfileForm({
     profile?.profession ?? null,
   );
   const [jobs, setJobs] = useState<ProfileJob[]>(profile?.jobs ?? []);
+  const [jobsOther, setJobsOther] = useState(profile?.jobs_other ?? "");
+  const jobsOtherId = useId();
   const [panelOptIn, setPanelOptIn] = useState<boolean | null>(profile?.panel_opt_in ?? null);
   const [attempted, setAttempted] = useState(false);
 
@@ -181,6 +177,8 @@ export function ProfileForm({
         department: department.trim(),
         role: role.trim(),
         jobs,
+        // The typed use goes only with "Something else".
+        jobs_other: jobs.includes("other") ? jobsOther.trim() || null : null,
         profession,
         panel_opt_in: panelOptIn,
       },
@@ -211,7 +209,7 @@ export function ProfileForm({
         optional
         value={profession ?? ""}
         options={PROFESSION_OPTIONS}
-        onChange={(value) => setProfession(value === NO_PROFESSION ? null : value)}
+        onChange={setProfession}
         placeholder="Select a profession"
       />
 
@@ -221,10 +219,8 @@ export function ProfileForm({
         </legend>
         <div className="mt-3 flex flex-col">
           {JOBS.map((value) => (
-            <label
-              key={value}
-              className="flex min-h-11 cursor-pointer items-center gap-3 text-body text-navy"
-            >
+            <Fragment key={value}>
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-body text-navy">
               <input
                 type="checkbox"
                 checked={jobs.includes(value)}
@@ -239,6 +235,23 @@ export function ProfileForm({
               />
               {JOB_LABELS[value]}
             </label>
+            {value === "other" && jobs.includes("other") && (
+              <div className="mb-2 ml-7">
+                <label htmlFor={jobsOtherId} className="text-meta text-navy">
+                  What else will you use it for?{" "}
+                  <span className="text-grey">(optional)</span>
+                </label>
+                <input
+                  id={jobsOtherId}
+                  type="text"
+                  value={jobsOther}
+                  maxLength={TEXT_MAX}
+                  onChange={(event) => setJobsOther(event.target.value)}
+                  className={`mt-1.5 ${FIELD_CLASS}`}
+                />
+              </div>
+            )}
+            </Fragment>
           ))}
         </div>
         {attempted && jobsMissing && (

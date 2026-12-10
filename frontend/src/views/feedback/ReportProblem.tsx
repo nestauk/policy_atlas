@@ -1,8 +1,8 @@
 /**
  * "Report a problem" (in-app feedback, element E).
  *
- * A link in the footer of every signed-in page, as on GOV.UK. It opens the
- * one modal of the feedback work. The report goes to the Policy Atlas team with the run,
+ * A warning-sign button in the header of every signed-in page, beside the
+ * account button. It opens the one modal of the feedback work. The report goes to the Policy Atlas team with the run,
  * the page and the browser attached.
  */
 import { useId, useState, type FormEvent } from "react";
@@ -13,6 +13,8 @@ import type { components } from "../../api/gen/types";
 import { useMe } from "../../api/queries";
 import { Button } from "../../ui/brand/Button";
 import { Checkbox } from "../../ui/brand/Checkbox";
+import { cn } from "../../ui/brand/cn";
+import { iconButtonClass } from "../../ui/brand/icons";
 import { Sheet, SheetContent } from "../../ui/radix/Sheet";
 
 type Task = components["schemas"]["TaskOut"];
@@ -49,19 +51,38 @@ export function attachedContext(task: Task | undefined, page: string, now: Date)
 }
 
 /**
- * The footer link and its modal.
+ * The header button and its modal.
  *
  * Args:
  *   task: The open task, or undefined on a page with no task (the report is
  *     then stored with no run).
- *   className: The look of the link: the footer gives its own link style.
  */
-export function ReportProblem({ task, className }: { task: Task | undefined; className?: string }) {
+export function ReportProblem({ task }: { task: Task | undefined }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={className}>
-        Report a problem
+      <button
+        type="button"
+        aria-label="Report a problem"
+        title="Report a problem"
+        onClick={() => setOpen(true)}
+        className={cn(iconButtonClass("chrome"), "text-navy hover:text-navy")}
+      >
+        {/* A warning sign, drawn as the account button's glyph is. */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className="h-6 w-6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+        </svg>
       </button>
       {open && (
         <Sheet open onOpenChange={(next) => !next && setOpen(false)}>

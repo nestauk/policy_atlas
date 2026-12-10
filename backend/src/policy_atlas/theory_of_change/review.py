@@ -9,14 +9,16 @@ Agent says how many there are and where to find them.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
 from sqlalchemy import func, select
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, Row
 
+from policy_atlas.core.hashing import content_hash
 from policy_atlas.core.schema import event_log, runs, toc_proposal
 from policy_atlas.runtime.capability_registry import (
     THEORY_OF_CHANGE,
@@ -122,18 +124,45 @@ def _theory(conn: Connection, task_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
-def latest_report(conn: Connection, task_id: uuid.UUID) -> dict[str, Any] | None:
-    """The latest check's narrative report, from its step payload, or ``None``."""
-    payload = conn.execute(
-        select(event_log.c.payload)
+def latest_report_event(conn: Connection, task_id: uuid.UUID) -> Row[Any] | None:
+    """Return the event that holds the latest check's narrative report.
+
+    Args:
+        conn: Open database connection.
+        task_id: The theory-of-change task.
+
+    Returns:
+        A row with the step ``payload`` and the ``run_id`` of the step that
+        wrote the report, or ``None`` when no check has written one.
+    """
+    return conn.execute(
+        select(event_log.c.payload, event_log.c.run_id)
         .where(event_log.c.task_id == task_id)
         .where(event_log.c.event_type == "component.completed")
         .where(event_log.c.payload["component"].astext == "toc_report")
         .order_by(event_log.c.sequence.desc())
         .limit(1)
-    ).scalar_one_or_none()
+    ).first()
+
+
+def latest_report(conn: Connection, task_id: uuid.UUID) -> dict[str, Any] | None:
+    """The latest check's narrative report, from its step payload, or ``None``."""
+    event = latest_report_event(conn, task_id)
+    payload = event.payload if event is not None else None
     report = payload.get("report") if isinstance(payload, dict) else None
     return report if isinstance(report, dict) else None
+
+
+def report_version(report: dict[str, Any]) -> str:
+    """Return a short hash of a stored report, to tell one report from the next.
+
+    Args:
+        report: The stored report.
+
+    Returns:
+        The first 16 hex characters of the hash of the report's JSON text.
+    """
+    return content_hash(json.dumps(report, sort_keys=True, ensure_ascii=False))[:16]
 
 
 #: The ``toc.changed`` steps a reader makes: an edit (content, evidence or a

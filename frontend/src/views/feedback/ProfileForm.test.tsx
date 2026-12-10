@@ -53,6 +53,7 @@ describe("ProfileForm", () => {
       department: "Nesta",
       role: "Data scientist",
       jobs: ["j3", "j1"],
+      jobs_other: null,
       profession: "digital_and_data",
       panel_opt_in: true,
     });
@@ -122,7 +123,22 @@ describe("ProfileForm", () => {
     expect(screen.getByRole("button", { name: "Not now" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("can remove a profession", async () => {
+  it("offers a box for the user's own words with Something else, and saves them", async () => {
+    const user = userEvent.setup();
+    render(<ProfileForm submitLabel="Save" profile={{ department: "Nesta", role: "Analyst", jobs: ["j1"] }} />);
+
+    expect(screen.queryByLabelText(/What else will you use it for/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Something else" }));
+    await user.type(screen.getByLabelText(/What else will you use it for/), " Teach a course ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(saveState.mutate.mock.calls[0][0]).toMatchObject({
+      jobs: ["j1", "other"],
+      jobs_other: "Teach a course",
+    });
+  });
+
+  it("keeps No profession as the chosen answer and saves it", async () => {
     const user = userEvent.setup();
     render(
       <ProfileForm
@@ -132,11 +148,14 @@ describe("ProfileForm", () => {
     );
 
     await pick(user, "Do you belong to a government profession?", "No profession");
+    expect(
+      screen.getByRole("combobox", { name: "Do you belong to a government profession?" }),
+    ).toHaveTextContent("No profession");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(saveState.mutate.mock.calls[0][0]).toMatchObject({
       department: "Nesta",
-      profession: null,
+      profession: "none",
     });
   });
 });

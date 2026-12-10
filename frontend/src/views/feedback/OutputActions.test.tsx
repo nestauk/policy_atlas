@@ -67,6 +67,20 @@ describe("OutputActions", () => {
     expect(track.mock.calls).toEqual([["output_copied", { task_id: "task-1", output_type: "claim" }]]);
   });
 
+  it("scrolls the note box into view after a thumbs-down", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.spyOn(window.HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    renderRow();
+
+    await user.click(screen.getByRole("button", { name: "Good claim" }));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Bad claim" }));
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toContainElement(screen.getByLabelText(/Tell us more/));
+    scrollIntoView.mockRestore();
+  });
+
   it("saves a thumb on the first click, then the optional note", async () => {
     const user = userEvent.setup();
     renderRow();
