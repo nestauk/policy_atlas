@@ -310,3 +310,17 @@ def test_with_no_limit_set_a_call_takes_no_place() -> None:
     limits.install(limits.Limits())
     assert limits.model_limiter("fast") is None
     assert tracing.traced_attempts(None, name="t", step="screen_abstract", call=lambda: 1) == 1
+
+
+def test_process_slots_count_each_call_against_its_task() -> None:
+    limits.install(limits.Limits(classify_slots=2))
+    try:
+        shared = limits.slots("classify")
+        task_id = uuid.uuid4()
+        with liveness.task_liveness(task_id), shared:
+            with shared._cv:
+                assert dict(shared._held) == {task_id: 1}
+            assert shared.free == 1
+        assert shared.free == 2
+    finally:
+        limits.install(limits.Limits())

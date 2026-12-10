@@ -292,7 +292,40 @@ def model_place(tier: Tier | None, task: Hashable) -> Iterator[None]:
             _holding.reset(token)
 
 SlotKind = Literal["read", "classify", "ingest"]
-_slots: dict[tuple[SlotKind, int], threading.BoundedSemaphore] = {}
+
+
+class TaskSlots(FairLimiter):
+    """A :class:`FairLimiter` used as ``with slots:``, counted against the current task.
+
+    The task is the one bound for the thread's work (``liveness.task_liveness``).
+    """
+
+    def __init__(self, places: int) -> None:
+        super().__init__(places)
+        self._entered = threading.local()
+
+    @property
+    def free(self) -> int:
+        """Places free now."""
+        with self._cv:
+            return self._places - self._in_flight
+
+    def __enter__(self) -> None:
+        # Imported here: liveness is a large module most limit readers never need.
+        from policy_atlas.core import liveness
+
+        held = self.slot(liveness.current_task_id())
+        held.__enter__()
+        stack = getattr(self._entered, "stack", None)
+        if stack is None:
+            stack = self._entered.stack = []
+        stack.append(held)
+
+    def __exit__(self, *exc: object) -> None:
+        self._entered.stack.pop().__exit__(None, None, None)
+
+
+_slots: dict[tuple[SlotKind, int], TaskSlots] = {}
 _slots_lock = threading.Lock()
 
 
@@ -320,19 +353,20 @@ def install(limits: Limits) -> None:
         _model_limiters.clear()
 
 
-def slots(kind: SlotKind) -> threading.BoundedSemaphore:
+def slots(kind: SlotKind) -> TaskSlots:
     """Return the shared slots of one kind, sized from :func:`current`.
 
     A caller holds one slot around each call (``with slots("classify"):``),
-    so every walk in the process shares one budget of each kind.
+    so every walk in the process shares one budget of each kind, served fairly
+    between tasks (:class:`FairLimiter`).
 
     Args:
         kind: ``read`` (first reads), ``classify`` (classification calls) or
             ``ingest`` (parse jobs).
 
     Returns:
-        The semaphore (a counter of free slots) for that kind and size. The
-        same size always gives the same semaphore.
+        The slots for that kind and size. The same size always gives the same
+        slots.
     """
     size = {
         "read": _current.read_slots,
@@ -340,7 +374,7 @@ def slots(kind: SlotKind) -> threading.BoundedSemaphore:
         "ingest": _current.ingest_slots,
     }[kind]
     with _slots_lock:
-        semaphore = _slots.get((kind, size))
-        if semaphore is None:
-            semaphore = _slots[(kind, size)] = threading.BoundedSemaphore(size)
-        return semaphore
+        shared = _slots.get((kind, size))
+        if shared is None:
+            shared = _slots[(kind, size)] = TaskSlots(size)
+        return shared

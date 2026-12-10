@@ -7,6 +7,7 @@ its own records and the stub reads backend, then reads the stored rows.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
@@ -690,15 +691,12 @@ def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
         args=(engine, tmp_path, _Analysts(answers={"option_screen": screen})),
     )
     read_slots = limits.slots("read")
-    for _ in range(FIRST_READ_WIDTH):
-        read_slots.acquire()
-    try:
+    with contextlib.ExitStack() as every_slot:
+        for _ in range(FIRST_READ_WIDTH):
+            every_slot.enter_context(read_slots.slot(None))
         walk.start()
         assert screened.wait(timeout=120)
-    finally:
-        for _ in range(FIRST_READ_WIDTH):
-            read_slots.release()
-        walk.join(timeout=300)
+    walk.join(timeout=300)
     assert not walk.is_alive()
 
 
