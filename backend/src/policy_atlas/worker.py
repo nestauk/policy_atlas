@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     otel.configure()
     # Imported here: the health check needs none of the walk machinery.
+    from policy_atlas.core import tracing
     from policy_atlas.runtime.process import build_runtime, build_worker
 
     settings = load_worker_settings()
@@ -100,8 +101,13 @@ def main(argv: list[str] | None = None) -> int:
     log.info("worker.ready", worker_id=str(worker.worker_id), release=settings.release)
     stop.wait()
     log.info("worker.stopping", worker_id=str(worker.worker_id))
-    worker.stop()
-    runtime.executor.shutdown(wait=True)
+    # The runs it holds stop at their step end and go back to the queue; one
+    # still in its step after the wait is taken over by another worker.
+    worker.shutdown()
+    runtime.executor.shutdown(wait=False)
+    langfuse_client = tracing.get_langfuse()
+    if langfuse_client is not None:
+        langfuse_client.shutdown()
     runtime.engine.dispose()
     return 0
 

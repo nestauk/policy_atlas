@@ -611,7 +611,30 @@ service, keeps each between a smallest and a largest count from config
 A worker that holds runs turns on ECS task protection (a flag that stops ECS
 from stopping that task), so scaling in removes only idle workers, and a deploy
 leaves an old worker running until it has finished or its drain time
-(`drain_seconds`: 1,800 s production, 300 s staging) is up.
+(`drain_seconds`: 1,800 s production, 300 s staging) is up. As built, in the app:
+
+- **Protection.** A worker holding at least one run asks the ECS agent on its
+  own host for 15 minutes of protection and asks again every 5 minutes; when it
+  holds none, it turns protection off. A failed or refused call is logged
+  (`worker.protection_failed`, `worker.protection_refused`) and tried again 10 s
+  later; it never stops the worker. Only the worker service does this (the API
+  never protects itself), and only where ECS sets `ECS_AGENT_URI`.
+- **Drain.** Every 10 s a worker looks at the other workers' rows. When a worker
+  of a newer release is alive, it takes no new run, marks its own row
+  `draining`, and protects itself no longer than the drain time. When the drain
+  time is up it tells its runs to stop at their step end; each goes back to the
+  queue whole (with `run_resume` on) and a new worker goes on from its last
+  finished step. If the newer release has gone for 60 s (a rollback), the old
+  worker takes runs again.
+- **Stop signal** (ECS sends it when protection has ended, at scale-in of an
+  idle worker, or at a full-stop deploy). The process takes no new run, tells
+  its runs to stop at their step end and waits up to 90 s for them, then stops.
+  A run still inside its step then is given up with the process: another worker
+  takes it at once and repeats that step (with `run_resume` off it ends
+  `interrupted`). ECS kills the container 120 s after the signal.
+- **API** (worker mode `in_process`): the same stop at a step end when the web
+  server stops. The server has 100 s to close its connections
+  (`--timeout-graceful-shutdown 100`), inside the 120 s stop time.
 
 **Which path a deploy takes.** Every Alembic migration file states, as a
 module-level line, whether the release *before* it can run on the schema it
@@ -664,7 +687,8 @@ changes):
 1. `python -m policy_atlas.ops.deploy_stop --wait <drain_seconds>` in a one-off
    task: it sets "no claims" (no worker takes a new run), tells every active run
    to stop at its next step end, and waits up to the drain time. A stopped run
-   is queued again with its state kept.
+   is queued again with its state kept (with `run_resume` off it ends
+   `interrupted`).
 2. Both autoscaling ranges to 0, ops to 0; wait until no task of the three is
    left (each task's own status is read: a stopping task no longer shows in
    the running count).
@@ -1036,8 +1060,9 @@ calls it with one of two jobs, and never retries a failed call:
   row the run queue reads, and publishes `WeightedTokensDay` and
   `TokenDayAgeSeconds`.
 - `{"job": "prune_snapshots"}` at 03:30 London time: it deletes stored full
-  texts that no task has linked to for 90 days (what
-  `scripts/prune_unlinked_snapshots.py --apply` did by hand).
+  texts that no task has linked to for 90 days (by hand, from `backend/`:
+  `uv run python -m policy_atlas.ops.prune_snapshots --apply`, with
+  `DATABASE_URL` set; without `--apply` it only counts).
 
 Its logs are in `/policy_atlas_v3/scheduled`. To run a job by hand:
 `aws lambda invoke --function-name policy-atlas-v3-scheduled --payload '{"job": "token_day"}' --cli-binary-format raw-in-base64-out out.json`.

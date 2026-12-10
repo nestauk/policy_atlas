@@ -36,6 +36,8 @@ API_ENVIRONMENT_NAMES = {
     "DRAIN_SECONDS",
     "RUN_RESUME",
     "EVENTS_NOTIFY",
+    "TOKEN_DAY_CAP",
+    "TOKEN_DAY_SHARE",
     "METRICS_NAMESPACE",
     "METRICS_ENVIRONMENT",
     # The limits block of the config: every key staging sets (not INGEST_SLOTS,
@@ -140,6 +142,8 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["DRAIN_SECONDS"] == "300"
     assert environment["RUN_RESUME"] == "0"
     assert environment["EVENTS_NOTIFY"] == "0"
+    assert environment["TOKEN_DAY_CAP"] == "600000000"
+    assert environment["TOKEN_DAY_SHARE"] == "0.85"
     assert environment["METRICS_NAMESPACE"] == "PolicyAtlas"
     assert environment["METRICS_ENVIRONMENT"] == "staging"
     assert environment["READ_SLOTS"] == "6"
@@ -153,6 +157,22 @@ def test_only_the_limits_present_in_config_reach_the_containers():
     assert "INGEST_SLOTS" not in _environment("policy-atlas-v3-worker", PROD_APP_TEMPLATE)
 
 
+def test_each_environment_passes_its_own_token_cap_to_the_api_and_the_workers():
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        production = _environment(family, PROD_APP_TEMPLATE)
+        assert (production["TOKEN_DAY_CAP"], production["TOKEN_DAY_SHARE"]) == (
+            "310000000", "0.85",
+        )
+
+
+# Each tier's widest single call site (backend core/limits.py WIDEST_CALL_SITE):
+# a model-call limit is never set under it.
+WIDEST_CALL_SITE = {
+    "model_calls_fast": 48, "model_calls_standard": 16,
+    "model_calls_frontier": 16, "model_calls_embed": 8,
+}
+
+
 def test_staging_limits_are_half_of_production_never_under_the_floor():
     environments = json.loads((REPO_ROOT / "infra" / "pa_config.json").read_text())
     staging, production = (
@@ -163,7 +183,7 @@ def test_staging_limits_are_half_of_production_never_under_the_floor():
         if name.endswith("_s"):
             assert staging[name] == value, name
         else:
-            floor = 1 if name == "ingest_threads" else 4
+            floor = WIDEST_CALL_SITE.get(name, 1 if name == "ingest_threads" else 4)
             assert staging[name] == max(value // 2, floor), name
 
 

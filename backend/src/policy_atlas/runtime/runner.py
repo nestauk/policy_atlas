@@ -1477,6 +1477,10 @@ def _run_plan_impl(
         # A run a deploy stops leaves the runner without an end of its own:
         # the worker that holds it decides what becomes of it.
         if parent_capability_run_id is not None:
+            # A child whose run its worker gives back leaves its row as it is:
+            # the next worker takes it as found.
+            if stops.run_handed_back(engine):
+                raise stops.WalkStopped(stops.DEPLOY)
             stopped = option_search.walk_cut_off(
                 engine, task_id=task_id, capability_run_id=capability_run_id
             )
@@ -2038,9 +2042,13 @@ def run_plan(
                 capability_run_id=capability_run_id,
             )
         except stops.WalkStopped as stopped:
-            if stopped.reason == stops.DEPLOY and parent_capability_run_id is None:
-                # A deploy stop leaves the walk's end to the worker that holds it.
-                _leave_walk(engine, task_id=task_id, walk_id=park_context.get("capability_run_id"))
+            if stopped.reason == stops.DEPLOY:
+                # A deploy stop leaves the walk's end to the worker that holds the
+                # run, and its children as they are: the next worker takes them
+                # as found.
+                walk_id = park_context.get("capability_run_id")
+                if walk_id is not None:
+                    tick_hub.end_run(task_id, walk_id)
                 raise
             # A cancel (a join that saw the flag, or a step whose walk was cut
             # off) ends as the before-step check does.

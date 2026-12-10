@@ -70,6 +70,10 @@ LIMIT_SETTINGS = {
     "option_search_width", "toc_item_width", "assess_width",
     "option_search_join_timeout_s", "toc_join_floor_s", "toc_join_round_s",
     "assess_walk_limit_s", "assess_wait_ceiling_s",
+    # Model calls in flight across the deployment, by model tier. No value
+    # until the load test measures them: unset, the app sets no limit. Each
+    # must be at least the tier's widest call site (backend core/limits.py).
+    "model_calls_fast", "model_calls_standard", "model_calls_frontier", "model_calls_embed",
 }
 # The workers scale on one metric the app publishes (as an Embedded Metric
 # Format log line): runs queued or running, divided by the live workers.
@@ -390,6 +394,11 @@ class PolicyAtlasStack(Stack):
             # database (on) or read the table on a short timer (off).
             "RUN_RESUME": "1" if pa_app_config["run_resume"] else "0",
             "EVENTS_NOTIFY": "1" if pa_app_config["events_notify"] else "0",
+            # The account's daily cap of weighted model tokens, and the share
+            # of it above which no new run starts (the alarm fires at the same
+            # share). The scheduled function writes the day's figure.
+            "TOKEN_DAY_CAP": str(pa_app_config["token_day"]["daily_cap"]),
+            "TOKEN_DAY_SHARE": str(pa_app_config["token_day"]["alarm_share"]),
             # Where the app publishes the workers' scaling metric.
             "METRICS_NAMESPACE": SCALING_METRIC_NAMESPACE,
             "METRICS_ENVIRONMENT": metrics_environment,

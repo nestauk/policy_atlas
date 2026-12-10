@@ -398,16 +398,14 @@ def test_a_cancelled_run_starts_no_follow_on_and_an_unattended_plan_stays(
             delete_task_data(conn, task_id)
 
 
-def test_a_run_a_deploy_hands_back_with_a_pause_snapshot_waits_again_and_the_claim_clears_its_flag(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch
+def test_a_run_a_deploy_hands_back_waits_again_and_the_claim_clears_its_flag(
+    engine: Engine,
 ) -> None:
     """Resume on: the run goes back to ``queued``; the next claim clears ``deploy`` and
     raises the fence, and does not count a crash resume."""
-    from policy_atlas.api import continuation
     from policy_atlas.api.run_queue import release_for_deploy
     from policy_atlas.runtime import fencing
 
-    monkeypatch.setattr(continuation, "has_pause_snapshot", lambda *_a, **_k: True)
     task_id, walk_id = _owned_task_with_queued_run(engine, f"owner-{uuid.uuid4()}")
     holders = [
         Worker(engine, WorkerConfig(cap=1, ceiling=100), execute=lambda _w, _c: None,

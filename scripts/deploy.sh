@@ -1100,7 +1100,9 @@ publish_frontend() {
     (
         cd "$REPO_ROOT/frontend"
         pnpm install --frozen-lockfile
-        pnpm build
+        # The bundle carries the release the backend images carry (RELEASE),
+        # so a tab sees a newer X-Release header and reloads itself.
+        VITE_RELEASE="$RELEASE" pnpm build
     )
 
     # Publish without --delete first: an edge still serving the previous cached

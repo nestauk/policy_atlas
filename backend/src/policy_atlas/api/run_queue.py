@@ -496,57 +496,50 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
     wake()
 
 
-#: ``queue_payload`` key: the run was handed back by a deploy and carries on
-#: from its pause snapshot when it is claimed again.
+#: ``queue_payload`` key: the run was handed back by a deploy and goes on from
+#: its last finished step when it is claimed again.
 RESUME_KEY = "resume"
 
 
 def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> None:
     """Hand back a run a deploy stopped at a step end; the one place that decides its fate.
 
-    Until a walk's state is stored at each step end, only a run that can carry
-    on from a pause snapshot goes back to ``queued`` (with resume on), to be
-    continued from that pause when it is claimed again. Any other run ends
-    ``interrupted`` with every walk under it, as a lost run does with resume
-    off.
+    With resume on, the run goes back to ``queued``, whole: its stored state
+    and its child walks stay as they are, and the worker that claims it next
+    goes on from its last finished step and takes its children as it finds
+    them (:func:`resume_lost_run`). No failure is shown. With resume off it
+    ends ``interrupted`` with every walk under it, as a lost run does.
 
     Args:
         engine: Database engine.
         claim: The claim of the stopped run.
         run_resume: The ``RUN_RESUME`` setting.
     """
-    from policy_atlas.api import continuation
+    if not run_resume:
+        _interrupt_tree(engine, claim)
+        return
 
-    if run_resume:
-        with engine.connect() as conn:
-            parked = continuation.has_pause_snapshot(
-                conn, task_id=claim.task_id, capability_run_id=claim.capability_run_id
-            )
-        if parked:
+    def requeue(conn: Connection) -> None:
+        task_lock(conn, claim.task_id)
+        # The event first, the run's row last: a child step still ending
+        # appends its event and then checks the run's row, so the other
+        # order could deadlock with it.
+        events.append(
+            conn,
+            task_id=claim.task_id,
+            run_id=None,
+            event_type="run.queued",
+            payload={"capability_run_id": str(claim.capability_run_id), "status": "queued"},
+        )
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.capability_run_id == claim.capability_run_id)
+            .where(capability_run.c.status == "running")
+            .values(status="queued", queue_payload={**claim.queue_payload, RESUME_KEY: True})
+        )
 
-            def requeue(conn: Connection) -> None:
-                task_lock(conn, claim.task_id)
-                conn.execute(
-                    update(capability_run)
-                    .where(capability_run.c.capability_run_id == claim.capability_run_id)
-                    .where(capability_run.c.status == "running")
-                    .values(
-                        status="queued",
-                        queue_payload={**claim.queue_payload, RESUME_KEY: True},
-                    )
-                )
-                events.append(
-                    conn,
-                    task_id=claim.task_id,
-                    run_id=None,
-                    event_type="run.queued",
-                    payload={"capability_run_id": str(claim.capability_run_id), "status": "queued"},
-                )
-
-            fencing.fenced_write(engine, requeue, name="run.requeued")
-            log.info("run.released_for_deploy", capability_run_id=str(claim.capability_run_id))
-            return
-    _interrupt_tree(engine, claim)
+    fencing.fenced_write(engine, requeue, name="run.requeued")
+    log.info("run.released_for_deploy", capability_run_id=str(claim.capability_run_id))
 
 
 def _interrupt_tree(

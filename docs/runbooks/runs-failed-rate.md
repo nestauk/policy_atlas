@@ -32,8 +32,10 @@ run inside the API, the web server (the setting `worker_mode: in_process`).
 ## Likely causes and what to do
 
 1. **A deploy stopped runs** (mostly `interrupted`). Check the time against the last
-   deploy. When resume is on, a worker continues a stopped run from its last finished step
-   (at most 3 times), so a deploy should not end runs. When resume is off, a deploy ends
+   deploy. When resume is on (`run_resume` in `infra/pa_config.json`), a run that a deploy
+   stops at the end of a step goes back to the queue and another worker continues it from
+   that step, so a deploy should not end runs. A run whose process was stopped in the
+   middle of a step is continued too, at most 3 times. When resume is off, a deploy ends
    the runs in progress. Nothing to fix if it matches a deploy; users can start the run
    again.
 2. **A provider fails or throttles us** (mostly `failed`). Errors name Bedrock, OpenAlex

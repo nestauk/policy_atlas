@@ -463,7 +463,15 @@ def _run_child(
                 unattended=unattended,
                 resume_from=resume_from,
             )
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, stops.WalkStopped) and exc.reason == stops.DEPLOY:
+            # The run is being given back: the row stays for the next worker.
+            log.info(
+                "option_search.child_left_for_deploy",
+                task_id=str(task_id),
+                capability_run_id=str(capability_run_id),
+            )
+            return
         # A raise outside the runner's own handling would leave the child
         # ``running`` forever and hold the join to its timeout.
         log.exception(
@@ -1043,6 +1051,8 @@ def join_option_searches(
     _stop_progress_poll(parent_id)
     while True:
         stop = stops.reason(engine, capability_run_id=parent_id)
+        if stop is None and stops.run_handed_back(engine):
+            stop = stops.DEPLOY
         if stop is not None:
             log.info(
                 "option_search.join_stopped",
