@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api import continuation
+from policy_atlas.api import continuation, model_jobs
 from policy_atlas.api.continuation import (
     AlreadyAnsweredError,
     InvalidResponseError,
@@ -21,7 +21,12 @@ from policy_atlas.api.continuation import (
     record_claim,
 )
 from policy_atlas.core import events
-from policy_atlas.core.schema import capability_run, characterisation_result, event_log
+from policy_atlas.core.schema import (
+    capability_run,
+    characterisation_result,
+    event_log,
+    model_job,
+)
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.agent_prompt import RouterCompileWire, RouterFragmentWire
 from policy_atlas.runtime.runner import NullIO, WalkParked, run_plan
@@ -504,19 +509,35 @@ def test_disallowed_segment_reentry_fails_closed_at_confirmation(engine: Engine)
                 summary="Add another search pass.",
             )
         )
-        compiled = compile_free_text(
+        job_id = model_jobs.create(
             engine,
-            agent,
             task_id=task_id,
-            check_in_id=pause["event_id"],
-            text="search again",
+            kind="compile",
+            caller="user-1",
+            owner_process=uuid.uuid4(),
+            subject_id=pause["event_id"],
         )
+        model_jobs.run(
+            engine,
+            job_id,
+            lambda: compile_free_text(
+                engine,
+                agent,
+                task_id=task_id,
+                check_in_id=pause["event_id"],
+                text="search again",
+            ).stored,
+        )
+        with engine.connect() as conn:
+            stored = conn.execute(
+                select(model_job.c.result).where(model_job.c.job_id == job_id)
+            ).scalar_one()
         with pytest.raises(InvalidResponseError):
             confirm_free_text(
                 engine,
                 task_id=task_id,
                 check_in_id=pause["event_id"],
-                confirm_token=compiled.confirm_token,
+                confirm_token=stored["confirm_token"],
                 apply=True,
                 actor="user-1",
             )

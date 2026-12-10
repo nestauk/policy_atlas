@@ -47,7 +47,10 @@ def fail(engine: Engine, *, task_id: uuid.UUID, transcript_id: uuid.UUID) -> Non
     """Terminally fail one open transcript row (retryable while it is latest)."""
     with engine.begin() as conn:
         conn.execute(
-            open_row(task_id, transcript_id).values(status="failed", completed_at=datetime.now(UTC))
+            open_row(task_id, transcript_id).values(
+                # The text so far is dropped: a failed turn shows no half reply.
+                status="failed", completed_at=datetime.now(UTC), reply=None
+            )
         )
 
 

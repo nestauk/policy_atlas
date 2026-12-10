@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import httpx
@@ -315,6 +315,8 @@ async def _api_session(
     *,
     heartbeat_seconds: float = 15.0,
     poll_seconds: float = 0.01,
+    overrides: dict[Callable[..., object], Callable[..., object]] | None = None,
+    features_on: frozenset[str] | None = None,
 ) -> AsyncIterator[_ApiSession]:
     """Create a dev-issuer app under its lifespan with an incremental ASGI client."""
     key_dir = tmp_path / "issuer"
@@ -328,6 +330,7 @@ async def _api_session(
         os.environ["DATABASE_URL"],
         sse_poll_interval_seconds=poll_seconds,
         sse_heartbeat_seconds=heartbeat_seconds,
+        **cast(Any, {} if features_on is None else {"features_on": features_on}),
     )
     other_id = f"other-{uuid.uuid4()}"
     # Ten minutes, not one: the replay test outlived a 60 s token under a loaded
@@ -335,6 +338,7 @@ async def _api_session(
     owner = mint_token(owner_id, settings.oidc_issuer, settings.oidc_client_id, 600, key_dir)
     other = mint_token(other_id, settings.oidc_issuer, settings.oidc_client_id, 600, key_dir)
     app = create_app(settings=settings)
+    app.dependency_overrides.update(overrides or {})
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=_StreamingAsgiTransport(app), base_url="http://testserver"
     ) as client:

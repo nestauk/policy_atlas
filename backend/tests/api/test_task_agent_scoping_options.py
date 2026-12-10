@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ from policy_atlas.api.deps import get_agent_backend, get_task_agent_backend
 from policy_atlas.core.schema import (
     capability_run,
     longlist_result,
+    model_job,
     runs,
     task_plan,
 )
@@ -106,6 +108,19 @@ def _patch(
     )
     assert response.status_code == 200, response.text
     return dict(response.json()["scoping"])
+
+
+def _job_status(engine: Engine, job_id: str) -> str:
+    """Wait for a job the route answered 202 for to end, and return how it ended."""
+    deadline = time.monotonic() + 30
+    while True:
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(model_job.c.status).where(model_job.c.job_id == uuid.UUID(job_id))
+            ).scalar_one()
+        if status != "pending" or time.monotonic() > deadline:
+            return str(status)
+        time.sleep(0.05)
 
 
 def _defaults(scoping: dict[str, Any]) -> list[dict[str, Any]]:
@@ -195,12 +210,21 @@ def test_a_patch_rewording_an_option_drops_and_re_proposes_its_design(
     with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
         task_id = create_scoping_task(client, owner)
         first = to_ready(client, owner, task_id)["scoping_plan"]["your_options"]
-        patched = _patch(
-            client,
-            owner,
-            task_id,
-            {"your_options": [{"text": "a youth guarantee"}, {"text": "apprenticeship levy"}]},
+        accepted = client.patch(
+            f"/api/v1/tasks/{task_id}/plan",
+            headers=owner,
+            json={
+                "scoping": {
+                    "your_options": [
+                        {"text": "a youth guarantee"},
+                        {"text": "apprenticeship levy"},
+                    ]
+                }
+            },
         )
+        assert accepted.status_code == 202, accepted.text
+        assert _job_status(engine, accepted.json()["job_id"]) == "completed"
+        patched = client.get(f"/api/v1/tasks/{task_id}/plan", headers=owner).json()["scoping"]
         assert patched["your_options"][0] == first[0]
         assert patched["your_options"][1]["design"]["name"] == "apprenticeship levy"
         assert agent.option_design_words[-1] == "apprenticeship levy"

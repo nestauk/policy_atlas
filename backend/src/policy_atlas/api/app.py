@@ -718,6 +718,9 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         langfuse_client = tracing.get_langfuse()
         app.state.engine = engine
         app.state.run_executor = executor
+        from policy_atlas.api import model_jobs
+
+        job_executor = app.state.job_executor = model_jobs.new_executor()
         app.state.http_client = http_client
         app.state.authenticator = JwtAuthenticator(settings, http_client)
         streams = app.state.streams = StreamRegistry()
@@ -725,6 +728,10 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         # for open responses (it would wait for ever on a stream).
         put_back_signals = chain_stop_signal(streams.stop)
         listener: asyncio.Task[None] | None = None
+        # Jobs of a process that died are failed by every live process's sweep.
+        sweeper = (
+            asyncio.create_task(_lost_job_loop(engine, settings)) if settings.worker_loop else None
+        )
         if settings.events_notify:
             from policy_atlas.api import run_queue
 
@@ -741,13 +748,17 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             log_api_stopping()
             streams.stop()
             put_back_signals()
-            if listener is not None:
-                listener.cancel()
-                with suppress(asyncio.CancelledError):
-                    await listener
+            for background in (listener, sweeper):
+                if background is not None:
+                    background.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await background
+            # The jobs finish first, while the heartbeat still runs: a sweep
+            # elsewhere must not fail a job this process is finishing.
+            job_executor.shutdown(wait=True)
+            executor.shutdown(wait=True)
             worker.stop()
             http_client.close()
-            executor.shutdown(wait=True)
             if langfuse_client is not None:
                 # Drains the span queue inside the ECS 10 s stop window.
                 # ponytail: a detached chat thread mid-turn at shutdown can
@@ -874,6 +885,18 @@ def identity_from_issuer(issuer: str) -> Identity:
     import boto3
 
     return Identity(boto3.client("cognito-idp", region_name=region), pool_id, region)
+
+
+async def _lost_job_loop(engine: Engine, settings: Settings) -> None:
+    """Fail, every heartbeat interval, the jobs of processes that died; a failing pass is logged."""
+    from policy_atlas.api import model_jobs
+
+    while True:
+        await asyncio.sleep(settings.heartbeat_seconds)
+        try:
+            await asyncio.to_thread(model_jobs.sweep_lost, engine, lease_s=settings.lease_seconds)
+        except Exception:
+            log.exception("model_job.sweep_failed")
 
 
 async def _sweep_loop(engine: Engine, identity: Identity, settings: Settings) -> None:

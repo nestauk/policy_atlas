@@ -25,9 +25,11 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine, Row
 
+from policy_atlas.api import model_jobs
 from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.app import ApiConflict, ApiNotFound, ApiUnprocessable
 from policy_atlas.api.auth import AuthenticatedUser
+from policy_atlas.api.contract.check_ins import JobAcceptedOut
 from policy_atlas.api.contract.read_models import ChunkContextOut
 from policy_atlas.api.contract.toc import (
     CheckStatus,
@@ -78,6 +80,7 @@ from policy_atlas.api.deps import (
     get_engine,
     get_executor,
     get_optional_user,
+    get_process_id,
     get_runner_backends,
     get_settings,
     get_upload_store,
@@ -135,7 +138,6 @@ from policy_atlas.theory_of_change.check.shared import (
 from policy_atlas.theory_of_change.check.summarise import row_case_score, top_case_studies
 from policy_atlas.theory_of_change.graph import assumption_type, item_hash, link_state
 from policy_atlas.theory_of_change.review import (
-    REVIEW_FINISHED,
     REVIEW_STARTED,
     edits_since_review,
     latest_report,
@@ -1288,18 +1290,26 @@ def stop_toc_check(
 # --- Review, suggestions and the report -------------------------------------
 
 
-@router.post("/review", status_code=202)
+@router.post("/review", status_code=202, response_model=JobAcceptedOut)
 def start_toc_review(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
-) -> dict[str, str]:
-    """Review the theory after edits, off the request path; the Task Agent reports (C45)."""
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> JobAcceptedOut:
+    """Review the theory after edits, off the request path; the Task Agent reports (C45).
+
+    Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
+    when the review starts and when it ends, whether it ended well or not.
+    """
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
         events.append(conn, task_id=task_id, run_id=None, event_type=REVIEW_STARTED, payload={})
+    job_id = model_jobs.create(
+        engine, task_id=task_id, kind="review", caller=user.user_id, owner_process=process_id
+    )
     backend = _toc_backend(backends)
 
     def review() -> None:
@@ -1311,14 +1321,10 @@ def start_toc_review(
             post_agent_message(
                 engine, task_id=task_id, text="The review failed. Try Review the theory again."
             )
-        finally:
-            with engine.begin() as conn:
-                events.append(
-                    conn, task_id=task_id, run_id=None, event_type=REVIEW_FINISHED, payload={}
-                )
+            raise
 
-    executor.submit(review)
-    return {"status": "reviewing"}
+    model_jobs.submit(engine, executor, job_id, review)
+    return JobAcceptedOut(job_id=job_id)
 
 
 @router.get("/proposals", response_model=list[TocProposalOut])

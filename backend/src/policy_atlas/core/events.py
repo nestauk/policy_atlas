@@ -77,6 +77,11 @@ def configure(*, notify: bool) -> None:
     _notify = notify
 
 
+def notify_on() -> bool:
+    """Whether this process sends notices (see :func:`configure`)."""
+    return _notify
+
+
 def append(
     conn: Connection,
     *,

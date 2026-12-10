@@ -191,12 +191,13 @@ export interface paths {
          * Stream User Events
          * @description Stream the status of the runs of every task the user owns.
          *
-         *     On connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for each
-         *     run (a parentless walk) that is queued, running or paused, and the comment
-         *     line ``: replay.done``; then one frame for each change. No cursor. The
-         *     stream reads when a run status notice names the user, and on the slow
-         *     timer (the short timer with notices off). Access to each task is checked before each frame: the verdict is kept and asked
-         *     again on an access notice for the user or the task, and on each timer read.
+         *     On connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for
+         *     each run (a parentless walk) that is queued, running or paused, and the
+         *     comment line ``: replay.done``; then one frame for each change. No cursor.
+         *     The stream reads when a run status notice names the user, and on the slow
+         *     timer (the short timer with notices off). Access to each task is checked
+         *     before each frame: the verdict is kept and asked again on an access notice
+         *     for the user or the task, and on each timer read.
          *
          *     Raises:
          *         StreamLimit: The caller already holds the most streams allowed on this
@@ -706,6 +707,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Compiled Answer
+         * @description Return a compiled free-text answer to the person who asked for it.
+         *
+         *     Raises:
+         *         ApiConflict: ``compile_pending`` while the compile still runs.
+         *         HTTPException: 404 for a job that is not this caller's compile of this
+         *             check-in, that failed, or whose token was already used.
+         */
+        get: operations["get_compiled_answer_api_v1_tasks__task_id__check_ins__check_in_id__compile__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response": {
         parameters: {
             query?: never;
@@ -718,6 +744,11 @@ export interface paths {
         /**
          * Respond To Check In
          * @description Compile or durably answer one check-in; an answer queues the paused run again.
+         *
+         *     A ``free_text`` answer is compiled by a model after the route answers: 202
+         *     with the job's id, then a ``checkin.compiled`` (or ``checkin.compile_failed``)
+         *     frame on the task's stream; the person who asked reads the preview from
+         *     ``GET …/compile/{job_id}``. Every other kind answers 204.
          */
         post: operations["respond_to_check_in_api_v1_tasks__task_id__check_ins__check_in_id__response_post"];
         delete?: never;
@@ -1219,6 +1250,10 @@ export interface paths {
          *     version has committed the route opens a shortlist walk that proposes the
          *     places again (task 055, P10; :func:`_open_shortlist_after_patch`) and
          *     names it in ``opened_run``.
+         *
+         *     A patch that adds or rewords options needs a model to propose their
+         *     designs. That one answers 202 with a job id at once; the edit is applied
+         *     after the model call, and its result arrives on the task's stream.
          */
         patch: operations["patch_plan_api_v1_tasks__task_id__plan_patch"];
         trace?: never;
@@ -1541,16 +1576,14 @@ export interface paths {
          *     path: "change the plan" carrying an instruction commits the decision and
          *     then continues, on the *same* reserved row, as an ordinary planning turn.
          *
-         *     The response is a stream of NDJSON lines with the chat route's rules
-         *     (task 058, N9). Everything up to the planner call happens before the
-         *     response headers are sent, so a refusal (an unknown task, a turn already
-         *     running, a run in progress) is the usual JSON error. A turn settled there
-         *     (a replay, a gate answer or decision, a longlist action) is one
-         *     ``completed`` line. A planner turn runs in its own thread: one
-         *     ``progress`` line, the reply as ``delta`` lines while it is written, then
-         *     exactly one ``completed`` or ``failed`` line. The thread finishes and
-         *     stores the turn even if the caller stops reading, and it holds the task's
-         *     turn lock until it ends.
+         *     The route reserves the turn's row (refusals — an unknown task, a turn
+         *     already running, a run in progress — are the usual JSON errors) and
+         *     answers 202. The rest runs in this process's job pool: the gate, the
+         *     longlist verbs or the planner. The planner's reply is kept on the row as it
+         *     is written, for the caller's streams (``agent_turn.delta``); the end is one
+         *     ``agent_turn.completed`` or ``agent_turn.failed`` event on the task's log. A
+         *     replay of a settled turn sends its ``agent_turn.completed`` again. The
+         *     task's turn lock is held, in the database, until the turn ends.
          */
         post: operations["create_task_agent_turn_api_v1_tasks__task_id__task_agent_turns_post"];
         delete?: never;
@@ -2026,6 +2059,9 @@ export interface paths {
         /**
          * Start Toc Review
          * @description Review the theory after edits, off the request path; the Task Agent reports (C45).
+         *
+         *     Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
+         *     when the review starts and when it ends, whether it ended well or not.
          */
         post: operations["start_toc_review_api_v1_tasks__task_id__toc_review_post"];
         delete?: never;
@@ -2202,6 +2238,89 @@ export interface components {
             kind: "abort";
         };
         /**
+         * AgentTurnCompletedFrame
+         * @description A Task Agent turn the route accepted has ended and is stored.
+         */
+        AgentTurnCompletedFrame: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            turn: components["schemas"]["TaskAgentTurnOut"];
+            /** Turn Index */
+            turn_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent_turn.completed";
+        };
+        /**
+         * AgentTurnDeltaFrame
+         * @description Ephemeral: the newest text of a Task Agent reply while it is written.
+         *
+         *     Sent only to the streams of the person who made the turn. ``text`` is the
+         *     reply so far, whole (each frame replaces the one before). Never persisted,
+         *     no ``id:`` line, no ``sequence``.
+         */
+        AgentTurnDeltaFrame: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /**
+             * Ephemeral
+             * @default true
+             * @constant
+             */
+            ephemeral: true;
+            /** Text */
+            text: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent_turn.delta";
+        };
+        /**
+         * AgentTurnFailedFrame
+         * @description A Task Agent turn the route accepted failed; ``code`` says why.
+         *
+         *     ``lost`` means the server that ran it stopped.
+         */
+        AgentTurnFailedFrame: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /** Code */
+            code: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /** Turn Index */
+            turn_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent_turn.failed";
+        };
+        /**
          * AnswerPayloadOut
          * @description The cited half of one grounded answer, shared by every turn that has one.
          *
@@ -2227,12 +2346,18 @@ export interface components {
             claims?: {
                 [key: string]: unknown;
             }[];
-            /** Enrichment */
-            enrichment?: {
+            /**
+             * Enrichment
+             * @default null
+             */
+            enrichment: {
                 [key: string]: unknown;
             } | null;
-            /** Handoff */
-            handoff?: "evidence_not_held" | null;
+            /**
+             * Handoff
+             * @default null
+             */
+            handoff: "evidence_not_held" | null;
             /**
              * Stopped Before Evidence Check
              * @default false
@@ -3341,6 +3466,67 @@ export interface components {
             trigger: string;
         };
         /**
+         * CheckinCompileFailedFrame
+         * @description A free-text check-in compile failed.
+         */
+        CheckinCompileFailedFrame: {
+            /**
+             * Check In Id
+             * Format: uuid
+             */
+            check_in_id: string;
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "checkin.compile_failed";
+        };
+        /**
+         * CheckinCompiledFrame
+         * @description A free-text check-in answer is compiled.
+         *
+         *     Ids only: the person who asked reads the preview and its confirm token from
+         *     ``GET …/check-ins/{check_in_id}/compile/{job_id}``.
+         */
+        CheckinCompiledFrame: {
+            /**
+             * Check In Id
+             * Format: uuid
+             */
+            check_in_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "checkin.compiled";
+        };
+        /**
          * CheckinPendingFrame
          * @description A `steering.pause` — the full check-in resource.
          */
@@ -3497,10 +3683,16 @@ export interface components {
             quote: string;
             /** Title */
             title: string;
-            /** Url */
-            url?: string | null;
-            /** Year */
-            year?: string | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
+            /**
+             * Year
+             * @default null
+             */
+            year: string | null;
         };
         /**
          * ClaimOut
@@ -4161,7 +4353,10 @@ export interface components {
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
         /**
          * FreeTextCompileOut
-         * @description The 202 body returned for a `free_text` check-in response.
+         * @description A compiled `free_text` check-in response, for the person who asked.
+         *
+         *     Read from `GET …/check-ins/{check_in_id}/compile/{job_id}` once the
+         *     `checkin.compiled` frame names the job.
          *
          *     Args:
          *         render: The compiled fan-out render — the confirm-gate content of
@@ -4502,6 +4697,21 @@ export interface components {
             tau2?: number | null;
         };
         /**
+         * JobAcceptedOut
+         * @description The 202 body of a route whose model call runs after the answer.
+         *
+         *     Args:
+         *         job_id: The stored job. Its result or its failure arrives on the
+         *             task's event stream as a frame that names this id.
+         */
+        JobAcceptedOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /**
          * JudgementOut
          * @description One constraint judgement on the option's current design version.
          *
@@ -4580,16 +4790,28 @@ export interface components {
              * Format: uuid
              */
             capability_run_id: string;
-            /** Ended At */
-            ended_at?: string | null;
-            /** First Claimed At */
-            first_claimed_at?: string | null;
+            /**
+             * Ended At
+             * @default null
+             */
+            ended_at: string | null;
+            /**
+             * First Claimed At
+             * @default null
+             */
+            first_claimed_at: string | null;
             /** Paused Seconds */
             paused_seconds?: number;
-            /** Stage */
-            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
-            /** Stage Label */
-            stage_label?: string | null;
+            /**
+             * Stage
+             * @default null
+             */
+            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            /**
+             * Stage Label
+             * @default null
+             */
+            stage_label: string | null;
             /**
              * Started At
              * Format: date-time
@@ -4600,8 +4822,11 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
-            /** Waiting Reason */
-            waiting_reason?: ("no_worker" | "ceiling" | "token_limit" | "deploy") | null;
+            /**
+             * Waiting Reason
+             * @default null
+             */
+            waiting_reason: ("no_worker" | "ceiling" | "token_limit" | "deploy") | null;
         };
         /**
          * LatestTurnPreviewOut
@@ -5874,10 +6099,16 @@ export interface components {
             label: string;
             /** Primary */
             primary: boolean;
-            /** Reason */
-            reason?: string | null;
-            /** Sub */
-            sub?: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Sub
+             * @default null
+             */
+            sub: string | null;
         };
         /**
          * PartProposalOut
@@ -5892,10 +6123,16 @@ export interface components {
          *         options: The available response options.
          */
         PartProposalOut: {
-            /** Body */
-            body?: string | null;
-            /** Chips */
-            chips?: components["schemas"]["PartChipOut"][] | null;
+            /**
+             * Body
+             * @default null
+             */
+            body: string | null;
+            /**
+             * Chips
+             * @default null
+             */
+            chips: components["schemas"]["PartChipOut"][] | null;
             /** Id */
             id: string;
             /** Options */
@@ -6126,6 +6363,31 @@ export interface components {
             toc?: components["schemas"]["TocPlanDraft"] | null;
             /** Version */
             version: number;
+        };
+        /**
+         * PlanPatchFailedFrame
+         * @description A plan edit the route accepted failed; a success arrives as ``plan.updated``.
+         */
+        PlanPatchFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "plan.patch_failed";
         };
         /**
          * PlanPatchIn
@@ -7653,7 +7915,7 @@ export interface components {
             /** Tag Type */
             tag_type: string;
         };
-        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
+        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
         /**
          * StageCompletedFrame
          * @description A component reached its terminal (successful) outcome.
@@ -7888,91 +8150,6 @@ export interface components {
             words: string;
         };
         /**
-         * TaskAgentCompletedEvent
-         * @description The one successful last event: the finished, stored turn.
-         *
-         *     Args:
-         *         turn: The turn exactly as a read of it returns it.
-         */
-        TaskAgentCompletedEvent: {
-            turn: components["schemas"]["TaskAgentTurnOut"];
-            /**
-             * Type
-             * @default completed
-             * @constant
-             */
-            type: "completed";
-        };
-        /**
-         * TaskAgentDeltaEvent
-         * @description One new piece of the planner's reply; the pieces joined are the reply.
-         *
-         *     Args:
-         *         text: The next piece of reply text.
-         */
-        TaskAgentDeltaEvent: {
-            /** Text */
-            text: string;
-            /**
-             * Type
-             * @default delta
-             * @constant
-             */
-            type: "delta";
-        };
-        /**
-         * TaskAgentFailedEvent
-         * @description The one failed last event, sent after the response has started.
-         *
-         *     Args:
-         *         error: What went wrong, in public-safe terms.
-         *         turn_index: The failed turn's place in the conversation; the stored
-         *             row is marked failed and may be retried with the same client turn id.
-         */
-        TaskAgentFailedEvent: {
-            error: components["schemas"]["TaskAgentFailedEventError"];
-            /** Turn Index */
-            turn_index: number;
-            /**
-             * Type
-             * @default failed
-             * @constant
-             */
-            type: "failed";
-        };
-        /**
-         * TaskAgentFailedEventError
-         * @description Failure details that are safe to show the caller.
-         *
-         *     Args:
-         *         code: A stable error code (``task_agent_turn_failed``, or a conflict
-         *             or capacity code such as ``run_active``).
-         *         message: A short plain explanation.
-         */
-        TaskAgentFailedEventError: {
-            /** Code */
-            code: string;
-            /** Message */
-            message: string;
-        };
-        /**
-         * TaskAgentProgressEvent
-         * @description What the planner is doing now, sent before its reply starts (task 058, N9).
-         *
-         *     Args:
-         *         label: The user-facing activity line, such as "Drafting the plan".
-         */
-        TaskAgentProgressEvent: {
-            /** Label */
-            label: string;
-            /**
-             * Type
-             * @default progress
-             * @constant
-             */
-            type: "progress";
-        };
-        /**
          * TaskAgentTranscriptTurnOut
          * @description One durable task_agent-transcript turn shown in chronological order.
          *
@@ -8041,6 +8218,30 @@ export interface components {
             user_message: string;
         };
         /**
+         * TaskAgentTurnAcceptedOut
+         * @description The 202 body of ``POST /tasks/{id}/task-agent-turns``.
+         *
+         *     The turn runs after the answer. Its result arrives on the task's event
+         *     stream as ``agent_turn.completed`` (or ``agent_turn.failed``), and the
+         *     reply's text so far as ``agent_turn.delta`` frames to the caller's streams.
+         *
+         *     Args:
+         *         job_id: The turn's transcript row.
+         *         client_turn_id: The turn's id as the browser sent it.
+         */
+        TaskAgentTurnAcceptedOut: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /**
          * TaskAgentTurnCreate
          * @description Inbound body for `POST /api/v1/tasks/{id}/task-agent-turns`.
          *
@@ -8095,27 +8296,46 @@ export interface components {
          *             turn whose sense check found evaluations (task 054).
          */
         TaskAgentTurnOut: {
-            action?: components["schemas"]["TurnActionOut"] | null;
-            answer?: components["schemas"]["AnswerPayloadOut"] | null;
-            /** Capability */
-            capability?: string | null;
-            /** Conversation Id */
-            conversation_id?: string | null;
-            decision?: components["schemas"]["TurnDecisionOut"] | null;
-            /** Kind */
-            kind?: ("reply" | "answer" | "decision" | "action") | null;
-            part?: components["schemas"]["PartProposalOut"] | null;
-            plan?: components["schemas"]["PlanDraft"] | null;
-            /** Question */
-            question?: string | null;
+            /** @default null */
+            action: components["schemas"]["TurnActionOut"] | null;
+            /** @default null */
+            answer: components["schemas"]["AnswerPayloadOut"] | null;
+            /**
+             * Capability
+             * @default null
+             */
+            capability: string | null;
+            /**
+             * Conversation Id
+             * @default null
+             */
+            conversation_id: string | null;
+            /** @default null */
+            decision: components["schemas"]["TurnDecisionOut"] | null;
+            /**
+             * Kind
+             * @default null
+             */
+            kind: ("reply" | "answer" | "decision" | "action") | null;
+            /** @default null */
+            part: components["schemas"]["PartProposalOut"] | null;
+            /** @default null */
+            plan: components["schemas"]["PlanDraft"] | null;
+            /**
+             * Question
+             * @default null
+             */
+            question: string | null;
             /** Reply */
             reply: string;
-            scoping_plan?: components["schemas"]["ScopingPlanDraft"] | null;
+            /** @default null */
+            scoping_plan: components["schemas"]["ScopingPlanDraft"] | null;
             /** Sources */
             sources?: components["schemas"]["CitedSourceOut"][];
             /** Suggestions */
             suggestions?: string[];
-            toc_plan?: components["schemas"]["TocPlanDraft"] | null;
+            /** @default null */
+            toc_plan: components["schemas"]["TocPlanDraft"] | null;
         };
         /**
          * TaskCreate
@@ -9668,6 +9888,26 @@ export interface components {
             timing?: string | null;
         };
         /**
+         * TocReviewChangedFrame
+         * @description The Theory of change review started (``reviewing``) or ended.
+         */
+        TocReviewChangedFrame: {
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Reviewing */
+            reviewing: boolean;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "toc.review_changed";
+        };
+        /**
          * TocRevisionOut
          * @description The row's revision after a write.
          */
@@ -9831,12 +10071,18 @@ export interface components {
          *             ``assess``'s assessment. Absent for the other verbs.
          */
         TurnActionOut: {
-            /** Capability Run Id */
-            capability_run_id?: string | null;
+            /**
+             * Capability Run Id
+             * @default null
+             */
+            capability_run_id: string | null;
             /** Label */
             label: string;
-            /** Option Id */
-            option_id?: string | null;
+            /**
+             * Option Id
+             * @default null
+             */
+            option_id: string | null;
             /**
              * Verb
              * @enum {string}
@@ -9869,7 +10115,8 @@ export interface components {
             check_in_id: string;
             /** Label */
             label: string;
-            opened_run?: components["schemas"]["LatestRun"] | null;
+            /** @default null */
+            opened_run: components["schemas"]["LatestRun"] | null;
             /** Option Id */
             option_id: string;
             /** Plan Version */
@@ -10921,6 +11168,39 @@ export interface operations {
             };
         };
     };
+    get_compiled_answer_api_v1_tasks__task_id__check_ins__check_in_id__compile__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                check_in_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreeTextCompileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     respond_to_check_in_api_v1_tasks__task_id__check_ins__check_in_id__response_post: {
         parameters: {
             query?: never;
@@ -10938,13 +11218,20 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FreeTextCompileOut"];
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
+            };
+            /** @description The answer is stored (every kind but `free_text`). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -11731,6 +12018,15 @@ export interface operations {
                     "application/json": components["schemas"]["PlanOut"];
                 };
             };
+            /** @description The patch adds or rewords options, whose designs a model proposes after the answer: the new version arrives as `plan.updated`, a failure as `plan.patch_failed`. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobAcceptedOut"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -12150,13 +12446,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description `application/x-ndjson`: progress/delta events followed by exactly one completed or failed terminal event. */
-            200: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/x-ndjson": string;
+                    "application/json": components["schemas"]["TaskAgentTurnAcceptedOut"];
                 };
             };
             /** @description Validation Error */
@@ -12989,9 +13285,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
             };
             /** @description Validation Error */

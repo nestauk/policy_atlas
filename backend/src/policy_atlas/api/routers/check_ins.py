@@ -3,26 +3,32 @@
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
-from policy_atlas.api import continuation
+from policy_atlas.api import continuation, model_jobs
 from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.check_ins_read import _check_in
-from policy_atlas.api.contract import CheckInOut, CheckInResponse, FreeTextCompileOut
+from policy_atlas.api.contract import (
+    CheckInOut,
+    CheckInResponse,
+    FreeTextCompileOut,
+    JobAcceptedOut,
+)
 from policy_atlas.api.contract.common import PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, Page, PageMeta
 from policy_atlas.api.deps import (
     get_agent_backend,
     get_current_user,
     get_engine,
+    get_job_executor,
+    get_process_id,
     get_settings,
 )
 from policy_atlas.api.longlist_start import (
@@ -34,8 +40,8 @@ from policy_atlas.api.routers.access import accessible_task
 from policy_atlas.api.routers.common import effective_limits
 from policy_atlas.api.run_queue import wake
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events
-from policy_atlas.core.schema import capability_run, task
+from policy_atlas.core import events, tracing
+from policy_atlas.core.schema import capability_run, model_job, task
 from policy_atlas.runtime.agent_backend import AgentBackend
 from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE
 from policy_atlas.runtime.steering_history import steering_history
@@ -136,7 +142,12 @@ def list_check_ins(
     )
 
 
-@router.post("/{task_id}/check-ins/{check_in_id}/response", response_model=FreeTextCompileOut)
+@router.post(
+    "/{task_id}/check-ins/{check_in_id}/response",
+    response_model=JobAcceptedOut,
+    status_code=202,
+    responses={204: {"description": "The answer is stored (every kind but `free_text`)."}},
+)
 def respond_to_check_in(
     task_id: uuid.UUID,
     check_in_id: uuid.UUID,
@@ -146,21 +157,41 @@ def respond_to_check_in(
     engine: Annotated[Engine, Depends(get_engine)],
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> FreeTextCompileOut | Response:
-    """Compile or durably answer one check-in; an answer queues the paused run again."""
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> JobAcceptedOut | Response:
+    """Compile or durably answer one check-in; an answer queues the paused run again.
+
+    A ``free_text`` answer is compiled by a model after the route answers: 202
+    with the job's id, then a ``checkin.compiled`` (or ``checkin.compile_failed``)
+    frame on the task's stream; the person who asked reads the preview from
+    ``GET …/compile/{job_id}``. Every other kind answers 204.
+    """
     with engine.connect() as conn:
         accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
     try:
         if response.kind == "free_text":
-            compiled = continuation.compile_free_text(
-                engine,
-                agent,
-                task_id=task_id,
-                check_in_id=check_in_id,
-                text=response.text,
+            text = response.text
+            continuation.check_compilable(
+                engine, task_id=task_id, check_in_id=check_in_id, text=text
             )
-            body = FreeTextCompileOut(render=compiled.render, confirm_token=compiled.confirm_token)
-            return JSONResponse(status_code=202, content=jsonable_encoder(body.model_dump()))
+            job_id = model_jobs.create(
+                engine,
+                task_id=task_id,
+                kind="compile",
+                caller=user.user_id,
+                owner_process=process_id,
+                subject_id=check_in_id,
+            )
+
+            def compile_answer() -> dict[str, Any]:
+                with tracing.trace_scope(user_id=user.user_id):
+                    return continuation.compile_free_text(
+                        engine, agent, task_id=task_id, check_in_id=check_in_id, text=text
+                    ).stored
+
+            model_jobs.submit(engine, executor, job_id, compile_answer)
+            return JobAcceptedOut(job_id=job_id)
         if response.kind == "free_text_confirm":
             result = continuation.confirm_free_text(
                 engine,
@@ -223,3 +254,38 @@ def respond_to_check_in(
         # The answer put the paused run back in the queue; a worker continues it.
         wake()
     return Response(status_code=204)
+
+
+@router.get(
+    "/{task_id}/check-ins/{check_in_id}/compile/{job_id}", response_model=FreeTextCompileOut
+)
+def get_compiled_answer(
+    task_id: uuid.UUID,
+    check_in_id: uuid.UUID,
+    job_id: uuid.UUID,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> FreeTextCompileOut:
+    """Return a compiled free-text answer to the person who asked for it.
+
+    Raises:
+        ApiConflict: ``compile_pending`` while the compile still runs.
+        HTTPException: 404 for a job that is not this caller's compile of this
+            check-in, that failed, or whose token was already used.
+    """
+    with engine.connect() as conn:
+        accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
+        job = conn.execute(
+            select(model_job.c.status, model_job.c.result)
+            .where(model_job.c.job_id == job_id)
+            .where(model_job.c.task_id == task_id)
+            .where(model_job.c.kind == "compile")
+            .where(model_job.c.subject_id == check_in_id)
+            .where(model_job.c.caller == user.user_id)
+        ).one_or_none()
+    if job is not None and job.status == "pending":
+        raise ApiConflict("compile_pending", "the answer is still being compiled")
+    stored = job.result if job is not None and job.status == "completed" else None
+    if not stored or "confirm_token" not in stored:
+        raise HTTPException(status_code=404, detail="resource not found")
+    return FreeTextCompileOut(render=stored["render"], confirm_token=stored["confirm_token"])
