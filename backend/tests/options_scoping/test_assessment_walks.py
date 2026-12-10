@@ -748,6 +748,37 @@ def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
     assert [row.state for row in _rows(engine, built.task_id)] == ["assessed", "assessed"]
 
 
+def test_an_option_walk_queued_past_the_whole_wait_then_run_inside_it_is_not_failed(
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One worker: the second option queues while the first runs. Each walk
+    # takes over six seconds, so timed from the join the second would pass the
+    # twelve-second ceiling of the whole wait; timed from its own start it does not.
+    one_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-assess")
+    monkeypatch.setattr(assessment, "assess_pool", lambda: one_worker)
+    _set_limits(monkeypatch, assess_wait_ceiling_s=12.0)
+    original, key = harness._SCOPING_STEPS["option_search_plan"]
+
+    def slow(conn: Any, **kwargs: Any) -> dict[str, Any]:
+        time.sleep(6)
+        return dict(original(conn, **kwargs))
+
+    monkeypatch.setitem(harness._SCOPING_STEPS, "option_search_plan", (slow, key))
+    try:
+        with _client(tmp_path) as (client, (owner, colleague, _)):
+            built = _org_build(engine, owner, colleague, linked=False)
+            _shortlist(engine, built, "Youth guarantee", "Mentoring")
+
+            run = _assess(client, engine, built, owner)
+    finally:
+        one_worker.shutdown(wait=True)
+
+    assert run["status"] == "succeeded"
+    assert [row.state for row in _rows(engine, built.task_id)] == ["assessed", "assessed"]
+
+
 def test_the_wait_running_out_fails_the_option_still_being_assessed(
     engine: Engine,
     tmp_path: Path,

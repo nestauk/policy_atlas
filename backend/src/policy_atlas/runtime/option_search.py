@@ -46,7 +46,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -61,9 +61,18 @@ from sqlalchemy.exc import OperationalError
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import events, limits, tracing
 from policy_atlas.core.liveness import tick_hub
-from policy_atlas.core.schema import capability_run, event_log, evidence_scope, option, runs, task
+from policy_atlas.core.schema import (
+    capability_run,
+    event_log,
+    evidence_scope,
+    option,
+    option_assessment,
+    runs,
+    task,
+    task_plan,
+)
 from policy_atlas.options_scoping.design import OptionDesign
-from policy_atlas.runtime import stops
+from policy_atlas.runtime import fencing, stops
 from policy_atlas.runtime.capability_registry import (
     OPTIONS_SCOPING,
     THEORY_OF_CHANGE,
@@ -79,7 +88,7 @@ from policy_atlas.runtime.scoping_plan import (
     scoping_scope_context,
 )
 from policy_atlas.runtime.toc_plan import TOC_LINK_SCALE_KEY, TOC_REFORMULATE_KEY
-from policy_atlas.runtime.walk_pool import option_search_pool, toc_item_pool
+from policy_atlas.runtime.walk_pool import assess_pool, option_search_pool, toc_item_pool
 
 if TYPE_CHECKING:
     from policy_atlas.runtime.runner import RunnerBackends
@@ -115,11 +124,6 @@ _ENTRANT_ORIGINS = (*_KEPT_ORIGINS, _SUGGESTED_ORIGIN)
 _TERMINAL = frozenset({"succeeded", "degraded", "failed", "aborted", "interrupted"})
 _FINISHED = frozenset({"succeeded", "degraded"})
 
-# The in-process handles on submitted children: a join that times out
-# cancels a child still queued behind the pool's width, so it never takes a
-# place in the pool. A child that already started is stopped by the flag on
-# its own row (:mod:`policy_atlas.runtime.stops`).
-_futures: dict[uuid.UUID, Future[None]] = {}
 # The fan-out's progress polls, one per longlist walk:
 # the thread and the event that stops it.
 _progress_polls: dict[uuid.UUID, tuple[threading.Thread, threading.Event]] = {}
@@ -180,21 +184,14 @@ def run_option_search(
     Returns:
         The child walk's ``capability_run_id``.
     """
-    scope_context = scoping_scope_context(
-        {"capability": OPTIONS_SCOPING, "option_id": str(option_id)}
-    )
-    if parent_capability_run_id is not None:
-        # A longlist walk's option search only acquires: the
-        # composer reads this key; the parent's one screen judges the pool.
-        scope_context[ACQUIRE_ONLY_KEY] = True
     child_id = run_child_search(
         engine,
         task_id=task_id,
-        request=ChildSearchRequest(
-            intent=design.as_intent(),
-            context=scope_context,
-            plan=unattended_plan(plan_row["payload"]),
-            plan_id=uuid.UUID(str(plan_row["plan_id"])),
+        request=_option_search_request(
+            design,
+            option_id=option_id,
+            plan_row=plan_row,
+            has_parent=parent_capability_run_id is not None,
         ),
         plan_row=plan_row,
         parent_capability_run_id=parent_capability_run_id,
@@ -237,6 +234,103 @@ class ChildSearchRequest:
     purpose: str = TARGETED_PURPOSE
 
 
+def _option_search_request(
+    design: OptionDesign, *, option_id: uuid.UUID, plan_row: Mapping[str, Any], has_parent: bool
+) -> ChildSearchRequest:
+    """The intent record and plan of one option's search."""
+    scope_context = scoping_scope_context(
+        {"capability": OPTIONS_SCOPING, "option_id": str(option_id)}
+    )
+    if has_parent:
+        # A longlist walk's option search only acquires: the
+        # composer reads this key; the parent's one screen judges the pool.
+        scope_context[ACQUIRE_ONLY_KEY] = True
+    return ChildSearchRequest(
+        intent=design.as_intent(),
+        context=scope_context,
+        plan=unattended_plan(plan_row["payload"]),
+        plan_id=uuid.UUID(str(plan_row["plan_id"])),
+    )
+
+
+@dataclass(frozen=True)
+class _Child:
+    """A child walk whose rows are written and which waits to be submitted."""
+
+    child_id: uuid.UUID
+    scope_id: uuid.UUID
+    request: ChildSearchRequest
+
+
+def _write_child(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    request: ChildSearchRequest,
+    plan_row: Mapping[str, Any],
+    parent_capability_run_id: uuid.UUID | None,
+) -> _Child:
+    """Write a child's intent record and, under a parent, its own row as ``queued``."""
+    child = _Child(child_id=uuid.uuid4(), scope_id=uuid.uuid4(), request=request)
+    conn.execute(
+        evidence_scope.insert().values(
+            evidence_scope_id=child.scope_id,
+            task_id=task_id,
+            intent=request.intent,
+            context=request.context,
+            created_at=datetime.now(UTC),
+            purpose=request.purpose,
+            plan_id=request.plan_id,
+        )
+    )
+    if parent_capability_run_id is not None:
+        conn.execute(
+            capability_run.insert().values(
+                capability_run_id=child.child_id,
+                task_id=task_id,
+                evidence_scope_id=child.scope_id,
+                capability=select(task.c.capability)
+                .where(task.c.task_id == task_id)
+                .scalar_subquery(),
+                plan_id=request.plan_id,
+                plan_version=int(plan_row["version"]),
+                status="queued",
+                session_id=task_id,
+                started_at=datetime.now(UTC),
+                parent_capability_run_id=parent_capability_run_id,
+            )
+        )
+    return child
+
+
+def _submit_child(
+    engine: Engine,
+    child: _Child,
+    *,
+    task_id: uuid.UUID,
+    plan_version: int,
+    parent_capability_run_id: uuid.UUID | None,
+    backends: RunnerBackends,
+    user_id: str | None,
+) -> None:
+    """Hand a written child to its pool, on the worker that holds the run."""
+    pool = (child.request.pool or option_search_pool)()
+    tracing.submit_with_context(
+        pool,
+        _run_child,
+        engine,
+        task_id=task_id,
+        plan=child.request.plan,
+        plan_id=child.request.plan_id,
+        plan_version=plan_version,
+        evidence_scope_id=child.scope_id,
+        capability_run_id=child.child_id,
+        parent_capability_run_id=parent_capability_run_id,
+        backends=backends,
+        user_id=user_id,
+    )
+
+
 def run_child_search(
     engine: Engine,
     *,
@@ -251,7 +345,8 @@ def run_child_search(
 
     Inserts the ``targeted`` intent record and, for a child of a walk, the
     child's own row as ``queued`` (so its parent can stop it from the start),
-    in one transaction; then submits the walk to the request's pool.
+    in one transaction; then submits the walk to the request's pool. A
+    fan-out writes all its children and its record first (:func:`_fan_out`).
 
     Args:
         engine: Database engine.
@@ -265,56 +360,24 @@ def run_child_search(
     Returns:
         The child walk's ``capability_run_id``.
     """
-    scope_id = uuid.uuid4()
-    child_id = uuid.uuid4()
-    with engine.begin() as conn:
-        conn.execute(
-            evidence_scope.insert().values(
-                evidence_scope_id=scope_id,
-                task_id=task_id,
-                intent=request.intent,
-                context=request.context,
-                created_at=datetime.now(UTC),
-                purpose=request.purpose,
-                plan_id=request.plan_id,
-            )
-        )
-        if parent_capability_run_id is not None:
-            conn.execute(
-                capability_run.insert().values(
-                    capability_run_id=child_id,
-                    task_id=task_id,
-                    evidence_scope_id=scope_id,
-                    capability=select(task.c.capability)
-                    .where(task.c.task_id == task_id)
-                    .scalar_subquery(),
-                    plan_id=request.plan_id,
-                    plan_version=int(plan_row["version"]),
-                    status="queued",
-                    session_id=task_id,
-                    started_at=datetime.now(UTC),
-                    parent_capability_run_id=parent_capability_run_id,
-                )
-            )
-    pool = (request.pool or option_search_pool)()
-    with _handles_lock:
-        future = tracing.submit_with_context(
-            pool,
-            _run_child,
-            engine,
+    with fencing.fenced_begin(engine) as conn:
+        child = _write_child(
+            conn,
             task_id=task_id,
-            plan=request.plan,
-            plan_id=request.plan_id,
-            plan_version=int(plan_row["version"]),
-            evidence_scope_id=scope_id,
-            capability_run_id=child_id,
+            request=request,
+            plan_row=plan_row,
             parent_capability_run_id=parent_capability_run_id,
-            backends=backends,
-            user_id=user_id,
         )
-        _futures[child_id] = future
-    future.add_done_callback(lambda _done: _forget(child_id))
-    return child_id
+    _submit_child(
+        engine,
+        child,
+        task_id=task_id,
+        plan_version=int(plan_row["version"]),
+        parent_capability_run_id=parent_capability_run_id,
+        backends=backends,
+        user_id=user_id,
+    )
+    return child.child_id
 
 
 def unattended_plan(payload: Mapping[str, Any]) -> ScopingPlan:
@@ -346,11 +409,6 @@ def unattended_plan(payload: Mapping[str, Any]) -> ScopingPlan:
     plan = validate_plan(OPTIONS_SCOPING, data)
     assert isinstance(plan, ScopingPlan)
     return plan
-
-
-def _forget(child_id: uuid.UUID) -> None:
-    with _handles_lock:
-        _futures.pop(child_id, None)
 
 
 def _run_child(
@@ -397,6 +455,10 @@ def _run_child(
             capability_run_id=str(capability_run_id),
         )
         _end_child(engine, task_id=task_id, child_id=capability_run_id, status="failed")
+        return
+    # A join waits for a terminal status only: a walk that returned without
+    # ending its row (it never opened it) must not hold the join for ever.
+    _end_child(engine, task_id=task_id, child_id=capability_run_id, status="failed")
 
 
 def _end_child(
@@ -416,7 +478,7 @@ def _end_child(
         Whether a row changed (``False`` when the child has no row yet or has
         already ended).
     """
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         changed = conn.execute(
             update(capability_run)
             .where(capability_run.c.task_id == task_id)
@@ -697,19 +759,6 @@ def dispatch_option_searches(
             return already
         entrants = entrants_for_search(conn, task_id=task_id, suggest_run_id=suggest_run_id)
 
-    def start(entrant: tuple[uuid.UUID, OptionDesign]) -> uuid.UUID:
-        option_id, design = entrant
-        return run_option_search(
-            engine,
-            task_id=task_id,
-            plan_row=plan_row,
-            design=design,
-            option_id=option_id,
-            parent_capability_run_id=parent_id,
-            backends=backends,
-            user_id=None,
-        )
-
     return _fan_out(
         engine,
         task_id=task_id,
@@ -717,13 +766,16 @@ def dispatch_option_searches(
         plan_row=plan_row,
         session_id=session_id,
         stage=OPTION_SEARCHES_STAGE,
-        items=entrants,
-        start=start,
+        requests=[
+            _option_search_request(design, option_id=option_id, plan_row=plan_row, has_parent=True)
+            for option_id, design in entrants
+        ],
+        backends=backends,
         log_event="option_search.fan_out",
     )
 
 
-def _fan_out[T](
+def _fan_out(
     engine: Engine,
     *,
     task_id: uuid.UUID,
@@ -731,12 +783,17 @@ def _fan_out[T](
     plan_row: Mapping[str, Any],
     session_id: uuid.UUID | None,
     stage: str,
-    items: list[T],
-    start: Callable[[T], uuid.UUID],
+    requests: list[ChildSearchRequest],
+    backends: RunnerBackends,
     log_event: str,
     extra: Mapping[str, Any] | None = None,
 ) -> list[uuid.UUID]:
-    """Start one child walk per item, then record the stage's start and log the fan-out.
+    """Write one child walk per request with the stage's record, then submit them.
+
+    The children's rows (``queued``, the parent named) and the fan-out record
+    that lists them commit in one transaction before any child is submitted,
+    so a parent that dies at any point leaves either no child or every child
+    on record: a resumed parent finds them all by its record.
 
     Args:
         engine: Database engine.
@@ -745,41 +802,59 @@ def _fan_out[T](
         plan_row: The walk's plan version (``plan_id``, ``version``).
         session_id: The walk's tracing session, recorded on the stage event.
         stage: The fan-out's stage.
-        items: What each child searches.
-        start: Starts one child walk and returns its id.
+        requests: Each child's intent record, plan and pool.
+        backends: The runner backend bundle, passed to every child.
         log_event: The fan-out's log line.
         extra: More fields for the stage event and the log line.
 
     Returns:
         The child walks' ids, in dispatch order.
     """
-    child_ids: list[uuid.UUID] = []
-    try:
-        for item in items:
-            child_ids.append(start(item))
-        with engine.begin() as conn:
-            events.append(
+    with fencing.fenced_begin(engine) as conn:
+        children = [
+            _write_child(
                 conn,
                 task_id=task_id,
-                run_id=None,
-                event_type="run.started",
-                payload={
-                    "component": stage,
-                    "registry_component": stage,
-                    "plan_id": str(plan_row["plan_id"]),
-                    "plan_version": int(plan_row["version"]),
-                    "session_id": str(session_id) if session_id is not None else None,
-                    "capability_run_id": str(parent_id),
-                    "child_capability_run_ids": [str(child) for child in child_ids],
-                    "total": len(child_ids),
-                    **(extra or {}),
-                },
+                request=request,
+                plan_row=plan_row,
+                parent_capability_run_id=parent_id,
             )
-    except Exception:
-        # No fan-out record names these children, so nothing would ever join
-        # or abandon them: end the ones already submitted before re-raising.
-        _interrupt_children(engine, task_id=task_id, child_ids=child_ids)
-        raise
+            for request in requests
+        ]
+        child_ids = [child.child_id for child in children]
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=None,
+            event_type="run.started",
+            payload={
+                "component": stage,
+                "registry_component": stage,
+                "plan_id": str(plan_row["plan_id"]),
+                "plan_version": int(plan_row["version"]),
+                "session_id": str(session_id) if session_id is not None else None,
+                "capability_run_id": str(parent_id),
+                "child_capability_run_ids": [str(child) for child in child_ids],
+                "total": len(child_ids),
+                **(extra or {}),
+            },
+        )
+    for index, child in enumerate(children):
+        try:
+            _submit_child(
+                engine,
+                child,
+                task_id=task_id,
+                plan_version=int(plan_row["version"]),
+                parent_capability_run_id=parent_id,
+                backends=backends,
+                user_id=None,
+            )
+        except Exception:
+            # A child no pool took would wait ``queued`` for ever: end it and
+            # the ones after it before re-raising.
+            _interrupt_children(engine, task_id=task_id, child_ids=child_ids[index:])
+            raise
     log.info(
         log_event,
         task_id=str(task_id),
@@ -866,31 +941,23 @@ def dispatch_toc_item_searches(
         )
     plan = validate_plan(THEORY_OF_CHANGE, plan_row["payload"])
 
-    def start(item: tuple[str, str]) -> uuid.UUID:
-        link_id, intent = item
-        return run_child_search(
-            engine,
-            task_id=task_id,
-            request=ChildSearchRequest(
-                intent=intent,
-                context={
-                    "capability": THEORY_OF_CHANGE,
-                    "link_id": link_id,
-                    ACQUIRE_ONLY_KEY: True,
-                    **({TOC_LINK_SCALE_KEY: scale} if scale > 1 else {}),
-                    **({TOC_REFORMULATE_KEY: earlier.get(link_id, [])} if reformulate else {}),
-                    **({"lookup_dois": list(dois[link_id])} if dois and link_id in dois else {}),
-                },
-                plan=plan,
-                plan_id=uuid.UUID(str(plan_row["plan_id"])),
-                pool=toc_item_pool,
-            ),
-            plan_row=plan_row,
-            parent_capability_run_id=parent_id,
-            backends=backends,
-            user_id=None,
+    requests = [
+        ChildSearchRequest(
+            intent=intent,
+            context={
+                "capability": THEORY_OF_CHANGE,
+                "link_id": link_id,
+                ACQUIRE_ONLY_KEY: True,
+                **({TOC_LINK_SCALE_KEY: scale} if scale > 1 else {}),
+                **({TOC_REFORMULATE_KEY: earlier.get(link_id, [])} if reformulate else {}),
+                **({"lookup_dois": list(dois[link_id])} if dois and link_id in dois else {}),
+            },
+            plan=plan,
+            plan_id=uuid.UUID(str(plan_row["plan_id"])),
+            pool=toc_item_pool,
         )
-
+        for link_id, intent in intents
+    ]
     return _fan_out(
         engine,
         task_id=task_id,
@@ -898,8 +965,8 @@ def dispatch_toc_item_searches(
         plan_row=plan_row,
         session_id=session_id,
         stage=stage,
-        items=intents,
-        start=start,
+        requests=requests,
+        backends=backends,
         log_event="toc_item_search.fan_out",
         extra={"links_left_out": left_out},
     )
@@ -919,15 +986,13 @@ def join_option_searches(
     """The join barrier: wait for every child, outside any transaction.
 
     Polls the children's statuses (each read is its own short connection)
-    until every child is terminal or the timeout passes. A child with no row
-    counts as ended when its pool job is no longer pending (it raised before
-    opening, or the process that submitted it is gone). At the timeout, a
-    straggler is marked ``interrupted`` and its stop flag is set; one still
-    waiting for its pool is cancelled so it never starts. With
-    ``walk_timeout``, a child is also cut off on its own once it has run that
-    long since its row opened (a child still waiting for its pool is not
-    timed). Each look also reads the parent's stop flag: a stopped parent ends
-    the join at once. Emits the stage's completion.
+    until every child has a terminal status. A child's time counts from its
+    own stored start (when a pool worker opened its row), never from the
+    join: a child still waiting for its pool is not timed. A child that has
+    run longer than ``timeout`` is marked ``interrupted`` and its stop flag
+    is set. With ``walk_timeout``, the same happens at that shorter limit and
+    ``on_walks_cut`` hears of it. Each look also reads the parent's stop flag:
+    a stopped parent ends the join at once. Emits the stage's completion.
 
     Args:
         engine: Database engine.
@@ -935,10 +1000,10 @@ def join_option_searches(
         parent_id: The walk that fanned out.
         child_ids: The children the fan-out dispatched.
         stage: The barrier stage the completion is emitted under.
-        timeout: Seconds to wait; ``None`` uses the
-            ``option_search_join_timeout_s`` limit.
-        walk_timeout: Seconds each child may run from its row's start, or
-            ``None`` for no limit of its own.
+        timeout: Seconds each child may run from its own start; ``None``
+            uses the ``option_search_join_timeout_s`` limit.
+        walk_timeout: A shorter limit of the same kind whose cuts are
+            reported to ``on_walks_cut``, or ``None``.
         on_walks_cut: Called with the children ``walk_timeout`` cut off, as
             soon as they are marked ``interrupted``.
 
@@ -949,7 +1014,6 @@ def join_option_searches(
         WalkStopped: The parent's stop flag is set.
     """
     wait_s = limits.current().option_search_join_timeout_s if timeout is None else timeout
-    deadline = time.monotonic() + wait_s
     statuses: dict[uuid.UUID, str] = {}
     pending: list[uuid.UUID] = list(child_ids)
     sources = 0
@@ -971,25 +1035,25 @@ def join_option_searches(
             engine, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
         )
         pending = [child for child in child_ids if not _ended(child, statuses.get(child))]
-        if walk_timeout is not None and pending:
+        for limit_s, report in ((walk_timeout, on_walks_cut), (wait_s, None)):
+            if limit_s is None or not pending:
+                continue
             overdue = _running_since_before(
                 engine,
                 task_id=task_id,
                 child_ids=pending,
-                cutoff=datetime.now(UTC) - timedelta(seconds=walk_timeout),
+                cutoff=datetime.now(UTC) - timedelta(seconds=limit_s),
             )
             if overdue:
                 cut.extend(_interrupt_children(engine, task_id=task_id, child_ids=overdue))
-                if on_walks_cut is not None:
-                    on_walks_cut(overdue)
+                if report is not None:
+                    report(overdue)
                 pending = [child for child in pending if child not in overdue]
-        if not pending or time.monotonic() >= deadline:
+        if not pending:
             break
         time.sleep(OPTION_SEARCH_JOIN_POLL)
-    interrupted = cut + _interrupt_children(engine, task_id=task_id, child_ids=pending)
+    interrupted = cut
     for child in cut:
-        statuses[child] = "interrupted"
-    for child in pending:
         statuses[child] = "interrupted"
     finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
     outcome = JoinOutcome(
@@ -998,7 +1062,7 @@ def join_option_searches(
         failed=len(child_ids) - finished,
         interrupted=tuple(interrupted),
     )
-    with engine.begin() as conn:
+    with fencing.fenced_begin(engine) as conn:
         events.append(
             conn,
             task_id=task_id,
@@ -1263,11 +1327,13 @@ def child_walk_cut_off_before_commit(
 
 
 def _ended(child: uuid.UUID, status: str | None) -> bool:
-    if status is not None:
-        return status in _TERMINAL
-    with _handles_lock:
-        future = _futures.get(child)
-    return future is None or future.done()
+    """Whether a child has ended: a terminal status, or no row at all.
+
+    Every child's row is written with its fan-out record, so a listed child
+    with no row is one no worker can run (written before rows were).
+    """
+    del child
+    return status is None or status in _TERMINAL
 
 
 def _interrupt_children(
@@ -1275,25 +1341,140 @@ def _interrupt_children(
 ) -> list[uuid.UUID]:
     """Stop each child: set its stop flag and mark its row ``interrupted``.
 
-    A child still waiting behind the pool's width is also cancelled and never
-    starts. One already started sees its flag at its next check (as it opens
-    its row, and before each step) and stops without writing more.
+    A child still waiting for its pool sees its row ended when the pool
+    starts it, and runs no step. One already started sees its flag at its
+    next check (before each step) and stops without writing more.
 
     Returns:
         The children whose row this call ended.
     """
-    interrupted: list[uuid.UUID] = []
-    for child in child_ids:
-        with _handles_lock:
-            future = _futures.get(child)
-        # Cancel outside the lock: a successful cancel runs the done callback
-        # (``_forget``, which takes the lock) in this thread, and the lock is
-        # not re-entrant.
-        if future is not None:
-            future.cancel()
-        if _end_child(engine, task_id=task_id, child_id=child, status="interrupted", stop=True):
-            interrupted.append(child)
-    return interrupted
+    return [
+        child
+        for child in child_ids
+        if _end_child(engine, task_id=task_id, child_id=child, status="interrupted", stop=True)
+    ]
+
+
+#: The pool each fan-out's children run on.
+_STAGE_POOLS: dict[str, Callable[[], ThreadPoolExecutor]] = {
+    OPTION_SEARCHES_STAGE: option_search_pool,
+    TOC_ITEM_SEARCHES_STAGE: toc_item_pool,
+    TOC_NEW_LINK_SEARCHES_STAGE: toc_item_pool,
+    TOC_RETRY_SEARCHES_STAGE: toc_item_pool,
+    OPTION_ASSESSMENTS_STAGE: assess_pool,
+}
+
+
+def take_children_as_found(
+    engine: Engine,
+    *,
+    task_id: uuid.UUID,
+    parent_id: uuid.UUID,
+    stage: str,
+    backends: RunnerBackends,
+) -> list[uuid.UUID]:
+    """Take a fan-out's children as a parent taken over by another worker finds them.
+
+    A child with a terminal status is kept. Any other child, ``queued`` or
+    left ``running`` by a dead worker, is started again on this worker under
+    its own id: its open attempts are closed as ``cut`` and it runs from the
+    start (an option or item search is one step; an option walk skips the
+    work its steps already saved). A child its parent had stopped is ended
+    instead. The caller then joins them as usual.
+
+    Args:
+        engine: Database engine.
+        task_id: The task.
+        parent_id: The walk that fanned out.
+        stage: The fan-out's stage.
+        backends: The runner backend bundle the restarted children run with.
+
+    Returns:
+        Every child the fan-out recorded, in dispatch order (none if it never ran).
+    """
+    from policy_atlas.options_scoping.assess.store import UNFINISHED_STATES
+    from policy_atlas.runtime import step_io
+
+    with engine.connect() as conn:
+        child_ids = dispatched_children(conn, task_id=task_id, parent_id=parent_id, stage=stage)
+        rows = {
+            row.capability_run_id: row
+            for row in conn.execute(
+                select(
+                    capability_run.c.capability_run_id,
+                    capability_run.c.status,
+                    capability_run.c.stop_reason,
+                    capability_run.c.evidence_scope_id,
+                    capability_run.c.plan_id,
+                    capability_run.c.plan_version,
+                    task_plan.c.payload,
+                )
+                .select_from(
+                    capability_run.join(
+                        task_plan, task_plan.c.plan_id == capability_run.c.plan_id
+                    )
+                )
+                .where(capability_run.c.task_id == task_id)
+                .where(capability_run.c.parent_capability_run_id == parent_id)
+            )
+        }
+    restarted: list[uuid.UUID] = []
+    for child in child_ids or []:
+        row = rows.get(child)
+        if row is None or row.status in _TERMINAL:
+            continue
+        if row.stop_reason is not None:
+            _end_child(engine, task_id=task_id, child_id=child, status="interrupted")
+            continue
+        with fencing.fenced_begin(engine) as conn:
+            step_io.cut_open_attempts(conn, capability_run_id=child)
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == child)
+                .where(capability_run.c.status.in_(("queued", "running", "paused")))
+                .values(status="queued")
+            )
+            # An option walk's assessment row starts its states again too.
+            conn.execute(
+                update(option_assessment)
+                .where(option_assessment.c.task_id == task_id)
+                .where(option_assessment.c.capability_run_id == child)
+                .where(option_assessment.c.state.in_(UNFINISHED_STATES))
+                .values(state="queued")
+            )
+        plan = (
+            validate_plan(THEORY_OF_CHANGE, row.payload)
+            if _STAGE_POOLS[stage] is toc_item_pool
+            else unattended_plan(row.payload)
+        )
+        _submit_child(
+            engine,
+            _Child(
+                child_id=child,
+                scope_id=row.evidence_scope_id,
+                request=ChildSearchRequest(
+                    intent="", context={}, plan=plan, plan_id=row.plan_id, pool=_STAGE_POOLS[stage]
+                ),
+            ),
+            task_id=task_id,
+            plan_version=row.plan_version,
+            parent_capability_run_id=parent_id,
+            backends=backends,
+            user_id=None,
+        )
+        restarted.append(child)
+    log.info(
+        "option_search.children_taken",
+        task_id=str(task_id),
+        capability_run_id=str(parent_id),
+        stage=stage,
+        restarted=len(restarted),
+    )
+    if restarted and child_ids:
+        _start_progress_poll(
+            engine, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
+        )
+    return child_ids or []
 
 
 def abandon_children(

@@ -51,7 +51,6 @@ from policy_atlas.runtime.option_search import (
     _fan_out,
     dispatched_children,
     join_option_searches,
-    run_child_search,
     unattended_plan,
 )
 from policy_atlas.runtime.scoping_plan import ASSESSMENT_PURPOSE, scoping_scope_context
@@ -80,6 +79,24 @@ def _fail_rows_of_walks(
             ),
             reason=reason,
         )
+
+
+def _walk_request(row: Any, *, plan: Any, plan_row: Mapping[str, Any]) -> ChildSearchRequest:
+    """One option's walk: its own intent record, naming its assessment row."""
+    return ChildSearchRequest(
+        intent=option_text(row),
+        context=scoping_scope_context(
+            {
+                "capability": OPTIONS_SCOPING,
+                "option_id": str(row.option_id),
+                OPTION_ASSESSMENT_KEY: str(row.option_assessment_id),
+            }
+        ),
+        plan=plan,
+        plan_id=uuid.UUID(str(plan_row["plan_id"])),
+        pool=assess_pool,
+        purpose=ASSESSMENT_PURPOSE,
+    )
 
 
 def run_option_assessments(
@@ -145,30 +162,6 @@ def run_option_assessments(
         queued.sort(key=lambda row: order[row.option_assessment_id])
         plan = unattended_plan(plan_row["payload"])
 
-        def start(row: Any) -> uuid.UUID:
-            return run_child_search(
-                engine,
-                task_id=task_id,
-                request=ChildSearchRequest(
-                    intent=option_text(row),
-                    context=scoping_scope_context(
-                        {
-                            "capability": OPTIONS_SCOPING,
-                            "option_id": str(row.option_id),
-                            OPTION_ASSESSMENT_KEY: str(row.option_assessment_id),
-                        }
-                    ),
-                    plan=plan,
-                    plan_id=uuid.UUID(str(plan_row["plan_id"])),
-                    pool=assess_pool,
-                    purpose=ASSESSMENT_PURPOSE,
-                ),
-                plan_row=plan_row,
-                parent_capability_run_id=parent_id,
-                backends=backends,
-                user_id=None,
-            )
-
         children = _fan_out(
             engine,
             task_id=task_id,
@@ -176,8 +169,8 @@ def run_option_assessments(
             plan_row=plan_row,
             session_id=session_id,
             stage=OPTION_ASSESSMENTS_STAGE,
-            items=queued,
-            start=start,
+            requests=[_walk_request(row, plan=plan, plan_row=plan_row) for row in queued],
+            backends=backends,
             log_event="assessment.fan_out",
         )
     now_limits = limits.current()

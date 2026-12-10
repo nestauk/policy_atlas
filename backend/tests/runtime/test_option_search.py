@@ -1041,9 +1041,11 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
         # runs' rows and statuses arrive later than on an idle core; the assertions below
         # are unchanged, only the wait is longer.
         deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and not all(
-            option_search._ended(child, None) for child in children
-        ):
+        while time.monotonic() < deadline:
+            with engine.connect() as conn:
+                statuses = option_search.child_walks(conn, task_id=task_id, parent_id=parent)
+            if all(option_search._ended(child, statuses.get(child)) for child in children):
+                break
             time.sleep(0.05)
         assert peak == width
         assert walk_pool.option_search_pool()._max_workers == width
@@ -1246,32 +1248,28 @@ def test_a_walk_that_ends_before_its_join_interrupts_its_children(
         _cleanup(engine, task_id)
 
 
-def test_a_fan_out_that_raises_part_way_interrupts_the_children_it_sent(
+def test_a_fan_out_whose_submit_fails_ends_the_children_not_yet_started(
     engine: Engine, child_run_plan: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A2/L5: a child submitted before the fan-out raised (so no fan-out record
-    names it) is still ended."""
+    """A2/L5: every child is on record before any is submitted; a child no pool took
+    is ended, and the one already submitted is named by the record (the join or
+    the parent's end stops it)."""
     task_id: uuid.UUID | None = None
     release = threading.Event()
     opened = threading.Event()
-    sent: list[uuid.UUID] = []
-    original = option_search.run_option_search
+    submitted: list[uuid.UUID] = []
+    original = option_search._submit_child
 
-    def second_breaks(*args: Any, **kwargs: Any) -> uuid.UUID:
-        if sent:
-            # Let the first child open its row before the fan-out raises: a child
-            # the pool has not started yet is cancelled and leaves no row to end
-            # (that path is the join's own test). Under a loaded suite the pool
-            # thread can lag the raise by seconds, which read as a flake at 10 s
-            # and again at 30 s.
+    def second_breaks(engine_: Engine, child: Any, **kwargs: Any) -> None:
+        if submitted:
             assert opened.wait(timeout=30), "the first child never opened its row"
             raise RuntimeError("the second dispatch broke")
-        sent.append(original(*args, **kwargs))
-        return sent[-1]
+        submitted.append(child.child_id)
+        original(engine_, child, **kwargs)
 
     try:
         child_run_plan(_stuck_until(release, engine, opened))
-        monkeypatch.setattr(option_search, "run_option_search", second_breaks)
+        monkeypatch.setattr(option_search, "_submit_child", second_breaks)
         plan = _longlist_plan()
         task_id, scope_id, plan_id = _seed_longlist(engine, plan)
         parent = _seed_walk(engine, task_id, scope_id, plan_id)
@@ -1291,8 +1289,14 @@ def test_a_fan_out_that_raises_part_way_interrupts_the_children_it_sent(
                 backends=_runner_backends(),
                 session_id=task_id,
             )
-        assert len(sent) == 1
-        assert _await_statuses(engine, task_id, sent, "interrupted") == {sent[0]: "interrupted"}
+        children = _fan_out_children(engine, task_id)
+        assert len(children) == 2 and children[0] == submitted[0]
+        assert _await_statuses(engine, task_id, [children[1]], "interrupted") == {
+            children[1]: "interrupted"
+        }
+        assert option_search.abandon_children(engine, task_id=task_id, parent_id=parent) == [
+            children[0]
+        ]
     finally:
         release.set()
         if task_id is not None:
@@ -1300,28 +1304,33 @@ def test_a_fan_out_that_raises_part_way_interrupts_the_children_it_sent(
         _cleanup(engine, task_id)
 
 
-def test_interrupting_a_still_queued_child_does_not_deadlock(engine: Engine) -> None:
-    """A queued child's cancel runs its done callback (``_forget``) in the
-    calling thread; with the handles lock held there, the thread waited on
-    itself forever (the intermittent CI hang)."""
-    from concurrent.futures import Future
-
-    child = uuid.uuid4()
-    queued: Future[None] = Future()
-    with option_search._handles_lock:
-        option_search._futures[child] = queued
-    queued.add_done_callback(lambda _done: option_search._forget(child))
-    worker = threading.Thread(
-        target=option_search._interrupt_children,
-        args=(engine,),
-        kwargs={"task_id": uuid.uuid4(), "child_ids": [child]},
-        daemon=True,
-    )
-    worker.start()
-    worker.join(timeout=10)
-    assert not worker.is_alive(), "interrupting a queued child deadlocked"
-    assert queued.cancelled()
-    assert child not in option_search._futures
+def test_interrupting_a_still_queued_child_ends_it_at_once(engine: Engine) -> None:
+    """A child waiting for its pool is ended and flagged without waiting for the pool;
+    when the pool starts it, it runs no step (``test_a_child_stopped_before_it_opened``)."""
+    task_id: uuid.UUID | None = None
+    try:
+        plan = _longlist_plan()
+        task_id, scope_id, plan_id = _seed_longlist(engine, plan)
+        parent = _seed_walk(engine, task_id, scope_id, plan_id)
+        child = _seed_walk(engine, task_id, scope_id, plan_id, parent=parent, status="queued")
+        worker = threading.Thread(
+            target=option_search._interrupt_children,
+            args=(engine,),
+            kwargs={"task_id": task_id, "child_ids": [child]},
+            daemon=True,
+        )
+        worker.start()
+        worker.join(timeout=10)
+        assert not worker.is_alive(), "interrupting a queued child hung"
+        with engine.connect() as conn:
+            row = conn.execute(
+                select(capability_run.c.status, capability_run.c.stop_reason).where(
+                    capability_run.c.capability_run_id == child
+                )
+            ).one()
+        assert (row.status, row.stop_reason) == ("interrupted", "cancel")
+    finally:
+        _cleanup(engine, task_id)
 
 
 def test_a_child_stopped_before_it_opened_runs_no_step(engine: Engine) -> None:
