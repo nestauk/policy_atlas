@@ -52,15 +52,15 @@ state 1's: nothing says "continuing", because the stage line will say what runs 
 
 | Where | What shows |
 |---|---|
-| Run strip, for the task's owner, while the run is waiting, running or paused | One quiet text button at the strip's end: **"Stop"** |
-| On press | A confirm in the strip itself (no dialog): "Stop this run? Work finished so far is kept." with **"Stop run"** and "Keep running" |
+| Agent pane, for the task's owner, while the run is waiting, running or paused | One quiet text button: **"Stop"**. The run strip has no Stop control |
+| On press | A confirm in the pane itself (no dialog): "Stop this run? Work finished so far is kept." with **"Stop run"** and "Keep running" |
 
 Theory of change keeps its own "Stop the check" control; it calls the same route. A reader
 who is not the owner sees no button.
 
 ### 4. Cancel requested, the run is finishing its step
 
-Run strip stage line: "Stopping after this step." The Stop button goes. The stage row keeps
+Run strip stage line: "Stopping after this step." The Stop button in the Agent pane goes. The stage row keeps
 ticking until the step ends. A waiting or paused run skips this state.
 
 ### 5. A run the person stopped (`aborted` after a cancel)
@@ -163,12 +163,11 @@ No new words: the sentences in `conflictSentences` show, as they were always mea
   (the code no longer exists).
 - `user_capacity` keeps its sentence; it now also counts runs that wait.
 
-## Questions for the owner
+## Owner's rulings
 
-1. "Waiting to start" as the status word, or keep "Running" and let the stage line carry it?
-2. The Stop control: in the run strip (proposed), or only in the Agent pane?
-3. State 16 reloads silently. The other choice is a line "A new version is ready. Reload."
-   with a button.
+1. The status word for a run that waits is "Waiting to start".
+2. The Stop control is in the Agent pane only, not in the run strip.
+3. A tab with old code reloads silently (state 16); no "new version" line.
 
 ## Polish log
 
