@@ -33,7 +33,7 @@ from policy_atlas.runtime.runner import NullIO, RunnerBackends, run_plan
 from policy_atlas.runtime.toc_plan import TOC_REVIEW_FIRST_KEY
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.check.shared import _map_traced
-from tests.api.resource_support import api_client, create_task
+from tests.api.resource_support import api_client, create_task, renewed
 from tests.theory_of_change.test_walks import (
     Records,
     _replies,
@@ -362,6 +362,8 @@ def test_the_run_read_names_the_toc_walk_kind_and_the_draft_a_check_follows(
             RunnerBackends(search_backends=[Records()], toc=StubTocBackend()),
         )
         draft, check = _walks(engine, task_id)
+        # The walk ran in this process and can outlast the first token.
+        owner = renewed(owner, tmp_path)
         response = client.get(f"/api/v1/tasks/{task_id}/runs?parentless=true", headers=owner)
         assert response.status_code == 200, response.text
         runs = {run["capability_run_id"]: run for run in response.json()["data"]}

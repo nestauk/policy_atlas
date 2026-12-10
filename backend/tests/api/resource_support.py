@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
@@ -36,6 +37,10 @@ SCOPING_TASK_NAME = "Youth employment options"
 SCOPING_TASK_QUESTION = "What could reduce the number of young people not in work?"
 
 
+_ISSUER = "http://dev-issuer.local"
+_CLIENT_ID = "resource-router-test"
+
+
 @contextmanager
 def api_client(
     tmp_path: Path,
@@ -51,8 +56,8 @@ def api_client(
     """
     key_dir = tmp_path / "issuer"
     settings = Settings(
-        "http://dev-issuer.local",
-        "resource-router-test",
+        _ISSUER,
+        _CLIENT_ID,
         None,
         init(key_dir),
         "http://app.example.test",
@@ -74,6 +79,25 @@ def api_client(
         app.dependency_overrides.update(overrides)
     with TestClient(app, raise_server_exceptions=False) as client:
         yield client, {"Authorization": f"Bearer {owner}"}, {"Authorization": f"Bearer {other}"}
+
+
+def renewed(headers: dict[str, str], tmp_path: Path) -> dict[str, str]:
+    """Return bearer headers with a fresh token for the same user as ``headers``.
+
+    For a request sent after slow in-process work (a whole walk): the tokens
+    :func:`api_client` mints live 60 seconds from its start.
+
+    Args:
+        headers: Headers :func:`api_client` yielded.
+        tmp_path: The same temporary directory given to :func:`api_client`.
+
+    Returns:
+        Authorization headers for the same subject.
+    """
+    token = headers["Authorization"].removeprefix("Bearer ")
+    subject = jwt.decode(token, options={"verify_signature": False})["sub"]
+    fresh = mint_token(subject, _ISSUER, _CLIENT_ID, 60, tmp_path / "issuer")
+    return {"Authorization": f"Bearer {fresh}"}
 
 
 def create_task(
