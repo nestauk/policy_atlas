@@ -43,6 +43,7 @@ from tests.ops.support import (
     expect_lock_out,
     expect_lookup,
     expect_sub_lookup,
+    pa_ops_role_held,
 )
 
 _PASSWORD = "p@ss:w/rd#1"
@@ -51,6 +52,11 @@ _PASSWORD = "p@ss:w/rd#1"
 @pytest.fixture(scope="module")
 def pa_ops_engine(engine: Engine) -> Generator[Engine, None, None]:
     """Yield a local second engine authenticated as the constrained ops role."""
+    with pa_ops_role_held(engine):
+        yield from _pa_ops_engine(engine)
+
+
+def _pa_ops_engine(engine: Engine) -> Generator[Engine, None, None]:
     master_url = engine.url
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         driver_connection = conn.connection.driver_connection

@@ -11,6 +11,7 @@ from sqlalchemy.engine import Engine, make_url
 from structlog.testing import capture_logs
 
 from policy_atlas.ops import db_role
+from tests.ops.support import pa_ops_role_held
 
 _PASSWORD = "p@ss:w/rd#1&x"
 
@@ -41,6 +42,13 @@ def test_sync_sets_login_preserves_secret_and_does_not_log_credentials(engine: E
     master_url = engine.url.update_query_dict(
         {"application_name": "ops_db_role_test"}
     ).render_as_string(hide_password=False)
+    with pa_ops_role_held(engine):
+        _sync_and_check(engine, master_url, secret_arn, secrets)
+
+
+def _sync_and_check(
+    engine: Engine, master_url: str, secret_arn: str, secrets: FakeSecretsManager
+) -> None:
     with capture_logs() as logs:
         db_role.sync(database_url=master_url, secret_arn=secret_arn, secrets=secrets)
 
