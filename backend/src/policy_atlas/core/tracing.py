@@ -15,18 +15,18 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, Future
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import botocore.exceptions
 import openai
 import structlog
 from langfuse import Langfuse, propagate_attributes
 
-from policy_atlas.core import embeddings, liveness, metrics
+from policy_atlas.core import embeddings, limits, liveness, metrics
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.posthog_ai import context as posthog_ai_context
 from policy_atlas.core.usage import UsageResult, usage_details, usage_metadata
@@ -94,6 +94,70 @@ def _await_model_call_gates(step: str) -> None:
             log.warning("model_call.held_no_database", step=step)
             logged = True
         _gate_sleep(GATE_POLL_S)
+
+
+def model_place(step: str, tier: limits.Tier | None = None) -> AbstractContextManager[None]:
+    """Hold one place of the step's tier limit for one model call, all its attempts included.
+
+    In plain terms: the process may have only so many calls of a tier in flight
+    (``core/limits.py``); a call waits here for a place, in its task's turn. A
+    call keeps its place while it waits out a throttle, so throttled calls slow
+    new ones. The caller holds no database connection while it waits.
+
+    Args:
+        step: The model route step; its tier is read from the route file.
+        tier: The tier itself, for a call with no route step (embeddings).
+
+    Returns:
+        A context manager that holds the place for its block.
+    """
+    if not limits.any_model_limit():
+        return nullcontext()
+    if tier is None:
+        # Imported here: the route module reads files at first use.
+        from policy_atlas.core.model_routes import route
+
+        tier = cast("limits.Tier | None", route().tier_for(step))
+    return limits.model_place(tier, liveness.current_task_id())
+
+
+def model_place_for_model(model: str) -> AbstractContextManager[None]:
+    """Hold a place for one request named only by its model id (a call made outside a step).
+
+    The tier is the route's tier whose model is ``model``; a model that is no
+    tier's takes no place. Inside a call that already holds a place it does
+    nothing.
+
+    Args:
+        model: The model id the request sends.
+
+    Returns:
+        A context manager that holds the place for its block.
+    """
+    if not limits.any_model_limit():
+        return nullcontext()
+    from policy_atlas.core.model_routes import route
+
+    tier = next((name for name, model_id in route().tiers.items() if model_id == model), None)
+    return limits.model_place(cast("limits.Tier | None", tier), liveness.current_task_id())
+
+
+def with_model_place[**P, R](step: str, fn: Callable[P, R]) -> Callable[P, R]:
+    """Return ``fn`` made to hold a place of ``step``'s tier while it runs (a streamed call).
+
+    Args:
+        step: The model route step.
+        fn: The function that sends the request and reads its stream to the end.
+
+    Returns:
+        The wrapped function.
+    """
+
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        with model_place(step):
+            return fn(*args, **kwargs)
+
+    return run
 
 
 def submit_with_context[T](
@@ -625,68 +689,69 @@ def traced_attempts[T](
             after the last of the :data:`MODEL_CALL_ATTEMPTS` attempts.
         Throttled: The provider still refused the call after the throttle budget.
     """
-    logical_call_id = uuid.uuid4().hex[:12]
-    retries = Retries(name=name, step=step)
-    attempt = 0
-    while True:
-        attempt += 1
-        _await_model_call_gates(step)
-        verb = _verb(step)
-        if verb is not None:
-            liveness.publish_verb(verb)
-        liveness.model_call_opened()
-        metrics.count("provider.calls", provider="model", step=step)
-        try:
+    with model_place(step):
+        logical_call_id = uuid.uuid4().hex[:12]
+        retries = Retries(name=name, step=step)
+        attempt = 0
+        while True:
+            attempt += 1
+            _await_model_call_gates(step)
+            verb = _verb(step)
+            if verb is not None:
+                liveness.publish_verb(verb)
+            liveness.model_call_opened()
+            metrics.count("provider.calls", provider="model", step=step)
             try:
-                if client is None:
-                    with _session_scope(session_id):
-                        return call()
-                with (
-                    _session_scope(session_id),
-                    _observation(client, name=name, as_type="generation") as span,
-                    request_id_scope() as request_id,
-                ):
-                    span.update(
-                        metadata={
-                            "step": step,
-                            "attempt": attempt,
-                            "logical_call_id": logical_call_id,
-                        }
-                    )
-                    if before is not None:
-                        before(span)
-                    try:
-                        result = call()
-                    except Exception as exc:
+                try:
+                    if client is None:
+                        with _session_scope(session_id):
+                            return call()
+                    with (
+                        _session_scope(session_id),
+                        _observation(client, name=name, as_type="generation") as span,
+                        request_id_scope() as request_id,
+                    ):
                         span.update(
-                            level="ERROR",
-                            status_message=f"{type(exc).__name__}: {exc}",
-                            metadata=request_id.metadata(),
+                            metadata={
+                                "step": step,
+                                "attempt": attempt,
+                                "logical_call_id": logical_call_id,
+                            }
                         )
-                        raise
-                    span.update(metadata=request_id.metadata())
-                    if update is not None:
-                        update(span, result)
-                    if after is not None:
-                        after(span, result)
-                    return result
-            finally:
-                liveness.model_call_closed()
-        except Exception as exc:
-            metrics.count("provider.errors", provider="model", step=step)
-            wait_s = retries.wait_after(exc)
-            if wait_s is None:
-                raise
-            log.warning(
-                "model_call.retry",
-                step=step,
-                name=name,
-                attempt=attempt,
-                logical_call_id=logical_call_id,
-                error=type(exc).__name__,
-                wait_s=wait_s,
-            )
-            sleep(wait_s)
+                        if before is not None:
+                            before(span)
+                        try:
+                            result = call()
+                        except Exception as exc:
+                            span.update(
+                                level="ERROR",
+                                status_message=f"{type(exc).__name__}: {exc}",
+                                metadata=request_id.metadata(),
+                            )
+                            raise
+                        span.update(metadata=request_id.metadata())
+                        if update is not None:
+                            update(span, result)
+                        if after is not None:
+                            after(span, result)
+                        return result
+                finally:
+                    liveness.model_call_closed()
+            except Exception as exc:
+                metrics.count("provider.errors", provider="model", step=step)
+                wait_s = retries.wait_after(exc)
+                if wait_s is None:
+                    raise
+                log.warning(
+                    "model_call.retry",
+                    step=step,
+                    name=name,
+                    attempt=attempt,
+                    logical_call_id=logical_call_id,
+                    error=type(exc).__name__,
+                    wait_s=wait_s,
+                )
+                sleep(wait_s)
 
 
 @contextmanager

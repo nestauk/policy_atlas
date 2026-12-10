@@ -228,7 +228,10 @@ def toc_after_approve(
     import os
 
     from policy_atlas.core import tracing
-    from policy_atlas.evidence_search.sourcing.search_live import OpenAlexLiveBackend
+    from policy_atlas.evidence_search.sourcing.search_live import (
+        OpenAlexLiveBackend,
+        shared_pacer,
+    )
     from policy_atlas.evidence_search.sourcing.search_loop import _semantic_filter_parts
     from policy_atlas.runtime.agent_backend import StubAgentBackend
     from policy_atlas.theory_of_change.backend import OpenAITocBackend
@@ -237,7 +240,9 @@ def toc_after_approve(
     key = os.environ.get("OPENALEX_API_KEY")
     if isinstance(agent, StubAgentBackend) or not key:
         return plan, None
-    openalex = OpenAlexLiveBackend(key, email=os.environ.get("OPENALEX_EMAIL"))
+    openalex = OpenAlexLiveBackend(
+        key, email=os.environ.get("OPENALEX_EMAIL"), pacer=shared_pacer("openalex")
+    )
     shared = toc_scope_constraints(plan).to_filters().get("shared", {})
     years, _local = _semantic_filter_parts(shared)
     warning = run_sense_check(

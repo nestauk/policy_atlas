@@ -192,6 +192,26 @@ class Route:
         value = exception.model if exception is not None and exception.model else default.tier
         return self.tiers.get(value, value)
 
+    def tier_for(self, step: str) -> str | None:
+        """Return the tier a step's calls count against, or ``None`` for a step not in the table.
+
+        A step exception that names a tier moves the step to that tier; one that
+        names a model id keeps the step's own tier.
+
+        Args:
+            step: A step name.
+
+        Returns:
+            The tier name, or ``None``.
+        """
+        default = self.steps.get(step)
+        if default is None:
+            return None
+        exception = self.step_exceptions.get(step)
+        if exception is not None and exception.model in self.tiers:
+            return exception.model
+        return default.tier
+
     def effort_for(self, step: str) -> str:
         """Return the ``reasoning_effort`` a step sends on this route.
 

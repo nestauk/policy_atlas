@@ -309,7 +309,7 @@ class OpenAIChatBackend(ChatBackend):
             attempt += 1
             started: list[bool] = []
             try:
-                return self._reply_attempt(
+                return tracing.with_model_place("chat", self._reply_attempt)(
                     messages,
                     traced=traced,
                     max_output_tokens=max_output_tokens,

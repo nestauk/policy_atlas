@@ -174,9 +174,10 @@ class WorkerConfig:
 
 
 def token_guard_open(conn: Connection) -> bool:
-    """The day's token guard, read under the claim lock. Always open for now."""
-    del conn
-    return True
+    """The day's token guard, read under the claim lock (``core/token_day.py``)."""
+    from policy_atlas.core import token_day
+
+    return token_day.guard_open(conn)
 
 
 #: The workers this process runs, woken when a run is stored queued here.

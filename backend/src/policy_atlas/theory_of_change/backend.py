@@ -763,7 +763,7 @@ class OpenAITocBackend:
             return wire, usage
 
         if self._langfuse_client is None:
-            return run(None)
+            return tracing.with_model_place(step, run)(None)
         # Under the task's Langfuse session, as :func:`traced_parse` opens the ordinary call.
         with (
             tracing.trace_scope(session_id=self._session_id),
@@ -774,7 +774,7 @@ class OpenAITocBackend:
             ) as span,
             tracing.request_id_scope(span),
         ):
-            return run(span)
+            return tracing.with_model_place(step, run)(span)
 
 
 def _criteria(definition: str, indicator: str | None) -> ResultCriteriaWire:

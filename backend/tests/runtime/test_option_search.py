@@ -1111,7 +1111,7 @@ def test_the_classify_slots_bound_every_walk_together() -> None:
     for thread in threads:
         thread.join(timeout=30)
     assert peak == MAX_CONCURRENT_CLASSIFY
-    assert limits.slots("classify")._value == MAX_CONCURRENT_CLASSIFY
+    assert limits.slots("classify").free == MAX_CONCURRENT_CLASSIFY
 
 
 def test_the_ingest_slots_are_all_returned() -> None:
@@ -1128,7 +1128,7 @@ def test_the_ingest_slots_are_all_returned() -> None:
     )
     assert fast["status"] == "ok"
     assert slow == {"status": "error", "reason": "timeout"}
-    assert limits.slots("ingest")._value == limits.current().ingest_slots
+    assert limits.slots("ingest").free == limits.current().ingest_slots
 
 
 # --- the parent's end cleans up its children (A2, A6, A11) -------------------

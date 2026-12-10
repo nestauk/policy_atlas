@@ -307,13 +307,14 @@ class OpenAIEmbeddingBackend:
         retries = tracing.Retries(name="embedding", provider="embedding")
         while True:
             try:
-                return self._client.embeddings.create(
-                    model=EMBEDDING_MODEL,
-                    input=texts,
-                    dimensions=EMBEDDING_DIMENSIONS,
-                    timeout=OPENAI_EMBEDDING_TIMEOUT_S,
-                    **call_kwargs(),
-                )
+                with tracing.model_place("embed", tier="embed"):
+                    return self._client.embeddings.create(
+                        model=EMBEDDING_MODEL,
+                        input=texts,
+                        dimensions=EMBEDDING_DIMENSIONS,
+                        timeout=OPENAI_EMBEDDING_TIMEOUT_S,
+                        **call_kwargs(),
+                    )
             except RateLimitError as exc:
                 # "Too many requests" is the caller's to wait out.
                 raise Throttled(
@@ -400,23 +401,26 @@ class CohereEmbeddingBackend:
     def _invoke_model_with_backoff(
         self, texts: list[str], *, kind: Literal["document", "query"]
     ) -> Any:
+        from policy_atlas.core import tracing  # tracing imports this module
+
         try:
-            return self._client.invoke_model(
-                modelId=EMBEDDING_MODEL,
-                contentType="application/json",
-                accept="application/json",
-                body=json.dumps(
-                    {
-                        "texts": texts,
-                        "input_type": (
-                            "search_query" if kind == "query" else "search_document"
-                        ),
-                        "embedding_types": ["float"],
-                        "output_dimension": EMBEDDING_DIMENSIONS,
-                        "truncate": "NONE",
-                    }
-                ),
-            )
+            with tracing.model_place("embed", tier="embed"):
+                return self._client.invoke_model(
+                    modelId=EMBEDDING_MODEL,
+                    contentType="application/json",
+                    accept="application/json",
+                    body=json.dumps(
+                        {
+                            "texts": texts,
+                            "input_type": (
+                                "search_query" if kind == "query" else "search_document"
+                            ),
+                            "embedding_types": ["float"],
+                            "output_dimension": EMBEDDING_DIMENSIONS,
+                            "truncate": "NONE",
+                        }
+                    ),
+                )
         except ClientError as error:
             if _is_bedrock_throttle(error):
                 # Waiting is the caller's: one attempt here.
