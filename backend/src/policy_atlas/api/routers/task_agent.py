@@ -1115,6 +1115,10 @@ def create_task_agent_turn(
     return TaskAgentTurnAcceptedOut(job_id=row.id, client_turn_id=payload.client_turn_id)
 
 
+#: The message a failed turn carries, as the turn's reply stream sent it before.
+TURN_FAILED_MESSAGE = "Task Agent turn failed"
+
+
 def _turn_ended(
     conn: Connection,
     task_id: uuid.UUID,
@@ -1124,12 +1128,13 @@ def _turn_ended(
     turn: TaskAgentTurnOut | None = None,
     code: str | None = None,
 ) -> None:
-    """Write the event that ends a turn: its result, or its failure code."""
+    """Write the event that ends a turn: its result, or its failure code and message."""
     payload: dict[str, Any] = {"client_turn_id": str(client_turn_id), "turn_index": turn_index}
     if turn is not None:
         payload["turn"] = turn.model_dump(mode="json")
     else:
         payload["code"] = code
+        payload["message"] = TURN_FAILED_MESSAGE
     events.append(
         conn,
         task_id=task_id,

@@ -205,7 +205,7 @@ def post_option(
                 )
         except (RuntimeError, ValueError) as exc:
             log.warning("option.design_failed", error_type=type(exc).__name__)
-            raise RuntimeError(_DESIGN_UNAVAILABLE) from None
+            raise HTTPException(status_code=503, detail=_DESIGN_UNAVAILABLE) from None
         try:
             added = add_option(
                 engine,

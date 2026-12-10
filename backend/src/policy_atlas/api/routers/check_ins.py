@@ -142,6 +142,27 @@ def list_check_ins(
     )
 
 
+#: What answering a check-in may raise that the person is told about.
+_ANSWER_ERRORS = (
+    continuation.AlreadyAnsweredError,
+    continuation.ConfirmTokenExpiredError,
+    continuation.InvalidResponseError,
+    LookupError,
+)
+
+
+def _api_error(exc: Exception) -> Exception:
+    """The error answer for one of :data:`_ANSWER_ERRORS`."""
+    if isinstance(exc, continuation.AlreadyAnsweredError):
+        return ApiConflict("already_answered", str(exc))
+    if isinstance(exc, continuation.ConfirmTokenExpiredError):
+        # 409, not an opaque 404: the recovery action (recompile) must reach the user.
+        return ApiConflict("confirm_expired", str(exc))
+    if isinstance(exc, continuation.InvalidResponseError):
+        return HTTPException(status_code=422, detail=str(exc))
+    return HTTPException(status_code=404, detail="resource not found")
+
+
 @router.post(
     "/{task_id}/check-ins/{check_in_id}/response",
     response_model=JobAcceptedOut,
@@ -185,10 +206,13 @@ def respond_to_check_in(
             )
 
             def compile_answer() -> dict[str, Any]:
-                with tracing.trace_scope(user_id=user.user_id):
-                    return continuation.compile_free_text(
-                        engine, agent, task_id=task_id, check_in_id=check_in_id, text=text
-                    ).stored
+                try:
+                    with tracing.trace_scope(user_id=user.user_id):
+                        return continuation.compile_free_text(
+                            engine, agent, task_id=task_id, check_in_id=check_in_id, text=text
+                        ).stored
+                except _ANSWER_ERRORS as exc:
+                    raise _api_error(exc) from None
 
             model_jobs.submit(engine, executor, job_id, compile_answer)
             return JobAcceptedOut(job_id=job_id)
@@ -211,16 +235,8 @@ def respond_to_check_in(
                 response=response,
                 actor=user.user_id,
             )
-    except continuation.AlreadyAnsweredError as exc:
-        raise ApiConflict("already_answered", str(exc)) from None
-    except continuation.ConfirmTokenExpiredError as exc:
-        # 409, not an opaque 404: the recovery action (recompile) must reach the
-        # user.
-        raise ApiConflict("confirm_expired", str(exc)) from None
-    except continuation.InvalidResponseError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    except LookupError:
-        raise HTTPException(status_code=404, detail="resource not found") from None
+    except _ANSWER_ERRORS as exc:
+        raise _api_error(exc) from None
 
     capture_event(request, "check_in_answered", properties={"response_kind": response.kind})
 

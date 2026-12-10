@@ -726,6 +726,7 @@ def test_failed_turn_retries_in_place_and_stale_rules_are_honest(
             "client_turn_id": turn_id,
             "turn_index": 0,
             "code": "task_agent_turn_failed",
+            "message": "Task Agent turn failed",
         }
         listed = client.get(f"/api/v1/tasks/{task_id}/task-agent-turns", headers=owner)
         assert listed.json()["data"] == [

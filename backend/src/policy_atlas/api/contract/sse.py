@@ -321,6 +321,8 @@ class AgentTurnFailedFrame(_PersistedFrameBase):
     client_turn_id: uuid.UUID
     turn_index: int
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class PlanPatchFailedFrame(_PersistedFrameBase):
@@ -329,6 +331,8 @@ class PlanPatchFailedFrame(_PersistedFrameBase):
     type: Literal["plan.patch_failed"]
     job_id: uuid.UUID
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class CheckinCompiledFrame(_PersistedFrameBase):
@@ -350,6 +354,8 @@ class CheckinCompileFailedFrame(_PersistedFrameBase):
     check_in_id: uuid.UUID
     job_id: uuid.UUID
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class OptionDesignedFrame(_PersistedFrameBase):
@@ -376,6 +382,8 @@ class OptionDesignFailedFrame(_PersistedFrameBase):
     type: Literal["option.design_failed"]
     job_id: uuid.UUID
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class TocUploadReadFrame(_PersistedFrameBase):
@@ -409,6 +417,8 @@ class TocUploadFailedFrame(_PersistedFrameBase):
     job_id: uuid.UUID
     upload_id: uuid.UUID
     code: str
+    #: What the error answer said before this answered 202; null for ``lost``.
+    message: str | None = None
 
 
 class TocReviewChangedFrame(_PersistedFrameBase):

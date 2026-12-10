@@ -222,6 +222,7 @@ def test_a_planner_failure_is_one_failed_frame_and_the_row_is_failed(
         "client_turn_id": response.raw.json()["client_turn_id"],
         "turn_index": 0,
         "code": "task_agent_turn_failed",
+        "message": "Task Agent turn failed",
     }
     assert follow_up.status_code == 202
     with engine.connect() as conn:

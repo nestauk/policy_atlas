@@ -6,6 +6,7 @@ import asyncio
 import base64
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -232,7 +233,12 @@ def test_the_sweep_fails_a_job_whose_process_lost_its_heartbeat(engine: Engine) 
             ]
         assert statuses == {lost: "failed", running: "pending"}
         assert failed == [
-            {"job_id": str(lost), "check_in_id": str(check_in_id), "code": model_jobs.LOST}
+            {
+                "job_id": str(lost),
+                "check_in_id": str(check_in_id),
+                "code": model_jobs.LOST,
+                "message": None,
+            }
         ]
     finally:
         with engine.begin() as conn:
@@ -330,7 +336,10 @@ def test_an_option_add_answers_202_before_the_design_and_its_frame_names_the_opt
 ) -> None:
     """The add answers while the design is held; ``option.designed`` names the stored option."""
     agent = _HeldDesign()
-    overrides = {get_agent_backend: lambda: agent, get_runner_backends: _runner_backends}
+    overrides: dict[Callable[..., object], Callable[..., object]] = {
+        get_agent_backend: lambda: agent,
+        get_runner_backends: _runner_backends,
+    }
 
     async def exercise() -> None:
         task_id: uuid.UUID | None = None
@@ -372,7 +381,10 @@ def test_an_option_whose_design_fails_sends_the_failure_frame_and_adds_nothing(
 ) -> None:
     agent = _HeldDesign(fail=True)
     agent.release.set()
-    overrides = {get_agent_backend: lambda: agent, get_runner_backends: _runner_backends}
+    overrides: dict[Callable[..., object], Callable[..., object]] = {
+        get_agent_backend: lambda: agent,
+        get_runner_backends: _runner_backends,
+    }
 
     async def exercise() -> None:
         task_id: uuid.UUID | None = None
@@ -395,6 +407,10 @@ def test_an_option_whose_design_fails_sends_the_failure_frame_and_adds_nothing(
                 assert items[-1].data is not None
                 assert items[-1].data["job_id"] == answered.json()["job_id"]
                 assert items[-1].data["code"] == "model_failed"
+                # The message the add's error answer gave before it answered 202.
+                assert items[-1].data["message"] == (
+                    "Policy Atlas could not read a design from those words; try again"
+                )
                 with engine.connect() as conn:
                     names = set(
                         conn.execute(
@@ -497,6 +513,7 @@ def test_an_upload_that_is_not_a_theory_sends_the_failure_frame_and_is_removed(
                 assert items[-1].data == {
                     **answered.json(),
                     "code": "upload_not_theory",
+                    "message": "This does not look like a theory of change diagram.",
                     "sequence": items[-1].data["sequence"],
                     "occurred_at": items[-1].data["occurred_at"],
                     "type": "toc.upload_failed",
@@ -548,11 +565,16 @@ def test_the_sweep_fails_a_lost_option_design_and_a_lost_upload_read(engine: Eng
                 if event["event_type"] in ("option.design_failed", "toc.upload_failed")
             }
         assert failed == {
-            "option.design_failed": {"job_id": str(design), "code": model_jobs.LOST},
+            "option.design_failed": {
+                "job_id": str(design),
+                "code": model_jobs.LOST,
+                "message": None,
+            },
             "toc.upload_failed": {
                 "job_id": str(read),
                 "upload_id": str(upload_id),
                 "code": model_jobs.LOST,
+                "message": None,
             },
         }
     finally:
