@@ -417,14 +417,17 @@ class AgentTurnDeltaFrame(BaseModel):
     """Ephemeral: the newest text of a Task Agent reply while it is written.
 
     Sent only to the streams of the person who made the turn. ``text`` is the
-    reply so far, whole (each frame replaces the one before). Never persisted,
-    no ``id:`` line, no ``sequence``.
+    reply so far, whole (each frame replaces the one before). ``label`` says
+    what the Task Agent is doing (such as "Drafting the plan"); the first frame
+    of a reply carries it with empty text. Never persisted, no ``id:`` line, no
+    ``sequence``.
     """
 
     type: Literal["agent_turn.delta"]
     ephemeral: Literal[True] = True
     client_turn_id: uuid.UUID
     text: str
+    label: str | None = None
 
 
 class TickFrame(BaseModel):

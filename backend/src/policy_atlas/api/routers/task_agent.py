@@ -1232,6 +1232,14 @@ def _settle_turn(
         turns, previous_draft = _task_agent_inputs(conn, task_id, conversation_id, capability)
         inputs = profile.load_inputs(conn, task_id)
     turns.append({"role": "user", "text": planner_message})
+    live = turn_text.LiveReply(
+        engine,
+        task_id=task_id,
+        transcript_id=transcript_id,
+        caller=user_id,
+        client_turn_id=payload.client_turn_id,
+    )
+    live.start()
     return _planner_turn(
         engine,
         task_id=task_id,
@@ -1248,13 +1256,7 @@ def _settle_turn(
         task_agent=task_agent,
         agent=agent,
         titles=titles,
-        on_delta=turn_text.LiveReply(
-            engine,
-            task_id=task_id,
-            transcript_id=transcript_id,
-            caller=user_id,
-            client_turn_id=payload.client_turn_id,
-        ),
+        on_delta=live,
     )
 
 

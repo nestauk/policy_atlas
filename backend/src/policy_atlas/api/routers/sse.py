@@ -172,7 +172,7 @@ class _Read:
     last_sequence: int
     frames: list[dict[str, Any]]
     ticks: list[StoredTick]
-    turn_texts: dict[uuid.UUID, str]
+    turn_texts: dict[uuid.UUID, tuple[str, str | None]]
 
 
 def _read(
@@ -993,14 +993,14 @@ class _ReplyReader:
     def __init__(self) -> None:
         self._sent: dict[uuid.UUID, str] = {}
 
-    def lines(self, texts: dict[uuid.UUID, str]) -> Iterator[str]:
+    def lines(self, texts: dict[uuid.UUID, tuple[str, str | None]]) -> Iterator[str]:
         """Encoded ``agent_turn.delta`` frames for the replies that grew."""
-        for client_turn_id, text in texts.items():
+        for client_turn_id, (text, label) in texts.items():
             if self._sent.get(client_turn_id) == text:
                 continue
             self._sent[client_turn_id] = text
             frame = AgentTurnDeltaFrame(
-                type="agent_turn.delta", client_turn_id=client_turn_id, text=text
+                type="agent_turn.delta", client_turn_id=client_turn_id, text=text, label=label
             )
             yield f"event: agent_turn.delta\ndata: {frame.model_dump_json()}\n\n"
 

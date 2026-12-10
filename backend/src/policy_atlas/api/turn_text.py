@@ -4,10 +4,12 @@ The text so far is kept on the turn's own transcript row (``reply``) while the
 row is ``pending``, written at most every :data:`WRITE_EVERY_S` seconds, with a
 notice that carries ids only (the task, the caller, the turn). Every API process
 hears the notice; the streams of that caller on that task read the row and send
-an ``agent_turn.delta`` frame with the text so far. A stream that connects late
-reads it too. Nobody else sees the text before the turn ends: the stream reads
-only rows whose caller is its own user, and the transcript read hides the reply
-of a pending row.
+an ``agent_turn.delta`` frame with the text so far and the label of what the
+Task Agent is doing (such as "Drafting the plan"). The label is written first,
+with empty text, as the planner starts, so the person sees it before any reply.
+A stream that connects late reads it too. Nobody else sees the text before the
+turn ends: the stream reads only rows whose caller is its own user, and the
+transcript read hides the reply of a pending row.
 """
 
 from __future__ import annotations
@@ -22,8 +24,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.elements import ColumnElement
 
+from policy_atlas.api.stage_vocabulary import STEP_VERBS
 from policy_atlas.core import events
-from policy_atlas.core.schema import task_agent_transcript
+from policy_atlas.core.schema import task, task_agent_transcript
+from policy_atlas.runtime.capability_registry import spec_for
 
 log = structlog.get_logger()
 
@@ -63,6 +67,10 @@ class LiveReply:
         self._text = ""
         self._written_at: float | None = None
 
+    def start(self) -> None:
+        """Mark the reply begun with no text yet, so the streams show its label at once."""
+        self._write()
+
     def __call__(self, piece: str) -> None:
         """Add one piece of the reply; write the text so far if enough time has passed."""
         self._text += piece
@@ -90,10 +98,22 @@ class LiveReply:
             )
 
 
+def label_for(capability: str) -> str | None:
+    """What the Task Agent of a capability is doing while its reply is written.
+
+    Args:
+        capability: The task's capability.
+
+    Returns:
+        The user-facing activity line, such as "Drafting the plan".
+    """
+    return STEP_VERBS.get(spec_for(capability).task_agent.step)
+
+
 def texts_for(
     conn: Connection, *, task_id: uuid.UUID, user_id: str, guard: ColumnElement[bool]
-) -> dict[uuid.UUID, str]:
-    """The text so far of the caller's own pending turns on a task.
+) -> dict[uuid.UUID, tuple[str, str | None]]:
+    """The text so far, and its label, of the caller's own pending turns on a task.
 
     Args:
         conn: Open connection.
@@ -102,14 +122,19 @@ def texts_for(
         guard: The stream's access predicate, decided in the same statement.
 
     Returns:
-        Each pending turn's text so far, by its client turn id.
+        Each pending turn's text so far and its label, by its client turn id.
     """
     rows = conn.execute(
-        select(task_agent_transcript.c.client_turn_id, task_agent_transcript.c.reply)
+        select(
+            task_agent_transcript.c.client_turn_id,
+            task_agent_transcript.c.reply,
+            task.c.capability,
+        )
+        .join(task, task.c.task_id == task_agent_transcript.c.task_id)
         .where(task_agent_transcript.c.task_id == task_id)
         .where(task_agent_transcript.c.caller == user_id)
         .where(task_agent_transcript.c.status == "pending")
         .where(task_agent_transcript.c.reply.is_not(None))
         .where(guard)
     ).all()
-    return {row.client_turn_id: row.reply for row in rows}
+    return {row.client_turn_id: (row.reply, label_for(row.capability)) for row in rows}
