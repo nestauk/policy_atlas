@@ -63,7 +63,6 @@ _CONFLICT_CODES = {
     "no_completed_run",
     "run_active",
     "already_answered",
-    "capacity",
     "task_agent_turn_in_progress",
     "chat_turn_in_progress",
     "stale_turn",
