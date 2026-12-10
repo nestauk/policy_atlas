@@ -12,6 +12,8 @@ from aws_cdk import Stack, aws_budgets as budgets, aws_ce as ce, aws_iam as iam
 from aws_cdk import aws_sns as sns, aws_sns_subscriptions as subscriptions, aws_ssm as ssm
 from constructs import Construct
 
+from infra.naming import prefixed
+
 TOPIC_NAME = "policy-atlas-v3-alarms"
 TOPIC_ARN_PARAMETER = "/policy_atlas_v3/alerts/topic_arn"
 BUDGET_NAME = "policy-atlas-v3-monthly"
@@ -22,19 +24,19 @@ BUDGET_ALERT_PERCENTAGES = (50, 80, 100)
 ANOMALY_ALERT_USD = 20
 
 
-def import_alarm_topic(scope: Construct, topic_arn_parameter: str = TOPIC_ARN_PARAMETER) -> sns.ITopic:
+def import_alarm_topic(scope: Construct, name_prefix: str = "") -> sns.ITopic:
     """The alarm topic, read from its Parameter Store export at deploy time.
 
     Args:
         scope: The construct that adds alarm actions.
-        topic_arn_parameter: The parameter holding the topic's ARN (Amazon Resource Name).
+        name_prefix: The environment's name prefix (infra/naming.py).
 
     Returns:
         The imported topic, ready for ``SnsAction``.
     """
     return sns.Topic.from_topic_arn(
         scope, "AlarmTopic",
-        ssm.StringParameter.value_for_string_parameter(scope, topic_arn_parameter),
+        ssm.StringParameter.value_for_string_parameter(scope, prefixed(name_prefix, TOPIC_ARN_PARAMETER)),
     )
 
 
@@ -45,7 +47,7 @@ class Alerts(Construct):
         topic: The topic every alarm and cost alert publishes to.
     """
 
-    def __init__(self, scope: Construct, id: str, *, alerts_config: dict) -> None:
+    def __init__(self, scope: Construct, id: str, *, alerts_config: dict, name_prefix: str = "") -> None:
         """Build the topic and the cost guards.
 
         Args:
@@ -55,11 +57,12 @@ class Alerts(Construct):
                 ``email_parameter_name`` (the hand-made parameter holding the
                 address) and, where cost alerts are wanted,
                 ``monthly_budget_usd``.
+            name_prefix: The environment's name prefix (infra/naming.py).
         """
         super().__init__(scope, id)
         account = Stack.of(self).account
 
-        self.topic = sns.Topic(self, "Topic", topic_name=TOPIC_NAME, display_name="Policy Atlas alarms")
+        self.topic = sns.Topic(self, "Topic", topic_name=prefixed(name_prefix, TOPIC_NAME), display_name="Policy Atlas alarms")
         self.topic.add_subscription(subscriptions.EmailSubscription(
             ssm.StringParameter.value_for_string_parameter(self, alerts_config["email_parameter_name"])
         ))
@@ -75,7 +78,7 @@ class Alerts(Construct):
             ))
 
         ssm.StringParameter(self, "TopicArnParameter",
-            parameter_name=TOPIC_ARN_PARAMETER,
+            parameter_name=prefixed(name_prefix, TOPIC_ARN_PARAMETER),
             string_value=self.topic.topic_arn,
         )
 
@@ -85,7 +88,7 @@ class Alerts(Construct):
         subscriber = {"address": self.topic.topic_arn}
         budget = budgets.CfnBudget(self, "MonthlyBudget",
             budget=budgets.CfnBudget.BudgetDataProperty(
-                budget_name=BUDGET_NAME,
+                budget_name=prefixed(name_prefix, BUDGET_NAME),
                 budget_type="COST",
                 time_unit="MONTHLY",
                 budget_limit=budgets.CfnBudget.SpendProperty(amount=monthly_budget_usd, unit="USD"),
@@ -111,12 +114,12 @@ class Alerts(Construct):
         # An account holds one monitor of AWS services; it looks at the
         # whole account, so a second copy of the stack leaves out its budget.
         monitor = ce.CfnAnomalyMonitor(self, "AnomalyMonitor",
-            monitor_name=ANOMALY_MONITOR_NAME,
+            monitor_name=prefixed(name_prefix, ANOMALY_MONITOR_NAME),
             monitor_type="DIMENSIONAL",
             monitor_dimension="SERVICE",
         )
         anomaly_subscription = ce.CfnAnomalySubscription(self, "AnomalySubscription",
-            subscription_name=ANOMALY_SUBSCRIPTION_NAME,
+            subscription_name=prefixed(name_prefix, ANOMALY_SUBSCRIPTION_NAME),
             frequency="IMMEDIATE",
             monitor_arn_list=[monitor.attr_monitor_arn],
             subscribers=[ce.CfnAnomalySubscription.SubscriberProperty(type="SNS", **subscriber)],

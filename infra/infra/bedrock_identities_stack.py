@@ -9,6 +9,8 @@ only: a person makes each user's Bedrock API key by hand, with an end date
 from aws_cdk import Stack, Tags, aws_iam as iam
 from constructs import Construct
 
+from infra.naming import prefixed
+
 # Every Bedrock API key call needs this beside the model action.
 BEARER_TOKEN_ACTION = "bedrock:CallWithBearerToken"
 INVOKE_ACTIONS = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
@@ -25,7 +27,8 @@ def _foundation_model_id(inference_profile_id: str) -> str:
 class BedrockIdentitiesStack(Stack):
     """One deployment user, one user for each developer and one for evaluations."""
 
-    def __init__(self, scope: Construct, id: str, *, identities_config: dict, **kwargs) -> None:
+    def __init__(self, scope: Construct, id: str, *, identities_config: dict,
+                 name_prefix: str = "", **kwargs) -> None:
         """Make the users and their inline policies.
 
         Args:
@@ -35,6 +38,7 @@ class BedrockIdentitiesStack(Stack):
                 (user id), ``developers`` (user ids), ``evaluation`` (user id) and
                 ``deployment_models`` (the inference profile ids of the
                 deployment's model route).
+            name_prefix: The environment's name prefix (infra/naming.py).
             **kwargs: Passed to ``Stack`` (``env`` and so on).
         """
         super().__init__(scope, id, **kwargs)
@@ -71,6 +75,6 @@ class BedrockIdentitiesStack(Stack):
         callers += [(developer, any_model_statements) for developer in identities_config["developers"]]
         callers.append((identities_config["evaluation"], any_model_statements))
         for user_name, statements in callers:
-            user = iam.User(self, f"User-{user_name}", user_name=user_name)
+            user = iam.User(self, f"User-{user_name}", user_name=prefixed(name_prefix, user_name))
             user.attach_inline_policy(iam.Policy(self, f"Policy-{user_name}", statements=statements))
             Tags.of(user).add(CALLER_TAG, user_name)

@@ -12,6 +12,8 @@ is the site domain for which WAF can issue that CAPTCHA token.
 from aws_cdk import ArnFormat, RemovalPolicy, Stack, aws_logs as logs, aws_wafv2 as wafv2
 from constructs import Construct
 
+from infra.naming import prefixed
+
 # Pinned by the measurement (2026-11-17): the busiest 5-minute window in 14 days
 # of the staging API log held 520 non-health requests from all clients together, so no
 # single address sent more; ten times that, rounded up to a thousand. Never below 3,000.
@@ -156,6 +158,7 @@ class ApiFirewall(Construct):
         waf_config: The ``backend.waf`` object from ``pa_config.json``, exactly the
             keys ``enabled`` (bool), ``mode`` (``"count"`` or ``"block"``) and
             ``captcha`` (bool). ``enabled: false`` creates nothing.
+        name_prefix: The environment's name prefix (infra/naming.py).
 
     Raises:
         ValueError: A key is missing or unknown, a value has the wrong type or is
@@ -176,8 +179,12 @@ class ApiFirewall(Construct):
         hosts: list[str],
         domain_name: str,
         waf_config: dict,
+        name_prefix: str = "",
     ) -> None:
         super().__init__(scope, id)
+        web_acl_name = prefixed(name_prefix, WEB_ACL_NAME)
+        # WAF requires a log group name that starts with aws-waf-logs-.
+        log_group_name = "aws-waf-logs-" + prefixed(name_prefix, LOG_GROUP_NAME.removeprefix("aws-waf-logs-"))
         self.web_acl: wafv2.CfnWebACL | None = None
         if not hosts:
             # An empty list would leave the rules matching nothing, silently.
@@ -213,11 +220,11 @@ class ApiFirewall(Construct):
             self,
             "WebAcl",
             scope="REGIONAL",
-            name=WEB_ACL_NAME,
+            name=web_acl_name,
             default_action={"allow": {}},
             # The metric name is the ACL name: CloudWatch's WebACL dimension takes
             # the metric name, and the report script queries by the ACL name.
-            visibility_config=_visibility(WEB_ACL_NAME),
+            visibility_config=_visibility(web_acl_name),
             token_domains=[domain_name] if captcha else None,
             rules=rules,
         )
@@ -231,7 +238,7 @@ class ApiFirewall(Construct):
         group = logs.LogGroup(
             self,
             "LogGroup",
-            log_group_name=LOG_GROUP_NAME,
+            log_group_name=log_group_name,
             retention=logs.RetentionDays.ONE_MONTH,
             removal_policy=RemovalPolicy.DESTROY,
         )
@@ -243,7 +250,7 @@ class ApiFirewall(Construct):
                 Stack.of(self).format_arn(
                     service="logs",
                     resource="log-group",
-                    resource_name=LOG_GROUP_NAME,
+                    resource_name=log_group_name,
                     arn_format=ArnFormat.COLON_RESOURCE_NAME,
                 )
             ],

@@ -899,6 +899,31 @@ Bedrock account (a separate, planned step: until then staging keeps its current
 key). Before that move, make one test call for each model with the deployment
 key. To stop a key early: `aws iam delete-service-specific-credential`.
 
+### A second copy of the stacks in one account: the name prefix
+
+`name_prefix` in `pa_config.json` is empty for staging and production; their
+templates are then exactly what they were before the prefix existed (a test pins
+every fixed name). A copy of the stacks for a load test can live in the staging
+account under its own environment block with a short prefix such as `load`
+(1 to 8 lowercase letters or digits). Every fixed name then changes: stack names
+(`load-PaV3AppStack`), Parameter Store paths (`/load/policy_atlas_v3/...`), the
+load balancer, database, services, queues, log groups, alarms, the alarm topic
+and the Bedrock users (`load-...`).
+
+The copy's block must also change what is globally unique or made by hand, as
+config values: its own `domain_name` with a hosted zone, `cognito_domain_prefix`
+and `upload_bucket_name`; `email.enabled` false, `waf.captcha` false, no
+`sign_in.domain`, `deploy_analytics` false, no `bedrock_identities`, and no
+`monthly_budget_usd` (an account holds one cost anomaly monitor, which staging
+already has). `backend.backend_mode` (`live` by default, or `stub`: no model or
+search calls) lets the copy run without model spend.
+
+Not covered by the prefix yet: `scripts/deploy.sh` still uses today's fixed
+names, and a sub-domain such as `load.v3.policyatlas.uk` has no hosted zone of
+its own. Removing a copy leaves what CloudFormation keeps on purpose (the user
+pool, the database's final snapshot, the uploads bucket, log groups): delete
+those by hand.
+
 ### The ingest function (task 057)
 
 **What it is.** When a run needs the full text of its documents, the API can

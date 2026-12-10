@@ -42,11 +42,13 @@ from infra.components.ingest_worker import IngestWorker
 from infra.components.shared_alb import import_shared_alb
 from infra.components.security_headers import SecurityHeaders, content_security_policy
 from infra.components.waf import ApiFirewall
+from infra.naming import prefixed
 
 # How the API reads documents' full text: "in_process" parses them
 # inside the API task as before; "queued" sends one message per document to
 # the ingest function. Set per environment in pa_config.json.
 INGEST_MODES = ("in_process", "queued")
+BACKEND_MODES = ("live", "stub")
 
 
 class PolicyAtlasStack(Stack):
@@ -55,6 +57,7 @@ class PolicyAtlasStack(Stack):
                  ops_allowlist_size: int = 1,
                  auth_certificate: acm.ICertificate | None = None,
                  metabase_host: str | None = None,
+                 name_prefix: str = "",
                  **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
@@ -69,18 +72,20 @@ class PolicyAtlasStack(Stack):
         if type(ops_allowlist_size) is not int or not 1 <= ops_allowlist_size <= 8:
             raise ValueError("ops_allowlist_size must be an integer from 1 to 8")
 
+        ops_service_name = prefixed(name_prefix, "policy-atlas-v3-ops-service")
+
         be_domain = f"{pa_app_config['backend_subdomain']}.{domain_name}"
         ops_domain = f"{ops_config['subdomain']}.{domain_name}"
 
         vpc = ec2.Vpc.from_lookup(self, "VPC", region=pa_config['aws_region'],
-            vpc_name="policy-atlas-v3-vpc-" + env_name)
+            vpc_name=prefixed(name_prefix, "policy-atlas-v3-vpc-" + env_name))
 
         hosted_zone = r53.HostedZone.from_lookup(self, "HostedZone",
             domain_name=domain_name
         )
 
         # --- Import shared ALB from NetworkStack (SSM-resolved at deploy time) ---
-        shared_alb_imports = import_shared_alb(self)
+        shared_alb_imports = import_shared_alb(self, name_prefix)
         shared_alb_sg = shared_alb_imports.security_group
         shared_alb = shared_alb_imports.load_balancer
         shared_listener = shared_alb_imports.listener
@@ -94,11 +99,12 @@ class PolicyAtlasStack(Stack):
             hosts=[be_domain, ops_domain, *([metabase_host] if metabase_host else [])],
             domain_name=domain_name,
             waf_config=be_config.get("waf"),
+            name_prefix=name_prefix,
         )
 
         # --- Import DB resources from DatabaseStack ---
         db_secret_name = ssm.StringParameter.value_for_string_parameter(self,
-            parameter_name="/policy_atlas_v3/db/secret_name"
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/db/secret_name")
         )
 
         db_secret = secretsmanager.Secret.from_secret_name_v2(self, "DBSecret",
@@ -106,7 +112,7 @@ class PolicyAtlasStack(Stack):
         )
 
         db_sg_id = ssm.StringParameter.value_for_string_parameter(self,
-            parameter_name="/policy_atlas_v3/db/security_group_id"
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/db/security_group_id")
         )
 
         db_security_group = ec2.SecurityGroup.from_security_group_id(
@@ -132,6 +138,12 @@ class PolicyAtlasStack(Stack):
         # on the ops pages, and a stored default wins over this list. The API
         # and the ops server get the same value, so both give the same answer.
         features_on = ",".join(be_config["features_on"])
+        backend_mode = be_config.get("backend_mode", "live")
+        if backend_mode not in BACKEND_MODES:
+            raise ValueError(
+                f"backend.backend_mode must be one of {BACKEND_MODES} in pa_config.json, "
+                f"got {backend_mode!r}."
+            )
         if ingest_mode not in INGEST_MODES:
             raise ValueError(
                 f"backend.ingest_mode must be one of {INGEST_MODES} in pa_config.json, "
@@ -165,12 +177,12 @@ class PolicyAtlasStack(Stack):
             )
 
         shared_log_group = logs.LogGroup(self, "PolicyAtlasLogGroup",
-            log_group_name="/policy_atlas_v3/application",
+            log_group_name=prefixed(name_prefix, "/policy_atlas_v3/application"),
             retention=logs.RetentionDays.ONE_MONTH,
         )
 
         cluster = ecs.Cluster(self, "PolicyAtlasCluster", vpc=vpc,
-            cluster_name="policy-atlas-v3-cluster"
+            cluster_name=prefixed(name_prefix, "policy-atlas-v3-cluster")
         )
 
         # --- Security groups ---
@@ -202,6 +214,7 @@ class PolicyAtlasStack(Stack):
             sign_in=sign_in_config,
             auth_certificate=auth_certificate,
             hosted_zone=hosted_zone,
+            name_prefix=name_prefix,
         )
         # One image build for three consumers: the API task, the migration
         # task and the ingest function (which starts it with another command).
@@ -217,10 +230,11 @@ class PolicyAtlasStack(Stack):
             db_secret=db_secret,
             db_security_group=db_security_group,
             model_route=model_route,
+            name_prefix=name_prefix,
         )
         # Every environment emails a dead-lettered document.
         ingest.dead_letter_alarm.add_alarm_action(
-            cloudwatch_actions.SnsAction(import_alarm_topic(self))
+            cloudwatch_actions.SnsAction(import_alarm_topic(self, name_prefix))
         )
 
         # Files users give a task (one bucket for every capability). Private,
@@ -239,7 +253,7 @@ class PolicyAtlasStack(Stack):
         be_task_def = ecs.FargateTaskDefinition(self, "PolicyAtlasBackendTaskDef",
             cpu=be_config["cpu"],
             memory_limit_mib=be_config["memory_limit_mib"],
-            family="policy-atlas-v3-api",
+            family=prefixed(name_prefix, "policy-atlas-v3-api"),
         )
 
         be_task_def.add_container("policy-atlas-backend-container",
@@ -253,7 +267,8 @@ class PolicyAtlasStack(Stack):
                 "OIDC_JWKS_URL": auth.jwks_url,
                 "OIDC_CLIENT_ID": auth.client_id_value,
                 "APP_ORIGIN": f"https://{domain_name}",
-                "PA_BACKEND_MODE": "live",
+                # "stub" only in a load-test copy: no model or search calls.
+                "PA_BACKEND_MODE": backend_mode,
                 "RUN_EXECUTOR_MAX": str(be_config["run_executor_max"]),
                 "RUNS_PER_USER": str(be_config["runs_per_user"]),
                 "TASK_QUOTA_PER_YEAR": str(be_config["task_quota_per_year"]),
@@ -302,7 +317,7 @@ class PolicyAtlasStack(Stack):
         ops_db_secret = secretsmanager.Secret(
             self,
             "OpsDbSecret",
-            secret_name="policy_atlas_v3/ops_db",
+            secret_name=prefixed(name_prefix, "policy_atlas_v3/ops_db"),
             description="Credentials for the Policy Atlas ops database login",
             generate_secret_string=secretsmanager.SecretStringGenerator(
                 secret_string_template='{"username": "pa_ops"}',
@@ -316,7 +331,7 @@ class PolicyAtlasStack(Stack):
             self, "PolicyAtlasMigrationTaskDef",
             cpu=512,
             memory_limit_mib=1024,
-            family="policy-atlas-v3-migrate",
+            family=prefixed(name_prefix, "policy-atlas-v3-migrate"),
         )
         migration_task_def.add_container("policy-atlas-migration-container",
             image=backend_image,
@@ -347,7 +362,7 @@ class PolicyAtlasStack(Stack):
             desired_count=0,
             min_healthy_percent=0,
             max_healthy_percent=100,
-            service_name="policy-atlas-v3-api-service",
+            service_name=prefixed(name_prefix, "policy-atlas-v3-api-service"),
             security_groups=[be_sg],
             assign_public_ip=False,
         )
@@ -355,7 +370,7 @@ class PolicyAtlasStack(Stack):
         # Backend listener rule + DNS
         backend_tg = elbv2.ApplicationTargetGroup(self, "BackendTargetGroup",
             vpc=vpc,
-            target_group_name="pa-v3-api-tg",
+            target_group_name=prefixed(name_prefix, "pa-v3-api-tg"),
             port=be_config["internal_port"],
             protocol=elbv2.ApplicationProtocol.HTTP,
             health_check=elbv2.HealthCheck(
@@ -406,7 +421,7 @@ class PolicyAtlasStack(Stack):
             "PolicyAtlasOpsTaskDef",
             cpu=ops_config["cpu"],
             memory_limit_mib=ops_config["memory_limit_mib"],
-            family="policy-atlas-v3-ops",
+            family=prefixed(name_prefix, "policy-atlas-v3-ops"),
         )
         ops_container = ops_task_def.add_container(
             "policy-atlas-ops-container",
@@ -470,7 +485,7 @@ class PolicyAtlasStack(Stack):
             "PolicyAtlasOpsService",
             cluster=cluster,
             task_definition=ops_task_def,
-            service_name="policy-atlas-v3-ops-service",
+            service_name=ops_service_name,
             # Template-pinned at zero like the API's: deploy.sh scales it to
             # ops.desired_count only after the migration, the login sync and
             # the public service are done.
@@ -485,7 +500,7 @@ class PolicyAtlasStack(Stack):
         ops_target_group = elbv2.ApplicationTargetGroup(
             self,
             "OpsTargetGroup",
-            target_group_name="pa-v3-ops-tg",
+            target_group_name=prefixed(name_prefix, "pa-v3-ops-tg"),
             vpc=vpc,
             port=be_config["internal_port"],
             protocol=elbv2.ApplicationProtocol.HTTP,
@@ -556,6 +571,7 @@ class PolicyAtlasStack(Stack):
             cognito_hosted_domains=cognito_hosted_domains,
             waf_captcha=be_config["waf"]["captcha"],
             posthog_host=posthog_host,
+            name_prefix=name_prefix,
         ).policy
         # www is a courtesy alias only: 301 to the apex so Cognito callback
         # URLs and the API's single-origin CORS stay canonical (#53 follow-up).
@@ -658,49 +674,49 @@ class PolicyAtlasStack(Stack):
 
         # --- Deploy SSM exports (consumed by scripts/deploy.sh, D.1) ---
         ssm.StringParameter(self, "PrivateSubnetIdsParameter",
-            parameter_name="/policy_atlas_v3/deploy/private_subnet_ids",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/private_subnet_ids"),
             string_value=",".join(vpc.select_subnets(
                 subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS).subnet_ids)
         )
 
         ssm.StringParameter(self, "ClusterArnParameter",
-            parameter_name="/policy_atlas_v3/deploy/cluster_arn",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/cluster_arn"),
             string_value=cluster.cluster_arn
         )
 
         ssm.StringParameter(self, "MigrationTaskDefArnParameter",
-            parameter_name="/policy_atlas_v3/deploy/migration_task_def_arn",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/migration_task_def_arn"),
             string_value=migration_task_def.task_definition_arn,
         )
 
         ssm.StringParameter(self, "OpsServiceNameParameter",
-            parameter_name="/policy_atlas_v3/deploy/ops_service_name",
-            string_value="policy-atlas-v3-ops-service",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/ops_service_name"),
+            string_value=ops_service_name,
         )
         ssm.StringParameter(self, "OpsTargetGroupArnParameter",
-            parameter_name="/policy_atlas_v3/deploy/ops_target_group_arn",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/ops_target_group_arn"),
             string_value=ops_target_group.target_group_arn,
         )
         ssm.StringParameter(self, "OpsDbSecretArnParameter",
-            parameter_name="/policy_atlas_v3/deploy/ops_db_secret_arn",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/ops_db_secret_arn"),
             string_value=ops_db_secret.secret_arn,
         )
         ssm.StringParameter(self, "OpsDomainParameter",
-            parameter_name="/policy_atlas_v3/deploy/ops_domain",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/ops_domain"),
             string_value=ops_domain,
         )
 
         ssm.StringParameter(self, "FrontendBucketNameParameter",
-            parameter_name="/policy_atlas_v3/deploy/frontend_bucket_name",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/frontend_bucket_name"),
             string_value=frontend_bucket.bucket_name,
         )
 
         ssm.StringParameter(self, "FontsBucketNameParameter",
-            parameter_name="/policy_atlas_v3/deploy/fonts_bucket_name",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/fonts_bucket_name"),
             string_value=fonts_bucket.bucket_name,
         )
 
         ssm.StringParameter(self, "DistributionIdParameter",
-            parameter_name="/policy_atlas_v3/deploy/distribution_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/distribution_id"),
             string_value=distribution.distribution_id,
         )

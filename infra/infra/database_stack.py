@@ -20,6 +20,7 @@ from aws_cdk import (
 from .components.alerts import import_alarm_topic
 from .components.nesta_db_jumpbox import NestaDBJumpbox
 from .components.nesta_ssm_endpoints import SsmConnectivity
+from .naming import prefixed
 
 WRITER_INSTANCE_IDENTIFIER = "policy-atlas-v3-db-writer"
 CLUSTER_IDENTIFIER = "policy-atlas-v3-db-cluster"
@@ -36,13 +37,16 @@ class DatabaseStack(Stack):
     def __init__(self, scope: Stack, id: str,
                  db_config: dict, env_name: str,
                  ssm_connectivity: SsmConnectivity,
-                 notify_all_alarms: bool = False, **kwargs) -> None:
+                 notify_all_alarms: bool = False, name_prefix: str = "", **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
         # LH 08/05/2026: As per PR 172, removed the vpc_id lookup and instead look up the VPC directly.
         # There were dependency problems with the lookup ID step via SSM.
+        cluster_identifier = prefixed(name_prefix, CLUSTER_IDENTIFIER)
+        writer_identifier = prefixed(name_prefix, WRITER_INSTANCE_IDENTIFIER)
+
         vpc = ec2.Vpc.from_lookup(self, "VPC", region=db_config['aws_region'],
-            vpc_name="policy-atlas-v3-vpc-" + env_name)
+            vpc_name=prefixed(name_prefix, "policy-atlas-v3-vpc-" + env_name))
 
         # Create a security group for the RDS cluster.
         db_security_group = ec2.SecurityGroup(self, "DBSecurityGroup",
@@ -60,7 +64,7 @@ class DatabaseStack(Stack):
                     rds.ClusterInstance.provisioned(
                         "PolicyAtlasDBReaderInstance" + str(_),
                         instance_type=ec2.InstanceType(db_config["reader_instance_size"]),
-                        instance_identifier=f"policy-atlas-v3-db-reader-{_}",
+                        instance_identifier=prefixed(name_prefix, f"policy-atlas-v3-db-reader-{_}"),
                     )
                 )
 
@@ -69,14 +73,14 @@ class DatabaseStack(Stack):
         writer = rds.ClusterInstance.provisioned(
             "PolicyAtlasDBWriterInstance",
             instance_type=ec2.InstanceType(db_config["writer_instance_size"]),
-            instance_identifier=WRITER_INSTANCE_IDENTIFIER,
+            instance_identifier=writer_identifier,
             parameters=WRITER_PARAMETERS,
         )
 
         # Made here, with a retention period, before the cluster sends its
         # Postgres log to it; cloudwatch_logs_retention would add a helper Lambda.
         postgres_log_group = logs.LogGroup(self, "PostgresLogGroup",
-            log_group_name=f"/aws/rds/cluster/{CLUSTER_IDENTIFIER}/postgresql",
+            log_group_name=f"/aws/rds/cluster/{cluster_identifier}/postgresql",
             retention=logs.RetentionDays.ONE_MONTH,
         )
 
@@ -101,7 +105,7 @@ class DatabaseStack(Stack):
             backup=rds.BackupProps(retention=Duration.days(db_config["backup_retention_days"])),
             vpc=vpc,
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
-            cluster_identifier=CLUSTER_IDENTIFIER,
+            cluster_identifier=cluster_identifier,
             security_groups=[db_security_group],
             cloudwatch_logs_exports=["postgresql"],
         )
@@ -155,7 +159,7 @@ class DatabaseStack(Stack):
 
         # Emails only where every alarm notifies (production).
         cpu_credit_alarm = cloudwatch.Alarm(self, "WriterCpuCreditAlarm",
-            alarm_name="policy-atlas-v3-db-writer-cpu-credits",
+            alarm_name=prefixed(name_prefix, "policy-atlas-v3-db-writer-cpu-credits"),
             alarm_description=(
                 "The Aurora writer's CPU credit balance fell below 50; at zero it is "
                 "throttled. Check ingest concurrency (task 057, N5)."
@@ -163,7 +167,7 @@ class DatabaseStack(Stack):
             metric=cloudwatch.Metric(
                 namespace="AWS/RDS",
                 metric_name="CPUCreditBalance",
-                dimensions_map={"DBInstanceIdentifier": WRITER_INSTANCE_IDENTIFIER},
+                dimensions_map={"DBInstanceIdentifier": writer_identifier},
                 statistic="Minimum",
                 period=Duration.minutes(5),
             ),
@@ -172,23 +176,23 @@ class DatabaseStack(Stack):
             comparison_operator=cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
         )
         if notify_all_alarms:
-            cpu_credit_alarm.add_alarm_action(cloudwatch_actions.SnsAction(import_alarm_topic(self)))
+            cpu_credit_alarm.add_alarm_action(cloudwatch_actions.SnsAction(import_alarm_topic(self, name_prefix)))
 
         # --- SSM parameter exports ---
 
         ssm.StringParameter(self, "DBSecurityGroupParameter",
-            parameter_name="/policy_atlas_v3/db/security_group_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/db/security_group_id"),
             string_value=db_security_group.security_group_id
         )
 
         ssm.StringParameter(self, "DBSecretNameParameter",
-            parameter_name="/policy_atlas_v3/db/secret_name",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/db/secret_name"),
             string_value=cluster.secret.secret_name
         )
 
         # The migration SG lives here (this stack owns it); PolicyAtlasStack
         # (B.3) reads it to attach to the one-shot ECS Alembic migration task.
         ssm.StringParameter(self, "MigrationSGParameter",
-            parameter_name="/policy_atlas_v3/deploy/migration_sg_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/deploy/migration_sg_id"),
             string_value=migration_sg.security_group_id
         )

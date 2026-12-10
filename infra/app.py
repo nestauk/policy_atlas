@@ -6,6 +6,7 @@ from aws_cdk import Environment
 
 from infra.app_tags import tag_app
 from infra.cognito_auth import sign_in_block
+from infra.naming import check_name_prefix, prefixed
 from infra.database_stack import DatabaseStack
 from infra.cert_stack import PaV3CertStack
 from infra.analytics_stack import PaV3AnalyticsStack
@@ -51,6 +52,10 @@ with open('db_config.json') as f:
     if not db_config:
         raise ValueError(f"No database configuration found for environment '{env_name}' in db_config.json.")
 
+# Empty for staging and production; a short word for a second copy of the
+# stacks in the same account (infra/naming.py, infra/DEPLOYMENT.md).
+name_prefix = check_name_prefix(pa_config.get("name_prefix", ""))
+
 deploy_analytics = pa_config.get("deploy_analytics", False)
 if not isinstance(deploy_analytics, bool):
     raise ValueError(
@@ -95,11 +100,12 @@ net_env = Environment(
 
 network_stack = NetworkStack(
     app,
-    "PaV3NetworkStack",
+    prefixed(name_prefix, "PaV3NetworkStack"),
     network_config=network_config,
     env=net_env,
     aws_region=network_config['aws_region'],
     env_name=env_name,
+    name_prefix=name_prefix,
 )
 
 if stage == "all":
@@ -110,7 +116,7 @@ if stage == "all":
 
     cert_stack = PaV3CertStack(
         app,
-        "PaV3CertStack",
+        prefixed(name_prefix, "PaV3CertStack"),
         network_config=network_config,
         auth_domain=sign_in_block(pa_config["policy_atlas_config"].get("sign_in")).get("domain"),
         env=cert_env,
@@ -124,12 +130,13 @@ if stage == "all":
 
     database_stack = DatabaseStack(
         app,
-        "PaV3DatabaseStack",
+        prefixed(name_prefix, "PaV3DatabaseStack"),
         db_config=db_config,
         env=db_env,
         env_name=env_name,
         ssm_connectivity=network_stack.ssm_connectivity,
         notify_all_alarms=network_config["alerts"]["notify_all_alarms"],
+        name_prefix=name_prefix,
     )
 
     pa_env = Environment(
@@ -139,7 +146,7 @@ if stage == "all":
 
     PolicyAtlasStack(
         app,
-        "PaV3AppStack",
+        prefixed(name_prefix, "PaV3AppStack"),
         pa_config=pa_config,
         certificate=cert_stack.certificate,
         auth_certificate=cert_stack.auth_certificate,
@@ -151,6 +158,7 @@ if stage == "all":
             f"{metabase_config['metabase_subdomain']}.{metabase_config['domain_name']}"
             if deploy_analytics else None
         ),
+        name_prefix=name_prefix,
         cross_region_references=True,
     )
 
@@ -159,8 +167,9 @@ if stage == "all":
     if bedrock_identities:
         BedrockIdentitiesStack(
             app,
-            "PaV3BedrockIdentitiesStack",
+            prefixed(name_prefix, "PaV3BedrockIdentitiesStack"),
             identities_config=bedrock_identities,
+            name_prefix=name_prefix,
             env=pa_env,
         )
 
@@ -172,11 +181,12 @@ if stage == "all":
 
         analytics_stack = PaV3AnalyticsStack(
             app,
-            "PaV3AnalyticsStack",
+            prefixed(name_prefix, "PaV3AnalyticsStack"),
             metabase_config=metabase_config,
             env=analytics_env,
             env_name=env_name,
             allowlist_size=metabase_allowlist_size,
+            name_prefix=name_prefix,
         )
         analytics_stack.add_dependency(network_stack)
         analytics_stack.add_dependency(database_stack)

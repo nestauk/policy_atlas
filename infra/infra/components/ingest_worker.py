@@ -40,6 +40,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from infra.naming import prefixed
+
 # The infra tests pin each of these.
 FUNCTION_TIMEOUT = Duration.seconds(180)
 FUNCTION_MEMORY_MB = 1769  # one full CPU core in Lambda
@@ -82,13 +84,14 @@ class IngestWorker(Construct):
         db_secret: secretsmanager.ISecret,
         db_security_group: ec2.ISecurityGroup,
         model_route: str,
+        name_prefix: str = "",
     ) -> None:
         super().__init__(scope, id)
 
         self.dead_letter_queue = sqs.Queue(
             self,
             "DeadLetterQueue",
-            queue_name=DEAD_LETTER_QUEUE_NAME,
+            queue_name=prefixed(name_prefix, DEAD_LETTER_QUEUE_NAME),
             encryption=sqs.QueueEncryption.SQS_MANAGED,
             enforce_ssl=True,
             retention_period=DEAD_LETTER_RETENTION,
@@ -96,7 +99,7 @@ class IngestWorker(Construct):
         self.queue = sqs.Queue(
             self,
             "Queue",
-            queue_name=QUEUE_NAME,
+            queue_name=prefixed(name_prefix, QUEUE_NAME),
             encryption=sqs.QueueEncryption.SQS_MANAGED,
             enforce_ssl=True,
             retention_period=QUEUE_RETENTION,
@@ -140,7 +143,7 @@ class IngestWorker(Construct):
         log_group = logs.LogGroup(
             self,
             "LogGroup",
-            log_group_name=LOG_GROUP_NAME,
+            log_group_name=prefixed(name_prefix, LOG_GROUP_NAME),
             retention=logs.RetentionDays.ONE_MONTH,
         )
 
@@ -149,7 +152,7 @@ class IngestWorker(Construct):
         self.function = lambda_.DockerImageFunction(
             self,
             "Function",
-            function_name=FUNCTION_NAME,
+            function_name=prefixed(name_prefix, FUNCTION_NAME),
             code=lambda_.DockerImageCode.from_ecr(
                 image_asset.repository,
                 tag_or_digest=image_asset.image_tag,
@@ -186,7 +189,7 @@ class IngestWorker(Construct):
         self.dead_letter_alarm = cloudwatch.Alarm(
             self,
             "DeadLetterAlarm",
-            alarm_name=DEAD_LETTER_ALARM_NAME,
+            alarm_name=prefixed(name_prefix, DEAD_LETTER_ALARM_NAME),
             alarm_description=(
                 "A document message failed twice and sits in the ingest dead-letter "
                 "queue. Drain and inspect it: infra/DEPLOYMENT.md, ingest function."

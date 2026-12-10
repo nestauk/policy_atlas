@@ -48,6 +48,7 @@
             "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.v3.policyatlas.uk"}
         },
         "deploy_analytics": true,
+        "name_prefix": "",
         "tags": {"Team": "data-science", "Project": "policy-atlas"},
         "bedrock_identities": {
             "deployment": "pa-bedrock-staging-app",
@@ -109,6 +110,7 @@
             "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.policyatlas.uk"}
         },
         "deploy_analytics": true,
+        "name_prefix": "",
         "tags": {"Team": "data-science", "Project": "policy-atlas"}
     }
 }
