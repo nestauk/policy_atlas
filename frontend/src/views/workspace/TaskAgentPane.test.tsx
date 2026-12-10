@@ -1,3 +1,4 @@
+import { conflictSentences } from "../../lib/errors";
 import type { ComponentProps } from "react";
 
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -1004,6 +1005,21 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     await user.type(screen.getByRole("textbox", { name: "Refine it" }), "Only rural areas");
     await user.click(within(screen.getByTestId("part-card")).getByRole("button", { name: "Send" }));
     expect(screen.getByTestId("part-settled")).toHaveTextContent("Refine it: Only rural areas");
+  });
+
+  it("shows the conflict's own sentence and a refresh when the turn is no longer the latest", async () => {
+    mockQueries([questionCard()]);
+    // The shape an action throws: an Error carrying the envelope's code and the status.
+    const stale = Object.assign(new Error("stale"), { code: "stale_turn", status: 409 });
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn(() => Promise.reject(stale)),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.click(screen.getByRole("radio", { name: /That's my question/ }));
+    expect(await screen.findByText(conflictSentences.stale_turn)).toBeInTheDocument();
+    expect(screen.queryByText("That turn couldn't be processed. Your draft so far is unchanged.")).toBeNull();
   });
 
   it("opens the card again when the choice could not be sent", async () => {
