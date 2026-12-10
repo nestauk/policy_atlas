@@ -852,6 +852,10 @@ class PolicyAtlasStack(Stack):
                 ingest_queue=ingest.queue,
                 ingest_function=ingest.function,
                 scheduled_function=scheduled.function,
+                dashboard_service_names=tuple(
+                    prefixed(name_prefix, name) for name in (
+                        "policy-atlas-v3-api-service", WORKER_SERVICE_NAME, "policy-atlas-v3-ops-service")
+                ),
             ),
             topic=alarm_topic,
             alarms_config=pa_app_config["alarms"],

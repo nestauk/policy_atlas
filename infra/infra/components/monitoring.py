@@ -94,6 +94,8 @@ class Watched:
         ingest_queue: The ingest queue.
         ingest_function: The ingest function.
         scheduled_function: The scheduled function.
+        dashboard_service_names: Every ECS service the dashboard shows
+            (API, workers, ops), whatever the worker mode.
     """
 
     cluster_name: str
@@ -104,10 +106,11 @@ class Watched:
     ingest_queue: object
     ingest_function: object
     scheduled_function: object
+    dashboard_service_names: tuple[str, ...]
 
 
 class Monitoring(Construct):
-    """The G2 alarms and the failed-deploy rules.
+    """The G2 alarms, the failed-deploy rules and the environment's dashboard.
 
     Attributes:
         alarms: Every alarm made here, by slug: ``(alarm, kind)``.
@@ -278,6 +281,8 @@ class Monitoring(Construct):
             app_metric("TokenDayAgeSeconds", "Maximum", five),
             threshold=1200, periods=1)
 
+        self._dashboard(watched, app_metric, alb, writer, token_day_config, name_prefix)
+
         # --- A failed deploy: every environment emails it ---
         # ECS rolled a service back (circuit breaker), or a stack update failed.
         cluster_services = Fn.join("", [
@@ -329,3 +334,85 @@ class Monitoring(Construct):
         if self._notify:
             alarm.add_alarm_action(cloudwatch_actions.SnsAction(self._topic))
         self.alarms[slug] = (alarm, kind)
+
+    def _dashboard(self, watched: Watched, app_metric, alb: dict, writer: dict,
+                   token_day_config: dict, name_prefix: str) -> None:
+        """One dashboard: what users feel first, then services, database, queue, tokens."""
+        five = Duration.minutes(5)
+        minute = Duration.minutes(1)
+
+        def aws(namespace: str, name: str, statistic: str, label: str, **dimensions: str):
+            return cloudwatch.Metric(namespace=namespace, metric_name=name,
+                dimensions_map=dimensions, statistic=statistic, period=five, label=label)
+
+        def graph(title: str, metrics: list, **kwargs) -> cloudwatch.GraphWidget:
+            return cloudwatch.GraphWidget(title=title, left=metrics, width=8, height=6, **kwargs)
+
+        def services(name: str, statistic: str) -> list:
+            return [
+                aws("AWS/ECS", name, statistic, service, ClusterName=watched.cluster_name, ServiceName=service)
+                for service in watched.dashboard_service_names
+            ]
+
+        def percentiles(name: str) -> list:
+            return [app_metric(name, statistic, five).with_(label=statistic) for statistic in ("p95", "p99")]
+
+        cap = token_day_config["daily_cap"]
+        dashboard = cloudwatch.Dashboard(self, "Dashboard",
+            dashboard_name=prefixed(name_prefix, "policy-atlas-v3"),
+            default_interval=Duration.hours(24),
+        )
+        dashboard.add_widgets(
+            graph("API requests and server errors", [
+                aws("AWS/ApplicationELB", "RequestCount", "Sum", "requests", **alb),
+                aws("AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "Sum", "5xx", **alb),
+            ]),
+            graph("Runs finished, by outcome", [
+                app_metric("RunsFinished", "Sum", Duration.hours(1), Outcome=outcome).with_(label=outcome)
+                for outcome in OUTCOMES
+            ], stacked=True),
+            graph("Runs waiting, and runs per live worker", [
+                app_metric("RunsWaiting", "Maximum", minute).with_(label="waiting"),
+                app_metric("RunsPerLiveWorker", "Average", minute).with_(label="per live worker"),
+            ]),
+        )
+        dashboard.add_widgets(
+            graph("Queue wait (seconds)", percentiles("QueueWaitSeconds")),
+            graph("Time to first event (seconds)", percentiles("TimeToFirstEventSeconds")),
+            graph("Running tasks, by service", services("CPUUtilization", "SampleCount")),
+        )
+        dashboard.add_widgets(
+            graph("Service processor (%)", services("CPUUtilization", "Average")),
+            graph("Service memory (%)", services("MemoryUtilization", "Average")),
+            graph("Database connections and processor", [
+                aws("AWS/RDS", "DatabaseConnections", "Maximum", "connections", **writer),
+            ], right=[aws("AWS/RDS", "CPUUtilization", "Average", "processor %", **writer)]),
+        )
+        dashboard.add_widgets(
+            graph("Database free memory and swap (bytes)", [
+                aws("AWS/RDS", "FreeableMemory", "Minimum", "free memory", **writer),
+                aws("AWS/RDS", "SwapUsage", "Maximum", "swap", **writer),
+            ]),
+            graph("Ingest queue", [
+                watched.ingest_queue.metric_approximate_number_of_messages_visible(
+                    period=five, statistic="Maximum", label="waiting"),
+            ], right=[watched.ingest_queue.metric_approximate_age_of_oldest_message(
+                period=five, statistic="Maximum", label="oldest (s)")]),
+            graph("Functions: errors and throttles", [
+                watched.ingest_function.metric_errors(period=five, label="ingest errors"),
+                watched.ingest_function.metric_throttles(period=five, label="ingest throttles"),
+                watched.scheduled_function.metric_errors(period=five, label="scheduled errors"),
+            ]),
+        )
+        dashboard.add_widgets(
+            graph("Weighted tokens today (UTC)", [
+                app_metric("WeightedTokensDay", "Maximum", five).with_(label="weighted tokens"),
+            ], left_annotations=[
+                cloudwatch.HorizontalAnnotation(value=cap, label="daily cap"),
+                cloudwatch.HorizontalAnnotation(
+                    value=cap * token_day_config["alarm_share"], label="new runs wait"),
+            ]),
+            graph("Token figure age (seconds)", [
+                app_metric("TokenDayAgeSeconds", "Maximum", five).with_(label="age"),
+            ], left_annotations=[cloudwatch.HorizontalAnnotation(value=1200, label="stale")]),
+        )

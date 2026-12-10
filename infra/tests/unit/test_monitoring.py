@@ -202,3 +202,22 @@ def test_two_schedules_send_the_two_jobs():
     assert schedules["token_day"]["ScheduleExpression"] == "rate(5 minutes)"
     assert schedules["prune_snapshots"]["ScheduleExpression"] == "cron(30 3 * * ? *)"
     assert schedules["prune_snapshots"]["ScheduleExpressionTimezone"] == "Europe/London"
+
+
+def test_one_dashboard_shows_the_aws_and_app_metrics_with_both_percentiles():
+    ((_, dashboard),) = _resources(APP, "AWS::CloudWatch::Dashboard")
+    assert dashboard["Properties"]["DashboardName"] == "policy-atlas-v3"
+    # The body is JSON text joined with resource references; keep the text parts.
+    body = "".join(
+        part for part in dashboard["Properties"]["DashboardBody"]["Fn::Join"][1] if isinstance(part, str)
+    )
+    for name in (
+        "RequestCount", "HTTPCode_Target_5XX_Count", "RunsFinished", "RunsWaiting",
+        "RunsPerLiveWorker", "QueueWaitSeconds", "TimeToFirstEventSeconds", "WeightedTokensDay",
+        "TokenDayAgeSeconds", "FreeableMemory", "SwapUsage", "DatabaseConnections",
+        "ApproximateAgeOfOldestMessage", "Throttles", "policy-atlas-v3-worker-service",
+        "policy-atlas-v3-ops-service",
+    ):
+        assert name in body, name
+    for statistic in ("p95", "p99"):
+        assert f'"stat":"{statistic}"' in body, statistic
