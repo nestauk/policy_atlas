@@ -120,8 +120,8 @@ class NetworkStack(Stack):
         nat_alarm = cloudwatch.Alarm(self, "NatNetworkOutAlarm",
             alarm_name=prefixed(name_prefix, "policy-atlas-v3-nat-network-out"),
             alarm_description=(
-                "A NAT instance sent over 1 GB per 5 minutes for 15 minutes, near a "
-                "t4g.nano's baseline bandwidth. Threshold to review on staging (task 057)."
+                "Act this week: a NAT instance sent over 1 GB per 5 minutes for 15 minutes, "
+                "near a t4g.nano's baseline bandwidth. Runbook: docs/runbooks/nat-network-out.md"
             ),
             metric=cloudwatch.MathExpression(
                 expression=f"MAX([{', '.join(nat_metrics)}])",

@@ -195,8 +195,8 @@ class IngestWorker(Construct):
             "DeadLetterAlarm",
             alarm_name=prefixed(name_prefix, DEAD_LETTER_ALARM_NAME),
             alarm_description=(
-                "A document message failed twice and sits in the ingest dead-letter "
-                "queue. Drain and inspect it: infra/DEPLOYMENT.md, ingest function."
+                "Act now: a document message failed twice and sits in the ingest "
+                "dead-letter queue. Runbook: docs/runbooks/ingest-dlq-depth.md"
             ),
             metric=self.dead_letter_queue.metric_approximate_number_of_messages_visible(
                 period=Duration.minutes(5),
