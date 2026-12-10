@@ -337,6 +337,7 @@ class PolicyAtlasStack(Stack):
             db_secret=db_secret,
             db_security_group=db_security_group,
             model_route=model_route,
+            max_concurrency=be_config["ingest_max_concurrency"],
             tracing=tracing_on,
             name_prefix=name_prefix,
         )

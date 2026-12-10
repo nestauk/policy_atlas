@@ -255,7 +255,7 @@ def test_ingest_function_log_group_keeps_thirty_days():
 # --- Event-source mapping ---
 
 
-def test_event_source_mapping_takes_one_message_at_a_time_with_a_cap_of_twenty():
+def test_event_source_mapping_takes_one_message_at_a_time_with_the_configured_cap():
     queue_id, _ = _queue("IngestQueue")
     function_id, _ = _function()
     (mapping,) = [resource["Properties"] for _, resource in _resources(APP, "AWS::Lambda::EventSourceMapping")]
@@ -263,7 +263,7 @@ def test_event_source_mapping_takes_one_message_at_a_time_with_a_cap_of_twenty()
     assert mapping["FunctionName"] == {"Ref": function_id}
     assert mapping["BatchSize"] == 1
     assert mapping["MaximumBatchingWindowInSeconds"] == 0
-    assert mapping["ScalingConfig"] == {"MaximumConcurrency": 20}
+    assert mapping["ScalingConfig"] == {"MaximumConcurrency": 20}  # staging's setting
     assert mapping["FunctionResponseTypes"] == ["ReportBatchItemFailures"]
 
 
@@ -309,6 +309,15 @@ def test_ingest_mode_is_set_per_environment_in_the_config():
     # Production is queued too; nothing reaches production before it is
     # tested on staging, and the function is built for every environment.
     assert modes == {"staging": "queued", "prod": "queued"}
+
+
+def test_the_fetch_cap_is_set_per_environment_in_the_config():
+    config = json.loads((INFRA_ROOT / "pa_config.json").read_text())
+    caps = {
+        env_name: env_config["policy_atlas_config"]["backend"]["ingest_max_concurrency"]
+        for env_name, env_config in config.items()
+    }
+    assert caps == {"staging": 20, "prod": 20}
 
 
 def test_an_unknown_ingest_mode_is_rejected_at_synth():

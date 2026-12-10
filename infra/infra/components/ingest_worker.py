@@ -16,8 +16,8 @@ The pieces, one line each:
 * **Dead-letter queue**: a second queue where a message lands after its second
   failed try, so it stops being retried and a person can look at it.
 * **Event-source mapping**: the AWS-managed poller that reads the queue and
-  starts the function, one message per start, at most ``MAX_CONCURRENCY``
-  copies at a time.
+  starts the function, one message per start, at most ``max_concurrency``
+  copies at a time (the fetch cap, set for each environment in the config).
 * **Lambda function**: the backend container image, started with a different
   command (the handler below) instead of the web server.
 
@@ -52,7 +52,6 @@ QUEUE_VISIBILITY_TIMEOUT = Duration.seconds(180 + 30)
 QUEUE_RETENTION = Duration.days(4)
 DEAD_LETTER_RETENTION = Duration.days(14)
 MAX_RECEIVE_COUNT = 2  # the second failed try moves the message to the dead-letter queue
-MAX_CONCURRENCY = 20  # raised only on a staging measurement
 HANDLER_COMMAND = ["python", "-m", "awslambdaric", "policy_atlas.ops.ingest_worker.handler"]
 
 QUEUE_NAME = "policy-atlas-v3-ingest"
@@ -84,6 +83,7 @@ class IngestWorker(Construct):
         db_secret: secretsmanager.ISecret,
         db_security_group: ec2.ISecurityGroup,
         model_route: str,
+        max_concurrency: int,
         name_prefix: str = "",
         tracing: bool = False,
     ) -> None:
@@ -184,7 +184,7 @@ class IngestWorker(Construct):
                 self.queue,
                 batch_size=1,
                 max_batching_window=Duration.seconds(0),
-                max_concurrency=MAX_CONCURRENCY,
+                max_concurrency=max_concurrency,
                 report_batch_item_failures=True,
             )
         )
