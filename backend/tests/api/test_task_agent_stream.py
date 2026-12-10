@@ -19,6 +19,7 @@ from policy_atlas.api.routers import task_agent as task_agent_router
 from policy_atlas.core.schema import task_agent_transcript
 from policy_atlas.runtime.capability_registry import TaskAgentProfile
 from policy_atlas.runtime.task_agent import StubTaskAgentBackend, TaskAgentTurnWire
+from tests.api.org_support import make_org, make_task, ops_enrol, seeded
 from tests.api.resource_support import api_client, create_task, post_turn
 from tests.api.test_sse import _api_session, _caught_up, _cleanup
 
@@ -290,3 +291,45 @@ def test_a_ready_turn_approves_the_plan(
     assert ready.json()["plan"]["ready"] is True
     assert ready.json()["question"] is None
     assert plan.json()["status"] == "approved"
+
+
+def test_a_turns_live_text_reaches_its_caller_and_not_a_colleague_on_the_same_task(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Two members hold the task's stream; only the one who sent the turn sees its text."""
+    agent = GatedTaskAgent()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path, overrides={get_task_agent_backend: lambda: agent}
+            ) as api:
+                with seeded(engine) as conn:
+                    org_id = make_org(conn)
+                    ops_enrol(conn, user_id=api.owner_id, org_id=org_id, display_name="Owner")
+                    ops_enrol(conn, user_id=api.other_id, org_id=org_id, display_name="Colleague")
+                    task_id = make_task(
+                        conn, owner_user_id=api.owner_id, org_id=org_id, visibility="org"
+                    )
+                mine = await api.open_stream(task_id)
+                theirs = await api.open_stream(task_id, headers=api.other_headers)
+                await _caught_up(mine)
+                await _caught_up(theirs)
+                accepted = await api.client.post(
+                    _url(str(task_id)), headers=api.owner_headers, json=_body()
+                )
+                assert accepted.status_code == 202, accepted.text
+                await mine.collect_until(lambda item: item.event == "agent_turn.delta")
+                agent.release.set()
+                seen = await theirs.collect_until(
+                    lambda item: item.event == "agent_turn.completed"
+                )
+                await mine.aclose()
+                await theirs.aclose()
+                assert [item for item in seen if item.event == "agent_turn.delta"] == []
+        finally:
+            agent.release.set()
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
