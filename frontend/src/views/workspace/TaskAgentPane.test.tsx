@@ -563,6 +563,7 @@ describe("TaskAgentPane — the options-scoping baseline gate", () => {
         check_in_id: GATE_ID,
         capability_run_id: "run-1",
         plan_version: 2,
+        opened_run: null,
       },
       status: "completed",
       created_at: "2026-07-28T10:14:00Z",
@@ -848,14 +849,13 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     );
   }
 
-  it("fills the pending turn from deltas under the action line, then the card follows", async () => {
+  it("fills the pending turn as its text grows, then the card follows", async () => {
     mockQueries([plannerTurn()]);
     let finish: (value: unknown) => void = () => undefined;
     const mutateAsync = vi.fn(
-      (input: { onEvent?: (event: mutations.TaskAgentStreamEvent) => void }) => {
-        input.onEvent?.({ type: "progress", label: "Drafting the plan" });
-        input.onEvent?.({ type: "delta", text: "Here is the scope " });
-        input.onEvent?.({ type: "delta", text: "I would use." });
+      (input: { onText?: (text: string) => void }) => {
+        input.onText?.("Here is the scope");
+        input.onText?.("Here is the scope I would use.");
         return new Promise((resolve) => {
           finish = resolve;
         });
@@ -882,7 +882,6 @@ describe("TaskAgentPane — the streaming planner turn", () => {
 
     // The reply comes at a steady pace (round 9), its words fading in batches.
     await waitFor(() => expect(document.body.textContent).toContain("Here is the scope I would use."));
-    expect(screen.getByText("Drafting the plan")).toHaveAttribute("role", "status");
     // Start is disabled while the turn streams (N9).
     expect(screen.getByRole("button", { name: "Start the search" })).toBeDisabled();
 
@@ -913,7 +912,6 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
     await act(async () => finish({ reply: "Here is the scope I would use." }));
 
-    expect(screen.queryByText("Drafting the plan")).toBeNull();
     expect(screen.getByTestId("part-card")).toBeInTheDocument();
     expect(screen.getByTestId("plan-stepper")).toHaveTextContent("Plan · decision 2 of 3 · Scope");
     expect(screen.getByRole("button", { name: "Start the search" })).not.toBeDisabled();
@@ -1020,6 +1018,21 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     await user.click(screen.getByRole("radio", { name: /That's my question/ }));
     expect(await screen.findByText(conflictSentences.stale_turn)).toBeInTheDocument();
     expect(screen.queryByText("That turn couldn't be processed. Your draft so far is unchanged.")).toBeNull();
+  });
+
+  it("shows a turn the server lost as a failed turn with Retry", async () => {
+    mockQueries([plannerTurn()]);
+    const lost = Object.assign(new Error("Something went wrong"), { code: "lost" });
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn(() => Promise.reject(lost)),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText("Message the Task Agent"), "Narrow it to England");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("That turn couldn't be processed. Your draft so far is unchanged.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
   it("opens the card again when the choice could not be sent", async () => {

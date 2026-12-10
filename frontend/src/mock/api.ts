@@ -110,9 +110,6 @@ type MockFrame = SseFrame | PendingFrame;
 const mockTaskStreams = new Set<{ send: (frame: MockFrame) => void; nextSequence: () => number }>();
 /** Each open user stream (`GET /me/events`). */
 const mockUserStreams = new Set<(frame: UserRunStatusFrame) => void>();
-/** When on, the routes that wait on a model answer 202 with a job id and
- *  report the result on the task stream; off, they answer as today's client expects. */
-let mockJobRoutes = false;
 /** When set, every API request answers this error. */
 let mockFault: 503 | 429 | null = null;
 /** When set, every JSON answer carries it as `X-Release`. */
@@ -121,11 +118,6 @@ let mockRelease: string | null = null;
 let mockRunCancelled = false;
 /** Free-text compile results, by job id, for the caller's read. */
 let mockCompiles = new Map<string, { render: string; confirm_token: string }>();
-
-/** Test and demo switch: the model routes answer 202 with a job id. */
-export function setMockJobRoutes(on: boolean) {
-  mockJobRoutes = on;
-}
 
 /** Test and demo switch: every API request answers 503 `busy` or 429 `rate_limited`. */
 export function setMockFault(status: 503 | 429 | null) {
@@ -190,7 +182,6 @@ function createMockUserStream(): ReadableStream<Uint8Array> {
 }
 
 /** The planner's progress line, the server's `STEP_VERBS["task_agent_turn"]`. */
-const STEP_DRAFTING_THE_PLAN = "Drafting the plan";
 
 const EVIDENCE_STATUS_SORT_RANK: Record<EvidenceItemOut["status"], number> = {
   found: 0,
@@ -457,7 +448,6 @@ export function resetMockScenario() {
   for (const optionId of mockLonglistExtraOptionIds.splice(0)) delete mockLonglistOptionCards[optionId];
   resetMockLonglistWalks();
   resetMockShortlist();
-  mockJobRoutes = false;
   mockFault = null;
   mockRelease = null;
   mockRunCancelled = false;
@@ -536,7 +526,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     const body = await requestBody(request, init);
     checkInAnswer.resolve();
     checkInAnswered = true;
-    if (isRecord(body) && body.kind === "free_text" && mockJobRoutes) {
+    if (isRecord(body) && body.kind === "free_text") {
       // The compile is a job: its frame carries ids; the caller reads the result.
       const jobId = crypto.randomUUID();
       mockCompiles.set(jobId, {
@@ -553,12 +543,6 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
         })),
       );
       return json({ job_id: jobId }, 202);
-    }
-    if (isRecord(body) && body.kind === "free_text") {
-      return json({
-        render: "Use the free-text steer to foreground Tower Hamlets family support and keep the active-travel evidence gap explicit.",
-        confirm_token: "mock-confirm-balanced-synthesis",
-      }, 202);
     }
     return json({ accepted: true });
   }
@@ -850,7 +834,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
         };
       }
       mockScopingPlanVersion += 1;
-      if (mockJobRoutes && Array.isArray(edits.your_options)) {
+      if (Array.isArray(edits.your_options)) {
         // New or reworded options are designed by a model: a job, then the plan's frame.
         const version = mockScopingPlanVersion;
         void pace(MOCK_TICK_MS).then(() =>
@@ -1464,18 +1448,6 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     const option = { ...buildMockAddedOption(text), shortlist: { state: "added_by_you" as const, reason: null } };
     mockLonglistOptionCards[option.option_id] = option;
     mockLonglistExtraOptionIds.push(option.option_id);
-    if (mockJobRoutes) {
-      // The row is written first; a frame says when its design is done.
-      void pace(MOCK_TICK_MS).then(() =>
-        broadcastTask((nextSequence) => ({
-          type: "option.designed",
-          option_id: option.option_id,
-          occurred_at: frameTime(),
-          sequence: nextSequence(),
-        })),
-      );
-      return json({ job_id: crypto.randomUUID() }, 202);
-    }
     return json(
       {
         option,
@@ -1568,55 +1540,48 @@ function chunkWords(text: string): string[] {
   return chunks;
 }
 
-/** A Task Agent turn's answer: today's streamed body, or with job routes on,
- *  202 with the job and the turn's text and result as task-stream frames. */
-function answerTaskAgentTurn(clientTurnId: string, reply: string, finish: () => TaskAgentTurnOut): Response {
-  if (!mockJobRoutes) return ndjsonResponse(createMockTaskAgentStream(reply, finish));
+/** A Task Agent turn's answer, as the server: 202 with the job, then the
+ *  reply's text so far (whole, each frame replacing the last) and the stored
+ *  turn as task-stream frames. `finish` stores the turn and returns what the
+ *  completed frame carries. */
+function answerTaskAgentTurn(
+  clientTurnId: string,
+  reply: string,
+  finish: () => Partial<TaskAgentTurnOut> & { reply: string },
+): Response {
   void (async () => {
-    for (const text of chunkWords(reply)) {
+    let text = "";
+    for (const chunk of chunkWords(reply)) {
       await pace(100);
-      broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, text, occurred_at: frameTime() }));
+      text += chunk;
+      const sent = text;
+      broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, text: sent }));
     }
-    finish();
-    const turn = taskAgentTurns.find((entry) => entry.client_turn_id === clientTurnId);
-    if (turn === undefined) return;
+    const turn: TaskAgentTurnOut = {
+      action: null,
+      answer: null,
+      capability: null,
+      conversation_id: null,
+      decision: null,
+      kind: null,
+      part: null,
+      plan: null,
+      question: null,
+      scoping_plan: null,
+      toc_plan: null,
+      ...finish(),
+    };
+    const turnIndex = taskAgentTurns.find((entry) => entry.client_turn_id === clientTurnId)?.turn_index ?? nextTurnIndex - 1;
     broadcastTask((nextSequence) => ({
       type: "agent_turn.completed",
       client_turn_id: clientTurnId,
-      turn_index: turn.turn_index,
+      turn_index: turnIndex,
       turn,
       occurred_at: frameTime(),
       sequence: nextSequence(),
     }));
   })();
   return json({ job_id: crypto.randomUUID(), client_turn_id: clientTurnId }, 202);
-}
-
-function ndjsonResponse(stream: ReadableStream<Uint8Array>): Response {
-  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson" } });
-}
-
-/**
- * One planner turn as NDJSON: one `progress` line ("Drafting
- * the plan"), the reply as `delta` pieces of 2 to 6 words every 80 ms, then
- * one `completed` with the whole turn. `finish` runs once the reply has
- * streamed: it stores the turn and returns the `TaskAgentTurnOut` to send.
- */
-function createMockTaskAgentStream(reply: string, finish: () => TaskAgentTurnOut): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const emit = (event: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-      emit({ type: "progress", label: STEP_DRAFTING_THE_PLAN });
-      await pace(200);
-      for (const text of chunkWords(reply)) {
-        emit({ type: "delta", text });
-        await pace(80);
-      }
-      emit({ type: "completed", turn: finish() });
-      controller.close();
-    },
-  });
 }
 
 /** Reserve and stream one chat turn's scripted NDJSON lifecycle: one
@@ -2537,7 +2502,11 @@ function latestRunOf(run: RunOut): components["schemas"]["LatestRun"] {
     capability_run_id: run.capability_run_id,
     status: run.status,
     started_at: run.started_at,
-    ended_at: run.ended_at,
+    ended_at: run.ended_at ?? null,
+    first_claimed_at: run.first_claimed_at ?? null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: run.waiting_reason ?? null,
   };
 }
 

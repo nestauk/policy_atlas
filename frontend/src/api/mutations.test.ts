@@ -1,19 +1,22 @@
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext } from "../auth/AuthContext";
 import type { AuthApi } from "../auth/types";
+import { FrameBusContext, STREAM_RESULT_GIVE_UP_MS, type SubscribeFrames } from "./frameBus";
 import {
-  TaskAgentStreamInterruptedError,
-  consumeTaskAgentStream,
   taskNameFromQuestion,
+  useAnswerCheckIn,
   useArchiveProject,
   useCreateTask,
+  usePatchPlan,
+  useTaskAgentTurn,
   useUpdateProject,
   useUpdateTask,
 } from "./mutations";
+import type { SseFrame } from "./sseFrame";
 
 describe("taskNameFromQuestion", () => {
   it("drops a trailing question mark", () => {
@@ -368,41 +371,115 @@ describe("useCreateTask — one create request carrying projects and links", () 
   });
 });
 
-describe("consumeTaskAgentStream (task 058, N9)", () => {
-  function body(lines: string[], splitAt?: number): ReadableStream<Uint8Array> {
-    const text = lines.map((line) => `${line}\n`).join("");
-    const encoder = new TextEncoder();
-    const pieces = splitAt === undefined ? [text] : [text.slice(0, splitAt), text.slice(splitAt)];
-    return new ReadableStream({
-      start(controller) {
-        for (const piece of pieces) controller.enqueue(encoder.encode(piece));
-        controller.close();
-      },
+// Routes that answer 202: the result arrives on the task's stream.
+describe("requests whose result arrives on the task stream", () => {
+  const listeners = new Set<(frame: SseFrame) => void>();
+  const subscribe: SubscribeFrames = (listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const send = (frame: Record<string, unknown>) => {
+    for (const listener of listeners) listener(frame as unknown as SseFrame);
+  };
+  const stored = { occurred_at: "2026-12-10T10:00:00Z", sequence: 7 };
+  const streamWrapper = (queryClient: QueryClient) => {
+    const Inner = wrapper(queryClient);
+    return function Wrapper({ children }: { children: ReactNode }) {
+      return createElement(FrameBusContext.Provider, { value: subscribe }, createElement(Inner, null, children));
+    };
+  };
+  const answers = (routes: Record<string, { status: number; body?: unknown }>) =>
+    vi.fn(async (input: Request | string | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const route = Object.entries(routes).find(([suffix]) => url.endsWith(suffix))?.[1];
+      if (route === undefined) throw new Error(`unexpected request ${url}`);
+      return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
+        status: route.status,
+        headers: { "Content-Type": "application/json" },
+      });
     });
-  }
+  const listening = () => waitFor(() => expect(listeners.size).toBe(1));
 
-  it("hands over progress and deltas in order, then returns the one terminal event", async () => {
-    const events: string[] = [];
-    const terminal = await consumeTaskAgentStream(
-      body(
-        [
-          JSON.stringify({ type: "progress", label: "Drafting the plan" }),
-          JSON.stringify({ type: "delta", text: "I can " }),
-          JSON.stringify({ type: "delta", text: "search for this." }),
-          JSON.stringify({ type: "completed", turn: { reply: "I can search for this." } }),
-          JSON.stringify({ type: "delta", text: "ignored after the terminal event" }),
-        ],
-        23,
-      ),
-      (event) => events.push(event.type === "delta" ? event.text : event.type),
-    );
-    expect(events).toEqual(["progress", "I can ", "search for this.", "completed"]);
-    expect(terminal).toMatchObject({ type: "completed", turn: { reply: "I can search for this." } });
+  afterEach(() => {
+    listeners.clear();
+    vi.useRealTimers();
   });
 
-  it("says the connection dropped when the body ends before a terminal event", async () => {
-    await expect(
-      consumeTaskAgentStream(body([JSON.stringify({ type: "delta", text: "half" })]), () => undefined),
-    ).rejects.toBeInstanceOf(TaskAgentStreamInterruptedError);
+  it("a Task Agent turn's text grows by replacement and the turn ends with the stored turn", async () => {
+    vi.stubGlobal("fetch", answers({ "/task-agent-turns": { status: 202, body: { job_id: "j1", client_turn_id: "c1" } } }));
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useTaskAgentTurn("t1"), { wrapper: streamWrapper(queryClient) });
+    const texts: string[] = [];
+    const turn = result.current.mutateAsync({ message: "Add Wales", clientTurnId: "c1", onText: (text) => texts.push(text) });
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    act(() => {
+      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", text: "I can" });
+      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "other", text: "Not this turn" });
+      send({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", text: "I can search for this." });
+      send({ type: "agent_turn.completed", client_turn_id: "c1", turn_index: 3, turn: { reply: "I can search for this." }, ...stored });
+    });
+    await expect(turn).resolves.toMatchObject({ reply: "I can search for this." });
+    expect(texts).toEqual(["I can", "I can search for this."]);
+  });
+
+  it("a failed turn throws its code, and a turn with no word for the give-up time throws lost", async () => {
+    vi.stubGlobal("fetch", answers({ "/task-agent-turns": { status: 202, body: { job_id: "j1", client_turn_id: "c1" } } }));
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useTaskAgentTurn("t1"), { wrapper: streamWrapper(queryClient) });
+    const failed = result.current.mutateAsync({ message: "Add Wales", clientTurnId: "c1" });
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    act(() => send({ type: "agent_turn.failed", client_turn_id: "c1", turn_index: 3, code: "run_active", ...stored }));
+    await expect(failed).rejects.toMatchObject({ code: "run_active" });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const lost = result.current.mutateAsync({ message: "Add Wales", clientTurnId: "c2" });
+    const settled = lost.catch((error: unknown) => error);
+    await waitFor(() => expect(listeners.size).toBe(1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STREAM_RESULT_GIVE_UP_MS + 1);
+    });
+    expect(await settled).toMatchObject({ code: "lost" });
+  });
+
+  it("a free-text check-in answer waits for its compile, then reads the render to confirm", async () => {
+    const fetchMock = answers({
+      "/check-ins/k1/response": { status: 202, body: { job_id: "j9" } },
+      "/check-ins/k1/compile/j9": { status: 200, body: { render: "Foreground family support.", confirm_token: "tok" } },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useAnswerCheckIn("t1"), { wrapper: streamWrapper(queryClient) });
+    const answer = result.current.mutateAsync({ checkInId: "k1", body: { kind: "free_text", text: "Family support first" } });
+    await listening();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    act(() => {
+      send({ type: "checkin.compiled", check_in_id: "k1", job_id: "another-job", ...stored });
+      send({ type: "checkin.compiled", check_in_id: "k1", job_id: "j9", ...stored });
+    });
+    await expect(answer).resolves.toEqual({
+      kind: "compiled",
+      compiled: { render: "Foreground family support.", confirm_token: "tok" },
+    });
+  });
+
+  it("a plan edit answered 202 ends with the new plan, or fails with the job's code", async () => {
+    vi.stubGlobal("fetch", answers({ "/tasks/t1/plan": { status: 202, body: { job_id: "j5" } } }));
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => usePatchPlan("t1"), { wrapper: streamWrapper(queryClient) });
+    const body = { scoping: { your_options: [{ text: "Free school meals" }] } };
+
+    const patched = result.current.mutateAsync(body);
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+    act(() => send({ type: "plan.updated", version: 4, plan: null, scoping: null, toc: null, ...stored }));
+    await expect(patched).resolves.toBeUndefined();
+
+    const refused = result.current.mutateAsync(body);
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
+    act(() => send({ type: "plan.patch_failed", job_id: "j5", code: "option_design_failed", ...stored }));
+    await expect(refused).rejects.toMatchObject({ code: "option_design_failed" });
   });
 });

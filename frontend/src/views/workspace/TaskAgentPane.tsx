@@ -395,13 +395,10 @@ const SOURCE_MARKER = /\[(\d+(?:,\d+)*)\]/g;
  *  `.task_agent`); only part cards and the plan card are bordered. The reply
  *  rises in as it arrives and its words come at a steady pace.
  *
- *  It grows smoothly ("Drafting the plan" was jittery): its
- *  own box eases to each new line's height, so what is under it (the action
- *  line while it streams, the part card once it is stored) glides down
- *  rather than jumping a line and being clipped by the thread's ease. A
- *  streamed turn mounts the box before its first words (`text` empty) and
- *  keeps the gap to the action line inside it (`gapBelow`), so the first
- *  line opens the same way. A cut under reduced motion.
+ *  It grows smoothly: its own box eases to each new line's height, so what
+ *  is under it (the part card once it is stored) glides down rather than
+ *  jumping a line and being clipped by the thread's ease. A cut under
+ *  reduced motion.
  *
  *  A theory of change's stored reply links its box and connection codes, and
  *  a reply that cites its sources lists them under it. */
@@ -409,7 +406,6 @@ function TaskAgentBubble({
   text,
   turnId,
   streamed,
-  gapBelow = false,
   taskId,
   tocCodes,
   sources = [],
@@ -417,7 +413,6 @@ function TaskAgentBubble({
   text: string;
   turnId: string;
   streamed: boolean;
-  gapBelow?: boolean;
   taskId?: string;
   tocCodes?: ReadonlySet<string>;
   sources?: CitedSource[];
@@ -430,7 +425,7 @@ function TaskAgentBubble({
       <div ref={box}>
         <div ref={content}>
           {text !== "" && (
-            <p className={cn("max-w-prose-measure whitespace-pre-wrap text-lead text-ink", gapBelow && "pb-6")}>
+            <p className="max-w-prose-measure whitespace-pre-wrap text-lead text-ink">
               {cited || linked ? (
                 <LinkedReply turnId={turnId} text={text} streamed={streamed} taskId={taskId} tocCodes={tocCodes} sources={sources} />
               ) : (
@@ -513,16 +508,6 @@ function CitedText({
   }
   pieces.push(<Fragment key={`t${last}`}>{plain(text.slice(last))}</Fragment>);
   return <>{pieces}</>;
-}
-
-/** The action line under a streaming planner reply: the shared one. */
-function PlannerActionLine({ label, live, turnId }: { label: string; live: boolean; turnId: string }) {
-  return <ActionLine label={label} live={live} arrivalId={`action:${turnId}`} />;
-}
-
-/** Whether a turn on its way shows the planner's action line. */
-function actionShown(turn: OptimisticTaskAgentTurn): boolean {
-  return turn.status !== "failed" && turn.progressLabel !== undefined;
 }
 
 /** One recorded gate decision, as a quiet line rather than a card: the
@@ -689,8 +674,8 @@ function DurableTurn({
 }
 
 /** A turn on its way: the user's words (a confirm turn shows none; its
- *  settled card is the record), the reply as it streams with the action
- *  line under it, or the failure with its Retry. */
+ *  settled card is the record), the reply as it arrives, or the failure
+ *  with its Retry. */
 function InFlightTurn({
   turn,
   composerDisabled,
@@ -707,21 +692,8 @@ function InFlightTurn({
       {/* Button-confirm turns never show a bubble — durable turns hide
           them too; the settled part card is the record. */}
       {confirmTarget(turn.userMessage) === null && <UserBubble text={turn.userMessage} turnId={turn.clientTurnId} />}
-      {/* The reply and the action line under it are one block, so the
-          reply's box can open the gap between them as its first line
-          lands. */}
-      {((turn.reply !== undefined && turn.reply !== "") || actionShown(turn)) && (
-        <div>
-          <TaskAgentBubble
-            text={turn.reply ?? ""}
-            turnId={turn.clientTurnId}
-            streamed
-            gapBelow={actionShown(turn)}
-          />
-          {actionShown(turn) && (
-            <PlannerActionLine label={turn.progressLabel ?? ""} live={turn.status === "pending"} turnId={turn.clientTurnId} />
-          )}
-        </div>
+      {turn.reply !== undefined && turn.reply !== "" && (
+        <TaskAgentBubble text={turn.reply} turnId={turn.clientTurnId} streamed />
       )}
       {turn.status === "failed" && (
         <Arrival arrivalId={`failed:${turn.clientTurnId}`} className="mr-8 border border-line bg-paper px-3.5 py-2.5">
@@ -910,8 +882,8 @@ export function TaskAgentPane({
   const [message, setMessage] = useState("");
   useComposerSeed(setMessage);
 
-  // A turn still streaming (or re-read after a dropped connection) shows as
-  // its local row until it lands, so its durable row is held back meanwhile.
+  // A turn on its way shows as its local row until it lands, so its durable
+  // row is held back meanwhile.
   const inFlightIds = new Set(transcript.optimisticTurns.map((turn) => turn.clientTurnId));
   const durableTurns = ((transcript.data?.data ?? []) as TaskAgentThreadTurn[]).filter(
     (turn) => !inFlightIds.has(turn.client_turn_id),

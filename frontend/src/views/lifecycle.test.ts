@@ -169,12 +169,20 @@ describe("the longlist and the scoping readers (task 045)", () => {
     status: "succeeded" as const,
     started_at: "2026-09-02T00:00:00Z",
     ended_at: "2026-09-02T00:20:00Z",
+    first_claimed_at: null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: null,
   };
   const CHILD = {
     capability_run_id: "run-child",
     status: "running" as const,
     started_at: "2026-09-03T00:00:00Z",
     ended_at: null,
+    first_claimed_at: null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: null,
   };
 
   it("a longlist opens Result whatever the walk's ending, like a baseline", () => {

@@ -1212,6 +1212,10 @@ describe("showLiveArtefact", () => {
     status: "succeeded" as const,
     started_at: "2026-07-21T10:00:00Z",
     ended_at: "2026-07-21T10:12:00Z",
+    first_claimed_at: null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: null,
   };
 
   it("does not swap to LiveArtefactBody while replaying a succeeded run", () => {

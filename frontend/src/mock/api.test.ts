@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { consumeEventStream } from "../api/sse";
 import type { SseFrame } from "../api/sseFrame";
-import { mockFetch, resetMockScenario, setMockFault, setMockJobRoutes, setMockMe, setMockPace, setMockRelease } from "./api";
+import { mockFetch, resetMockScenario, setMockFault, setMockMe, setMockPace, setMockRelease } from "./api";
 import {
   STAGE_PRESENTATION,
   MOCK_CHAT_CITATION_CHUNK_ID,
@@ -133,8 +133,14 @@ describe("mock API", () => {
       `http://localhost/api/v1/tasks/${MOCK_TASK_ID}/check-ins/${MOCK_CHECK_IN_ID}/response`,
       { method: "POST", body: JSON.stringify({ kind: "free_text", text: "Keep family support visible" }) },
     );
+    // The compile is a job: its frame names it, and the caller reads the result.
     expect(answer.status).toBe(202);
-    expect(await answer.json()).toMatchObject({ confirm_token: expect.any(String), render: expect.any(String) });
+    const { job_id: jobId } = (await answer.json()) as { job_id: string };
+    await vi.waitFor(() => expect(frames.some((frame) => frame.type === "checkin.compiled" && frame.job_id === jobId)).toBe(true));
+    const compiled = await mockFetch(
+      `http://localhost/api/v1/tasks/${MOCK_TASK_ID}/check-ins/${MOCK_CHECK_IN_ID}/compile/${jobId}`,
+    );
+    expect(await compiled.json()).toMatchObject({ confirm_token: expect.any(String), render: expect.any(String) });
     await consumed;
     // Live artefact sections streamed in before the run's terminal status.
     expect(frames.some((frame) => frame.type === "artefact.skeleton")).toBe(true);
@@ -1229,24 +1235,35 @@ describe("mock API", () => {
       expect(line?.section).toBe("Introduction");
     });
 
-    it("serves the planner turn as a stream: progress, deltas, one completed last", async () => {
+    it("answers the planner turn 202 and sends it on the task stream: its text growing whole, one completed last", async () => {
       await freshTask("evidence_search");
+      const frames: SseFrame[] = [];
+      void consumeEventStream((await mockFetch(`${base}/events`)).body!, 0, (frame) => frames.push(frame));
+      type TurnFrame = Frame<"agent_turn.delta"> | Frame<"agent_turn.completed">;
       const post = async (message: string) => {
+        const clientTurnId = crypto.randomUUID();
         const response = await mockFetch(`${base}/task-agent-turns`, {
           method: "POST",
-          body: JSON.stringify({ client_turn_id: crypto.randomUUID(), message }),
+          body: JSON.stringify({ client_turn_id: clientTurnId, message }),
         });
-        expect(response.headers.get("Content-Type")).toBe("application/x-ndjson");
-        return readNdjson(response);
+        expect(response.status).toBe(202);
+        expect(await response.json()).toMatchObject({ client_turn_id: clientTurnId, job_id: expect.any(String) });
+        const ours = () =>
+          frames.filter(
+            (frame): frame is TurnFrame =>
+              (frame.type === "agent_turn.delta" || frame.type === "agent_turn.completed") && frame.client_turn_id === clientTurnId,
+          );
+        await vi.waitFor(() => expect(ours().at(-1)?.type).toBe("agent_turn.completed"), { timeout: 5_000 });
+        return ours();
       };
       const first = await post("What works to raise take-up of free childcare places?");
-      expect(first[0]).toEqual({ type: "progress", label: "Drafting the plan" });
-      expect(first.filter((event) => event.type === "completed")).toHaveLength(1);
-      expect(first.at(-1)?.type).toBe("completed");
-      const deltas = first.filter((event) => event.type === "delta");
+      expect(first.filter((frame) => frame.type === "agent_turn.completed")).toHaveLength(1);
+      const deltas = first.filter((frame) => frame.type === "agent_turn.delta");
       expect(deltas.length).toBeGreaterThan(2);
-      const turn = (first.at(-1) as { turn: { reply: string; question: string; suggestions: string[]; part: { id: string; options: { id: string; primary: boolean; reason: string | null }[] } } }).turn;
-      expect(deltas.map((event) => event.text).join("")).toBe(turn.reply);
+      const turn = (first.at(-1) as Frame<"agent_turn.completed">).turn as unknown as { reply: string; question: string; suggestions: string[]; part: { id: string; options: { id: string; primary: boolean; reason: string | null }[] } };
+      // Each text is the reply so far, whole: it grows, and the last is the reply.
+      deltas.slice(1).forEach((frame, index) => expect(frame.text.startsWith(deltas[index].text)).toBe(true));
+      expect(deltas.at(-1)?.text).toBe(turn.reply);
       expect(turn.question).toBe("Is the question as you want it, or do you want to narrow it?");
       expect(turn.suggestions).toEqual(["That's my question", "Narrow it"]);
       expect(turn.part.id).toBe("question");
@@ -1604,9 +1621,8 @@ describe("the server's newer shapes", () => {
     expect((await mockFetch(`${base}/runs/not-a-run/cancel`, { method: "POST" })).status).toBe(404);
   });
 
-  it("answers a Task Agent turn with a job and sends the turn on the stream when job routes are on", async () => {
+  it("answers a Task Agent turn with a job and sends the turn on the stream", async () => {
     await startedRun();
-    setMockJobRoutes(true);
     const taskText = readUntil(await mockFetch(`${base}/events`), (seen) => seen.includes("agent_turn.completed"));
     const answer = await mockFetch(`${base}/task-agent-turns`, {
       method: "POST",

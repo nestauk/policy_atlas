@@ -8,6 +8,9 @@ import { RunStatusBar } from "./RunStatusBar";
 import { TaskListRow } from "./TaskListRow";
 import * as taskLive from "./taskLive";
 
+/** The run fields a test leaves at their quiet values. */
+const RUN_DEFAULTS = { ended_at: null, first_claimed_at: null, stage: null, stage_label: null, waiting_reason: null };
+
 /*
  * The run status bar and the task list row for a theory of change's walks
  * (task 054's 058 alignment, A10): the server's step label and activity, and
@@ -105,8 +108,8 @@ describe("the task list row on a theory of change (A10)", () => {
           to="/tasks/t1"
           name="Wage subsidies and NEETs"
           capabilityKey="theory_of_change"
-          latestRun={{ capability_run_id: "check", status: "running", started_at: ago(840) }}
-          activeRun={{ capability_run_id: "check", status: "running", started_at: ago(840), stage: "toc_judge", stage_label: "Judging" }}
+          latestRun={{ ...RUN_DEFAULTS, capability_run_id: "check", status: "running", started_at: ago(840) }}
+          activeRun={{ ...RUN_DEFAULTS, capability_run_id: "check", status: "running", started_at: ago(840), stage: "toc_judge", stage_label: "Judging" }}
         />
       </MemoryRouter>,
     );

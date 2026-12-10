@@ -3,6 +3,7 @@ import { act, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useTaskFrames } from "../api/frameBus";
 import { createQueryClient } from "../api/readPolicy";
 import type { SseFrame } from "../api/sseFrame";
 import {
@@ -114,6 +115,55 @@ describe("RunStreamProvider / useRunStream", () => {
 
   const key = (...rest: string[]) => ["tasks", TASK_ID, ...rest];
   const sorted = (keys: unknown[][]) => keys.map((entry) => JSON.stringify(entry)).sort();
+
+  it("hands each new frame once to the requests waiting on the stream, never a replay", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useTaskFrames(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
+        </QueryClientProvider>
+      ),
+    });
+    const seen: string[] = [];
+    const stop = result.current((frame) => seen.push(frame.type));
+    const completed: SseFrame = {
+      type: "agent_turn.completed",
+      client_turn_id: "c1",
+      turn_index: 2,
+      turn: { reply: "Done." } as Extract<SseFrame, { type: "agent_turn.completed" }>["turn"],
+      occurred_at: "2026-07-21T10:00:00Z",
+      sequence: 4,
+    };
+    act(() => {
+      sseState.onFrame?.({ type: "agent_turn.delta", ephemeral: true, client_turn_id: "c1", text: "Do" });
+      sseState.onFrame?.(completed);
+      sseState.onFrame?.(completed);
+    });
+    stop();
+    act(() => sseState.onFrame?.(status("walk", "running", 5)));
+    expect(seen).toEqual(["agent_turn.delta", "agent_turn.completed"]);
+  });
+
+  it("a Theory of change review's frames refresh the graph, and its end the suggestions too", async () => {
+    const { invalidatedKeys } = mountWithSpy();
+    const review = (reviewing: boolean, sequence: number): SseFrame => ({
+      type: "toc.review_changed",
+      reviewing,
+      occurred_at: "2026-07-21T10:00:00Z",
+      sequence,
+    });
+    act(() => sseState.onFrame?.(review(true, 1)));
+    await act(async () => {
+      vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
+    });
+    expect(sorted(invalidatedKeys())).toEqual(sorted([key("toc")]));
+    act(() => sseState.onFrame?.(review(false, 2)));
+    await act(async () => {
+      vi.advanceTimersByTime(RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
+    });
+    expect(sorted(invalidatedKeys())).toEqual(sorted([key("toc"), key("toc"), key("toc", "proposals"), key("toc", "history")]));
+  });
 
   it("a stage frame refreshes only what its stage changes, once per window", async () => {
     const { invalidateQueries, invalidatedKeys } = mountWithSpy();

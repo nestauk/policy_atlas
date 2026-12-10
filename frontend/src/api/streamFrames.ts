@@ -7,54 +7,10 @@
 import type { components } from "./gen/types";
 
 type RunStatus = components["schemas"]["RunStatusFrame"]["status"];
-type TaskAgentTurn = components["schemas"]["TaskAgentTranscriptTurnOut"];
 
 interface Stored {
   occurred_at: string;
   sequence: number;
-}
-
-export interface AgentTurnCompletedFrame extends Stored {
-  type: "agent_turn.completed";
-  client_turn_id: string;
-  turn_index: number;
-  turn: TaskAgentTurn;
-}
-
-export interface AgentTurnFailedFrame extends Stored {
-  type: "agent_turn.failed";
-  client_turn_id: string;
-  turn_index: number;
-  code: string;
-}
-
-/** The planner's text as it is written; sent only to the turn's author. */
-export interface AgentTurnDeltaFrame {
-  type: "agent_turn.delta";
-  ephemeral: true;
-  client_turn_id: string;
-  text: string;
-  occurred_at: string;
-}
-
-export interface PlanPatchFailedFrame extends Stored {
-  type: "plan.patch_failed";
-  job_id: string;
-  code: string;
-}
-
-/** Ids only: the render and its token are read by the caller from the compile route. */
-export interface CheckinCompiledFrame extends Stored {
-  type: "checkin.compiled";
-  check_in_id: string;
-  job_id: string;
-}
-
-export interface CheckinCompileFailedFrame extends Stored {
-  type: "checkin.compile_failed";
-  check_in_id: string;
-  job_id: string;
-  code: string;
 }
 
 export interface OptionDesignedFrame extends Stored {
@@ -81,38 +37,19 @@ export interface TocUploadFailedFrame extends Stored {
   code: string;
 }
 
-export interface TocReviewChangedFrame extends Stored {
-  type: "toc.review_changed";
-  reviewing: boolean;
-}
-
 /** Frames of the task stream that the generated contract does not have yet. */
 export type PendingFrame =
-  | AgentTurnCompletedFrame
-  | AgentTurnFailedFrame
-  | AgentTurnDeltaFrame
-  | PlanPatchFailedFrame
-  | CheckinCompiledFrame
-  | CheckinCompileFailedFrame
   | OptionDesignedFrame
   | OptionDesignFailedFrame
   | TocUploadReadFrame
-  | TocUploadFailedFrame
-  | TocReviewChangedFrame;
+  | TocUploadFailedFrame;
 
 // Every pending type must have an entry, as in `sseFrame.ts`.
 const PENDING_FRAME_TYPE_RECORD: Record<PendingFrame["type"], true> = {
-  "agent_turn.completed": true,
-  "agent_turn.failed": true,
-  "agent_turn.delta": true,
-  "plan.patch_failed": true,
-  "checkin.compiled": true,
-  "checkin.compile_failed": true,
   "option.designed": true,
   "option.design_failed": true,
   "toc.upload_read": true,
   "toc.upload_failed": true,
-  "toc.review_changed": true,
 };
 
 export const PENDING_FRAME_TYPES: ReadonlySet<string> = new Set(Object.keys(PENDING_FRAME_TYPE_RECORD));

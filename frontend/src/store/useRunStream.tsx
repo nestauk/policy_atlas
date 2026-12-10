@@ -7,6 +7,7 @@ import {
 } from "react";
 import { useQueryClient, type Query } from "@tanstack/react-query";
 
+import { FrameBusContext, type SubscribeFrames } from "../api/frameBus";
 import { queryKeys } from "../api/queries";
 import { connectEventStream } from "../api/sse";
 import { useAuth } from "../auth";
@@ -93,10 +94,18 @@ export function RunStreamProvider({
   connect?: boolean;
   children: ReactNode;
 }) {
-  const state = useRunStreamConnection(taskId, connect);
+  const [listeners] = useState(() => new Set<Parameters<SubscribeFrames>[0]>());
+  const [subscribe] = useState(() => {
+    const add: SubscribeFrames = (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    return add;
+  });
+  const state = useRunStreamConnection(taskId, connect, listeners);
   return (
     <RunStreamContext.Provider value={{ taskId, state }}>
-      {children}
+      <FrameBusContext.Provider value={subscribe}>{children}</FrameBusContext.Provider>
     </RunStreamContext.Provider>
   );
 }
@@ -150,7 +159,11 @@ export function useRunStream(taskId: string): RunStreamState {
  * A fresh mount always starts from `cursor=0` — the reducer's replay
  * idempotence is what makes that safe.
  */
-function useRunStreamConnection(taskId: string, connect: boolean): RunStreamState {
+function useRunStreamConnection(
+  taskId: string,
+  connect: boolean,
+  listeners: ReadonlySet<Parameters<SubscribeFrames>[0]>,
+): RunStreamState {
   const auth = useAuth();
   const queryClient = useQueryClient();
 
@@ -302,8 +315,15 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
       },
       onFrame: (frame) => {
         if (closed) return;
+        // A stored frame this connection already folded is a replay: the
+        // requests waiting on the stream have had it.
+        const replayed =
+          "sequence" in frame &&
+          (frame.sequence < folded.lastSequence ||
+            (frame.sequence === folded.lastSequence && folded.appliedTypesAtLastSequence.includes(frame.type)));
         folded = reduceRunStreamFrame(folded, frame);
         setState((previous) => reduceRunStreamFrame(previous, frame));
+        if (!replayed) for (const listener of listeners) listener(frame);
         if (frame.type === "stage.completed" || frame.type === "run.status") {
           note(staleKeysOf(frame, isOtherRunsStage(folded, frame.capability_run_id)));
           if (frame.type === "run.status") closeIfIdle();
@@ -357,7 +377,7 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
       setTaskStreamConnected(taskId, false);
       connection?.close();
     };
-  }, [taskId, auth, queryClient, connect]);
+  }, [taskId, auth, queryClient, connect, listeners]);
 
   return state;
 }

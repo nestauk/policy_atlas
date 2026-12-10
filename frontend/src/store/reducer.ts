@@ -185,6 +185,10 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
     };
   }
 
+  // A Task Agent reply's text so far: the request that sent the turn
+  // follows it (`useTaskAgentTurn`), so the run's state holds none of it.
+  if (frame.type === "agent_turn.delta") return state;
+
   if (frame.type === "artefact.section_revising") {
     const section = state.liveSections[frame.index];
     if (section === undefined || section.state === "filled") return state;
@@ -515,6 +519,16 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
           status: frame.status ?? base.task.status,
         },
       };
+
+    // The end of a request's job: the request that waits on it reads the
+    // frame itself (`watchFrames`), and the read models it changes refresh.
+    case "agent_turn.completed":
+    case "agent_turn.failed":
+    case "checkin.compiled":
+    case "checkin.compile_failed":
+    case "plan.patch_failed":
+    case "toc.review_changed":
+      return base;
 
     default:
       return assertNever(frame);

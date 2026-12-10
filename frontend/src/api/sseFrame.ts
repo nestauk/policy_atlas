@@ -29,6 +29,13 @@ const SSE_FRAME_TYPE_RECORD: Record<SseFrame["type"], true> = {
   "search.query": true,
   "characterise.themes": true,
   "toc.sketch": true,
+  "agent_turn.delta": true,
+  "agent_turn.completed": true,
+  "agent_turn.failed": true,
+  "checkin.compiled": true,
+  "checkin.compile_failed": true,
+  "plan.patch_failed": true,
+  "toc.review_changed": true,
 };
 const SSE_FRAME_TYPES: ReadonlySet<string> = new Set(Object.keys(SSE_FRAME_TYPE_RECORD));
 

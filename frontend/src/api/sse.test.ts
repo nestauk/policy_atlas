@@ -463,13 +463,16 @@ describe("connectEventStream — keeping its place and its wait", () => {
     fetchMock.mockImplementation(async () => openStream().response);
     const onReplayDone = vi.fn();
     const onPendingFrame = vi.fn();
-    const { connection } = start(fetchMock, { onReplayDone, onPendingFrame });
+    const onFrame = vi.fn();
+    const { connection } = start(fetchMock, { onReplayDone, onPendingFrame, onFrame });
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     stream.push(FRAME_7 + ": replay.done\n\n");
     stream.push('id:8\nevent:toc.review_changed\ndata:{"type":"toc.review_changed","reviewing":true,"occurred_at":"2026-11-05T10:00:00Z","sequence":8}\n\n');
+    stream.push('id:9\nevent:option.designed\ndata:{"type":"option.designed","option_id":"o1","occurred_at":"2026-11-05T10:00:00Z","sequence":9}\n\n');
     await vi.waitFor(() => expect(onPendingFrame).toHaveBeenCalledTimes(1));
     expect(onReplayDone).toHaveBeenCalledTimes(1);
-    expect(onPendingFrame.mock.calls[0][0]).toMatchObject({ type: "toc.review_changed", reviewing: true });
+    expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ type: "toc.review_changed", reviewing: true }));
+    expect(onPendingFrame.mock.calls[0][0]).toMatchObject({ type: "option.designed", option_id: "o1" });
     connection.close();
   });
 });

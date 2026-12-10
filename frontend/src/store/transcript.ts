@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer } from "react";
 
-import { TaskAgentStreamInterruptedError, useTaskAgentTurn } from "../api/mutations";
+import { useTaskAgentTurn } from "../api/mutations";
 import { useTaskAgentTurns } from "../api/queries";
 import { errorCode } from "../lib/errors";
 import type { components } from "../api/gen/types";
@@ -13,14 +13,10 @@ export interface OptimisticTaskAgentTurn {
   clientTurnId: string;
   userMessage: string;
   createdAt: string;
-  /** `pending` while the reply streams; `interrupted` when the connection
-   *  dropped mid-stream (the turn finishes on the server and the transcript
-   *  is re-read until it lands); `failed` on a refusal or a failed turn. */
-  status: "pending" | "failed" | "interrupted";
-  /** The reply so far: the stream's `delta` pieces joined. */
+  /** `pending` while the reply arrives; `failed` on a refusal or a failed turn. */
+  status: "pending" | "failed";
+  /** The reply so far, as the stream last sent it whole. */
   reply?: string;
-  /** The stream's latest `progress` label ("Drafting the plan"). */
-  progressLabel?: string;
   errorMessage?: string;
   /** The API's machine-readable conflict code, when the failure carried one. */
   errorCode?: string;
@@ -32,9 +28,7 @@ interface OptimisticTranscriptState {
 
 type OptimisticTranscriptAction =
   | { type: "submitted"; turn: OptimisticTaskAgentTurn }
-  | { type: "progress"; clientTurnId: string; label: string }
   | { type: "delta"; clientTurnId: string; text: string }
-  | { type: "interrupted"; clientTurnId: string }
   | { type: "reconciled"; clientTurnId: string }
   | { type: "failed"; clientTurnId: string; errorMessage: string; errorCode?: string }
   | { type: "discarded"; clientTurnId: string };
@@ -66,15 +60,9 @@ export function reduceOptimisticTranscript(
             )
           : [...state.turns, action.turn],
       };
-    case "progress":
-      return updateTurn(state, action.clientTurnId, (turn) => ({ ...turn, progressLabel: action.label }));
     case "delta":
-      return updateTurn(state, action.clientTurnId, (turn) => ({
-        ...turn,
-        reply: (turn.reply ?? "") + action.text,
-      }));
-    case "interrupted":
-      return updateTurn(state, action.clientTurnId, (turn) => ({ ...turn, status: "interrupted" }));
+      // Each frame carries the whole text so far: it replaces the last.
+      return updateTurn(state, action.clientTurnId, (turn) => ({ ...turn, reply: action.text }));
     case "reconciled":
     case "discarded":
       return {
@@ -110,11 +98,6 @@ function updateTurn(
     turns: state.turns.map((turn) => (turn.clientTurnId === clientTurnId ? update(turn) : turn)),
   };
 }
-
-/** How often the transcript is re-read while an interrupted turn finishes on
- *  the server, and for how long at most. */
-const INTERRUPTED_REREAD_MS = 2_000;
-const INTERRUPTED_REREAD_CAP_MS = 120_000;
 
 /**
  * Get the retry payload for an incomplete optimistic turn.
@@ -190,23 +173,11 @@ export function useTaskAgentTranscript(
         // durable turn replaces the streamed one with no gap between them.
         const result = await taskAgentTurn.mutateAsync({
           ...input,
-          onEvent: (event) => {
-            if (event.type === "progress") {
-              dispatch({ type: "progress", clientTurnId: input.clientTurnId, label: event.label });
-            } else if (event.type === "delta") {
-              dispatch({ type: "delta", clientTurnId: input.clientTurnId, text: event.text });
-            }
-          },
+          onText: (text) => dispatch({ type: "delta", clientTurnId: input.clientTurnId, text }),
         });
         dispatch({ type: "reconciled", clientTurnId: input.clientTurnId });
         return result;
       } catch (error) {
-        if (error instanceof TaskAgentStreamInterruptedError) {
-          // The turn is durable and finishes on the server: keep what has
-          // streamed and re-read the transcript until it lands.
-          dispatch({ type: "interrupted", clientTurnId: input.clientTurnId });
-          return null;
-        }
         dispatch({
           type: "failed",
           clientTurnId: input.clientTurnId,
@@ -219,38 +190,16 @@ export function useTaskAgentTranscript(
     [taskAgentTurn],
   );
 
-  // An interrupted turn gives way to its durable row once that row is no
-  // longer pending; until then the transcript is re-read on a short timer.
+  // A turn given up on that finished after all gives way to its stored row.
   const durable = transcript.data?.data;
-  const interrupted = optimistic.turns.filter((turn) => turn.status === "interrupted");
-  const interruptedKey = interrupted.map((turn) => turn.clientTurnId).join(",");
-  const startedAt = useRef<number | null>(null);
-  const { refetch } = transcript;
   useEffect(() => {
-    if (interruptedKey === "") {
-      startedAt.current = null;
-      return undefined;
-    }
-    startedAt.current ??= Date.now();
-    let waiting = false;
-    for (const clientTurnId of interruptedKey.split(",")) {
-      const landed = durable?.find((turn) => turn.client_turn_id === clientTurnId);
-      if (landed !== undefined && landed.status !== "pending") {
-        dispatch({ type: "reconciled", clientTurnId });
-      } else {
-        waiting = true;
+    for (const turn of optimistic.turns) {
+      const landed = durable?.find((row) => row.client_turn_id === turn.clientTurnId);
+      if (turn.status === "failed" && landed?.status === "completed") {
+        dispatch({ type: "reconciled", clientTurnId: turn.clientTurnId });
       }
     }
-    if (!waiting || Date.now() - startedAt.current > INTERRUPTED_REREAD_CAP_MS) return undefined;
-    // A hidden tab waits without reading, and reads once it shows.
-    let id = 0;
-    const reread = () => {
-      if (document.visibilityState === "hidden") id = window.setTimeout(reread, INTERRUPTED_REREAD_MS);
-      else void refetch();
-    };
-    id = window.setTimeout(reread, INTERRUPTED_REREAD_MS);
-    return () => window.clearTimeout(id);
-  }, [durable, interruptedKey, refetch]);
+  }, [durable, optimistic.turns]);
 
   const retry = useCallback(
     async (clientTurnId: string) => {
@@ -278,7 +227,7 @@ export function useTaskAgentTranscript(
     send,
     retry,
     discard,
-    /** True while a turn's reply is streaming in. */
+    /** True while a turn's reply is on its way. */
     isSubmitting: taskAgentTurn.isPending,
   };
 }

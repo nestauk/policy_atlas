@@ -2,11 +2,10 @@ import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-q
 import { askForFinishAlerts } from "../lib/askForAlerts";
 import { base64Of } from "../lib/base64";
 
-import { useAuth } from "../auth";
-import { buildAuthHeaders } from "./authMiddleware";
-import { apiBaseUrl } from "./client";
+import { useTaskFrames, watchFrames } from "./frameBus";
 import type { components } from "./gen/types";
 import { queryKeys, useApiClient } from "./queries";
+import type { SseFrame } from "./sseFrame";
 
 type CheckInResponseBody =
   | components["schemas"]["OptionResponse"]
@@ -216,152 +215,84 @@ export function useUpdateProject(projectId: string) {
   });
 }
 
-/** One event of the planner's turn stream. */
-export type TaskAgentStreamEvent =
-  | components["schemas"]["TaskAgentProgressEvent"]
-  | components["schemas"]["TaskAgentDeltaEvent"]
-  | components["schemas"]["TaskAgentCompletedEvent"]
-  | components["schemas"]["TaskAgentFailedEvent"];
+type Frame<T extends SseFrame["type"]> = Extract<SseFrame, { type: T }>;
+type AgentTurnFrame = Frame<"agent_turn.delta" | "agent_turn.completed" | "agent_turn.failed">;
 
-/** The stream ended before its one terminal event: the connection dropped.
- *  The turn is durable and finishes on the server, so the caller re-reads the
- *  transcript rather than retrying. */
-export class TaskAgentStreamInterruptedError extends Error {
-  constructor() {
-    super("The connection dropped before the reply finished.");
-    this.name = "TaskAgentStreamInterruptedError";
-  }
-}
-
-function narrowTaskAgentEvent(value: unknown): TaskAgentStreamEvent {
-  const event = value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-  if (event.type === "progress" && typeof event.label === "string") return event as TaskAgentStreamEvent;
-  if (event.type === "delta" && typeof event.text === "string") return event as TaskAgentStreamEvent;
-  if (event.type === "completed" && event.turn !== null && typeof event.turn === "object") {
-    return event as TaskAgentStreamEvent;
-  }
-  if (event.type === "failed" && event.error !== null && typeof event.error === "object") {
-    return event as TaskAgentStreamEvent;
-  }
-  throw Object.assign(new Error("The reply stream contained an invalid event."), { code: "internal" });
-}
-
-/**
- * Read a planner turn's NDJSON body, handing each event over in wire order,
- * up to and including its one terminal event (`completed` or `failed`).
- *
- * Args:
- *   body: The streamed response body.
- *   onEvent: Receives each event.
- *
- * Returns:
- *   The terminal event.
- *
- * Raises:
- *   TaskAgentStreamInterruptedError: The body ended before a terminal event.
- */
-export async function consumeTaskAgentStream(
-  body: ReadableStream<Uint8Array>,
-  onEvent: (event: TaskAgentStreamEvent) => void,
-): Promise<TaskAgentStreamEvent> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let terminal: TaskAgentStreamEvent | null = null;
-  const consumeLine = (raw: string) => {
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (line.trim() === "" || terminal !== null) return;
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      throw Object.assign(new Error("The reply stream contained malformed JSON."), { code: "internal" });
-    }
-    const event = narrowTaskAgentEvent(value);
-    onEvent(event);
-    if (event.type === "completed" || event.type === "failed") terminal = event;
-  };
-  try {
-    while (terminal === null) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) consumeLine(line);
-    }
-    if (terminal === null) consumeLine(buffer + decoder.decode());
-  } finally {
-    reader.releaseLock();
-  }
-  if (terminal === null) throw new TaskAgentStreamInterruptedError();
-  return terminal;
-}
-
-/** `POST .../task-agent-turns` — one real task_agent turn, streamed:
- *  a `progress` line, the reply in `delta` pieces, then exactly one
- *  `completed` (the stored turn) or `failed`. `clientTurnId` is minted by the
- *  caller per logical turn (one per submitted message, not per send attempt)
- *  so that retrying the same submission reuses the id rather than minting a
- *  fresh one the server would treat as a new turn. A refusal before the
- *  stream opens (a fence, capacity) throws the server's envelope; a `failed`
- *  event throws its code; a dropped connection throws
- *  `TaskAgentStreamInterruptedError`. */
+/** `POST .../task-agent-turns` — one real task_agent turn. The route answers
+ *  202 at once; the reply arrives on the task's stream as `agent_turn.delta`
+ *  (the whole text so far), then one `agent_turn.completed` (the stored turn)
+ *  or `agent_turn.failed`. `clientTurnId` is minted by the caller per logical
+ *  turn (one per submitted message, not per send attempt) so that retrying
+ *  the same submission reuses the id rather than minting a fresh one the
+ *  server would treat as a new turn. A refusal before admission (a fence, a
+ *  turn already running) throws the server's envelope; a failed turn throws
+ *  its code; no word of the turn for `STREAM_RESULT_GIVE_UP_MS` throws `lost`. */
 export function useTaskAgentTurn(taskId: string) {
-  const auth = useAuth();
+  const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (input: {
       message: string;
       clientTurnId: string;
-      onEvent?: (event: TaskAgentStreamEvent) => void;
+      onText?: (text: string) => void;
     }): Promise<components["schemas"]["TaskAgentTurnOut"]> => {
-      const post = async (forceRefresh = false) => {
-        const headers = await buildAuthHeaders(auth, forceRefresh);
-        headers.set("Content-Type", "application/json");
-        headers.set("Accept", "application/x-ndjson");
-        return fetch(`${apiBaseUrl()}/api/v1/tasks/${taskId}/task-agent-turns`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ message: input.message, client_turn_id: input.clientTurnId }),
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/task-agent-turns", {
+          params: { path: { task_id: taskId } },
+          body: { message: input.message, client_turn_id: input.clientTurnId },
         });
-      };
-      let response = await post();
-      if (response.status === 401) response = await post(true);
-      if (!response.ok) {
-        let envelope: unknown = undefined;
-        try {
-          envelope = await response.json();
-        } catch {
-          // Not a JSON body: `raise` falls back to a generic message.
+        if (data === undefined) raise(error, response.status);
+        const ours = (frame: SseFrame): frame is AgentTurnFrame =>
+          (frame.type === "agent_turn.delta" || frame.type === "agent_turn.completed" || frame.type === "agent_turn.failed") &&
+          frame.client_turn_id === input.clientTurnId;
+        for (;;) {
+          const frame = await watch.next(ours);
+          if (frame === null) raise({ error: { code: "lost" } });
+          if (frame.type === "agent_turn.completed") return frame.turn;
+          if (frame.type === "agent_turn.failed") raise({ error: { code: frame.code } });
+          input.onText?.(frame.text);
         }
-        raise(envelope, response.status);
+      } finally {
+        watch.stop();
       }
-      if (response.body === null) throw new TaskAgentStreamInterruptedError();
-      const terminal = await consumeTaskAgentStream(response.body, (event) => input.onEvent?.(event));
-      if (terminal.type === "failed") raise({ error: terminal.error }, response.status);
-      if (terminal.type !== "completed") throw new TaskAgentStreamInterruptedError();
-      return terminal.turn;
     },
-    // A dropped stream still lands a durable turn: re-read either way.
+    // The stored turn replaces the streamed one: re-read before resolving.
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });
 }
 
-/** `PATCH .../plan` — persist typed document edits onto the approved plan. */
+/** `PATCH .../plan` — persist typed document edits onto the approved plan.
+ *  A patch that adds or rewords options answers 202: the options' designs
+ *  are written after the answer, and the edit is done when the new plan
+ *  arrives on the stream (`plan.updated`) or fails (`plan.patch_failed`). */
 export function usePatchPlan(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: components["schemas"]["PlanPatchIn"]) => {
-      const { data, error, response } = await client.PATCH("/api/v1/tasks/{task_id}/plan", {
-        params: { path: { task_id: taskId } },
-        body,
-      });
-      if (data === undefined) raise(error, response.status);
-      return data;
+    mutationFn: async (body: components["schemas"]["PlanPatchIn"]): Promise<void> => {
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.PATCH("/api/v1/tasks/{task_id}/plan", {
+          params: { path: { task_id: taskId } },
+          body,
+        });
+        if (data === undefined) raise(error, response.status);
+        if (!("job_id" in data)) return;
+        const { job_id } = data;
+        // shortcut: `plan.updated` names no job, so the first one after the
+        // answer is taken as this edit's; upgrade when the frame carries `job_id`.
+        const outcome = await watch.next(
+          (frame): frame is Frame<"plan.updated" | "plan.patch_failed"> =>
+            frame.type === "plan.updated" || (frame.type === "plan.patch_failed" && frame.job_id === job_id),
+        );
+        if (outcome === null) raise({ error: { code: "lost" } });
+        if (outcome.type === "plan.patch_failed") raise({ error: { code: outcome.code } });
+      } finally {
+        watch.stop();
+      }
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });
@@ -586,24 +517,44 @@ export function useSuggestMore(taskId: string) {
 }
 
 /** `POST .../check-ins/{id}/response` — option/abort answers and the free-text
- *  compile→confirm ladder (202 carries the compiled render + confirm token). */
+ *  compile→confirm ladder. A free-text answer is compiled after the route
+ *  answers 202 with the job: the request waits for `checkin.compiled` (or
+ *  `checkin.compile_failed`) on the stream, then reads the render and its
+ *  confirm token from `GET .../compile/{job_id}`. With no frame in
+ *  `STREAM_RESULT_GIVE_UP_MS` it reads the result anyway, and waits again
+ *  while the server says the compile still runs (`compile_pending`). */
 export function useAnswerCheckIn(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (input: { checkInId: string; body: CheckInResponseBody }) => {
-      const { data, error, response } = await client.POST(
-        "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response",
-        {
-          params: { path: { task_id: taskId, check_in_id: input.checkInId } },
-          body: input.body,
-        },
-      );
-      if (response.status === 202 && data !== undefined) {
-        return { kind: "compiled" as const, compiled: data };
+      const watch = watchFrames(frames);
+      try {
+        const path = { task_id: taskId, check_in_id: input.checkInId };
+        const { data, error, response } = await client.POST(
+          "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response",
+          { params: { path }, body: input.body },
+        );
+        if (!response.ok) raise(error, response.status);
+        if (response.status !== 202 || data === undefined) return { kind: "answered" as const };
+        const { job_id } = data;
+        for (;;) {
+          const outcome = await watch.next(
+            (frame): frame is Frame<"checkin.compiled" | "checkin.compile_failed"> =>
+              (frame.type === "checkin.compiled" || frame.type === "checkin.compile_failed") && frame.job_id === job_id,
+          );
+          if (outcome?.type === "checkin.compile_failed") raise({ error: { code: outcome.code } });
+          const read = await client.GET("/api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}", {
+            params: { path: { ...path, job_id } },
+          });
+          if (read.data !== undefined) return { kind: "compiled" as const, compiled: read.data };
+          const pending = (read.error as { error?: { code?: string } } | undefined)?.error?.code === "compile_pending";
+          if (outcome !== null || !pending) raise(read.error, read.response.status);
+        }
+      } finally {
+        watch.stop();
       }
-      if (!response.ok) raise(error, response.status);
-      return { kind: "answered" as const };
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });

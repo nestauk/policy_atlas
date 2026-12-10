@@ -159,6 +159,7 @@ describe("composeTaskAgentThread at the baseline gate", () => {
         check_in_id: GATE_CHECK_IN_ID,
         capability_run_id: "run-1",
         plan_version: 1,
+        opened_run: null,
       },
     });
     const gate: GateThreadInput = {
@@ -231,6 +232,7 @@ describe("composeTaskAgentThread at the baseline gate", () => {
         check_in_id: GATE_CHECK_IN_ID,
         capability_run_id: "run-1",
         plan_version: 2,
+        opened_run: null,
       },
     });
     const gate: GateThreadInput = {
