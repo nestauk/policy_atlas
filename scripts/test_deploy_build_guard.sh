@@ -354,7 +354,7 @@ if [[ "$(head -n 1 "$work_dir/rolling.calls")" != "fonts sync" ]] || ! grep -qx 
 fi
 
 expect_order rolling $'check ops allowlist\nbuild ops pages\ncdk deploy migrate stack\nwait for one worker release\nmigrate\ncdk deploy\ncheck ops secret\ncheck ops service\nrestore ranges\nwait for services\npublish frontend\ncheck ops login\nstart ops'
-if grep -q 'deploy_stop' "$work_dir/rolling.calls"; then
+if grep -q -e 'deploy_stop' -e 'deploy_resume' "$work_dir/rolling.calls"; then
   echo "ERROR: a rolling deploy stopped runs" >&2
   exit 1
 fi
@@ -364,9 +364,9 @@ run_order full_stop 10
 expect_order full_stop $'check ops allowlist\nbuild ops pages\ncdk deploy migrate stack\nstop runs\nstop services\nstop ops\npublish frontend\nmigrate\ncdk deploy\ncheck ops secret\ncheck ops service\nrestore ranges\nwait for services\nclear no claims\ncheck ops login\nstart ops'
 # The runs are told to stop with the configured drain time (staging: 300 s),
 # and claiming is switched back on at the end.
-if ! grep -q 'policy_atlas.ops.deploy_stop","set","--wait","300"' "$work_dir/full_stop.calls" || \
-   ! grep -q 'policy_atlas.ops.deploy_stop","clear"' "$work_dir/full_stop.calls"; then
-  echo "ERROR: the full stop did not set and clear the deploy stop" >&2
+if ! grep -q 'policy_atlas.ops.deploy_stop","--wait","300"' "$work_dir/full_stop.calls" || \
+   ! grep -q 'policy_atlas.ops.deploy_resume"' "$work_dir/full_stop.calls"; then
+  echo "ERROR: the full stop did not stop the runs and then resume claiming" >&2
   cat "$work_dir/full_stop.calls" >&2
   exit 1
 fi

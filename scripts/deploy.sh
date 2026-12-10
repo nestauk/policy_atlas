@@ -1238,7 +1238,7 @@ deploy_rolling() {
 deploy_full_stop() {
     deploy_step "stop runs"
     run_one_off "deploy stop" \
-        python -m policy_atlas.ops.deploy_stop set --wait "$DRAIN_SECONDS"
+        python -m policy_atlas.ops.deploy_stop --wait "$DRAIN_SECONDS"
     deploy_step "stop services"
     set_range "$ECS_SERVICE_NAME" 0 0
     set_range "$WORKER_SERVICE_NAME" 0 0
@@ -1252,7 +1252,7 @@ deploy_full_stop() {
     restore_ranges
     wait_for_new_release
     deploy_step "clear no claims"
-    run_one_off "deploy stop clear" python -m policy_atlas.ops.deploy_stop clear
+    run_one_off "deploy resume" python -m policy_atlas.ops.deploy_resume
     start_ops
 }
 
