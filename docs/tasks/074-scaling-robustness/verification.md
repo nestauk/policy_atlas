@@ -17,15 +17,15 @@ A fresh conversation can go on from this table. One row for each phase of plan �
 | 2 the migration | Done. Revision `216c9b734c10`, marked not compatible with the release before | 046f3769 (schema, run models, the 16 status places, the migration lock), 7c1f9566 (generated files, one frontend line) | Full `make verify` on 7c1f9566: 5,690 passed, 1 failed (the same timing test, passes alone); the remaining steps by hand, all pass | P14 on a restored copy of staging is still owed (a local stand-in ran) |
 | 3 queue, lease, fencing | Done, in one commit (the removal of the in-memory fence and reservations left no green state between the planned checkpoints) | 0444f93b | Full `make verify`: exit 0, 5,731 backend tests passed, frontend checks pass | Owner item 15; one timing test widened (see the handoff) |
 | 4 follow-ons, stop flag, cancel | Done | e144746f (stop flag, the two existing stops on it, cancel, follow-ons in the ending transaction: one commit, they could not be split green), 3de6b788 (the three deploy commands), af663cdb (the take-over command is safe at any later time; a test of the deploy hand-back) | Full `make verify` on 3de6b788 under a load average of 130 to 237: 5,745 passed, 5 failed (three pass alone; the two timing tests failed also alone at that load, each option walk taking about 19 s against an 18 s limit; no timing widened); the steps after the tests all pass by hand. Then `make verify-fast` on af663cdb with the machine quieter: 5,709 passed, 0 failed, typecheck and lint clean | Owner item 16 |
-| 5a common step frame | Not started | | | |
+| 5a common step frame | In work in the task worktree (not committed). First `make verify-fast`: 5,732 passed, 13 failed; the agent is on the failures | | | |
 | 5b three lanes | Not started | | | |
 | 6 stored state, resume | Not started | | | |
 | 7 limiter, pacers, caps | Not started | | | |
-| 8 notices, ticks, streams, jobs | Not started | | | |
+| 8 notices, ticks, streams, jobs | In work on `task/074-api` (from 0292a0be): 4eb0d96a and uncommitted work; in its gate | | Its first gate did not end, and its second hung 48 minutes (see Known unverified items) | |
 | 9 the browser | Part one built on `task/074-frontend` (not yet merged into the task branch): the mock frames, the stream client, the read policy, refetching by stage, the 22 timers, the hidden-tab close, the section-text rule, the agent pane's error code, unknown status and the reload on a newer release, loading. Part two (the visible states of the design annex, the J1 routes on the client) waits for the owner's view of the annex | 2c90ad6d to 6852d129 (10 commits) | `make frontend-verify` on 6852d129: typecheck, lint, 2,307 tests in 167 files, build. Under machine load some gate runs lost one to three tests of the ops app to a 5 s timeout; they pass alone | Annex questions 1 to 3 |
 | 10 infrastructure and deploy | Infra side built on two branches, not yet merged into the task branch: group 1 on `task/074-config` (off `dev`, for its own pull request); group 2 on `task/074-infra` (on top of group 1). The app side (worker entry point, drain, protection calls, the scheduled handler, the three one-off commands, tracing set-up) belongs to the backend phases | Group 1: 7b2737b1 to 4227574f (6). Group 2: 183e78f1 to 7f1d04c0 (13) | On 7f1d04c0: `make -C infra test` 229 passed; deploy shell tests, `audit-paths`, `rules-check` pass. Staging `cdk diff` saved for each group in `research/proofs/` | Owner items 7 to 10, 13, 14 |
 | 11 metrics, logs, tracing, runbooks | Runbooks written (21 alarms and a README in `docs/runbooks/`, on `task/074-infra`); metrics, log lines and tracing not started | 82cfd527 | infra tests 229 passed; `audit-paths`, `rules-check` clean | The lead's read of the runbooks is owed |
-| 12 load-test tooling | Not started | | | |
+| 12 load-test tooling | Built on `task/074-load` (from 0292a0be), not yet merged into the task branch | fbf07c72 (stubs that take real time, report token counts and inject faults; the profile), 2b987a4c (the load scripts, their tests, the README) | On 2b987a4c under a load average of 120 to 250: typecheck, lint, build, `eval-check`, `audit-paths`, `rules-check`, `prompt-guard` pass; backend tests 5,757 passed, 5 failed, and all 5 pass alone (two known timing tests; the SSE backlog test; `test_task_first_partition_returns_the_same_rows`; `test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run`, which is the test of the hang). No timing widened. Not yet green in one run: the join's full gate decides | The profile's token counts, `search.openalex` and `fetch` are placeholders until real runs replace them. The local end-to-end run (4 runs, then 6 at a hold of 3, all succeeded) is a laptop figure |
 | 13 join, simplify, exit | Not started | | | |
 | 14 staging | Not started | | | |
 
@@ -167,6 +167,8 @@ staging).
 
 ## Known unverified items
 
+- **A hang under load, cause not yet known.** On 10 December two gates on branches cut from 0292a0be each stopped for 48 minutes at the same time. In the stuck test worker's database one session sat idle in a transaction (last statement an `artefact` insert in one gate, a citation read in the other), a `DELETE FROM capability_run WHERE task_id = …` waited for it, and an `event_log` insert waited too. Postgres reported no deadlock, so one side of the wait is in Python. The lead ended the idle sessions; the test that then failed was `test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run`, which also reported a claim count of 3 against a ceiling of 2. It is not known yet whether this is a product fault or a test that leaves a walk running. A `deep-reasoner` hunts the cause on e6d5a7bb; the join does not go ahead until it is answered.
+
 ## Public safety
 
 ## Review handoff (step-7/8 inputs)
@@ -182,11 +184,13 @@ staging).
   - Phase 3 (queue, lease, fencing, worker loop, every start surface): `deep-reasoner`, with one Opus helper agent that moved 14 test files to the new helpers.
   - **For the review to rule on:** in Phase 3 the timings of `test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time` were widened (sleep 4 to 8 s, limit 8 to 18 s), because each option walk took about 8.5 s on the loaded laptop. It checks the same behaviour. It is the timing test that failed under load in every earlier gate.
   - Phase 4 (stop flag, cancel, follow-ons, the three deploy commands): `deep-reasoner`.
+  - Phase 12 (`backend/src/policy_atlas/stubs/`, `scripts/load/`, two lines in `api/deps.py`, on `task/074-load`): `deep-reasoner`.
 - **Actions by hand that the build needs** (each a named exception of the contract unless marked):
   - Store the alarm address in Parameter Store (`/policy_atlas_v3/alerts/email`) in each account before the config deploy; without it the network stack's deploy fails. Then confirm the subscription email and send a test alarm.
   - Make one Bedrock key for each staging identity (`create-service-specific-credential`, 90 days).
   - Reboot staging's writer once, so its new parameter group applies.
   - The DevOps engineer adds rights to the GitHub deploy role: application autoscaling (register and describe scalable targets), reads of ECS service deployments and tasks, `ecs:RunTask` on the migration task definition with `iam:PassRole` for its roles, and a read of the new Parameter Store name. The list is in `infra/DEPLOYMENT.md` § 4.
+  - Before the load test on the copy (Phase 14): a counts file with production's row counts in the shape of `scripts/load/seed_counts.example.json`; the copy's sign-in pool with `sign_in.mfa: "off"` and an app client that allows `ALLOW_ADMIN_USER_PASSWORD_AUTH` (copy only); a database or server name that carries the copy's prefix (through the tunnel it does not, so the seed script refuses); a documents bucket that carries the prefix and that the ingest function can read through the network's S3 endpoint (a bucket policy, not yet in `infra/`).
   - Production, when the owner turns tracing on: `aws xray update-trace-segment-destination --destination CloudWatchLogs`.
   - Not in the contract's list: three log groups of CDK helper functions in each account have no retention period, and no stack owns them. Set by hand, or leave (a few KB).
 - **Flagged deviations** (each resolved inside the plan's own decision; none changes a contract shape):
