@@ -25,9 +25,10 @@ ADRs 0054 to 0058).
   throttle waits with growing, jittered waits for at least 90 s in all (SC5).
 * **Update**: [data-flow-queued-ingest](system/data-flow-queued-ingest.md) — each message
   carries its run's id as the group id (SC6); the S3 gateway endpoint, the opaque user id on
-  run log lines, and pruning on a daily schedule (SC10). Not written, because not built: the
-  fetch cap as a setting (it stays in the infrastructure code), a trace id in the message,
-  and a test bucket.
+  run log lines, and pruning on a daily schedule (SC10). The fetch cap is a setting for each
+  environment (SC6). The message carries no trace id: the fetch function finds its run's
+  trace id from the message's run and puts it on its log lines. Not written, because not
+  built: a test bucket.
 * **Update**: [web-api § SSE](system/web-api.md) — `queued` and the claim time on runs;
   `run.resumed`, `stage.restarted`, the result frames of the 202 routes and
   `toc.review_changed` in the frame table; the user stream `/me/events` (SC7). A stream
