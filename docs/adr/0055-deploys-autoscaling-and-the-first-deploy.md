@@ -77,3 +77,35 @@ no older image to return to; its guard is the rehearsal on a copy and the soak o
   step in progress of every run, with its model calls.
 - **A separate environment switch (blue and green).** More infrastructure for the same
   result at this size.
+
+## Amendment, 2026-12-10: as built
+
+Recorded at the end of the build, from [the build record](../tasks/074-scaling-robustness/verification.md) (flagged deviations and the
+owner's rulings). The decisions above stand except where a point below says otherwise.
+
+- **Drain detection (decision 2).** Every 10 s a worker looks in the workers' table for a
+  live (heartbeat under 30 s old), not-draining worker of a higher release. When it finds one
+  it stops claiming, marks its own row draining and keeps its task protection until the
+  drain time ends; then it flags its runs for the deploy, each goes back to the queue at its
+  step end, and protection lapses. If no newer release has been seen for 60 s (a rollback),
+  it claims again. This was in the decision but built only at the end of the build.
+- **Every deploy rolls every service, workers included** (owner ruling), because each image
+  carries its release number. The plan's sentence that a deploy changing only the API drains
+  no worker cannot hold.
+- **The stop signal (decision 6).** A worker takes no new run, flags its runs, keeps its
+  heartbeat and waits up to 90 s (the container is killed at 120 s) for each walk to reach
+  its step end. A walk that does goes back to the queue whole (with resume off it ends
+  `interrupted`). A run still inside a step after 90 s is given up: the worker removes its
+  own row, another worker takes the run at once as a lost run, and that step and its model
+  calls repeat (this counts toward ADR 0054's three resumes). Trace export gets 5 s more. Event
+  streams end at once on a process-wide shutdown event; the server's graceful limit stays as
+  the backstop.
+- **The migration lock (decision 3)** is a session-level advisory lock taken in Alembic's
+  set-up, not a transaction lock: each revision commits on its own, which would release a
+  transaction lock between revisions. Which path a deploy takes is decided by a check run in
+  a one-off task before anything changes: rolling, full stop, or first deploy (a database
+  without the deploy state). The first deploy is refused unless worker mode is `in_process`,
+  resume is off and automatic rollback is off.
+- **Waiting for a deploy.** The script waits on each service's deployment and reads each
+  task's own status, not ECS's "services stable", which never reports steady while an old
+  worker drains.
