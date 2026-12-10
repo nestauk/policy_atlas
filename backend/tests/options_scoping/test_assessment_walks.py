@@ -8,6 +8,7 @@ the stored states and the refusals are real.
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -41,7 +42,7 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, STOPPED_RUN_REASON
-from policy_atlas.runtime import assessment, harness
+from policy_atlas.runtime import assessment, harness, option_search
 from policy_atlas.runtime.capability_registry import latest_approved_plan_row
 from policy_atlas.runtime.runner import RunPlanOutcome
 from tests.api.org_support import Principal, tenancy_client
@@ -717,24 +718,74 @@ def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
     assert "after it started, the most one option may take" in row.failure_reason
 
 
-def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
-    engine: Engine,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+class _JoinLooks:
+    """Counts the join's reads of its running children, so a step can wait for a whole look."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._reads = 0
+        self._changed = threading.Condition()
+        read = option_search._running_since_before
+
+        def counted(*args: Any, **kwargs: Any) -> list[uuid.UUID]:
+            try:
+                return read(*args, **kwargs)
+            finally:
+                with self._changed:
+                    self._reads += 1
+                    self._changed.notify_all()
+
+        monkeypatch.setattr(option_search, "_running_since_before", counted)
+
+    def wait_for_a_whole_look(self) -> bool:
+        """Wait until the join has looked at the children once, from now, cuts written.
+
+        Each look reads twice (the walk limit, then the wait's ceiling): five
+        reads from now take in one whole look begun after now and the first read
+        of the next, which comes after that look's cuts. The time-out only
+        fails the test.
+        """
+        with self._changed:
+            target = self._reads + 5
+            return self._changed.wait_for(lambda: self._reads >= target, timeout=30)
+
+
+def _assess_one_queued_behind_another(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, waited_s: float
 ) -> None:
-    # One worker: the second option queues while the first runs. Each walk
-    # takes over eight seconds, so timed from the join the second would pass
-    # the eighteen-second limit; timed from its own start it does not.
+    """Assess two options on one worker; the second waited ``waited_s`` for it.
+
+    No clock moves: while the first walk runs, the second walk's stored start
+    (written at the fan-out, while it waits) is set ``waited_s`` back, and each
+    walk holds its step until the join has looked at it. The second walk's row
+    then opens with its own start, and the join looks again while it runs.
+    """
     one_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-assess")
     monkeypatch.setattr(assessment, "assess_pool", lambda: one_worker)
-    _set_limits(monkeypatch, assess_walk_limit_s=18.0)
+    looks = _JoinLooks(monkeypatch)
+    queued_behind: list[int] = []
+    looked: list[bool] = []
     original, key = harness._SCOPING_STEPS["option_search_plan"]
 
-    def slow(conn: Any, **kwargs: Any) -> dict[str, Any]:
-        time.sleep(8)
+    def step(conn: Any, **kwargs: Any) -> dict[str, Any]:
+        walk = _own_walk(engine, kwargs)
+        with engine.begin() as other:
+            parent = other.execute(
+                select(capability_run.c.parent_capability_run_id).where(
+                    capability_run.c.capability_run_id == walk
+                )
+            ).scalar_one()
+            queued_behind.append(
+                other.execute(
+                    capability_run.update()
+                    .where(capability_run.c.parent_capability_run_id == parent)
+                    .where(capability_run.c.status == "queued")
+                    .values(started_at=now() - timedelta(seconds=waited_s))
+                ).rowcount
+            )
+        looked.append(looks.wait_for_a_whole_look())
         return dict(original(conn, **kwargs))
 
-    monkeypatch.setitem(harness._SCOPING_STEPS, "option_search_plan", (slow, key))
+    monkeypatch.setitem(harness._SCOPING_STEPS, "option_search_plan", (step, key))
     try:
         with _client(tmp_path) as (client, (owner, colleague, _)):
             built = _org_build(engine, owner, colleague, linked=False)
@@ -744,8 +795,21 @@ def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
     finally:
         one_worker.shutdown(wait=True)
 
-    assert run["status"] == "succeeded"
     assert [row.state for row in _rows(engine, built.task_id)] == ["assessed", "assessed"]
+    assert run["status"] == "succeeded"
+    assert queued_behind == [1, 0], "the second option's walk did not wait behind the first"
+    assert looked == [True, True], "the join did not look at a walk while it ran"
+
+
+def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Waited past one walk's limit, then ran inside it from its own start.
+    _assess_one_queued_behind_another(
+        engine, tmp_path, monkeypatch, waited_s=limits.current().assess_walk_limit_s + 60
+    )
 
 
 def test_an_option_walk_queued_past_the_whole_wait_then_run_inside_it_is_not_failed(
@@ -753,30 +817,11 @@ def test_an_option_walk_queued_past_the_whole_wait_then_run_inside_it_is_not_fai
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # One worker: the second option queues while the first runs. Each walk
-    # takes over six seconds, so timed from the join the second would pass the
-    # twelve-second ceiling of the whole wait; timed from its own start it does not.
-    one_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-assess")
-    monkeypatch.setattr(assessment, "assess_pool", lambda: one_worker)
-    _set_limits(monkeypatch, assess_wait_ceiling_s=12.0)
-    original, key = harness._SCOPING_STEPS["option_search_plan"]
-
-    def slow(conn: Any, **kwargs: Any) -> dict[str, Any]:
-        time.sleep(6)
-        return dict(original(conn, **kwargs))
-
-    monkeypatch.setitem(harness._SCOPING_STEPS, "option_search_plan", (slow, key))
-    try:
-        with _client(tmp_path) as (client, (owner, colleague, _)):
-            built = _org_build(engine, owner, colleague, linked=False)
-            _shortlist(engine, built, "Youth guarantee", "Mentoring")
-
-            run = _assess(client, engine, built, owner)
-    finally:
-        one_worker.shutdown(wait=True)
-
-    assert run["status"] == "succeeded"
-    assert [row.state for row in _rows(engine, built.task_id)] == ["assessed", "assessed"]
+    # Waited past the wait's ceiling, then ran inside it from its own start; the
+    # walk limit is set above the ceiling so only the ceiling is in play.
+    ceiling = limits.current().assess_wait_ceiling_s
+    _set_limits(monkeypatch, assess_walk_limit_s=2 * ceiling)
+    _assess_one_queued_behind_another(engine, tmp_path, monkeypatch, waited_s=ceiling + 60)
 
 
 def test_the_wait_running_out_fails_the_option_still_being_assessed(

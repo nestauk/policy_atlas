@@ -1005,18 +1005,24 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
     more options than the width so the pool's ceiling, not the option count, sets the peak.
     """
     task_id: uuid.UUID | None = None
-    lock = threading.Lock()
+    changed = threading.Condition()
+    release = threading.Event()
     live = 0
     peak = 0
+    entered = 0
 
     def counted_child(*args: Any, **kwargs: Any) -> None:
-        nonlocal live, peak
-        with lock:
+        nonlocal live, peak, entered
+        with changed:
+            entered += 1
             live += 1
             peak = max(peak, live)
-        time.sleep(0.2)
-        with lock:
+            changed.notify_all()
+        # Held until the test lets go; the time-out only frees the pool of a failed test.
+        release.wait(timeout=60)
+        with changed:
             live -= 1
+            changed.notify_all()
 
     try:
         child_run_plan(counted_child)
@@ -1027,19 +1033,30 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
         option_count = width + 2
         for i in range(option_count):
             _seed_option(engine, task_id, f"Own {i}", "added_by_you")
-        children = option_search.dispatch_option_searches(
-            engine,
-            task_id=task_id,
-            parent_id=parent,
-            plan_row={"plan_id": plan_id, "version": 1, "payload": plan.model_dump(mode="json")},
-            suggest_run_id=None,
-            backends=_runner_backends(),
-            session_id=task_id,
-        )
+        try:
+            children = option_search.dispatch_option_searches(
+                engine,
+                task_id=task_id,
+                parent_id=parent,
+                plan_row={
+                    "plan_id": plan_id,
+                    "version": 1,
+                    "payload": plan.model_dump(mode="json"),
+                },
+                suggest_run_id=None,
+                backends=_runner_backends(),
+                session_id=task_id,
+            )
+            with changed:
+                filled = changed.wait_for(lambda: live >= width, timeout=60)
+        finally:
+            release.set()
+        with changed:
+            all_ran = changed.wait_for(lambda: entered == option_count and live == 0, timeout=60)
         assert len(children) == option_count
-        # 30 s, not 10 (task 056, 2026-11-02): under the eight-worker suite the child
-        # runs' rows and statuses arrive later than on an idle core; the assertions below
-        # are unchanged, only the wait is longer.
+        assert filled, f"only {live} of {width} searches ran together"
+        assert all_ran, f"{entered} of {option_count} searches ran"
+        # The children end their rows after their run: wait for that before the cleanup.
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             with engine.connect() as conn:
