@@ -59,6 +59,8 @@ from policy_atlas.api.contract.sse import (
     AgentTurnFailedFrame,
     CheckinCompiledFrame,
     CheckinCompileFailedFrame,
+    FeedbackPaperFailedFrame,
+    FeedbackPaperResolvedFrame,
     OptionDesignedFrame,
     OptionDesignFailedFrame,
     PlanPatchFailedFrame,
@@ -611,6 +613,8 @@ _JOB_FRAMES: dict[str, type[BaseModel]] = {
     "option.design_failed": OptionDesignFailedFrame,
     "toc.upload_read": TocUploadReadFrame,
     "toc.upload_failed": TocUploadFailedFrame,
+    "feedback.paper_resolved": FeedbackPaperResolvedFrame,
+    "feedback.paper_failed": FeedbackPaperFailedFrame,
 }
 
 #: A run status event and the status it sets; ``run.finished`` carries its own.

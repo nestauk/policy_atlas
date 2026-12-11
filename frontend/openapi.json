@@ -3834,6 +3834,19 @@
             "title": "Feedback Event Id",
             "type": "string"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On the answer to a missing-paper submit whose lookup it started: the lookup's job. Its end arrives on the task's stream as ``feedback.paper_resolved`` or ``feedback.paper_failed``.",
+            "title": "Job Id"
+          },
           "kind": {
             "enum": [
               "citation_flag",
@@ -3894,6 +3907,99 @@
           "created_at"
         ],
         "title": "FeedbackOut",
+        "type": "object"
+      },
+      "FeedbackPaperFailedFrame": {
+        "description": "The lookup of a reported missing paper failed; the report stays pending.\n\n``lookup_failed`` when the paper could not be looked up just now (the same\nreport sent again tries once more), ``lost`` when the server that ran it\nstopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "feedback_event_id": {
+            "format": "uuid",
+            "title": "Feedback Event Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "feedback.paper_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "feedback_event_id",
+          "code"
+        ],
+        "title": "FeedbackPaperFailedFrame",
+        "type": "object"
+      },
+      "FeedbackPaperResolvedFrame": {
+        "description": "The lookup of a reported missing paper has ended, and its answer is stored.\n\nIds only: every reader of the task gets the frame, and the answer is for\nthe person who reported the paper. They read it from\n``GET /api/v1/feedback/{feedback_event_id}``.",
+        "properties": {
+          "feedback_event_id": {
+            "format": "uuid",
+            "title": "Feedback Event Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "feedback.paper_resolved",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "feedback_event_id"
+        ],
+        "title": "FeedbackPaperResolvedFrame",
         "type": "object"
       },
       "FindingOut": {
@@ -5903,7 +6009,7 @@
         "type": "object"
       },
       "MissingPaperResolutionOut": {
-        "description": "The resolver's answer for one missing-paper record.\n\n``failure_stage`` is null while the resolver is still at work (pending).\n``resolved_id`` is the document's task source identity when the task holds\nthe paper, else the paper's own id (an OpenAlex address or a DOI).",
+        "description": "The resolver's answer for one missing-paper record.\n\n``failure_stage`` is null while the lookup is still at work, or after it\nfailed (pending).\n``resolved_id`` is the document's task source identity when the task holds\nthe paper, else the paper's own id (an OpenAlex address or a DOI).",
         "properties": {
           "failure_stage": {
             "anyOf": [
@@ -12012,6 +12118,8 @@
             "checkin.compiled": "#/components/schemas/CheckinCompiledFrame",
             "checkin.pending": "#/components/schemas/CheckinPendingFrame",
             "checkin.resolved": "#/components/schemas/CheckinResolvedFrame",
+            "feedback.paper_failed": "#/components/schemas/FeedbackPaperFailedFrame",
+            "feedback.paper_resolved": "#/components/schemas/FeedbackPaperResolvedFrame",
             "option.design_failed": "#/components/schemas/OptionDesignFailedFrame",
             "option.designed": "#/components/schemas/OptionDesignedFrame",
             "plan.patch_failed": "#/components/schemas/PlanPatchFailedFrame",
@@ -12098,6 +12206,12 @@
           },
           {
             "$ref": "#/components/schemas/TocUploadFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FeedbackPaperResolvedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FeedbackPaperFailedFrame"
           },
           {
             "$ref": "#/components/schemas/TocReviewChangedFrame"
@@ -18718,7 +18832,7 @@
         ]
       },
       "post": {
-        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report is resolved on a worker thread. The request waits\nfor the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has\na pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer\nwhen the resolver is done.\n\nArgs:\n    body: The validated record of one kind.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        404 for a follow-up answer that is not due or not the owner's.\n        422 for an override of a document that was not screened out, and\n        for a strength flag on a document that has no strength.",
+        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report answers at once with a pending resolution and the\n``job_id`` of its lookup. The lookup runs as a stored job; its end arrives\non the task's stream, and ``GET /api/v1/feedback/{id}`` then has the answer.\n\nArgs:\n    body: The validated record of one kind.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n    executor: The process's pool for jobs (a missing paper's lookup).\n    process_id: The process that runs the jobs this route starts.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        404 for a follow-up answer that is not due or not the owner's.\n        422 for an override of a document that was not screened out, and\n        for a strength flag on a document that has no strength.",
         "operationId": "submit_feedback_api_v1_feedback_post",
         "requestBody": {
           "content": {
@@ -18937,7 +19051,7 @@
         ]
       },
       "get": {
-        "description": "Return one of the caller's records.\n\nThe frontend polls this while a missing paper's resolution is pending.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n\nReturns:\n    The record, with its resolution for a missing paper.\n\nRaises:\n    HTTPException: 404 when the element of the record's kind is off, or\n        when the caller has no record with this id.",
+        "description": "Return one of the caller's records.\n\nAfter a missing paper's lookup has ended (its frame is on the task's\nstream), the person who reported it reads the answer here; a page that\nopens later reads it here too. The answer is the reporter's alone, so the\nframe carries ids only.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n\nReturns:\n    The record, with its resolution for a missing paper.\n\nRaises:\n    HTTPException: 404 when the element of the record's kind is off, or\n        when the caller has no record with this id.",
         "operationId": "get_feedback_api_v1_feedback__feedback_event_id__get",
         "parameters": [
           {

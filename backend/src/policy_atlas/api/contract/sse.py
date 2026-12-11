@@ -388,6 +388,35 @@ class OptionDesignFailedFrame(_PersistedFrameBase):
     message: str | None = None
 
 
+class FeedbackPaperResolvedFrame(_PersistedFrameBase):
+    """The lookup of a reported missing paper has ended, and its answer is stored.
+
+    Ids only: every reader of the task gets the frame, and the answer is for
+    the person who reported the paper. They read it from
+    ``GET /api/v1/feedback/{feedback_event_id}``.
+    """
+
+    type: Literal["feedback.paper_resolved"]
+    job_id: uuid.UUID
+    feedback_event_id: uuid.UUID
+
+
+class FeedbackPaperFailedFrame(_PersistedFrameBase):
+    """The lookup of a reported missing paper failed; the report stays pending.
+
+    ``lookup_failed`` when the paper could not be looked up just now (the same
+    report sent again tries once more), ``lost`` when the server that ran it
+    stopped.
+    """
+
+    type: Literal["feedback.paper_failed"]
+    job_id: uuid.UUID
+    feedback_event_id: uuid.UUID
+    code: str
+    #: What went wrong, in words for the person; null for ``lost``.
+    message: str | None = None
+
+
 class TocUploadReadFrame(_PersistedFrameBase):
     """An uploaded theory diagram was read.
 
@@ -763,6 +792,8 @@ SseFrame = Annotated[
     | OptionDesignFailedFrame
     | TocUploadReadFrame
     | TocUploadFailedFrame
+    | FeedbackPaperResolvedFrame
+    | FeedbackPaperFailedFrame
     | TocReviewChangedFrame
     | AgentTurnDeltaFrame
     | TickFrame

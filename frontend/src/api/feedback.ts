@@ -5,10 +5,12 @@
  * feedback element stays one small unit behind its feature flag.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
+import { useTaskFrames, watchFrames } from "./frameBus";
 import type { components, paths } from "./gen/types";
 import { useApiClient } from "./queries";
+import type { SseFrame } from "./sseFrame";
 
 export type FeedbackRecord = components["schemas"]["FeedbackOut"];
 export type FeedbackKind = FeedbackRecord["kind"];
@@ -113,53 +115,68 @@ export function useFeedback(taskId: string, kind: FeedbackKind, enabled = true) 
   });
 }
 
-/** How often a pending missing-paper resolution is read again, in milliseconds. */
-const RESOLUTION_POLL_MS = 2000;
-/**
- * How long a pending resolution is read again before the page stops, in
- * milliseconds. The server leaves a record pending when OpenAlex is down, so
- * without this limit the reads would not end.
- */
-const RESOLUTION_GIVE_UP_MS = 30_000;
+type MissingPaperBody = Extract<FeedbackBody, { kind: "missing_paper" }>;
+type PaperFrame = Extract<SseFrame, { type: "feedback.paper_resolved" | "feedback.paper_failed" }>;
 
 /**
- * `GET /api/v1/feedback/{id}`: one record, read again while the resolution of
- * a missing paper is pending.
+ * `POST /api/v1/feedback` for a missing paper, then the answer of its lookup.
+ *
+ * The route answers at once with the pending record and the lookup's job.
+ * The lookup's end arrives on the task's stream (`feedback.paper_resolved`
+ * or `feedback.paper_failed`); the answer is then read from
+ * `GET /api/v1/feedback/{id}`, because it is for the reporter alone.
  *
  * Args:
- *   feedbackEventId: The record.
- *   initial: The record as the submit returned it. No request is made when
- *     its resolution is already known.
+ *   taskId: The task, whose stream carries the lookup's end.
  *
  * Returns:
- *   The query, with `gaveUp`. Its data is the newest read of the record.
- *   `gaveUp` is true when the resolution was still pending after
- *   `RESOLUTION_GIVE_UP_MS` and the reads stopped.
+ *   The mutation, with `stored`: the pending record as soon as the route
+ *   answers. The mutation's data is the record with its answer. It fails when
+ *   the lookup failed, or when no word of it came for
+ *   `STREAM_RESULT_GIVE_UP_MS`; the report is saved either way.
  */
-export function useFeedbackRecord(feedbackEventId: string, initial: FeedbackRecord) {
+export function useReportMissingPaper(taskId: string) {
   const client = useApiClient();
-  const pending = (record: FeedbackRecord | undefined) =>
-    record?.resolution != null && record.resolution.failure_stage == null;
-  const [timedOut, setTimedOut] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setTimedOut(true), RESOLUTION_GIVE_UP_MS);
-    return () => clearTimeout(timer);
-  }, [feedbackEventId]);
-  const query = useQuery({
-    queryKey: ["feedback", "record", feedbackEventId] as const,
-    queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/feedback/{feedback_event_id}", {
-        params: { path: { feedback_event_id: feedbackEventId } },
-      });
-      if (error) raise(error);
-      return data;
+  const frames = useTaskFrames();
+  const queryClient = useQueryClient();
+  const [stored, setStored] = useState<FeedbackRecord>();
+  const mutation = useMutation({
+    mutationFn: async (body: MissingPaperBody): Promise<FeedbackRecord> => {
+      const watch = watchFrames(frames);
+      try {
+        const { data, error } = await client.POST("/api/v1/feedback", { body });
+        if (error) raise(error);
+        setStored(data);
+        const jobId = data.job_id;
+        // A repeat of a report that already has its answer starts no lookup.
+        if (jobId == null) return data;
+        const outcome = await watch.next(
+          (frame): frame is PaperFrame =>
+            (frame.type === "feedback.paper_resolved" || frame.type === "feedback.paper_failed") &&
+            frame.job_id === jobId,
+        );
+        if (outcome === null) raise({ error: { message: "lost" } });
+        if (outcome.type === "feedback.paper_failed") raise({ error: { message: outcome.message ?? outcome.code } });
+        const read = await client.GET("/api/v1/feedback/{feedback_event_id}", {
+          params: { path: { feedback_event_id: data.feedback_event_id } },
+        });
+        if (read.error) raise(read.error);
+        return read.data;
+      } finally {
+        watch.stop();
+      }
     },
-    initialData: initial,
-    enabled: pending(initial),
-    refetchInterval: (active) =>
-      pending(active.state.data) && !timedOut ? RESOLUTION_POLL_MS : false,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: feedbackKey(taskId, "missing_paper") }),
   });
-  return { ...query, gaveUp: timedOut && pending(query.data) };
+  const { reset } = mutation;
+  return {
+    ...mutation,
+    stored,
+    reset: useCallback(() => {
+      setStored(undefined);
+      reset();
+    }, [reset]),
+  };
 }
 
 /**

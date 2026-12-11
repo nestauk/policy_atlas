@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext } from "../auth/AuthContext";
 import type { AuthApi } from "../auth/types";
+import { useReportMissingPaper } from "./feedback";
 import { FrameBusContext, STREAM_RESULT_GIVE_UP_MS, type SubscribeFrames } from "./frameBus";
 import {
   taskNameFromQuestion,
@@ -602,6 +603,50 @@ describe("requests whose result arrives on the task stream", () => {
         }),
       );
       await expect(done).rejects.toMatchObject({ code: "upload_not_theory", message: "That file does not look like a theory of change." });
+    });
+  });
+
+  describe("a missing-paper report", () => {
+    const body = {
+      kind: "missing_paper" as const,
+      surface: "sources_tab" as const,
+      task_id: "t1",
+      raw_input: "10.1000/x",
+    };
+    const pending = { feedback_event_id: "e1", job_id: "j5", resolution: { failure_stage: null } };
+    const report = () => {
+      vi.stubGlobal(
+        "fetch",
+        answers({
+          "/api/v1/feedback": { status: 201, body: pending },
+          "/api/v1/feedback/e1": { status: 200, body: { feedback_event_id: "e1", job_id: null, resolution: { failure_stage: "cited" } } },
+        }),
+      );
+      const hook = renderHook(() => useReportMissingPaper("t1"), { wrapper: streamWrapper(new QueryClient()) });
+      const done = hook.result.current.mutateAsync(body);
+      return { hook, done };
+    };
+
+    it("shows the pending record at once, then reads the answer when its lookup ends", async () => {
+      const { hook, done } = report();
+      await listening();
+      await waitFor(() => expect(hook.result.current.stored).toMatchObject({ job_id: "j5" }));
+      act(() => {
+        send({ type: "feedback.paper_resolved", job_id: "another-job", feedback_event_id: "e0", ...stored });
+        send({ type: "feedback.paper_resolved", job_id: "j5", feedback_event_id: "e1", ...stored });
+      });
+      await expect(done).resolves.toMatchObject({ resolution: { failure_stage: "cited" } });
+    });
+
+    it("fails, with the pending record kept, when its lookup fails", async () => {
+      const { hook, done } = report();
+      await listening();
+      await waitFor(() => expect(hook.result.current.stored).toMatchObject({ job_id: "j5" }));
+      act(() =>
+        send({ type: "feedback.paper_failed", job_id: "j5", feedback_event_id: "e1", code: "lookup_failed", message: "Not now.", ...stored }),
+      );
+      await expect(done).rejects.toThrow("Not now.");
+      expect(hook.result.current.stored).toMatchObject({ feedback_event_id: "e1" });
     });
   });
 });

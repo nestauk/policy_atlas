@@ -180,10 +180,9 @@ export interface paths {
          *     For a toggle kind, a second submit for the same target replaces the first:
          *     the earlier record is retracted and its score is deleted.
          *
-         *     A missing-paper report is resolved on a worker thread. The request waits
-         *     for the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has
-         *     a pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer
-         *     when the resolver is done.
+         *     A missing-paper report answers at once with a pending resolution and the
+         *     ``job_id`` of its lookup. The lookup runs as a stored job; its end arrives
+         *     on the task's stream, and ``GET /api/v1/feedback/{id}`` then has the answer.
          *
          *     Args:
          *         body: The validated record of one kind.
@@ -197,6 +196,8 @@ export interface paths {
          *         mailer: The mailer, or ``None`` when the sender settings are unset.
          *         mail_settings: The sender settings; the reply address is the team inbox.
          *         background: Runs the problem report emails after the response.
+         *         executor: The process's pool for jobs (a missing paper's lookup).
+         *         process_id: The process that runs the jobs this route starts.
          *
          *     Returns:
          *         The stored record.
@@ -298,7 +299,10 @@ export interface paths {
          * Get Feedback
          * @description Return one of the caller's records.
          *
-         *     The frontend polls this while a missing paper's resolution is pending.
+         *     After a missing paper's lookup has ended (its frame is on the task's
+         *     stream), the person who reported it reads the answer here; a page that
+         *     opens later reads it here too. The answer is the reporter's alone, so the
+         *     frame carries ids only.
          *
          *     Args:
          *         feedback_event_id: The record.
@@ -4772,6 +4776,11 @@ export interface components {
              */
             feedback_event_id: string;
             /**
+             * Job Id
+             * @description On the answer to a missing-paper submit whose lookup it started: the lookup's job. Its end arrives on the task's stream as ``feedback.paper_resolved`` or ``feedback.paper_failed``.
+             */
+            job_id?: string | null;
+            /**
              * Kind
              * @enum {string}
              */
@@ -4788,6 +4797,77 @@ export interface components {
             target_id?: string | null;
             /** Target Type */
             target_type: string;
+        };
+        /**
+         * FeedbackPaperFailedFrame
+         * @description The lookup of a reported missing paper failed; the report stays pending.
+         *
+         *     ``lookup_failed`` when the paper could not be looked up just now (the same
+         *     report sent again tries once more), ``lost`` when the server that ran it
+         *     stopped.
+         */
+        FeedbackPaperFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "feedback.paper_failed";
+        };
+        /**
+         * FeedbackPaperResolvedFrame
+         * @description The lookup of a reported missing paper has ended, and its answer is stored.
+         *
+         *     Ids only: every reader of the task gets the frame, and the answer is for
+         *     the person who reported the paper. They read it from
+         *     ``GET /api/v1/feedback/{feedback_event_id}``.
+         */
+        FeedbackPaperResolvedFrame: {
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "feedback.paper_resolved";
         };
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
         /**
@@ -5719,7 +5799,8 @@ export interface components {
          * MissingPaperResolutionOut
          * @description The resolver's answer for one missing-paper record.
          *
-         *     ``failure_stage`` is null while the resolver is still at work (pending).
+         *     ``failure_stage`` is null while the lookup is still at work, or after it
+         *     failed (pending).
          *     ``resolved_id`` is the document's task source identity when the task holds
          *     the paper, else the paper's own id (an OpenAlex address or a DOI).
          */
@@ -8716,7 +8797,7 @@ export interface components {
             /** Tag Type */
             tag_type: string;
         };
-        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
+        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["FeedbackPaperResolvedFrame"] | components["schemas"]["FeedbackPaperFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
         /**
          * StageCompletedFrame
          * @description A component reached its terminal (successful) outcome.

@@ -1373,6 +1373,7 @@ describe("SourcesView — states in the table's frame", { timeout: 20_000 }, () 
 vi.mock("../api/feedback", () => ({
   useFeedback: () => ({ data: [] }),
   useSubmitFeedback: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
+  useReportMissingPaper: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
   useRetractFeedback: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
 }));
 

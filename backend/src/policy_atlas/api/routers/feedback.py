@@ -23,8 +23,6 @@ import html
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, NamedTuple, get_args
 
@@ -35,6 +33,7 @@ from sqlalchemy import or_, select, true
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from policy_atlas.api import model_jobs
 from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.feedback import (
@@ -70,10 +69,12 @@ from policy_atlas.api.contract.feedback import (
 from policy_atlas.api.deps import (
     get_current_user,
     get_engine,
+    get_job_executor,
     get_langfuse_client,
     get_optional_mail_settings,
     get_optional_mailer,
     get_paper_lookup,
+    get_process_id,
     get_settings,
 )
 from policy_atlas.api.follow_up import (
@@ -236,15 +237,6 @@ SCREEN_COMPONENT = {1: "screen_abstract", 2: "screen_full"}
 SCREENING_OVERRIDE_SCORE = 1.0
 #: The Langfuse score value of a strength flag: the user disagrees.
 STRENGTH_FLAG_SCORE = -1.0
-#: How long a missing-paper submit waits for its resolution, in seconds (the
-#: brief: "synchronous if <1.5s, else async with a pending state").
-RESOLVE_BUDGET_S = 1.5
-#: Worker threads that resolve missing papers. Each one holds an OpenAlex
-#: call, so a small pool is enough.
-MISSING_PAPER_WORKERS = 2
-_RESOLVER_POOL = ThreadPoolExecutor(
-    max_workers=MISSING_PAPER_WORKERS, thread_name_prefix="missing-paper"
-)
 
 
 class _Prepared(NamedTuple):
@@ -348,28 +340,50 @@ def _require_record_element(
     _require_element(settings, element)
 
 
-def _resolve_within_budget(
+def _start_lookup(
     engine: Engine,
+    executor: ThreadPoolExecutor,
+    process_id: uuid.UUID,
     langfuse: Langfuse | None,
     lookup: PaperLookup | None,
+    *,
+    task_id: uuid.UUID,
     feedback_event_id: uuid.UUID,
-) -> None:
-    """Start the resolution of a missing paper and wait up to the time budget.
+    user_id: str,
+) -> uuid.UUID:
+    """Store the lookup of a missing paper as a job, and start it after the answer.
 
-    Over :data:`RESOLVE_BUDGET_S` the caller's response says pending and the
-    worker thread goes on.
+    The job writes the answer to the record's resolution row, then its end goes
+    on the task's stream: ``feedback.paper_resolved``, or
+    ``feedback.paper_failed`` when the paper could not be looked up.
 
     Args:
         engine: The process engine.
+        executor: The process's pool for jobs.
+        process_id: The process that runs the job.
         langfuse: The Langfuse client, or ``None`` when tracing is off.
         lookup: The OpenAlex lookups, or ``None`` when no key is configured.
+        task_id: The task of the record.
         feedback_event_id: The ``missing_paper`` record.
+        user_id: The caller.
+
+    Returns:
+        The job's id.
     """
-    resolving = _RESOLVER_POOL.submit(
-        resolve_and_store, engine, langfuse, lookup, feedback_event_id=feedback_event_id
+    job_id = model_jobs.create(
+        engine,
+        task_id=task_id,
+        kind="paper_lookup",
+        caller=user_id,
+        owner_process=process_id,
+        subject_id=feedback_event_id,
     )
-    with suppress(FutureTimeout):
-        resolving.result(timeout=RESOLVE_BUDGET_S)
+
+    def resolve() -> None:
+        resolve_and_store(engine, langfuse, lookup, feedback_event_id=feedback_event_id)
+
+    model_jobs.submit(engine, executor, job_id, resolve)
+    return job_id
 
 
 def _require_use_intent(
@@ -1112,7 +1126,9 @@ def _feedback_out(row: Any) -> FeedbackOut:
         if row["kind"] == "missing_paper"
         else None
     )
-    record = {key: row[key] for key in FeedbackOut.model_fields if key != "resolution"}
+    record = {
+        key: row[key] for key in FeedbackOut.model_fields if key not in ("resolution", "job_id")
+    }
     return FeedbackOut.model_validate({**record, "resolution": resolution})
 
 
@@ -1164,16 +1180,17 @@ def submit_feedback(
     mailer: Annotated[Mailer | None, Depends(get_optional_mailer)],
     mail_settings: Annotated[MailSettings | None, Depends(get_optional_mail_settings)],
     background: BackgroundTasks,
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
 ) -> FeedbackOut:
     """Store one feedback record, then mirror it as a Langfuse score.
 
     For a toggle kind, a second submit for the same target replaces the first:
     the earlier record is retracted and its score is deleted.
 
-    A missing-paper report is resolved on a worker thread. The request waits
-    for the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has
-    a pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer
-    when the resolver is done.
+    A missing-paper report answers at once with a pending resolution and the
+    ``job_id`` of its lookup. The lookup runs as a stored job; its end arrives
+    on the task's stream, and ``GET /api/v1/feedback/{id}`` then has the answer.
 
     Args:
         body: The validated record of one kind.
@@ -1187,6 +1204,8 @@ def submit_feedback(
         mailer: The mailer, or ``None`` when the sender settings are unset.
         mail_settings: The sender settings; the reply address is the team inbox.
         background: Runs the problem report emails after the response.
+        executor: The process's pool for jobs (a missing paper's lookup).
+        process_id: The process that runs the jobs this route starts.
 
     Returns:
         The stored record.
@@ -1221,9 +1240,8 @@ def submit_feedback(
                         if found.resolution is None or found.resolution.failure_stage is not None:
                             return found
                         # Still pending (OpenAlex was down, or the first
-                        # resolver is slow): this submit is the retry. It runs
-                        # after this transaction, so that the wait for the
-                        # resolver does not hold a database connection.
+                        # lookup is slow): this submit is the retry. Its job is
+                        # stored after this transaction.
                         pending_retry = earlier
                         break
                 recorded = record_feedback(
@@ -1254,9 +1272,10 @@ def submit_feedback(
                 raise
 
     if pending_retry is not None:
-        _resolve_within_budget(engine, langfuse, lookup, pending_retry)
-        with engine.connect() as conn:
-            return _read_feedback(conn, pending_retry, user.user_id)
+        assert isinstance(body, MissingPaperIn)
+        return _with_lookup(
+            engine, executor, process_id, langfuse, lookup, body, pending_retry, user.user_id
+        )
 
     # PostHog gets the kind and the surface only. No payload, so no free text.
     capture_event(
@@ -1300,9 +1319,48 @@ def submit_feedback(
                 reporter=user_email or user.user_id,
             )
     if isinstance(body, MissingPaperIn):
-        _resolve_within_budget(engine, langfuse, lookup, recorded.feedback_event_id)
+        return _with_lookup(
+            engine,
+            executor,
+            process_id,
+            langfuse,
+            lookup,
+            body,
+            recorded.feedback_event_id,
+            user.user_id,
+        )
     with engine.connect() as conn:
         return _read_feedback(conn, recorded.feedback_event_id, user.user_id)
+
+
+def _with_lookup(
+    engine: Engine,
+    executor: ThreadPoolExecutor,
+    process_id: uuid.UUID,
+    langfuse: Langfuse | None,
+    lookup: PaperLookup | None,
+    body: MissingPaperIn,
+    feedback_event_id: uuid.UUID,
+    user_id: str,
+) -> FeedbackOut:
+    """Read a pending missing-paper record, and start its lookup.
+
+    The record is read before the job starts, so the answer is always the
+    pending one, with the job's id.
+    """
+    with engine.connect() as conn:
+        record = _read_feedback(conn, feedback_event_id, user_id)
+    job_id = _start_lookup(
+        engine,
+        executor,
+        process_id,
+        langfuse,
+        lookup,
+        task_id=body.task_id,
+        feedback_event_id=feedback_event_id,
+        user_id=user_id,
+    )
+    return record.model_copy(update={"job_id": job_id})
 
 
 @router.get("", response_model=FeedbackListOut)
@@ -1449,7 +1507,10 @@ def get_feedback(
 ) -> FeedbackOut:
     """Return one of the caller's records.
 
-    The frontend polls this while a missing paper's resolution is pending.
+    After a missing paper's lookup has ended (its frame is on the task's
+    stream), the person who reported it reads the answer here; a page that
+    opens later reads it here too. The answer is the reporter's alone, so the
+    frame carries ids only.
 
     Args:
         feedback_event_id: The record.

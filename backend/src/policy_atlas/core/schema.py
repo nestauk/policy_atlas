@@ -1967,14 +1967,14 @@ model_job = Table(
     Column("status", Text, nullable=False),
     Column("caller", Text, nullable=False),  # the user id that asked
     Column("owner_process", UUID(as_uuid=True), nullable=True),
-    # A compile's check-in, or an upload's upload.
+    # A compile's check-in, an upload's upload, or a paper lookup's feedback record.
     Column("subject_id", UUID(as_uuid=True), nullable=True),
     Column("result", JSONB, nullable=True),
     Column("error_code", Text, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("finished_at", DateTime(timezone=True), nullable=True),
     CheckConstraint(
-        "kind IN ('compile', 'plan_patch', 'review', 'option_design', 'upload')",
+        "kind IN ('compile', 'plan_patch', 'review', 'option_design', 'upload', 'paper_lookup')",
         name="ck_model_job_kind",
     ),
     CheckConstraint(

@@ -392,7 +392,8 @@ FeedbackIn = Annotated[
 class MissingPaperResolutionOut(BaseModel):
     """The resolver's answer for one missing-paper record.
 
-    ``failure_stage`` is null while the resolver is still at work (pending).
+    ``failure_stage`` is null while the lookup is still at work, or after it
+    failed (pending).
     ``resolved_id`` is the document's task source identity when the task holds
     the paper, else the paper's own id (an OpenAlex address or a DOI).
     """
@@ -416,6 +417,12 @@ class FeedbackOut(BaseModel):
     created_at: datetime
     resolution: MissingPaperResolutionOut | None = Field(
         default=None, description="For a missing-paper record only."
+    )
+    job_id: uuid.UUID | None = Field(
+        default=None,
+        description="On the answer to a missing-paper submit whose lookup it started: "
+        "the lookup's job. Its end arrives on the task's stream as "
+        "``feedback.paper_resolved`` or ``feedback.paper_failed``.",
     )
 
 
