@@ -487,12 +487,15 @@ def test_with_resume_on_a_run_with_a_pause_snapshot_carries_on(
 def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A real stub walk: the row at the end is the one the claim wrote.
+    """A real stub walk: the row at the end is the one the claim wrote, apart from two writes.
 
-    The only writes between are the walk's own step ends, which store its
-    state (``run_state``) in the step's end transaction; no renewal or other
-    writer touches the row.
+    The walk's stored state (``run_state``) changes only inside the walk's own
+    fenced transactions (its step ends); a waiting Theory of change check may be
+    added to the run's payload (``queue_payload``). No other column changes, and
+    no renewal touches the row: the lease is the worker's own heartbeat row.
     """
+    from policy_atlas.api import toc_start
+    from policy_atlas.runtime import fencing
     from tests.runtime.test_runner import _base_plan, _runner_backends, _seed_task
     from tests.runtime.test_steering import _insert_plan_row
 
@@ -508,29 +511,70 @@ def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
             start_surface="start",
         )
     versions: list[str] = []
+    #: The claim's stored state and every one a fenced transaction of the walk wrote.
+    fenced_states: list[str] = []
+    #: The stored state outside any fenced transaction, read at each fence check and at the end.
+    states_between: list[str] = []
+    state_sql = text(
+        "SELECT run_state::text FROM capability_run WHERE capability_run_id = :id"
+    )
 
     def row_version() -> str:
         with engine.connect() as conn:
             return str(
                 conn.execute(
                     text(
-                        "SELECT (to_jsonb(r) - 'run_state')::text FROM capability_run r "
-                        "WHERE capability_run_id = :id"
+                        "SELECT (to_jsonb(r) - 'run_state' - 'queue_payload' || jsonb_build_object("
+                        "'queue_payload', r.queue_payload - :held))::text "
+                        "FROM capability_run r WHERE capability_run_id = :id"
                     ),
-                    {"id": walk_id},
+                    {"id": walk_id, "held": toc_start.PENDING_CHECKS_KEY},
                 ).scalar_one()
             )
 
+    def committed_state() -> str:
+        with engine.connect() as conn:
+            return str(conn.execute(state_sql, {"id": walk_id}).scalar_one())
+
+    check = fencing.check
+
+    def check_noting_state(conn: Any, fence: Any = None) -> None:
+        before = committed_state()
+        written = str(conn.execute(state_sql, {"id": walk_id}).scalar_one())
+        states_between.append(before)
+        if written != before:
+            fenced_states.append(written)
+        check(conn, fence)
+
+    monkeypatch.setattr(fencing, "check", check_noting_state)
     finish = runner._finish_run
+
+    held: list[list[str]] = []
 
     def finish_after_reading(*args: Any, **kwargs: Any) -> Any:
         versions.append(row_version())
+        states_between.append(committed_state())
+        with engine.begin() as conn:
+            held.extend(entry["links"] for entry in toc_start._pending(conn, walk_id))
+            # The stub walk is no draft, so the waiting check is not started at its end.
+            toc_start.clear_queue(conn, task_id)
         return finish(*args, **kwargs)
 
     monkeypatch.setattr(runner, "_finish_run", finish_after_reading)
 
     def read_then_walk(taker: Worker, claim: Any) -> None:
         versions.append(row_version())
+        fenced_states.append(committed_state())
+        with engine.begin() as conn:
+            toc_start.queue_check(
+                conn,
+                task_id=task_id,
+                walk_id=walk_id,
+                link_ids=["link-1"],
+                mode="links",
+                studies=None,
+                user_id="user-1",
+            )
         execute_claim(taker, claim, backends=_runner_backends(), run_resume=False)
     # Walk past every check-in, so the run reaches its end.
     from policy_atlas.api import run_io
@@ -547,6 +591,9 @@ def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
         run_queued(taker, task_id)
         assert _row(engine, walk_id)["status"] == "succeeded"
         assert len(versions) == 2 and versions[0] == versions[1]
+        assert len(set(fenced_states)) > 1, "the stub walk's step ends store its state"
+        assert set(states_between) <= set(fenced_states)
+        assert held == [["link-1"]]
     finally:
         taker.stop()
         with engine.begin() as conn:
