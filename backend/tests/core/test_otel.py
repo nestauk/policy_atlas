@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 import signal
+import threading
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -286,9 +287,10 @@ def test_the_worker_flushes_its_traces_once_after_its_runs_stop(
                 pass
             assert calls == []
 
-    runtime = SimpleNamespace(
-        executor=SimpleNamespace(shutdown=lambda wait: None),
-        engine=SimpleNamespace(dispose=lambda: None),
+    runtime = process.WalkRuntime(
+        engine=cast(Any, SimpleNamespace(dispose=lambda: None)),
+        backends=cast(Any, None),
+        stop_refresh=threading.Event(),
     )
     monkeypatch.setattr(
         worker_main,

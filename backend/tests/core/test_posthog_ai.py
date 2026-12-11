@@ -11,6 +11,7 @@ IP address.
 from __future__ import annotations
 
 import contextlib
+import threading
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -314,9 +315,10 @@ def test_the_worker_installs_its_client_at_start_and_flushes_it_at_stop(
 
     def build_runtime(settings: Any) -> Any:
         seen_at_build.append(posthog_ai.configured_client())
-        return SimpleNamespace(
-            executor=SimpleNamespace(shutdown=lambda wait: None),
-            engine=SimpleNamespace(dispose=lambda: None),
+        return process.WalkRuntime(
+            engine=cast(Any, SimpleNamespace(dispose=lambda: None)),
+            backends=cast(Any, None),
+            stop_refresh=threading.Event(),
         )
 
     monkeypatch.setattr(posthog_ai, "_client", None)
