@@ -341,6 +341,7 @@ class _SlowStartTaskAgent(StubTaskAgentBackend):
 
     def __init__(self) -> None:
         self.release = threading.Event()
+        self.text_seen = threading.Event()
 
     def turn(self, *args: Any, **kwargs: Any) -> TaskAgentTurnWire:
         assert self.release.wait(timeout=10), "the test never released the planner"
@@ -348,6 +349,9 @@ class _SlowStartTaskAgent(StubTaskAgentBackend):
         turn = super().turn(*args[:3])
         if on_delta is not None:
             on_delta(turn.reply)
+        # The turn ends only once the test has its text: a pending row's text is
+        # streamed, an ended turn's reply comes with ``agent_turn.completed``.
+        assert self.text_seen.wait(timeout=10), "the test never saw the reply's text"
         return turn
 
 
@@ -387,11 +391,13 @@ def test_the_reply_label_reaches_the_caller_before_any_text(
                     and item.data is not None
                     and item.data["text"] != ""
                 )
+                agent.text_seen.set()
                 await stream.aclose()
                 assert items[-1].data is not None
                 assert items[-1].data["label"] == "Drafting the plan"
         finally:
             agent.release.set()
+            agent.text_seen.set()
             _cleanup(engine, task_id)
 
     asyncio.run(exercise())
