@@ -48,7 +48,8 @@ from tests.helpers import (
     text_response,
     text_stream_events,
 )
-from tests.theory_of_change.test_check_steps import _run, _summary
+from tests.theory_of_change.conftest import FinishedWalk
+from tests.theory_of_change.test_check_steps import _summary
 from tests.theory_of_change.test_walks import _walks, seed_toc
 
 TASK = uuid.UUID(int=54)
@@ -405,11 +406,10 @@ def _report_context(engine: Engine, task_id: uuid.UUID) -> tuple[uuid.UUID, Scop
 
 
 def test_a_streamed_report_is_stored_as_the_same_answer_unstreamed(
-    engine: Engine, cleanup: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+    engine: Engine, stub_walk: FinishedWalk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The first report streams (the stub sends its answer in pieces) and saves its frames.
-    backend = StubTocBackend()
-    task_id = _run(engine, cleanup, backend)
+    task_id, backend = stub_walk
     assert backend.calls["report_stream"] == 1
     stored = _summary(engine, task_id, "toc_report")
     with engine.connect() as conn:

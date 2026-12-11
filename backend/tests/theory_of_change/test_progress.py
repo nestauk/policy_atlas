@@ -34,6 +34,7 @@ from policy_atlas.runtime.toc_plan import TOC_REVIEW_FIRST_KEY
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.check.shared import _map_traced
 from tests.api.resource_support import api_client, create_task, renewed
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_walks import (
     Records,
     _replies,
@@ -165,16 +166,9 @@ def test_the_draft_component_reports_toc_draft_in_a_draft_and_toc_read_in_an_upl
 
 
 def test_a_check_walk_reports_each_step_with_the_server_words_and_counts(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id, plan_row = seed_toc(engine)
-    cleanup.append(task_id)
-    _start(
-        engine,
-        task_id,
-        plan_row,
-        RunnerBackends(search_backends=[Records()], toc=StubTocBackend()),
-    )
+    task_id = stub_walk.task_id
     draft, check = _walks(engine, task_id)
     with engine.connect() as conn:
         stages = walk_stages(
@@ -308,17 +302,9 @@ def test_map_traced_reports_each_item_as_it_finishes_on_the_calling_thread() -> 
 
 
 def test_the_automatic_chain_posts_no_draft_landed_line(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id, plan_row = seed_toc(engine)
-    cleanup.append(task_id)
-    _start(
-        engine,
-        task_id,
-        plan_row,
-        RunnerBackends(search_backends=[Records()], toc=StubTocBackend()),
-    )
-    replies = _replies(engine, task_id)
+    replies = _replies(engine, stub_walk.task_id)
     assert DRAFT_LANDED_MESSAGE not in replies
     # The check's end message stays.
     assert len(replies) == 1 and replies[0].endswith(STRESS_TEST_MESSAGE)
