@@ -246,6 +246,8 @@ A read-only `deep-reasoner` checked every rubric box against the committed tests
   - Frontend (`task/074-fe4`, d37b597e, 79a70713, 7b7a8b58, `frontend-designer`; and e604cf57 by the lead): the wait reason in the Agent tab's trace after 5 s, from one home for the three sentences; the unreachable Result-tab sentence removed (unreachability shown by reading every route); a task whose read answers 404 shows the unavailable view with no name and no tabs on every tab. **Wider than the ruling:** a fresh load showed the tabs and an empty body before, so the lane fixed the fresh load too; told to the owner. A screen reader hears "Waiting to start." before the reason.
   - `child_acquired_total` filters by task (0e0ac45e, lead); the `Team` tag, the budget, tracing and the key source in production's config (lead).
 
+- **The last join (11 December):** the latest `dev` merged a second time (`task/074-dev2`, 9fc510a1, `deep-reasoner`; 17 commits, 93 files: the self sign-up switch, feedback changes, PostHog and feedback on for production, a Theory of change section rating, "rename yourself", three migrations). One piece changed to fit the new architecture: the PostHog deployment name comes from Settings in each process's start-up, and the lazy client from the environment that `dev` brought back is gone (4c892ecc). Nothing else needed a change; the lane's report says what it checked for each new route and view. Migrations joined into one head (`0e70c4964544`); `dev`'s three revisions gained the compatibility marker: two true, and false for `a3d8e6f1b702` (the profile's "No profession": the release before reads professions through a closed list). Every step takes the step frame only (45 steps; `as_step_io` deleted; 305f7c25, 97375018, 64368f41, 4eb3cb1f). The lane predicted that `test_migration_model_job_paper_lookup.py` could fail in the full order; it passed in the exit gate.
+
 ## What the browser now needs from the server (Phase 8 builds it)
 
 1. The SSE comment `: replay.done` once after each connection's backlog (without it the client waits 2 s).
@@ -319,6 +321,9 @@ staging).
 | `make verify` at build open (3b482fde), first run | 8 failed, 5,601 passed | All 8 failed with Postgres "too many clients already": the proof builders shared the local database (limit 100). The run stopped at the test step |
 | The three test files that hold those 8 tests, run alone | 75 passed | |
 | The verify steps the first run did not reach: `typecheck`, `lint`, `build`, `eval-check`, `audit-paths`, `rules-check`, `prompt-guard`, `font-guard`, `drift-check`, `make -C infra test`, `frontend-verify`, `okf-validate` | pass | Run one by one on the same commit |
+| `make verify` at the exit, one run, alone, `NODE_OPTIONS=--no-experimental-webstorage`, on feb519ae (every lane and the latest `dev` merged) | exit 0 | Backend 6,417 passed, 0 failed (14 min 45 s); mypy clean on 801 files; infra 238 passed; audit-paths and rules-check 0 violations; drift-check OK; frontend 2,526 passed in 191 files. Log: `research/logs/exit-gate-2.log`. The Node option makes this machine store browser settings as CI does (28 feedback tests fail here without it and pass on CI) |
+| `make verify` at the join of the gap work, one run, alone, on d9148005 | exit 0 | Backend 6,390 passed; infra 237; frontend 2,511. Log: `research/logs/join-gaps.log` |
+| `make verify` before the gap work, one run, on 6e1bdac4 | exit 0 | Backend 6,322 passed; infra 233; frontend 2,508. Log: `research/logs/exit-gate.log` |
 
 ## Diff summary
 
