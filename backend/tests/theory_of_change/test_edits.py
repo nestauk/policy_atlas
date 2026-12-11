@@ -383,7 +383,7 @@ def test_a_stop_sets_the_checks_stop_flag_and_drops_the_checks_waiting_behind_it
 ) -> None:
     """The Stop is the run's stop flag (the runner reads it before each step and in
     a join); the checks that waited behind the check are dropped, as before."""
-    from policy_atlas.api.run_queue import cancel_run
+    from policy_atlas.api.run_queue import cancel_run, end_cancelled
     from policy_atlas.api.toc_start import queue_check, queued_link_ids
     from policy_atlas.runtime import stops
     from tests.helpers import seed_walk
@@ -408,6 +408,9 @@ def test_a_stop_sets_the_checks_stop_flag_and_drops_the_checks_waiting_behind_it
     assert stops.reason(engine, capability_run_id=check) == "cancel"
     with engine.connect() as conn:
         assert queued_link_ids(conn, task_id) == []
+    # No worker holds the check: end it as its worker would at its step end.
+    with engine.begin() as conn:
+        end_cancelled(conn, task_id=task_id, run_id=check)
 
 
 def test_a_connection_sentence_reads_in_sentence_case() -> None:
