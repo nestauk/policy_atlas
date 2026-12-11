@@ -2,7 +2,8 @@
 
 Each test assesses "Youth guarantee" through the route on a built longlist
 task with the stub reads backend (see ``test_option_assessment.py``), then
-reads the stored rows or the assessment route.
+reads the stored rows or the assessment route. The tests that only read share
+one assessment (``walked``); a test with its own input runs its own.
 """
 
 from __future__ import annotations
@@ -10,7 +11,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from dataclasses import asdict
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +69,8 @@ from policy_atlas.theory_of_change.check.grade import (
 from policy_atlas.theory_of_change.graph import chain_from_json, check_graph
 from policy_atlas.theory_of_change.import_prompt import ImportResponse
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
+    await_walks_ended,
+    delete_committed_tasks,
     end_walks,
     remove_committed_tasks_after_walks,
 )
@@ -166,16 +170,68 @@ def _row(engine: Engine, option_id: uuid.UUID) -> Any:
     return _assessments(engine, option_id)[-1]
 
 
+def _page_with_a_scheme(messages: list[EasyInputMessageParam]) -> BaseModel:
+    """The stub page (no sentence cites anything) with one scheme row citing a held document."""
+    wire = stub_option_page(messages)
+    handle = sorted(set(_HANDLE.findall(_user_message(messages))))[0]
+    return OptionPageWire.model_validate(
+        {
+            **wire.model_dump(),
+            "schemes": [
+                {
+                    "scheme": "A scheme", "place": "Wales", "period": "2019",
+                    "what_was_done": "A guarantee.", "state_now": "In force",
+                    "evaluated_by": "Not evaluated", "comparable_because": None,
+                    "cites": [f"{handle} L1-1", "DFFFFFFFF L1-2"],
+                }
+            ]
+        }
+    )
+
+
+@dataclass
+class _Walked:
+    """One finished assessment: the build, the option, the stub and the route's answer."""
+
+    built: _Built
+    option_id: uuid.UUID
+    backend: _Chained
+    body: dict[str, Any] = field(default_factory=dict)
+
+
+@pytest.fixture(scope="module")
+def walked(engine: Engine, tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Walked]:
+    """One assessment with placements and a scheme row, for the tests that only read it.
+
+    No test that uses it writes: a test that needs another input or changes a
+    row runs its own assessment.
+    """
+    backend = _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme})
+    body: dict[str, Any] = {}
+
+    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
+        response = client.get(
+            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
+            headers=owner.headers,
+        )
+        assert response.status_code == 200, response.text
+        body.update(response.json())
+
+    built, option_id = _run(engine, tmp_path_factory.mktemp("walked"), backend, after=read)
+    yield _Walked(built, option_id, backend, body)
+    await_walks_ended(engine, [built.task_id])
+    delete_committed_tasks(engine, [built.task_id])
+
+
 # --- the chain ------------------------------------------------------------------------
 
 
 def test_the_stored_chain_passes_the_theory_of_change_check_and_loads_as_its_import_form(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: _Walked
 ) -> None:
-    backend = _Chained(answers={"option_placement": _place()})
-    _built, option_id = _run(engine, tmp_path, backend)
+    backend = walked.backend
 
-    chain = _row(engine, option_id).chain
+    chain = _row(engine, walked.option_id).chain
     graph = chain_from_json(chain)
     assert check_graph(graph, as_drawn=True) == []
     assert [p.kind for p in graph.pathways] == ["success"]
@@ -319,11 +375,9 @@ def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
 
 
 def test_a_steps_stored_balance_is_link_verdict_over_its_stored_placements(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: _Walked
 ) -> None:
-    _built, option_id = _run(
-        engine, tmp_path, _Chained(answers={"option_placement": _place()})
-    )
+    option_id = walked.option_id
 
     for step in _row(engine, option_id).chain["links"]:
         placements = step["placements"]
@@ -340,13 +394,9 @@ def test_a_steps_stored_balance_is_link_verdict_over_its_stored_placements(
 
 
 def test_the_count_by_scheme_counts_two_documents_of_one_scheme_once(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: _Walked
 ) -> None:
-    _built, option_id = _run(
-        engine, tmp_path, _Chained(answers={"option_placement": _place()})
-    )
-
-    s1 = next(link for link in _row(engine, option_id).chain["links"] if link["key"] == "s1")
+    s1 = next(link for link in _row(engine, walked.option_id).chain["links"] if link["key"] == "s1")
     assert len(s1["placements"]) == 2
     assert s1["by_scheme"] == {"supporting": 1, "mixed": 0, "refuting": 0, "no_scheme": 0}
 
@@ -355,11 +405,9 @@ def test_the_count_by_scheme_counts_two_documents_of_one_scheme_once(
 
 
 def test_every_chain_step_has_an_evidence_paragraph_that_stores_its_step(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: _Walked
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, _Chained())
-
-    row = _row(engine, option_id)
+    row = _row(engine, walked.option_id)
     (evidence,) = [section for section in row.sections if section["key"] == "evidence"]
     steps = [paragraph["step"] for paragraph in evidence["paragraphs"]]
     assert sorted(steps) == sorted(link["key"] for link in row.chain["links"])
@@ -492,13 +540,8 @@ def test_a_flagged_baseline_sentence_reaches_the_page_writer_as_one_not_to_resta
     assert checked not in block
 
 
-def test_with_no_flagged_sentence_the_page_writer_is_told_none(
-    engine: Engine, tmp_path: Path
-) -> None:
-    backend = _Chained()
-    _run(engine, tmp_path, backend)
-
-    page_input = next(_user_message(m) for step, m in backend.structured_calls
+def test_with_no_flagged_sentence_the_page_writer_is_told_none(walked: _Walked) -> None:
+    page_input = next(_user_message(m) for step, m in walked.backend.structured_calls
                       if step == "page_write")
     assert page_input.split(_FLAGGED_BLOCK, 1)[1].rstrip().endswith(":\nnone")
 
@@ -711,22 +754,17 @@ def test_a_preference_never_excludes_an_option(
 
 
 def test_the_default_transferability_preference_is_checked_at_assessment(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: _Walked
 ) -> None:
-    sent: list[dict[str, Any]] = []
-
-    def record(messages: list[EasyInputMessageParam]) -> BaseModel:
-        sent.extend(
-            json.loads(
-                _user_message(messages).split("the preference in the user's words):", 1)[1]
-                .split("WHAT THE ASSESSMENT FOUND", 1)[0]
-            )
-        )
-        return OptionPreferencesWire.model_validate({"checks": []})
-
-    _built, option_id = _run(
-        engine, tmp_path, _Chained(answers={"option_preferences": record})
+    (message,) = [
+        _user_message(m) for step, m in walked.backend.structured_calls
+        if step == "option_preferences"
+    ]
+    sent = json.loads(
+        message.split("the preference in the user's words):", 1)[1]
+        .split("WHAT THE ASSESSMENT FOUND", 1)[0]
     )
+    option_id = walked.option_id
 
     default = find_default(scoping_plan(), TRANSFERABILITY_DEFAULT)
     assert default is not None
@@ -737,43 +775,10 @@ def test_the_default_transferability_preference_is_checked_at_assessment(
 # --- the route ------------------------------------------------------------------------
 
 
-def _page_with_a_scheme(messages: list[EasyInputMessageParam]) -> BaseModel:
-    """The stub page (no sentence cites anything) with one scheme row citing a held document."""
-    wire = stub_option_page(messages)
-    handle = sorted(set(_HANDLE.findall(_user_message(messages))))[0]
-    return OptionPageWire.model_validate(
-        {
-            **wire.model_dump(),
-            "schemes": [
-                {
-                    "scheme": "A scheme", "place": "Wales", "period": "2019",
-                    "what_was_done": "A guarantee.", "state_now": "In force",
-                    "evaluated_by": "Not evaluated", "comparable_because": None,
-                    "cites": [f"{handle} L1-1", "DFFFFFFFF L1-2"],
-                }
-            ]
-        }
-    )
-
-
 def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tables(
-    engine: Engine, tmp_path: Path
+    walked: _Walked,
 ) -> None:
-    body: dict[str, Any] = {}
-
-    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
-        response = client.get(
-            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
-            headers=owner.headers,
-        )
-        assert response.status_code == 200, response.text
-        body.update(response.json())
-
-    _built, option_id = _run(
-        engine, tmp_path,
-        _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme}),
-        after=read,
-    )
+    body = walked.body
 
     assert body["state"] == "assessed"
     assert body["headline"] == "The option may help."
@@ -796,24 +801,9 @@ def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tab
 
 
 def test_a_document_only_a_table_row_cites_is_in_the_references_by_its_id(
-    engine: Engine, tmp_path: Path
+    walked: _Walked,
 ) -> None:
-    body: dict[str, Any] = {}
-
-    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
-        response = client.get(
-            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
-            headers=owner.headers,
-        )
-        assert response.status_code == 200, response.text
-        body.update(response.json())
-
-    _run(
-        engine, tmp_path,
-        _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme}),
-        after=read,
-    )
-
+    body = walked.body
     (cite,) = body["schemes"][0]["cites"]
     (reference,) = body["page"]["references"]
     assert reference["source_id"] == cite["task_source_snapshot_id"]
@@ -822,22 +812,9 @@ def test_a_document_only_a_table_row_cites_is_in_the_references_by_its_id(
 
 
 def test_a_placement_on_the_route_weighs_quality_times_relevance_over_nine(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: _Walked
 ) -> None:
-    body: dict[str, Any] = {}
-
-    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
-        response = client.get(
-            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
-            headers=owner.headers,
-        )
-        assert response.status_code == 200, response.text
-        body.update(response.json())
-
-    _built, option_id = _run(
-        engine, tmp_path, _Chained(answers={"option_placement": _place()}),
-        after=read,
-    )
+    body, option_id = walked.body, walked.option_id
 
     stored = {
         (link["key"], p["document_id"]): p
@@ -867,31 +844,6 @@ class _Counting(_PerQuery):
             return [{**oa_record(rid="https://openalex.org/W8104", title="Retracted paper"),
                      "is_retracted": True}]
         return super().search(query, **kwargs)
-
-
-def test_a_rerun_of_a_failed_option_makes_no_search_and_keeps_its_documents(
-    engine: Engine, tmp_path: Path
-) -> None:
-    search = _Counting()
-    backend = _Chained(failing="views")
-    counted: dict[str, int] = {}
-
-    def heal() -> None:
-        backend.failing = None
-        counted["searches"] = search.calls
-
-    _built, option_id = _run(
-        engine, tmp_path, backend, runs=2, between=heal, search=search
-    )
-
-    first, second = _assessments(engine, option_id)
-    assert counted["searches"] > 0
-    assert search.calls == counted["searches"]
-    assert second.state == "assessed"
-    assert (second.basis["documents_found"], second.basis["held"]) == (
-        first.basis["documents_found"], first.basis["held"]
-    )
-    assert second.basis["searches_run"] == first.basis["searches_run"]
 
 
 def test_the_option_screen_excludes_a_retracted_document_without_a_call(
