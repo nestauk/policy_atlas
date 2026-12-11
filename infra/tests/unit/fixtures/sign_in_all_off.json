@@ -106,7 +106,7 @@
     "SmsVerificationMessage": "The verification code to your new account is {####}",
     "UserPoolTags": {
      "Project": "policy-atlas",
-     "Team": "policy-atlas"
+     "Team": "methods-discovery"
     },
     "UsernameAttributes": [
      "email"
@@ -450,7 +450,7 @@
       },
       {
        "Key": "Team",
-       "Value": "policy-atlas"
+       "Value": "methods-discovery"
       }
      ],
      "ValidationMethod": "DNS"

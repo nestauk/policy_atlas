@@ -190,7 +190,7 @@ Closed by later work in the build, no ruling needed: item 24 (every item write i
 the one retry loop), item 28 (the event number is taken at commit; the task lock is `FOR NO KEY
 UPDATE`), item 18 (every session has a lock time limit), item 6 (the load test decides, as planned).
 
-Ruled by the owner, 11 December: item 7, the `Team` tag is `policy-atlas` (set in `infra/pa_config.json`; no code reads the tag, it is a label for the organisation's cost reports); item 9, three developer Bedrock identities on staging (three developers work on the project).
+Ruled by the owner, 11 December: item 7, the `Team` tag is `methods-discovery` (the owner first said `policy-atlas`, then changed it the same day; `Project` stays `policy-atlas`) (set in `infra/pa_config.json`; no code reads the tag, it is a label for the organisation's cost reports); item 9, three developer Bedrock identities on staging (three developers work on the project).
 
 Ruled by the owner, 11 December (second round):
 - Fairness between tasks on the three walk pools (contract C5): build it in this task.
