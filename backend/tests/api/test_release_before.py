@@ -35,13 +35,13 @@ from typing import Any
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.contract import RunOut
-from policy_atlas.api.export_openapi import build_openapi_schema
 from policy_atlas.api.contract.sse import (
     ArtefactSectionDeltaFrame,
     RunResumedFrame,
     RunStatusFrame,
     StageRestartedFrame,
 )
+from policy_atlas.api.export_openapi import build_openapi_schema
 from policy_atlas.api.routers.sse import _frames_for_row
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "release_before"
