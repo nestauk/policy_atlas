@@ -151,6 +151,8 @@ describe("RunStreamProvider / useRunStream", () => {
     const review = (reviewing: boolean, sequence: number): SseFrame => ({
       type: "toc.review_changed",
       reviewing,
+      code: null,
+      message: null,
       occurred_at: "2026-07-21T10:00:00Z",
       sequence,
     });

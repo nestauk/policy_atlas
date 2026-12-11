@@ -1,9 +1,10 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
+import { useTaskFrames } from "../../api/frameBus";
 import { type TocEdit, useTocEdit } from "../../api/mutations";
 import { useTocHistory } from "../../api/queries";
 import { formatDate } from "../../lib/dates";
-import { busyOrBlockedNotice, conflictSentences } from "../../lib/errors";
+import { busyOrBlockedNotice, conflictSentences, TOC_REVIEW_NOT_FINISHED } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
 import { Button } from "../../ui/brand/Button";
 import { CloseButton } from "../../ui/brand/CloseButton";
@@ -43,7 +44,8 @@ function refusal(error: unknown): string {
 
 /**
  * The editing state of the Result page: runs edits, keeps the Undo
- * toast for the last one, and the error line for a refused one. Undo in the
+ * toast for the last one, and the error line for a refused one or for a
+ * review that ended with a failure code on the task stream. Undo in the
  * toast reverses the newest undoable change in History.
  */
 export function useTocEditor(taskId: string, canEdit: boolean) {
@@ -51,6 +53,13 @@ export function useTocEditor(taskId: string, canEdit: boolean) {
   const history = useTocHistory(taskId, canEdit);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const frames = useTaskFrames();
+  useEffect(() => {
+    if (!canEdit) return;
+    return frames((frame) => {
+      if (frame.type === "toc.review_changed" && !frame.reviewing && frame.code != null) setError(TOC_REVIEW_NOT_FINISHED);
+    });
+  }, [frames, canEdit]);
   const editor: Editor = {
     busy: edit.isPending,
     run: (item, done, then) => {

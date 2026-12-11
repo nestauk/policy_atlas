@@ -415,6 +415,35 @@ class FeedbackPaperFailedFrame(_FailedFrameBase):
     feedback_event_id: uuid.UUID
 
 
+class ShortlistNoteWrittenFrame(_PersistedFrameBase):
+    """The rewrite of the shortlist's not-covered note has ended.
+
+    The note itself is read from ``GET …/longlist`` (its ``shortlist``).
+
+    Args:
+        job_id: The job the note route answered with.
+        written: Whether a new note was stored. False when the note was
+            already current, or when the shortlist's places changed while the
+            note was written (the note stays stale and nothing is stored).
+    """
+
+    type: Literal["shortlist.note_written"]
+    job_id: uuid.UUID
+    written: bool
+
+
+class ShortlistNoteFailedFrame(_FailedFrameBase):
+    """The rewrite of the shortlist's note failed; nothing was stored.
+
+    ``model_failed`` when the call failed, a refusal's code (such as
+    ``run_active``) when the shortlist would not take it, ``lost`` when the
+    server that ran it stopped.
+    """
+
+    type: Literal["shortlist.note_failed"]
+    job_id: uuid.UUID
+
+
 class TocUploadReadFrame(_PersistedFrameBase):
     """An uploaded theory diagram was read.
 
@@ -448,10 +477,21 @@ class TocUploadFailedFrame(_FailedFrameBase):
 
 
 class TocReviewChangedFrame(_PersistedFrameBase):
-    """The Theory of change review started (``reviewing``) or ended."""
+    """The Theory of change review started (``reviewing``) or ended.
+
+    Args:
+        reviewing: True when it started, false when it ended.
+        code: On an end, why the review did not finish: the failure's code,
+            or ``lost`` when the server that ran it stopped. Null when it
+            started or ended well.
+        message: The failure's message for the person; null otherwise and
+            for ``lost``.
+    """
 
     type: Literal["toc.review_changed"]
     reviewing: bool
+    code: str | None = None
+    message: str | None = None
 
 
 class AgentTurnDeltaFrame(BaseModel):
@@ -786,6 +826,8 @@ SseFrame = Annotated[
     | TocUploadFailedFrame
     | FeedbackPaperResolvedFrame
     | FeedbackPaperFailedFrame
+    | ShortlistNoteWrittenFrame
+    | ShortlistNoteFailedFrame
     | TocReviewChangedFrame
     | AgentTurnDeltaFrame
     | TickFrame

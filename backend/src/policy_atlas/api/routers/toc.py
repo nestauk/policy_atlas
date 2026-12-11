@@ -1358,7 +1358,9 @@ def start_toc_review(
     """Review the theory after edits, off the request path; the Task Agent reports.
 
     Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
-    when the review starts and when it ends, whether it ended well or not.
+    when the review starts and when it ends; an end that did not finish well
+    carries the failure's ``code`` and ``message`` (``lost`` when the server
+    that ran it stopped).
     """
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)

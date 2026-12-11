@@ -65,6 +65,8 @@ from policy_atlas.api.contract.sse import (
     OptionDesignFailedFrame,
     PlanPatchFailedFrame,
     RunResumedFrame,
+    ShortlistNoteFailedFrame,
+    ShortlistNoteWrittenFrame,
     StageRestartedFrame,
     TocReviewChangedFrame,
     TocUploadFailedFrame,
@@ -586,9 +588,14 @@ def _frames_for_row(
         except (TypeError, ValueError):
             return []
     if event_type in (REVIEW_STARTED, REVIEW_FINISHED):
+        code, message = payload.get("code"), payload.get("message")
         return [
             TocReviewChangedFrame(
-                type="toc.review_changed", reviewing=event_type == REVIEW_STARTED, **persisted
+                type="toc.review_changed",
+                reviewing=event_type == REVIEW_STARTED,
+                code=code if isinstance(code, str) else None,
+                message=message if isinstance(message, str) else None,
+                **persisted,
             ).model_dump(mode="json")
         ]
     # Both generations: rows written before the project-to-task rename say
@@ -619,6 +626,8 @@ _JOB_FRAMES: dict[str, type[BaseModel]] = {
     "toc.upload_failed": TocUploadFailedFrame,
     "feedback.paper_resolved": FeedbackPaperResolvedFrame,
     "feedback.paper_failed": FeedbackPaperFailedFrame,
+    "shortlist.note_written": ShortlistNoteWrittenFrame,
+    "shortlist.note_failed": ShortlistNoteFailedFrame,
 }
 
 #: A run status event and the status it sets; ``run.finished`` carries its own.

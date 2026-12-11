@@ -535,6 +535,8 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
     case "toc.upload_failed":
     case "feedback.paper_resolved":
     case "feedback.paper_failed":
+    case "shortlist.note_written":
+    case "shortlist.note_failed":
       return base;
 
     default:

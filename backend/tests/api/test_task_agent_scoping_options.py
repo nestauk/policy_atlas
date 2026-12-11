@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -25,6 +26,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import get_agent_backend, get_task_agent_backend
+from policy_atlas.api.routers import sse
 from policy_atlas.core.schema import (
     capability_run,
     longlist_result,
@@ -35,6 +37,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.capability_registry import TaskAgentProfile
+from policy_atlas.runtime.option_design_prompt import OptionDesignWire
 from policy_atlas.runtime.task_agent import TaskAgentTurnWire
 from policy_atlas.runtime.task_agent_scoping import (
     NO_BASELINE_STATE,
@@ -265,6 +268,55 @@ def test_the_plan_update_from_a_patch_job_names_the_job(engine: Engine, tmp_path
 
     updates = asyncio.run(replay())
     assert [update_["job_id"] for update_ in updates][-2:] == [None, job_id]
+
+
+class _HeldDesigns(StubAgentBackend):
+    """A stub agent whose option design waits until the test lets it go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.called = threading.Event()
+        self.release = threading.Event()
+
+    def propose_option_design(self, words: str, **kwargs: Any) -> OptionDesignWire:
+        """Say the call started, wait for the test, then design as the stub does."""
+        self.called.set()
+        assert self.release.wait(timeout=30)
+        return super().propose_option_design(words, **kwargs)
+
+
+def test_a_patch_refused_after_its_design_sends_the_failure_frame_and_keeps_the_plan(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A walk that starts while the design is written refuses the edit: ``plan.patch_failed``."""
+    scoping, agent = _OptionsScopingAgent(), _HeldDesigns()
+    scoping.options = ["a youth guarantee"]
+    agent.release.set()
+    with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
+        task_id = create_scoping_task(client, owner)
+        to_ready(client, owner, task_id)
+        before = _plan(client, owner, task_id)
+        agent.called.clear()
+        agent.release.clear()
+        accepted = client.patch(
+            f"/api/v1/tasks/{task_id}/plan",
+            headers=owner,
+            json={"scoping": {"your_options": [{"text": "apprenticeship levy"}]}},
+        )
+        assert accepted.status_code == 202, accepted.text
+        assert agent.called.wait(timeout=30)
+        with engine.begin() as conn:
+            seed_walk(conn, uuid.UUID(task_id), status="running")
+        agent.release.set()
+        job_id = accepted.json()["job_id"]
+        assert _job_status(engine, job_id) == "failed"
+        with engine.connect() as conn:
+            rows = sse._event_rows(conn, task_id=uuid.UUID(task_id), after=0, through=None)
+            frames = sse._map_rows(conn, task_id=uuid.UUID(task_id), rows=rows, through=None)
+        failed = [frame for frame in frames if frame["type"] == "plan.patch_failed"]
+        assert [(f["job_id"], f["code"]) for f in failed] == [(job_id, "run_active")]
+        assert failed[0]["message"]
+        assert _plan(client, owner, task_id) == before
 
 
 def test_a_patch_may_not_edit_another_users_options(engine: Engine, tmp_path: Path) -> None:

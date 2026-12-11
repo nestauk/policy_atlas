@@ -17,9 +17,20 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api import continuation, model_jobs, turn_lock
 from policy_atlas.api.deps import get_agent_backend, get_runner_backends, get_upload_store
+from policy_atlas.api.routers import sse
 from policy_atlas.core import events
-from policy_atlas.core.schema import FEATURE_KEYS, model_job, option, task, task_upload, worker
+from policy_atlas.core.schema import (
+    FEATURE_KEYS,
+    longlist_result,
+    model_job,
+    option,
+    task,
+    task_upload,
+    worker,
+)
 from policy_atlas.core.uploads import LocalUploadStore
+from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
+from policy_atlas.options_scoping.shortlist.shortlist_note_prompt import ShortlistNoteWire
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.agent_prompt import RouterCompileWire
 from policy_atlas.runtime.option_design_prompt import OptionDesignWire
@@ -277,10 +288,90 @@ def test_a_theory_review_answers_202_and_the_stream_shows_it_start_and_end(
                 await stream.aclose()
                 changes = [item.data for item in items if item.event == "toc.review_changed"]
                 assert [change["reviewing"] for change in changes if change] == [True, False]
+                assert changes[-1] is not None and changes[-1]["code"] is None
         finally:
             _cleanup(engine, task_id)
 
     asyncio.run(exercise())
+
+
+def test_a_theory_review_that_fails_ends_with_its_code(engine: Engine, tmp_path: Path) -> None:
+    """The review's end frame carries the failure's code, so the page can say it did not finish."""
+    from policy_atlas.runtime.agent import persist_approved_plan
+    from tests.theory_of_change.test_walks import toc_plan
+
+    toc = StubTocBackend({"review": [RuntimeError("the model gave no review")]})
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path,
+                overrides={get_runner_backends: lambda: RunnerBackends(toc=toc)},
+                features_on=frozenset(FEATURE_KEYS),
+            ) as api:
+                created = await api.client.post(
+                    "/api/v1/tasks",
+                    headers=api.owner_headers,
+                    json={"name": "T", "question": "Q?", "capability": "theory_of_change"},
+                )
+                assert created.status_code == 201, created.text
+                task_id = uuid.UUID(created.json()["task_id"])
+                with engine.begin() as conn:
+                    persist_approved_plan(conn, task_id=task_id, plan=toc_plan())
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/toc/review", headers=api.owner_headers
+                )
+                assert answered.status_code == 202, answered.text
+                items = await stream.collect_until(
+                    lambda item: item.event == "toc.review_changed"
+                    and item.data is not None
+                    and item.data["reviewing"] is False
+                )
+                await stream.aclose()
+                started, ended = [item.data for item in items if item.event == "toc.review_changed"]
+                assert started is not None and ended is not None
+                assert (started["code"], ended["code"]) == (None, "model_failed")
+                assert ended["message"] == "internal server error"
+        finally:
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
+def test_the_sweep_ends_a_lost_theory_review_with_lost(engine: Engine) -> None:
+    """A lost review ends with the review's end event, carrying ``lost``."""
+    task_id: uuid.UUID | None = None
+    dead = uuid.uuid4()
+    try:
+        task_id, _scope, _run, _check_in = _park_walk(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(worker).values(
+                    worker_id=dead,
+                    kind="api",
+                    runs_walks=False,
+                    release=0,
+                    heartbeat_at=datetime.now(UTC) - timedelta(minutes=5),
+                )
+            )
+        model_jobs.create(
+            engine, task_id=task_id, kind="review", caller="user-1", owner_process=dead
+        )
+        model_jobs.sweep_lost(engine, lease_s=60)
+        with engine.connect() as conn:
+            rows = sse._event_rows(conn, task_id=task_id, after=0, through=None)
+            frames = sse._map_rows(conn, task_id=task_id, rows=rows, through=None)
+        ended = [frame for frame in frames if frame["type"] == "toc.review_changed"]
+        assert [(f["reviewing"], f["code"], f["message"]) for f in ended] == [
+            (False, model_jobs.LOST, None)
+        ]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(worker.delete().where(worker.c.worker_id == dead))
+        _cleanup(engine, task_id)
 
 
 def test_a_turn_is_refused_while_another_process_holds_the_tasks_turn_lock(
@@ -623,6 +714,204 @@ def test_the_sweep_fails_a_lost_paper_lookup(engine: Engine) -> None:
                 "message": None,
             }
         ]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(worker.delete().where(worker.c.worker_id == dead))
+        _cleanup(engine, task_id)
+
+
+class _HeldNote(StubLonglistBackend):
+    """A stub longlist writer whose shortlist note waits until the test lets it go, or fails."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        super().__init__()
+        self.release = threading.Event()
+        self.called = threading.Event()
+        self.fail = fail
+
+    def shortlist_note(self, **kwargs: Any) -> Any:
+        """Say the call started, wait for the test, then write as the stub does (or fail)."""
+        self.called.set()
+        assert self.release.wait(timeout=30)
+        if self.fail:
+            raise RuntimeError("the model gave no note")
+        return ShortlistNoteWire(note="stub note"), None
+
+
+def _stale_note_with_a_place(engine: Engine, task_id: uuid.UUID, place: uuid.UUID) -> None:
+    """Give the shortlist one place and a note written against none, so a refresh writes."""
+    with engine.begin() as conn:
+        conn.execute(
+            option.update()
+            .where(option.c.option_id == place)
+            .values(shortlist_state="added_by_you")
+        )
+        conn.execute(
+            longlist_result.update()
+            .where(longlist_result.c.task_id == task_id)
+            .values(shortlist={"note": "Old note.", "places_at": []})
+        )
+
+
+def _stored_note(engine: Engine, task_id: uuid.UUID) -> Any:
+    with engine.connect() as conn:
+        shortlist = conn.execute(
+            select(longlist_result.c.shortlist).where(longlist_result.c.task_id == task_id)
+        ).scalar_one()
+    return shortlist["note"]
+
+
+def _note_session(tmp_path: Path, writer: StubLonglistBackend) -> Any:
+    return _api_session(
+        tmp_path, overrides={get_runner_backends: lambda: RunnerBackends(longlist=writer)}
+    )
+
+
+def test_a_note_refresh_answers_202_before_the_model_and_its_frame_says_it_was_written(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The refresh answers while the note call is held; ``shortlist.note_written`` follows it."""
+    writer = _HeldNote()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _note_session(tmp_path, writer) as api:
+                built = await asyncio.to_thread(_build, engine, owner=api.owner_id, linked=False)
+                task_id = built.task_id
+                _stale_note_with_a_place(engine, task_id, built.options["Youth guarantee"])
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/shortlist/note", headers=api.owner_headers
+                )
+                assert answered.status_code == 202, answered.text
+                job_id = answered.json()["job_id"]
+                assert _stored_note(engine, task_id) == "Old note."
+                writer.release.set()
+                items = await stream.collect_until(
+                    lambda item: item.event == "shortlist.note_written"
+                )
+                await stream.aclose()
+                frame = items[-1].data
+                assert frame is not None
+                assert (frame["job_id"], frame["written"]) == (job_id, True)
+                assert _stored_note(engine, task_id) == "stub note"
+        finally:
+            writer.release.set()
+            if task_id is not None:
+                delete_committed_tasks(engine, [task_id])
+
+    asyncio.run(exercise())
+
+
+def test_a_note_written_while_the_places_changed_is_not_stored(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A place that moves during the call ends the job well, with ``written`` false."""
+    writer = _HeldNote()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _note_session(tmp_path, writer) as api:
+                built = await asyncio.to_thread(_build, engine, owner=api.owner_id, linked=False)
+                task_id = built.task_id
+                _stale_note_with_a_place(engine, task_id, built.options["Youth guarantee"])
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/shortlist/note", headers=api.owner_headers
+                )
+                assert answered.status_code == 202, answered.text
+                assert await asyncio.to_thread(writer.called.wait, 30)
+                with engine.begin() as conn:
+                    conn.execute(
+                        option.update()
+                        .where(option.c.option_id == built.options["Youth guarantee"])
+                        .values(shortlist_state=None)
+                    )
+                writer.release.set()
+                items = await stream.collect_until(
+                    lambda item: item.event == "shortlist.note_written"
+                )
+                await stream.aclose()
+                assert items[-1].data is not None
+                assert items[-1].data["written"] is False
+                assert _stored_note(engine, task_id) == "Old note."
+        finally:
+            writer.release.set()
+            if task_id is not None:
+                delete_committed_tasks(engine, [task_id])
+
+    asyncio.run(exercise())
+
+
+def test_a_note_whose_call_fails_sends_the_failure_frame_and_stores_nothing(
+    engine: Engine, tmp_path: Path
+) -> None:
+    writer = _HeldNote(fail=True)
+    writer.release.set()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _note_session(tmp_path, writer) as api:
+                built = await asyncio.to_thread(_build, engine, owner=api.owner_id, linked=False)
+                task_id = built.task_id
+                _stale_note_with_a_place(engine, task_id, built.options["Youth guarantee"])
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/shortlist/note", headers=api.owner_headers
+                )
+                assert answered.status_code == 202, answered.text
+                items = await stream.collect_until(
+                    lambda item: item.event == "shortlist.note_failed"
+                )
+                await stream.aclose()
+                frame = items[-1].data
+                assert frame is not None
+                assert (frame["job_id"], frame["code"], frame["message"]) == (
+                    answered.json()["job_id"],
+                    "model_failed",
+                    "The note could not be updated. Try again.",
+                )
+                assert _stored_note(engine, task_id) == "Old note."
+        finally:
+            if task_id is not None:
+                delete_committed_tasks(engine, [task_id])
+
+    asyncio.run(exercise())
+
+
+def test_the_sweep_fails_a_lost_shortlist_note(engine: Engine) -> None:
+    """A lost note rewrite ends ``lost`` with its failure event, naming its job."""
+    task_id: uuid.UUID | None = None
+    dead = uuid.uuid4()
+    try:
+        task_id, _scope, _run, _check_in = _park_walk(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(worker).values(
+                    worker_id=dead,
+                    kind="api",
+                    runs_walks=False,
+                    release=0,
+                    heartbeat_at=datetime.now(UTC) - timedelta(minutes=5),
+                )
+            )
+        note = model_jobs.create(
+            engine, task_id=task_id, kind="shortlist_note", caller="user-1", owner_process=dead
+        )
+        model_jobs.sweep_lost(engine, lease_s=60)
+        with engine.connect() as conn:
+            failed = [
+                event["payload"]
+                for event in events.read(conn, task_id)
+                if event["event_type"] == "shortlist.note_failed"
+            ]
+        assert failed == [{"job_id": str(note), "code": model_jobs.LOST, "message": None}]
     finally:
         with engine.begin() as conn:
             conn.execute(worker.delete().where(worker.c.worker_id == dead))

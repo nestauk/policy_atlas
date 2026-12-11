@@ -34,7 +34,9 @@ from policy_atlas.theory_of_change.review import REVIEW_FINISHED
 
 log = structlog.get_logger()
 
-JobKind = Literal["compile", "plan_patch", "review", "option_design", "upload", "paper_lookup"]
+JobKind = Literal[
+    "compile", "plan_patch", "review", "option_design", "upload", "paper_lookup", "shortlist_note"
+]
 
 #: Jobs one process runs at once. They wait on a model, not on this machine;
 #: more wait in the pool's queue.
@@ -55,7 +57,8 @@ class _Kind:
             the kinds that have one.
         result_in_event: Whether its stored result goes in the success event:
             only when every reader of the task may see it.
-        bare: Whether its events carry no payload (the review's do not).
+        bare: Whether its events carry no job id or result, only a failure's
+            code and message (the review's).
     """
 
     done: str | None
@@ -75,6 +78,9 @@ _KINDS: dict[str, _Kind] = {
     ),
     "paper_lookup": _Kind(
         "feedback.paper_resolved", "feedback.paper_failed", subject="feedback_event_id"
+    ),
+    "shortlist_note": _Kind(
+        "shortlist.note_written", "shortlist.note_failed", result_in_event=True
     ),
 }
 AGENT_TURN_COMPLETED = "agent_turn.completed"
@@ -132,7 +138,7 @@ def _event_payload(
 ) -> dict[str, Any]:
     kind = _KINDS[row.kind]
     if kind.bare:
-        return {}
+        return {} if code is None else {"code": code, "message": message}
     payload: dict[str, Any] = {"job_id": str(row.job_id)}
     if row.subject_id is not None and kind.subject is not None:
         payload[kind.subject] = str(row.subject_id)
@@ -164,8 +170,8 @@ def create(
     Args:
         engine: Database engine.
         task_id: The task the job belongs to.
-        kind: ``compile``, ``plan_patch``, ``review``, ``option_design``, ``upload``
-            or ``paper_lookup``.
+        kind: ``compile``, ``plan_patch``, ``review``, ``option_design``, ``upload``,
+            ``paper_lookup`` or ``shortlist_note``.
         caller: The user id that asked.
         owner_process: The id of the process that will run it.
         subject_id: The check-in a compile is for, the upload a read is for, or
@@ -206,8 +212,8 @@ def finish(
         conn: A connection inside the caller's transaction.
         job_id: The job.
         result: What the work produced (stored on the row), for a success.
-            An option design's or an upload read's result also goes in the
-            success event, whose frame every reader of the task sees.
+            An option design's, an upload read's or a shortlist note's result
+            also goes in the success event, whose frame every reader of the task sees.
         code: The failure code; set means the job failed.
         message: The failure's message for the person (none for a lost job).
 

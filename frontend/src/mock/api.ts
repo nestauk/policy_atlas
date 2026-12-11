@@ -234,6 +234,8 @@ function lostFrame(frame: MockFrame): MockFrame {
       return { ...failed, type: "toc.upload_failed", job_id: frame.job_id, upload_id: frame.upload_id, sequence: frame.sequence };
     case "option.designed":
       return { ...failed, type: "option.design_failed", job_id: frame.job_id, sequence: frame.sequence };
+    case "shortlist.note_written":
+      return { ...failed, type: "shortlist.note_failed", job_id: frame.job_id, sequence: frame.sequence };
     default:
       return frame;
   }
@@ -1542,17 +1544,27 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     }
     return json(option);
   }
-  // The note rewritten for the places as they now stand, only
-  // when stale; otherwise the shortlist comes back as it is.
+  // The note rewritten for the places as they now stand, only when
+  // stale. The route answers 202; the note is written after, then its frame.
   if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/shortlist/note`)) {
     if (mockTask.active_run != null) return mockConflict("run_active", "A walk is already running.");
-    if (mockNoteStale()) {
-      await pace(800);
-      const places = mockCurrentPlaces().length;
-      mockShortlistState.note = `Mock note, refreshed: ${places} place${places === 1 ? "" : "s"}; nothing here tackles the wider labour market.`;
-      mockShortlistState.placesAt = mockCurrentPlaces();
-    }
-    return json(mockLonglist().shortlist);
+    const jobId = crypto.randomUUID();
+    void pace(800).then(() => {
+      const written = mockNoteStale();
+      if (written) {
+        const places = mockCurrentPlaces().length;
+        mockShortlistState.note = `Mock note, refreshed: ${places} place${places === 1 ? "" : "s"}; nothing here tackles the wider labour market.`;
+        mockShortlistState.placesAt = mockCurrentPlaces();
+      }
+      broadcastTask((nextSequence) => ({
+        type: "shortlist.note_written",
+        job_id: jobId,
+        written,
+        occurred_at: frameTime(),
+        sequence: nextSequence(),
+      }));
+    });
+    return json({ job_id: jobId }, 202);
   }
   if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/shortlist/suggest`)) {
     if (mockTask.active_run != null) return mockConflict("run_active", "A walk is already running.");

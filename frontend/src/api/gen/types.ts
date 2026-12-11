@@ -1729,21 +1729,22 @@ export interface paths {
         put?: never;
         /**
          * Post Shortlist Note
-         * @description Rewrite the shortlist's not-covered note for the places as they stand (round 14).
+         * @description Rewrite the shortlist's not-covered note for the places as they stand.
          *
-         *     Owner only. Only when the note is stale (written against other places,
-         *     or missing beside a proposal); otherwise the shortlist comes back as it
-         *     is. The note is written from the plan's outcomes, the option list and
-         *     the places, never a document line, with no changes. The model call runs
-         *     between two short transactions and holds no lock or connection: the
-         *     first reads what the call is sent, the second writes the note only if
-         *     the places are still the ones it was written for (else the shortlist
-         *     comes back with its note still stale). History says "Policy Atlas
-         *     updated the shortlist note".
+         *     Owner only. Answers 202 with a job id once the rewrite is allowed; the
+         *     model call runs after the answer. The note is rewritten only when it is
+         *     stale (written against other places, or missing beside a proposal). It
+         *     is written from the plan's outcomes, the option list and the places,
+         *     never a document line, with no changes. The call runs between two short
+         *     transactions and holds no lock or connection: the first reads what the
+         *     call is sent, the second writes the note only if the places are still
+         *     the ones it was written for. History says "Policy Atlas updated the
+         *     shortlist note". The result arrives on the task's stream as
+         *     ``shortlist.note_written`` (``written`` says whether a note was stored)
+         *     or ``shortlist.note_failed``.
          *
          *     Raises:
-         *         HTTPException: 404 with no longlist, 409 while a walk runs, 503 when
-         *             the call fails (nothing is written).
+         *         HTTPException: 404 with no longlist, 409 while a walk runs.
          */
         post: operations["post_shortlist_note_api_v1_tasks__task_id__shortlist_note_post"];
         delete?: never;
@@ -2346,7 +2347,9 @@ export interface paths {
          * @description Review the theory after edits, off the request path; the Task Agent reports.
          *
          *     Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
-         *     when the review starts and when it ends, whether it ended well or not.
+         *     when the review starts and when it ends; an end that did not finish well
+         *     carries the failure's ``code`` and ``message`` (``lost`` when the server
+         *     that ran it stopped).
          */
         post: operations["start_toc_review_api_v1_tasks__task_id__toc_review_post"];
         delete?: never;
@@ -8575,6 +8578,73 @@ export interface components {
             start: number;
         };
         /**
+         * ShortlistNoteFailedFrame
+         * @description The rewrite of the shortlist's note failed; nothing was stored.
+         *
+         *     ``model_failed`` when the call failed, a refusal's code (such as
+         *     ``run_active``) when the shortlist would not take it, ``lost`` when the
+         *     server that ran it stopped.
+         */
+        ShortlistNoteFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "shortlist.note_failed";
+        };
+        /**
+         * ShortlistNoteWrittenFrame
+         * @description The rewrite of the shortlist's not-covered note has ended.
+         *
+         *     The note itself is read from ``GET …/longlist`` (its ``shortlist``).
+         *
+         *     Args:
+         *         job_id: The job the note route answered with.
+         *         written: Whether a new note was stored. False when the note was
+         *             already current, or when the shortlist's places changed while the
+         *             note was written (the note stays stale and nothing is stored).
+         */
+        ShortlistNoteWrittenFrame: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "shortlist.note_written";
+            /** Written */
+            written: boolean;
+        };
+        /**
          * ShortlistOut
          * @description The latest shortlist proposal on a longlist (task 055).
          *
@@ -8786,7 +8856,7 @@ export interface components {
             /** Tag Type */
             tag_type: string;
         };
-        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["FeedbackPaperResolvedFrame"] | components["schemas"]["FeedbackPaperFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
+        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["FeedbackPaperResolvedFrame"] | components["schemas"]["FeedbackPaperFailedFrame"] | components["schemas"]["ShortlistNoteWrittenFrame"] | components["schemas"]["ShortlistNoteFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
         /**
          * StageCompletedFrame
          * @description A component reached its terminal (successful) outcome.
@@ -10792,8 +10862,26 @@ export interface components {
         /**
          * TocReviewChangedFrame
          * @description The Theory of change review started (``reviewing``) or ended.
+         *
+         *     Args:
+         *         reviewing: True when it started, false when it ended.
+         *         code: On an end, why the review did not finish: the failure's code,
+         *             or ``lost`` when the server that ran it stopped. Null when it
+         *             started or ended well.
+         *         message: The failure's message for the person; null otherwise and
+         *             for ``lost``.
          */
         TocReviewChangedFrame: {
+            /**
+             * Code
+             * @default null
+             */
+            code: string | null;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -13682,12 +13770,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShortlistOut"];
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
             };
             /** @description Validation Error */
