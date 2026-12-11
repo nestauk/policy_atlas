@@ -162,6 +162,40 @@ unless the row says it is inside the contract.
 | 31 | Step 5c, the owner's rulings of 11 December on findings that touch the schema or a public interface: a partial index on `event_log` for the user stream's read (yes); the problem report reads the run's end reason and stop flag on the server and the request loses those two fields (yes); the progress frame loses `dropped`, which is always 0 (yes); a stream's slow timer goes from 15 s to 60 s (yes: a person whose access was removed waits at most 60 s, and only if a notice is lost); `agent_turn.delta` keeps the whole text so far (no change). The owner also ruled that the three structural findings are done in this task: one error classifier and retry loop for a walk's writes, one function for a run's end, and the event number taken at one fixed point in each transaction | Step 5c | Ruled |
 | 32 | Spec sentence on event numbers (`execution-orchestration.md`, about line 302: "with a retry when two writers collide") is false after the event-number change. Proposed: "Event numbers stay 'the highest so far plus one' for each task, given when the transaction commits under a per-task lock taken last, so the numbers of a task have no gaps, follow commit order, and a higher number never commits before a lower one: the event stream and the browser depend on that order, which a database sequence would not keep." | Step 5c | Accept |
 
+### The owner's rulings of 11 December on items found in the build
+
+The owner ruled "I take your recommendation" for the fifteen rows below (the lead had put them to
+the owner as A1 to A15). Each is **accepted as built**; where a contract, rubric or plan line
+differs, that line is to be reworded at the review, not the code changed.
+
+| Ruled | Item above | What stands |
+|---|---|---|
+| A1 | 1 | `artefact.section_delta` carries `attempt` and `start` |
+| A2 | 12 | A model call that times out is sent at most 3 times by the call layer, and the step runs once more (up to 6 requests); the rubric row E1 is reworded to "across the call layer" |
+| A3 | 13 | Every deploy rolls every service, workers included |
+| A4 | 15 | A waiting Theory of change check may be added to a run's payload; § S6 is reworded |
+| A5 | 16 | A cancel abandons the plan only for a walk that can pause; § S2 is reworded |
+| A6 | 17 | The run ceiling counts runs whose worker has a live lease |
+| A7 | 19 | The plan patch answers 202 only when the edit needs a model call; § S4 is reworded for this route |
+| A8 | 22 | Nothing shows in the app before a planned update; the operator's email is the notice |
+| A9 | 23 | A process's smallest share of a limit is the widest call site of the tier; B6 is reworded |
+| A10 | 25 | Connect time limit 10 s; lock wait 60 s outside requests |
+| A11 | 26 | A worker waits 90 s after the stop signal for its walks' step ends |
+| A12 | 29 | The egress guard's list holds `runtime/task_protection.py` |
+| A13 | 21 | A cap of 4 pending chat turns for each task |
+| A14 | 32 | The spec sentence on event numbers, as proposed in item 32 (to apply in `docs/specs/`) |
+| A15 | (new) | `RunOut` and `LatestRun` carry `stop_requested` and `end_reason` (a public interface addition that no gate row covered) |
+
+Closed by later work in the build, no ruling needed: item 24 (every item write is tried again through
+the one retry loop), item 28 (the event number is taken at commit; the task lock is `FOR NO KEY
+UPDATE`), item 18 (every session has a lock time limit), item 6 (the load test decides, as planned).
+
+Still waiting for the owner: items 3, 4, 5, 7, 8, 9, 10, 11 (b), 14, 20, 27, 30; fairness between
+tasks on the three walk pools (contract C5); the task filter of item 2 (`child_acquired_total`, not
+yet built); the wait reason on the Agent tab; the unreachable Result-tab banner of state 7; the
+header of the access-ended view; the step signatures (`as_step_io`); the six spec sentences listed
+under "Known unverified items".
+
 ## What the browser now needs from the server (Phase 8 builds it)
 
 1. The SSE comment `: replay.done` once after each connection's backlog (without it the client waits 2 s).
