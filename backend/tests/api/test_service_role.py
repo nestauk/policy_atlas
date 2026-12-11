@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -152,12 +151,12 @@ def test_ops_mode_starts_without_a_ui_bundle(tmp_path: Path) -> None:
 def test_ops_lifespan_does_not_start_api_work(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only the API role starts the executor, the key warning and the worker."""
+    """Only the API role builds the walk runtime, gives the key warning and starts the worker."""
     del engine
-    executor = MagicMock(spec=ThreadPoolExecutor)
+    runtime = MagicMock(side_effect=process_module.build_runtime)
     worker = MagicMock()
     warning = MagicMock()
-    monkeypatch.setattr(process_module, "ThreadPoolExecutor", executor)
+    monkeypatch.setattr(process_module, "build_runtime", runtime)
     monkeypatch.setattr(process_module, "build_worker", worker)
     monkeypatch.setattr(deps_module, "warn_on_partial_live_keys", warning)
 
@@ -169,8 +168,8 @@ def test_ops_lifespan_does_not_start_api_work(
         )
     )
     with TestClient(ops_app):
-        assert not hasattr(ops_app.state, "run_executor")
-    executor.assert_not_called()
+        pass
+    runtime.assert_not_called()
     worker.assert_not_called()
     warning.assert_not_called()
 
@@ -183,6 +182,7 @@ def test_ops_lifespan_does_not_start_api_work(
     )
     with TestClient(api_app):
         pass
+    runtime.assert_called_once()
     worker.assert_called_once()
 
 

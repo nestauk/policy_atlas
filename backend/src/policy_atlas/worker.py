@@ -108,7 +108,6 @@ def main(argv: list[str] | None = None) -> int:
     # The runs it holds stop at their step end and go back to the queue; one
     # still in its step after the wait is taken over by another worker.
     worker.shutdown()
-    runtime.executor.shutdown(wait=False)
     langfuse_client = tracing.get_langfuse()
     if langfuse_client is not None:
         langfuse_client.shutdown()

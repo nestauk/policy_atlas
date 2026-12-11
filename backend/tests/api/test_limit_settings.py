@@ -83,7 +83,6 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 def _start() -> None:
     runtime = build_runtime(load_settings())
-    runtime.executor.shutdown(wait=True)
     runtime.engine.dispose()
 
 

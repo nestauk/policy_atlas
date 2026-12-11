@@ -10,7 +10,6 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import structlog
@@ -40,14 +39,11 @@ class WalkRuntime:
 
     Attributes:
         engine: The database engine (its pool of connections).
-        executor: A small pool for work the API runs off the request that is not a
-            walk (the Theory of change review); walks run on the worker.
         backends: The model, search and fetch backends, built once and shared by
             the walks this process starts itself.
     """
 
     engine: Engine
-    executor: ThreadPoolExecutor
     backends: RunnerBackends
 
 
@@ -58,8 +54,8 @@ def build_runtime(settings: Settings) -> WalkRuntime:
         settings: The process's settings, already read and checked at start.
 
     Returns:
-        The engine, the walk executor and the backends. The caller shuts the
-        executor down and disposes of the engine when the process stops.
+        The engine and the backends. The caller disposes of the engine when
+        the process stops.
     """
     limits.install(settings.limits)
     events.configure(notify=settings.events_notify)
@@ -76,10 +72,6 @@ def build_runtime(settings: Settings) -> WalkRuntime:
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
     )
-    executor = ThreadPoolExecutor(
-        max_workers=settings.run_executor_max,
-        thread_name_prefix="policy-atlas-walk",
-    )
     backends = runner_backends_for(
         engine, ingest_mode=settings.ingest_mode, ingest_queue_url=settings.ingest_queue_url
     )
@@ -91,7 +83,7 @@ def build_runtime(settings: Settings) -> WalkRuntime:
         _start_share_refresh(
             engine, every_s=settings.heartbeat_seconds, lease_s=settings.lease_seconds
         )
-    return WalkRuntime(engine=engine, executor=executor, backends=backends)
+    return WalkRuntime(engine=engine, backends=backends)
 
 
 def build_worker(

@@ -290,21 +290,6 @@ def get_conn(request: Request) -> Generator[Connection, None, None]:
         conn.close()
 
 
-def get_executor(request: Request) -> ThreadPoolExecutor:
-    """Return the API process's small pool for work off the request that is not a walk.
-
-    Walks run on the worker (:mod:`policy_atlas.runtime.worker`); this pool
-    runs the Theory of change review.
-
-    Args:
-        request: Incoming request whose application owns the executor.
-
-    Returns:
-        The lifespan-owned pool.
-    """
-    return cast(ThreadPoolExecutor, request.app.state.run_executor)
-
-
 def get_job_executor(request: Request) -> ThreadPoolExecutor:
     """Return the API process's pool for model jobs a route answered 202 for.
 
@@ -456,7 +441,6 @@ __all__ = [
     "get_current_user",
     "get_optional_user",
     "get_engine",
-    "get_executor",
     "get_langfuse_client",
     "get_paper_lookup",
     "get_grounding_judge_backend",

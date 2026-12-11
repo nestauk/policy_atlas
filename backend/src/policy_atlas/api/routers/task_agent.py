@@ -51,7 +51,6 @@ from policy_atlas.api.deps import (
     get_chat_embedding_backend,
     get_current_user,
     get_engine,
-    get_executor,
     get_job_executor,
     get_process_id,
     get_runner_backends,
@@ -785,7 +784,6 @@ def _dispatch_gate_turn(
     agent: AgentBackend,
     chat_backend: ChatBackend,
     embedding_backend: EmbeddingBackend,
-    executor: ThreadPoolExecutor,
     runner_backends: RunnerBackends,
     user_cap: int | None,
 ) -> TaskAgentTurnOut | _ContinuedTurn:
@@ -802,7 +800,6 @@ def _dispatch_gate_turn(
         agent: Backend carrying the gate sort.
         chat_backend: Chat writer seam for an answer.
         embedding_backend: Retrieval embedder seam for an answer.
-        executor: Walk executor, for a decision that resumes the walk.
         runner_backends: Runner bundle for that resumed walk.
         user_cap: The per-person run limit for a longlist walk the decision opens.
 
@@ -1002,7 +999,6 @@ def create_task_agent_turn(
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
     chat_backend: Annotated[ChatBackend, Depends(get_chat_backend)],
     embedding_backend: Annotated[EmbeddingBackend, Depends(get_chat_embedding_backend)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
     job_executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
     process_id: Annotated[uuid.UUID, Depends(get_process_id)],
     runner_backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
@@ -1074,7 +1070,6 @@ def create_task_agent_turn(
                     agent=agent,
                     chat_backend=chat_backend,
                     embedding_backend=embedding_backend,
-                    executor=executor,
                     runner_backends=runner_backends,
                     titles=titles,
                     settings=settings,
@@ -1157,7 +1152,6 @@ def _settle_turn(
     agent: AgentBackend,
     chat_backend: ChatBackend,
     embedding_backend: EmbeddingBackend,
-    executor: ThreadPoolExecutor,
     runner_backends: RunnerBackends,
     titles: TitleWriter,
     settings: Settings,
@@ -1190,7 +1184,6 @@ def _settle_turn(
                 agent=agent,
                 chat_backend=chat_backend,
                 embedding_backend=embedding_backend,
-                executor=executor,
                 runner_backends=runner_backends,
                 user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
             )

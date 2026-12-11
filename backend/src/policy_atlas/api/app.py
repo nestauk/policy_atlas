@@ -728,14 +728,12 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         if settings.worker_loop:
             worker.start()
         app.state.worker = worker
-        executor = runtime.executor
         http_client = httpx.Client(timeout=httpx.Timeout(5.0), follow_redirects=False)
         # Built once at boot so a bad Langfuse configuration fails the start,
         # not the first traced request. Per-request get_langfuse() calls return
         # this same client (the SDK keeps one client per public key).
         langfuse_client = tracing.get_langfuse()
         app.state.engine = engine
-        app.state.run_executor = executor
         from policy_atlas.api import model_jobs
 
         job_executor = app.state.job_executor = model_jobs.new_executor()
@@ -792,7 +790,6 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             # The jobs finish first, while the heartbeat still runs: a sweep
             # elsewhere must not fail a job this process is finishing.
             job_executor.shutdown(wait=True)
-            executor.shutdown(wait=True)
             # Its runs stop at their step end and go back to the queue, inside
             # the time the stop signal left.
             waited = time.monotonic() - signalled[0] if signalled else 0.0

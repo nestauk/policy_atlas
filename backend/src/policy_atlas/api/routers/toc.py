@@ -85,7 +85,6 @@ from policy_atlas.api.deps import (
     get_conn,
     get_current_user,
     get_engine,
-    get_executor,
     get_job_executor,
     get_optional_user,
     get_process_id,
@@ -1359,7 +1358,7 @@ def start_toc_review(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     process_id: Annotated[uuid.UUID, Depends(get_process_id)],
 ) -> JobAcceptedOut:
