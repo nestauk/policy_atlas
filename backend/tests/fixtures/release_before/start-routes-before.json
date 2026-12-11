@@ -1,0 +1,1955 @@
+{
+ "/api/v1/tasks/{task_id}/assessments": {
+  "code": 202,
+  "schema": {
+   "properties": {
+    "capability_run_id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "option_assessment_ids": {
+     "items": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "capability_run_id",
+    "option_assessment_ids"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/plan/confirm-baseline": {
+  "code": 200,
+  "schema": {
+   "properties": {
+    "capability": {
+     "default": "evidence_search",
+     "type": "string"
+    },
+    "opened_run": {
+     "anyOf": [
+      {
+       "properties": {
+        "capability_run_id": {
+         "format": "uuid",
+         "type": "string"
+        },
+        "ended_at": {
+         "anyOf": [
+          {
+           "format": "date-time",
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "paused_seconds": {
+         "type": "number"
+        },
+        "stage": {
+         "anyOf": [
+          {
+           "enum": [
+            "acquire",
+            "screen",
+            "classify",
+            "appraise",
+            "ingest",
+            "characterise",
+            "select",
+            "extract",
+            "group",
+            "synthesise",
+            "inherit",
+            "suggest",
+            "option_searches",
+            "extract_interventions",
+            "longlist",
+            "longlist_status",
+            "option_profile",
+            "constrain",
+            "theme",
+            "shortlist",
+            "baseline_search_plan",
+            "first_read",
+            "measures_ledger",
+            "baseline_analysts",
+            "baseline_write",
+            "option_assessments",
+            "assess_options",
+            "scoping_report",
+            "option_search_plan",
+            "option_screen",
+            "scheme_ledger",
+            "option_map",
+            "option_analysts",
+            "option_claims",
+            "page_write",
+            "option_preferences",
+            "toc_draft",
+            "toc_read",
+            "toc_item_searches",
+            "toc_select",
+            "toc_discover",
+            "toc_merge",
+            "toc_search_new",
+            "toc_new_link_searches",
+            "toc_judge",
+            "toc_search_again",
+            "toc_retry_searches",
+            "toc_figures",
+            "toc_choose",
+            "toc_summarise",
+            "toc_report"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "stage_label": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "started_at": {
+         "format": "date-time",
+         "type": "string"
+        },
+        "status": {
+         "enum": [
+          "running",
+          "paused",
+          "succeeded",
+          "degraded",
+          "failed",
+          "aborted",
+          "interrupted"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "capability_run_id",
+        "status",
+        "started_at"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "plan": {
+     "anyOf": [
+      {
+       "properties": {
+        "analysis_depth": {
+         "anyOf": [
+          {
+           "enum": [
+            "landscape",
+            "standard",
+            "deep"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "assumptions": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "backend_scope": {
+         "anyOf": [
+          {
+           "enum": [
+            "academic_only",
+            "grey_lit_only",
+            "both"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "component_rationale": {
+         "anyOf": [
+          {
+           "additionalProperties": {
+            "type": "string"
+           },
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "components": {
+         "anyOf": [
+          {
+           "items": {
+            "enum": [
+             "characterise",
+             "screen_full",
+             "select",
+             "extract",
+             "group"
+            ],
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "expected_artefact_shape": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "extract_profiles": {
+         "anyOf": [
+          {
+           "items": {
+            "enum": [
+             "iof",
+             "icf"
+            ],
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "grouping_facets": {
+         "anyOf": [
+          {
+           "items": {
+            "enum": [
+             "intervention",
+             "outcome",
+             "unit",
+             "barrier_theme",
+             "enabler_theme",
+             "mechanism_theme"
+            ],
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "question": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "ready": {
+         "default": false,
+         "type": "boolean"
+        },
+        "scope_constraints": {
+         "anyOf": [
+          {
+           "properties": {
+            "author_affiliation_countries": {
+             "anyOf": [
+              {
+               "items": {
+                "type": "string"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "country_group": {
+             "anyOf": [
+              {
+               "properties": {
+                "authorship": {
+                 "anyOf": [
+                  {
+                   "enum": [
+                    "pinned-table",
+                    "planner-proposed",
+                    "user-amended"
+                   ],
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                },
+                "countries": {
+                 "anyOf": [
+                  {
+                   "items": {
+                    "type": "string"
+                   },
+                   "type": "array"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                },
+                "label": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                }
+               },
+               "type": "object"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "published_after": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "published_before": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "publisher_country": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "publisher_source": {
+             "anyOf": [
+              {
+               "const": "apo",
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            }
+           },
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "scoping_notes": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "screening_criteria": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "search_effort": {
+         "anyOf": [
+          {
+           "enum": [
+            "rapid",
+            "standard",
+            "deep"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "section_budget": {
+         "anyOf": [
+          {
+           "maximum": 8,
+           "minimum": 2,
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "steering_mode": {
+         "anyOf": [
+          {
+           "enum": [
+            "frequent",
+            "moderate",
+            "minimal",
+            "unattended"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "steps": {
+         "items": {
+          "properties": {
+           "blurb": {
+            "type": "string"
+           },
+           "label": {
+            "type": "string"
+           },
+           "row": {
+            "type": "string"
+           },
+           "stage": {
+            "enum": [
+             "acquire",
+             "screen",
+             "classify",
+             "appraise",
+             "ingest",
+             "characterise",
+             "select",
+             "extract",
+             "group",
+             "synthesise",
+             "inherit",
+             "suggest",
+             "option_searches",
+             "extract_interventions",
+             "longlist",
+             "longlist_status",
+             "option_profile",
+             "constrain",
+             "theme",
+             "shortlist",
+             "baseline_search_plan",
+             "first_read",
+             "measures_ledger",
+             "baseline_analysts",
+             "baseline_write",
+             "option_assessments",
+             "assess_options",
+             "scoping_report",
+             "option_search_plan",
+             "option_screen",
+             "scheme_ledger",
+             "option_map",
+             "option_analysts",
+             "option_claims",
+             "page_write",
+             "option_preferences",
+             "toc_draft",
+             "toc_read",
+             "toc_item_searches",
+             "toc_select",
+             "toc_discover",
+             "toc_merge",
+             "toc_search_new",
+             "toc_new_link_searches",
+             "toc_judge",
+             "toc_search_again",
+             "toc_retry_searches",
+             "toc_figures",
+             "toc_choose",
+             "toc_summarise",
+             "toc_report"
+            ],
+            "type": "string"
+           }
+          },
+          "required": [
+           "label",
+           "blurb",
+           "stage",
+           "row"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "time_band": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "scoping": {
+     "anyOf": [
+      {
+       "properties": {
+        "assumptions": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "baseline_confirmed": {
+         "anyOf": [
+          {
+           "properties": {
+            "artefact_id": {
+             "format": "uuid",
+             "type": "string"
+            },
+            "plan_version": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "artefact_id",
+            "plan_version"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "constraints": {
+         "anyOf": [
+          {
+           "items": {
+            "properties": {
+             "aspect": {
+              "anyOf": [
+               {
+                "enum": [
+                 "cost",
+                 "time_to_set_up",
+                 "time_to_effect",
+                 "workforce",
+                 "who_decides",
+                 "dependencies",
+                 "coordination",
+                 "delivery_complexity",
+                 "potential_impact",
+                 "transferability"
+                ],
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "checked_at": {
+              "enum": [
+               "longlist",
+               "assessment",
+               "retrieval"
+              ],
+              "type": "string"
+             },
+             "country_group": {
+              "anyOf": [
+               {
+                "properties": {
+                 "authorship": {
+                  "anyOf": [
+                   {
+                    "enum": [
+                     "pinned-table",
+                     "planner-proposed",
+                     "user-amended"
+                    ],
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ],
+                  "default": null
+                 },
+                 "countries": {
+                  "anyOf": [
+                   {
+                    "items": {
+                     "type": "string"
+                    },
+                    "type": "array"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ],
+                  "default": null
+                 },
+                 "label": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ],
+                  "default": null
+                 }
+                },
+                "type": "object"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "default": {
+              "anyOf": [
+               {
+                "const": "transferability",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "hard": {
+              "default": false,
+              "type": "boolean"
+             },
+             "kind": {
+              "enum": [
+               "boundary",
+               "consideration",
+               "preference",
+               "evidence_restriction"
+              ],
+              "type": "string"
+             },
+             "languages": {
+              "anyOf": [
+               {
+                "items": {
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "origin": {
+              "enum": [
+               "from_your_question",
+               "assumed",
+               "your_call"
+              ],
+              "type": "string"
+             },
+             "published_after": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "published_before": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "setting": {
+              "default": false,
+              "type": "boolean"
+             },
+             "text": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "text",
+             "kind",
+             "origin",
+             "checked_at"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "entry_branch": {
+         "anyOf": [
+          {
+           "const": "explore",
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "intended_change": {
+         "anyOf": [
+          {
+           "properties": {
+            "origin": {
+             "enum": [
+              "from_your_question",
+              "assumed",
+              "your_call"
+             ],
+             "type": "string"
+            },
+            "text": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "text",
+            "origin"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "linked_task_ids": {
+         "anyOf": [
+          {
+           "items": {
+            "format": "uuid",
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "outcomes": {
+         "anyOf": [
+          {
+           "items": {
+            "properties": {
+             "origin": {
+              "enum": [
+               "from_your_question",
+               "assumed",
+               "your_call"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "text",
+             "origin"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "question": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "ready": {
+         "default": false,
+         "type": "boolean"
+        },
+        "risk_appetite": {
+         "anyOf": [
+          {
+           "enum": [
+            "tried_only",
+            "mostly_tried",
+            "open_to_untested"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "steer_point_defaults": {
+         "anyOf": [
+          {
+           "items": {
+            "properties": {
+             "action": {
+              "const": "proceed_flag",
+              "type": "string"
+             },
+             "steer_point": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "steer_point",
+             "action"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "steering_mode": {
+         "anyOf": [
+          {
+           "enum": [
+            "frequent",
+            "moderate",
+            "minimal",
+            "unattended"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "steps": {
+         "items": {
+          "properties": {
+           "blurb": {
+            "type": "string"
+           },
+           "label": {
+            "type": "string"
+           },
+           "row": {
+            "type": "string"
+           },
+           "stage": {
+            "enum": [
+             "acquire",
+             "screen",
+             "classify",
+             "appraise",
+             "ingest",
+             "characterise",
+             "select",
+             "extract",
+             "group",
+             "synthesise",
+             "inherit",
+             "suggest",
+             "option_searches",
+             "extract_interventions",
+             "longlist",
+             "longlist_status",
+             "option_profile",
+             "constrain",
+             "theme",
+             "shortlist",
+             "baseline_search_plan",
+             "first_read",
+             "measures_ledger",
+             "baseline_analysts",
+             "baseline_write",
+             "option_assessments",
+             "assess_options",
+             "scoping_report",
+             "option_search_plan",
+             "option_screen",
+             "scheme_ledger",
+             "option_map",
+             "option_analysts",
+             "option_claims",
+             "page_write",
+             "option_preferences",
+             "toc_draft",
+             "toc_read",
+             "toc_item_searches",
+             "toc_select",
+             "toc_discover",
+             "toc_merge",
+             "toc_search_new",
+             "toc_new_link_searches",
+             "toc_judge",
+             "toc_search_again",
+             "toc_retry_searches",
+             "toc_figures",
+             "toc_choose",
+             "toc_summarise",
+             "toc_report"
+            ],
+            "type": "string"
+           }
+          },
+          "required": [
+           "label",
+           "blurb",
+           "stage",
+           "row"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "target_unit": {
+         "anyOf": [
+          {
+           "properties": {
+            "origin": {
+             "enum": [
+              "from_your_question",
+              "assumed",
+              "your_call"
+             ],
+             "type": "string"
+            },
+            "text": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "text",
+            "origin"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "time_band": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "where": {
+         "anyOf": [
+          {
+           "properties": {
+            "origin": {
+             "enum": [
+              "from_your_question",
+              "assumed",
+              "your_call"
+             ],
+             "type": "string"
+            },
+            "text": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "text",
+            "origin"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "your_context": {
+         "anyOf": [
+          {
+           "items": {
+            "properties": {
+             "test_as_condition": {
+              "default": false,
+              "type": "boolean"
+             },
+             "text": {
+              "type": "string"
+             },
+             "turn_index": {
+              "type": "integer"
+             },
+             "type": {
+              "enum": [
+               "present_fact",
+               "commitment"
+              ],
+              "type": "string"
+             }
+            },
+            "required": [
+             "text",
+             "type",
+             "turn_index"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "your_options": {
+         "anyOf": [
+          {
+           "items": {
+            "properties": {
+             "design": {
+              "anyOf": [
+               {
+                "properties": {
+                 "assumed": {
+                  "items": {
+                   "type": "string"
+                  },
+                  "type": "array"
+                 },
+                 "design_features": {
+                  "items": {
+                   "type": "string"
+                  },
+                  "type": "array"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "outcomes_served": {
+                  "items": {
+                   "type": "string"
+                  },
+                  "type": "array"
+                 },
+                 "version": {
+                  "default": 1,
+                  "type": "integer"
+                 }
+                },
+                "required": [
+                 "name",
+                 "description",
+                 "design_features"
+                ],
+                "type": "object"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "text": {
+              "type": "string"
+             },
+             "turn_index": {
+              "anyOf": [
+               {
+                "type": "integer"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             }
+            },
+            "required": [
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "status": {
+     "type": "string"
+    },
+    "toc": {
+     "anyOf": [
+      {
+       "properties": {
+        "assumptions": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "context": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "dosage": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "entry_point": {
+         "anyOf": [
+          {
+           "enum": [
+            "outcome_first",
+            "intervention_first",
+            "existing_theory"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "existing_theory_text": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "intended_change": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "intervention": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "published_after": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "published_before": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "question": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "ready": {
+         "default": false,
+         "type": "boolean"
+        },
+        "target_population": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "time_horizon": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "upload_id": {
+         "anyOf": [
+          {
+           "format": "uuid",
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "where": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "version": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version",
+    "status"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/report/rewrite": {
+  "code": 202,
+  "schema": {
+   "properties": {
+    "capability_run_id": {
+     "format": "uuid",
+     "type": "string"
+    }
+   },
+   "required": [
+    "capability_run_id"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/runs": {
+  "code": 201,
+  "schema": {
+   "properties": {
+    "artefact_id": {
+     "anyOf": [
+      {
+       "format": "uuid",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "capability_run_id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "ended_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "follows_capability_run_id": {
+     "anyOf": [
+      {
+       "format": "uuid",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "parent_capability_run_id": {
+     "anyOf": [
+      {
+       "format": "uuid",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "paused_seconds": {
+     "type": "number"
+    },
+    "plan_id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "plan_version": {
+     "type": "integer"
+    },
+    "purpose": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "stages": {
+     "items": {
+      "properties": {
+       "counts": {
+        "items": {
+         "properties": {
+          "noun": {
+           "type": "string"
+          },
+          "value": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "value",
+          "noun"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "ended_at": {
+        "anyOf": [
+         {
+          "format": "date-time",
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "label": {
+        "type": "string"
+       },
+       "seconds": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "stage": {
+        "enum": [
+         "acquire",
+         "screen",
+         "classify",
+         "appraise",
+         "ingest",
+         "characterise",
+         "select",
+         "extract",
+         "group",
+         "synthesise",
+         "inherit",
+         "suggest",
+         "option_searches",
+         "extract_interventions",
+         "longlist",
+         "longlist_status",
+         "option_profile",
+         "constrain",
+         "theme",
+         "shortlist",
+         "baseline_search_plan",
+         "first_read",
+         "measures_ledger",
+         "baseline_analysts",
+         "baseline_write",
+         "option_assessments",
+         "assess_options",
+         "scoping_report",
+         "option_search_plan",
+         "option_screen",
+         "scheme_ledger",
+         "option_map",
+         "option_analysts",
+         "option_claims",
+         "page_write",
+         "option_preferences",
+         "toc_draft",
+         "toc_read",
+         "toc_item_searches",
+         "toc_select",
+         "toc_discover",
+         "toc_merge",
+         "toc_search_new",
+         "toc_new_link_searches",
+         "toc_judge",
+         "toc_search_again",
+         "toc_retry_searches",
+         "toc_figures",
+         "toc_choose",
+         "toc_summarise",
+         "toc_report"
+        ],
+        "type": "string"
+       },
+       "started_at": {
+        "anyOf": [
+         {
+          "format": "date-time",
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "status": {
+        "enum": [
+         "started",
+         "completed",
+         "failed",
+         "skipped"
+        ],
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "number"
+          },
+          {
+           "type": "string"
+          }
+         ]
+        },
+        "type": "object"
+       }
+      },
+      "required": [
+       "stage",
+       "label",
+       "status"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "started_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "status": {
+     "enum": [
+      "running",
+      "paused",
+      "succeeded",
+      "degraded",
+      "failed",
+      "aborted",
+      "interrupted"
+     ],
+     "type": "string"
+    },
+    "task_id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "toc_walk": {
+     "anyOf": [
+      {
+       "enum": [
+        "draft",
+        "read",
+        "check",
+        "report_update"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "capability_run_id",
+    "task_id",
+    "plan_id",
+    "plan_version",
+    "status",
+    "started_at"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/shortlist/suggest": {
+  "code": 202,
+  "schema": {
+   "properties": {
+    "capability_run_id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "ended_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "paused_seconds": {
+     "type": "number"
+    },
+    "stage": {
+     "anyOf": [
+      {
+       "enum": [
+        "acquire",
+        "screen",
+        "classify",
+        "appraise",
+        "ingest",
+        "characterise",
+        "select",
+        "extract",
+        "group",
+        "synthesise",
+        "inherit",
+        "suggest",
+        "option_searches",
+        "extract_interventions",
+        "longlist",
+        "longlist_status",
+        "option_profile",
+        "constrain",
+        "theme",
+        "shortlist",
+        "baseline_search_plan",
+        "first_read",
+        "measures_ledger",
+        "baseline_analysts",
+        "baseline_write",
+        "option_assessments",
+        "assess_options",
+        "scoping_report",
+        "option_search_plan",
+        "option_screen",
+        "scheme_ledger",
+        "option_map",
+        "option_analysts",
+        "option_claims",
+        "page_write",
+        "option_preferences",
+        "toc_draft",
+        "toc_read",
+        "toc_item_searches",
+        "toc_select",
+        "toc_discover",
+        "toc_merge",
+        "toc_search_new",
+        "toc_new_link_searches",
+        "toc_judge",
+        "toc_search_again",
+        "toc_retry_searches",
+        "toc_figures",
+        "toc_choose",
+        "toc_summarise",
+        "toc_report"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "stage_label": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "started_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "status": {
+     "enum": [
+      "running",
+      "paused",
+      "succeeded",
+      "degraded",
+      "failed",
+      "aborted",
+      "interrupted"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "capability_run_id",
+    "status",
+    "started_at"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/toc/check": {
+  "code": 202,
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "capability_run_id": {
+     "anyOf": [
+      {
+       "format": "uuid",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "queued": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "capability_run_id"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/toc/check/full": {
+  "code": 202,
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "capability_run_id": {
+     "anyOf": [
+      {
+       "format": "uuid",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "queued": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "capability_run_id"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/toc/links/{link_id}/studies": {
+  "code": 202,
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "capability_run_id": {
+     "anyOf": [
+      {
+       "format": "uuid",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "queued": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "capability_run_id"
+   ],
+   "type": "object"
+  }
+ },
+ "/api/v1/tasks/{task_id}/toc/report/update": {
+  "code": 202,
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "capability_run_id": {
+     "anyOf": [
+      {
+       "format": "uuid",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "queued": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "capability_run_id"
+   ],
+   "type": "object"
+  }
+ }
+}

@@ -7,7 +7,12 @@ frees and reads the order places were granted in; no test measures wall time.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import threading
+import tomllib
 import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -15,7 +20,7 @@ from typing import Any
 import pytest
 
 from policy_atlas.core import limits, liveness, tracing
-from policy_atlas.core.model_routes import route
+from policy_atlas.core.model_routes import ROUTE_ENV, ROUTE_FILE, route
 from policy_atlas.core.openai_client import _create
 
 _WAIT_S = 10.0
@@ -304,6 +309,58 @@ def test_every_route_step_counts_against_a_known_tier() -> None:
     steps = route().steps
     assert steps
     assert {route().tier_for(step) for step in steps} <= set(limits.TIERS)
+
+
+#: Each tier's widest figure, the embedding pool's width and each fan-out's
+#: width and tier, as a process on the route in ``POLICY_ATLAS_MODEL_ROUTE`` reads them.
+_WIDTHS_ON_A_ROUTE = """
+import json
+from policy_atlas.core import limits
+from policy_atlas.core.embeddings import AdaptivePool
+from policy_atlas.core.model_routes import route
+from policy_atlas.evidence_search.assess.classify import MAX_CONCURRENT_CLASSIFY
+from policy_atlas.evidence_search.assess.screen import MAX_CONCURRENT_STAGE1
+from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
+from policy_atlas.theory_of_change.check.discover import DISCOVER_WORKERS
+from policy_atlas.theory_of_change.check.figures import FIGURES_WORKERS
+from policy_atlas.theory_of_change.check.judge import JUDGE_WORKERS
+from policy_atlas.theory_of_change.check.selecting import PICK_WORKERS
+
+fan_outs = {
+    "classify_document": MAX_CONCURRENT_CLASSIFY,
+    "screen_abstract": MAX_CONCURRENT_STAGE1,
+    "first_read": FIRST_READ_WIDTH,
+    "toc_discover": DISCOVER_WORKERS,
+    "toc_figures": FIGURES_WORKERS,
+    "toc_judge": JUDGE_WORKERS,
+    "toc_pick": PICK_WORKERS,
+}
+print(json.dumps({
+    "widest": limits.WIDEST_CALL_SITE,
+    "embed_pool": AdaptivePool().cap,
+    "fan_outs": [[step, route().tier_for(step), width] for step, width in fan_outs.items()],
+}))
+"""
+
+
+@pytest.mark.parametrize("route_name", sorted(tomllib.loads(ROUTE_FILE.read_text())["routes"]))
+def test_each_tiers_widest_figure_covers_the_widest_pool_or_fan_out_it_runs(
+    route_name: str,
+) -> None:
+    """Run in a fresh process: the figures are read once, from the route chosen at start."""
+    read = subprocess.run(
+        [sys.executable, "-c", _WIDTHS_ON_A_ROUTE],
+        env={**os.environ, ROUTE_ENV: route_name},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    seen = json.loads(read.stdout.splitlines()[-1])
+    widest = seen["widest"]
+    assert widest["embed"] >= seen["embed_pool"]
+    assert [
+        (step, tier, width) for step, tier, width in seen["fan_outs"] if widest[tier] < width
+    ] == []
 
 
 def test_with_no_limit_set_a_call_takes_no_place() -> None:

@@ -151,6 +151,16 @@ def test_a_model_call_is_a_span_under_its_step_with_tokens_but_no_text_when_mode
     assert PROMPT in str(generation.field("input"))
 
 
+def test_the_model_call_span_carries_the_callers_opaque_user_id(
+    spans: InMemorySpanExporter,
+) -> None:
+    with tracing.trace_scope(user_id="sub-opaque-1"):
+        _model_call(_FakeLangfuse())
+
+    attributes = _by_name(spans)["model.call"].attributes
+    assert attributes is not None and attributes["user.id"] == "sub-opaque-1"
+
+
 def test_with_model_io_on_the_text_is_on_the_model_call_span_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

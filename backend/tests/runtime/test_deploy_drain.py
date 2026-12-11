@@ -4,7 +4,8 @@ Worker A runs a task's run. At a step boundary it gets the stop signal
 (``Worker.shutdown``): it takes no new run, its runs stop at their step end
 and go back to the queue whole, children included. Worker B then claims the
 run and goes on from its last finished step. The task's rows at the end equal
-those of a run never stopped.
+those of a run never stopped. A child walk still inside a step when another
+worker takes its run over is refused its next write.
 """
 
 from __future__ import annotations
@@ -16,13 +17,14 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import run_io
 from policy_atlas.api.run_queue import execute_claim
 from policy_atlas.core.schema import capability_run, event_log, runs, worker
-from policy_atlas.runtime import fencing, option_search
+from policy_atlas.runtime import fencing, option_search, stops
+from policy_atlas.runtime import harness as step_harness
 from policy_atlas.runtime import runner as runner_module
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.helpers import delete_task_data
@@ -330,3 +332,191 @@ def test_a_worker_drains_when_a_newer_release_runs_and_takes_runs_again_after_a_
         old.stop()
         with engine.begin() as conn:
             conn.execute(worker.delete().where(worker.c.worker_id == newer))
+
+
+def _until(holds: Any, deadline: float, why: str) -> None:
+    while not holds():
+        assert time.monotonic() < deadline, why
+        time.sleep(0.02)
+
+
+@pytest.mark.usefixtures("quiet_queue")
+def test_a_stop_while_a_walk_waits_in_its_join_hands_the_run_back_before_the_children_end(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID]
+) -> None:
+    """The longlist waits in its join while one option search is held inside a step."""
+    clean_task = _longlist(engine)
+    cleanup.append(clean_task)
+    with monkeypatch.context() as patched:
+        drive(engine, clean_task, _runner_backends(), patched)
+    expected_rows = _rows(engine, clean_task)
+    expected_walks = walk_statuses(engine, clean_task)
+
+    task_id = _longlist(engine)
+    cleanup.append(task_id)
+    deadline = time.monotonic() + 300
+    held_child: list[uuid.UUID] = []
+    child_in_step, release_child, in_join = threading.Event(), threading.Event(), threading.Event()
+    harness, join_look = step_harness.run_harness, stops.join_look
+
+    def run_harness(*args: Any, **kwargs: Any) -> Any:
+        walk_id = args[0].capability_run_id
+        if kwargs["config"].component == "acquire" and not held_child:
+            with engine.connect() as conn:
+                parent = conn.execute(
+                    select(capability_run.c.parent_capability_run_id).where(
+                        capability_run.c.capability_run_id == walk_id
+                    )
+                ).scalar_one()
+            if parent is not None:
+                held_child.append(walk_id)
+                child_in_step.set()
+                assert release_child.wait(timeout=120)
+        return harness(*args, **kwargs)
+
+    def look(*args: Any, **kwargs: Any) -> Any:
+        if child_in_step.is_set():
+            in_join.set()
+        return join_look(*args, **kwargs)
+
+    def root() -> Any:
+        with engine.connect() as conn:
+            return conn.execute(
+                select(capability_run.c.status, capability_run.c.stop_reason).where(
+                    capability_run.c.task_id == task_id,
+                    capability_run.c.parent_capability_run_id.is_(None),
+                )
+            ).one()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(run_io, "ParkIO", runner_module.NullIO)
+        patched.setattr(runner_module, "run_harness", run_harness)
+        patched.setattr(stops, "join_look", look)
+        first = _worker(engine)
+        children = _children_of(first, patched)
+        assert first.scan()
+        assert in_join.wait(timeout=120), "the walk never waited in its join"
+        stopped = threading.Event()
+
+        def stop() -> None:
+            first.shutdown(step_end_s=120.0)
+            stopped.set()
+
+        threading.Thread(target=stop, daemon=True).start()
+        try:
+            _until(lambda: root().status == "queued", deadline, "the run was not handed back")
+            # Handed back at the join's next look: the held child is still inside its step.
+            assert tuple(root()) == ("queued", "deploy")
+            with engine.connect() as conn:
+                child_status = conn.execute(
+                    select(capability_run.c.status).where(
+                        capability_run.c.capability_run_id == held_child[0]
+                    )
+                ).scalar_one()
+            assert child_status == "running" and not release_child.is_set()
+        finally:
+            release_child.set()
+        assert stopped.wait(timeout=120), "the stop did not end"
+        _until(lambda: not children["n"], deadline, "a child of the stopped worker still runs")
+
+        second = _worker(engine)
+        try:
+            _run_to_end(second, deadline)
+        finally:
+            second.stop()
+
+    assert walk_statuses(engine, task_id) == expected_walks
+    assert _rows(engine, task_id) == expected_rows
+
+
+@pytest.mark.usefixtures("quiet_queue")
+def test_a_running_child_walk_whose_run_was_taken_over_is_refused_its_next_write(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID]
+) -> None:
+    """An option search is held inside a step while the run's fence number is raised."""
+    task_id = _longlist(engine)
+    cleanup.append(task_id)
+    held_child: list[uuid.UUID] = []
+    ended: dict[str, BaseException | None] = {}
+    child_in_step, release_child, child_ended = (threading.Event() for _ in range(3))
+    harness, run_child = step_harness.run_harness, option_search._run_child
+
+    def run_harness(*args: Any, **kwargs: Any) -> Any:
+        walk_id = args[0].capability_run_id
+        if kwargs["config"].component == "acquire" and not held_child:
+            with engine.connect() as conn:
+                parent = conn.execute(
+                    select(capability_run.c.parent_capability_run_id).where(
+                        capability_run.c.capability_run_id == walk_id
+                    )
+                ).scalar_one()
+            if parent is not None:
+                held_child.append(walk_id)
+                child_in_step.set()
+                assert release_child.wait(timeout=120)
+        return harness(*args, **kwargs)
+
+    def child(*args: Any, **kwargs: Any) -> None:
+        try:
+            run_child(*args, **kwargs)
+        except BaseException as exc:
+            ended.setdefault(str(kwargs["capability_run_id"]), exc)
+            raise
+        finally:
+            ended.setdefault(str(kwargs["capability_run_id"]), None)
+            if held_child and kwargs["capability_run_id"] == held_child[0]:
+                child_ended.set()
+
+    def child_rows() -> tuple[str, list[tuple[Any, ...]], int]:
+        walk_id = held_child[0]
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(capability_run.c.status).where(
+                    capability_run.c.capability_run_id == walk_id
+                )
+            ).scalar_one()
+            attempts = [
+                tuple(row)
+                for row in conn.execute(
+                    select(runs.c.run_id, runs.c.status, runs.c.ended_at)
+                    .where(runs.c.capability_run_id == walk_id)
+                    .order_by(runs.c.run_id)
+                )
+            ]
+            written = conn.execute(
+                select(event_log.c.event_id).where(
+                    event_log.c.run_id.in_(
+                        select(runs.c.run_id).where(runs.c.capability_run_id == walk_id)
+                    )
+                )
+            ).all()
+        return str(status), attempts, len(written)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(run_io, "ParkIO", runner_module.NullIO)
+        patched.setattr(runner_module, "run_harness", run_harness)
+        patched.setattr(option_search, "_run_child", child)
+        first = _worker(engine)
+        try:
+            assert first.scan()
+            assert child_in_step.wait(timeout=120), "no option search reached its step"
+            # Another worker takes the run over: the root's fence number moves on.
+            with engine.begin() as conn:
+                conn.execute(
+                    update(capability_run)
+                    .where(
+                        capability_run.c.task_id == task_id,
+                        capability_run.c.parent_capability_run_id.is_(None),
+                    )
+                    .values(fence=capability_run.c.fence + 1)
+                )
+            before = child_rows()
+            assert before[0] == "running"
+            release_child.set()
+            assert child_ended.wait(timeout=120), "the held option search never stopped"
+            assert isinstance(ended[str(held_child[0])], fencing.FenceLost)
+            assert child_rows() == before
+        finally:
+            release_child.set()
+            first.wait_idle(timeout=120)
+            first.stop()

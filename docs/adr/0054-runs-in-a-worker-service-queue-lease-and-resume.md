@@ -129,7 +129,7 @@ owner's rulings). The decisions above stand except where a point below says othe
   worker's heartbeat has lapsed but its walks still work, others can start runs above the
   ceiling until that worker is judged lost (owner ruling; fencing still stops two writers).
 - **Retries after a lost deadlock (decision 5).** A step's end write is tried again on a
-  deadlock or a serialisation conflict (5 tries). Of the item-by-item writes, one (the Theory
+  deadlock or a serialisation conflict (3 tries). Of the item-by-item writes, one (the Theory
   of change figures save) is tried again (3 tries); the other 21 are not, because their form
   cannot repeat its body, and the step-opening write has no retry. A lost deadlock there
   fails the step, and the step's own rerun repeats it (owner ruling; the rest is deferred).

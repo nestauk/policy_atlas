@@ -95,9 +95,9 @@ def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 @pytest.mark.parametrize(
     ("error", "tries"),
     [
-        (psycopg.errors.DeadlockDetected(), fencing.CONFLICT_TRIES),
-        (psycopg.errors.SerializationFailure(), fencing.CONFLICT_TRIES),
-        (psycopg.errors.LockNotAvailable(), fencing.LOCK_TIMEOUT_TRIES),
+        (psycopg.errors.DeadlockDetected(), 3),
+        (psycopg.errors.SerializationFailure(), 3),
+        (psycopg.errors.LockNotAvailable(), 3),
     ],
 )
 def test_a_conflict_is_tried_again_after_a_short_pause_and_no_more_than_its_tries(

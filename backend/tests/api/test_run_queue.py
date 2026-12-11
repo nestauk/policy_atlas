@@ -7,30 +7,38 @@ interrupted (resume off) by the claim, never by a process start.
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from collections.abc import Iterator
-from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from fastapi import Request
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 from structlog.testing import capture_logs
 
-from policy_atlas.api.deps import get_settings
 from policy_atlas.api.routers import runs as runs_router
-from policy_atlas.api.run_queue import RunRefused, execute_claim, queue_run
+from policy_atlas.api.run_queue import RunRefused, check_user_capacity, execute_claim, queue_run
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import capability_run, deploy_state, event_log, worker
 from policy_atlas.runtime import capability_registry, option_search, runner
+from policy_atlas.runtime.process import WalkRuntime, build_worker
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
-from tests.helpers import delete_task_data, now, run_queued, seed_run, seed_scope, seed_walk
+from tests.helpers import (
+    a_session_waits_on_a_lock,
+    delete_task_data,
+    now,
+    run_queued,
+    seed_run,
+    seed_scope,
+    seed_walk,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -72,10 +80,6 @@ def stub_walk(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
     monkeypatch.setattr(option_search, "walk_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(runner, "run_plan", walk)
     return walked
-
-
-def _service_mode(request: Request) -> Settings:
-    return replace(cast(Settings, request.app.state.settings), worker_mode="service")
 
 
 def _task_with_plan(engine: Engine, owner: str) -> uuid.UUID:
@@ -226,33 +230,22 @@ def test_while_deploys_hold_claims_a_waiting_run_says_deploy(
 def test_in_service_mode_the_api_runs_no_walk_and_a_worker_does(
     engine: Engine, tmp_path: Path, stub_walk: list[uuid.UUID]
 ) -> None:
-    with tenancy_client(tmp_path, count=1, overrides={get_settings: _service_mode}) as (
-        client,
-        (a,),
-    ):
+    with tenancy_client(tmp_path, count=1, worker_mode="service") as (client, (a,)):
         task_id = _task_with_plan(engine, a.user_id)
-        # The lifespan read the app's own settings; build its service-mode twin.
-        api_worker = Worker(
-            engine,
-            WorkerConfig(cap=2, ceiling=2),
-            execute=lambda _w, _c: None,
-            kind="api",
-            runs_walks=False,
-            heartbeat_engine=engine,
-        )
-        _app_worker(client).stop()
-        api_worker.register()
+        settings = cast(Settings, cast(Any, client.app).state.settings)
         try:
             answer = _start(client, a.headers, task_id)
             walk_id = uuid.UUID(answer.json()["capability_run_id"])
             assert answer.json()["waiting_reason"] == "no_worker"
-            assert api_worker.scan() == []
-            assert _row(engine, walk_id)["status"] == "queued"
-            separate = Worker(
-                engine,
-                WorkerConfig(cap=2, ceiling=2),
-                execute=lambda w, c: execute_claim(w, c, backends=None, run_resume=False),
-                heartbeat_engine=engine,
+            # The worker the app's own start-up built takes nothing.
+            assert _app_worker(client).scan() == []
+            stored = _row(engine, walk_id)
+            assert (stored["status"], stored["claimed_by"]) == ("queued", None)
+            separate = build_worker(
+                WalkRuntime(engine, cast(Any, None), threading.Event()),
+                settings,
+                kind="worker",
+                runs_walks=True,
             )
             separate.register()
             try:
@@ -262,7 +255,6 @@ def test_in_service_mode_the_api_runs_no_walk_and_a_worker_does(
             assert stub_walk == [walk_id]
             assert _row(engine, walk_id)["claimed_by"] == separate.worker_id
         finally:
-            api_worker.stop()
             with engine.begin() as conn:
                 delete_task_data(conn, task_id)
 
@@ -559,3 +551,51 @@ def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
         taker.stop()
         with engine.begin() as conn:
             delete_task_data(conn, task_id)
+
+
+def test_two_starts_by_one_person_one_place_below_their_limit_admit_exactly_one(
+    engine: Engine,
+) -> None:
+    """The count and the insert share one transaction: the second start waits, then counts."""
+    owner = f"owner-{uuid.uuid4()}"
+    with seeded(engine) as conn:
+        busy = make_task(conn, owner_user_id=owner)
+        seed_walk(conn, busy, capability="evidence_search", status="running")
+        first_task, second_task = (make_task(conn, owner_user_id=owner) for _ in range(2))
+    outcome: dict[str, str] = {}
+
+    def second_start() -> None:
+        with engine.begin() as conn:
+            try:
+                check_user_capacity(conn, owner_user_id=owner, cap=2)
+            except RunRefused as refused:
+                outcome["second"] = refused.reason
+                return
+            seed_walk(conn, second_task, capability="evidence_search", status="queued")
+            outcome["second"] = "accepted"
+
+    try:
+        with engine.connect() as first, first.begin():
+            check_user_capacity(first, owner_user_id=owner, cap=2)
+            seed_walk(first, first_task, capability="evidence_search", status="queued")
+            racer = threading.Thread(target=second_start, daemon=True)
+            racer.start()
+            deadline = time.monotonic() + 30
+            while not a_session_waits_on_a_lock(engine):
+                assert time.monotonic() < deadline, "the second start never waited"
+                time.sleep(0.02)
+            assert "second" not in outcome
+        racer.join(timeout=30)
+        assert outcome == {"second": "user_capacity"}
+        with engine.connect() as conn:
+            held = conn.execute(
+                select(capability_run.c.task_id).where(
+                    capability_run.c.task_id.in_((busy, first_task, second_task)),
+                    capability_run.c.status.in_(("queued", "running")),
+                )
+            ).scalars().all()
+        assert sorted(map(str, held)) == sorted(map(str, (busy, first_task)))
+    finally:
+        with engine.begin() as conn:
+            for each in (busy, first_task, second_task):
+                delete_task_data(conn, each)

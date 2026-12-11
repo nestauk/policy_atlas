@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import update
@@ -235,3 +235,63 @@ def test_a_walk_pool_publishes_each_walks_wait_and_the_walks_running(
     }
     assert published["pool.wait_seconds"]["Step"] == "assess"
     assert (published["pool.held"]["Step"], published["pool.held"]["pool.held"]) == ("assess", 1)
+
+
+@pytest.mark.usefixtures("emf_on")
+def test_a_throttled_then_answered_model_call_publishes_its_calls_error_throttle_and_retry(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import httpx
+    import openai
+
+    from policy_atlas.core import tracing
+
+    request = httpx.Request("POST", "https://api.example.test/v1/responses")
+    throttled = httpx.Response(429, request=request)
+    answers: list[Any] = [
+        openai.RateLimitError("slow down", response=throttled, body=None),
+        "an answer",
+    ]
+
+    def call() -> Any:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    tracing.traced_attempts(
+        None, name="screen:call", step="screen_abstract", call=call, sleep=lambda _s: None
+    )
+
+    counted: dict[str, list[tuple[str, str, float]]] = {}
+    for line in _lines(capsys.readouterr().out):
+        name = next(iter(_directive(line)["Metrics"]))["Name"]
+        if name in ("provider.calls", "provider.errors", "provider.throttles", "provider.retries"):
+            counted.setdefault(name, []).append((line["Provider"], line["Step"], line[name]))
+    assert counted == {
+        "provider.calls": [("model", "screen_abstract", 1.0)] * 2,
+        "provider.errors": [("model", "screen_abstract", 1.0)],
+        "provider.throttles": [("model", "screen_abstract", 1.0)],
+        "provider.retries": [("model", "screen_abstract", 1.0)],
+    }
+
+
+@pytest.mark.usefixtures("emf_on")
+def test_the_token_guard_publishes_the_days_weighted_tokens_and_their_age(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from policy_atlas.core import limits, token_day
+
+    limits.install(limits.Limits(token_day_cap=1000))
+    monkeypatch.setattr(token_day, "read_today", lambda _conn: (420, 35.0))
+    try:
+        assert token_day.guard_open(cast(Any, None))
+    finally:
+        limits.install(limits.Limits())
+
+    published = {
+        next(iter(_directive(line)["Metrics"]))["Name"]: line
+        for line in _lines(capsys.readouterr().out)
+    }
+    assert published["WeightedTokensDay"]["WeightedTokensDay"] == 420
+    assert published["TokenDayAgeSeconds"]["TokenDayAgeSeconds"] == 35.0

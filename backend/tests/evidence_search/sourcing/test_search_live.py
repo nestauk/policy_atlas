@@ -8,6 +8,7 @@ monkeypatched to a recorder), no RNG.
 """
 
 import json
+import random
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -527,6 +528,31 @@ def test_a_throttled_search_keeps_trying_for_90_seconds_then_fails(
     assert sleeps == [2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
     assert sum(sleeps) == tracing.THROTTLE_BUDGET_S
     assert calls["n"] == len(sleeps) + 1
+
+
+def test_two_throttled_searches_of_one_provider_wait_different_times_for_90_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Full jitter: each wait is drawn below its ceiling, so two searches do not retry in step."""
+    monkeypatch.setattr(search_live, "_random", random.Random(7).random)
+    sleeps = _sleep_recorder(monkeypatch)
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        raise _status_error(429)
+
+    waits: list[list[float]] = []
+    for _search in range(2):
+        start = len(sleeps)
+        with pytest.raises(SearchTransportError):
+            OpenAlexLiveBackend("KEY", fetch=fetch).search("policy", max_results=1)
+        waits.append(sleeps[start:])
+
+    first, second = waits
+    assert first != second
+    # The recorded sleeps hold the pacing gaps too, so each wait is read against the cap only.
+    for each in waits:
+        assert all(0 <= wait <= tracing.THROTTLE_WAIT_CAP_S for wait in each)
+        assert sum(each) >= tracing.THROTTLE_BUDGET_S
 
 
 def test_a_throttled_search_obeys_retry_after_up_to_30_seconds(

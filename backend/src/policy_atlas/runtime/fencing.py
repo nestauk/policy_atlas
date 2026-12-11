@@ -159,7 +159,7 @@ _LOCK_TIMEOUT_STATE = "55P03"
 _UNREACHABLE_STATES = frozenset({"57P01", "57P02", "57P03", "53300", "25P03"})
 
 #: Tries of a write that loses a conflict (it runs again almost at once).
-CONFLICT_TRIES = 5
+CONFLICT_TRIES = 3
 #: Tries of a write whose statement waited ``lock_timeout`` (60 s for a walk) for a lock.
 LOCK_TIMEOUT_TRIES = 3
 #: The longest random pause, in seconds, before the second try after a

@@ -18,6 +18,10 @@ What it cannot prove: how the release before's browser code acts on a frame it
 does not know or on ``queued`` (that is its own code, read and tested in the
 frontend lane: an unknown status shows as "in progress"); and shapes outside
 the run and event-stream ones.
+
+The start routes are compared as schemas: ``start-routes-before.json`` holds
+each start route's success code and answer schema from the release before,
+with its references written out.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from policy_atlas.api.contract.sse import (
     RunStatusFrame,
     StageRestartedFrame,
 )
+from policy_atlas.api.export_openapi import build_openapi_schema
 from policy_atlas.api.routers.sse import _frames_for_row
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "release_before"
@@ -185,3 +190,65 @@ def test_the_mapper_sends_nothing_for_an_event_type_it_does_not_know(engine: Eng
             all_events=[],
         )
     assert frames == []
+
+
+def _resolved(schema: Any, components: dict[str, Any]) -> Any:
+    if isinstance(schema, dict):
+        if "$ref" in schema:
+            return _resolved(components[schema["$ref"].rsplit("/", 1)[1]], components)
+        return {key: _resolved(value, components) for key, value in schema.items()}
+    if isinstance(schema, list):
+        return [_resolved(item, components) for item in schema]
+    return schema
+
+
+def _still_read(old: dict[str, Any], new: dict[str, Any], path: str) -> list[str]:
+    """Where ``new`` drops or changes what ``old`` promised; new fields and values are allowed."""
+    for key in ("anyOf", "oneOf"):
+        if key in old:
+            options = new.get(key, [new])
+            return [
+                f"{path}: an old {key} branch is gone"
+                for branch in old[key]
+                if all(_still_read(branch, option, path) for option in options)
+            ]
+    problems = [
+        f"{path}: {key} {old[key]!r} became {new.get(key)!r}"
+        for key in ("type", "const", "format")
+        if key in old and old[key] != new.get(key)
+    ]
+    problems += [
+        f"{path}: value {value!r} is gone"
+        for value in old.get("enum", [])
+        if value not in new.get("enum", [value])
+    ]
+    problems += [
+        f"{path}.{name}: no longer required"
+        for name in old.get("required", [])
+        if name not in new.get("required", [])
+    ]
+    for name, field in old.get("properties", {}).items():
+        if name not in new.get("properties", {}):
+            problems.append(f"{path}.{name}: missing")
+        else:
+            problems += _still_read(field, new["properties"][name], f"{path}.{name}")
+    for key in ("items", "additionalProperties"):
+        if isinstance(old.get(key), dict):
+            problems += _still_read(old[key], new.get(key) or {}, f"{path}[{key}]")
+    return problems
+
+
+def test_each_start_route_answers_with_the_code_and_body_of_the_release_before() -> None:
+    before = json.loads((_FIXTURES / "start-routes-before.json").read_text())
+    document = build_openapi_schema()
+    problems: list[str] = []
+    for route, old in before.items():
+        responses = document["paths"][route]["post"]["responses"]
+        code = next(int(code) for code in responses if code.startswith("2"))
+        if code != old["code"]:
+            problems.append(f"{route}: answers {code}, not {old['code']}")
+            continue
+        schema = responses[str(code)]["content"]["application/json"]["schema"]
+        new = _resolved(schema, document["components"]["schemas"])
+        problems += _still_read(old["schema"], new, route)
+    assert problems == []
