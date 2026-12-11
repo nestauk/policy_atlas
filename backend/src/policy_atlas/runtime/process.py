@@ -1,14 +1,14 @@
-"""What one process needs to run walks, built once at start.
+"""What one process needs to run walks, built once at start and closed once at the stop.
 
 The API builds it in its lifespan; a separate worker process builds the same
 thing at its start. Building it also puts the settings that shape every walk
 in force for the process: the shared limits and the event notice switch.
+:meth:`WalkRuntime.close` undoes the start in reverse order.
 """
 
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from dataclasses import dataclass
 
@@ -18,7 +18,8 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import runner_backends_for
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import db, events, limits, tick_store
+from policy_atlas.core import db, events, limits, otel, posthog_ai, tick_store, tracing
+from policy_atlas.core.posthog_logs import flush_posthog_logs
 from policy_atlas.runtime import fencing
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.task_protection import TaskProtection
@@ -41,10 +42,37 @@ class WalkRuntime:
         engine: The database engine (its pool of connections).
         backends: The model, search and fetch backends, built once and shared by
             the walks this process starts itself.
+        stop_refresh: Set to stop the thread that refreshes the limit shares.
+        refresh: That thread, when this process runs one.
     """
 
     engine: Engine
     backends: RunnerBackends
+    stop_refresh: threading.Event
+    refresh: threading.Thread | None = None
+
+    def close(self) -> None:
+        """Stop what :func:`build_runtime` started, in reverse order.
+
+        Call after the worker has stopped. Stops the share-refresh thread, then
+        the tick writer after a last pass (the last progress lines reach the
+        database), then sends the traces and the product analytics still
+        waiting (the trace flush within :data:`otel.SHUTDOWN_FLUSH_S`), and
+        last closes the database connections.
+        """
+        self.stop_refresh.set()
+        if self.refresh is not None:
+            self.refresh.join(timeout=5.0)
+        tick_store.stop()
+        langfuse_client = tracing.get_langfuse()
+        if langfuse_client is not None:
+            # A detached chat thread mid-turn at the stop can still lose its
+            # last spans; accepted.
+            langfuse_client.shutdown()
+        otel.shutdown(otel.SHUTDOWN_FLUSH_S)
+        posthog_ai.flush()
+        flush_posthog_logs()
+        self.engine.dispose()
 
 
 def build_runtime(settings: Settings) -> WalkRuntime:
@@ -54,8 +82,8 @@ def build_runtime(settings: Settings) -> WalkRuntime:
         settings: The process's settings, already read and checked at start.
 
     Returns:
-        The engine and the backends. The caller disposes of the engine when
-        the process stops.
+        The engine and the backends. The caller calls
+        :meth:`WalkRuntime.close` when the process stops.
     """
     limits.install(settings.limits)
     events.configure(notify=settings.events_notify)
@@ -79,11 +107,20 @@ def build_runtime(settings: Settings) -> WalkRuntime:
     tick_store.install(
         settings.database_url, notify=settings.events_notify, start=settings.worker_loop
     )
-    if settings.worker_loop:
+    stop_refresh = threading.Event()
+    refresh = (
         _start_share_refresh(
-            engine, every_s=settings.heartbeat_seconds, lease_s=settings.lease_seconds
+            engine,
+            every_s=settings.heartbeat_seconds,
+            lease_s=settings.lease_seconds,
+            stop=stop_refresh,
         )
-    return WalkRuntime(engine=engine, backends=backends)
+        if settings.worker_loop
+        else None
+    )
+    return WalkRuntime(
+        engine=engine, backends=backends, stop_refresh=stop_refresh, refresh=refresh
+    )
 
 
 def build_worker(
@@ -141,12 +178,14 @@ def refresh_shares(engine: Engine, *, lease_s: float) -> int:
     return live
 
 
-def _start_share_refresh(engine: Engine, *, every_s: float, lease_s: float) -> None:
-    """Refresh the shares and publish the queue's load, on a timer that lives with the process."""
+def _start_share_refresh(
+    engine: Engine, *, every_s: float, lease_s: float, stop: threading.Event
+) -> threading.Thread:
+    """Refresh the shares and publish the queue's load on a timer, until ``stop`` is set."""
     from policy_atlas.api import run_queue
 
     def loop() -> None:
-        while True:
+        while not stop.is_set():
             try:
                 refresh_shares(engine, lease_s=lease_s)
             except Exception as exc:  # noqa: BLE001 - the last count stands until the next
@@ -155,6 +194,8 @@ def _start_share_refresh(engine: Engine, *, every_s: float, lease_s: float) -> N
                 run_queue.publish_load(engine, lease_s=lease_s)
             except Exception as exc:  # noqa: BLE001 - the next tick publishes again
                 log.warning("metrics.load_failed", error=type(exc).__name__)
-            time.sleep(every_s)
+            stop.wait(every_s)
 
-    threading.Thread(target=loop, name="policy-atlas-shares", daemon=True).start()
+    thread = threading.Thread(target=loop, name="policy-atlas-shares", daemon=True)
+    thread.start()
+    return thread

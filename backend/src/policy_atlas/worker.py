@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     otel.configure()
     # Imported here: the health check needs none of the walk machinery.
-    from policy_atlas.core import posthog_ai, tracing
+    from policy_atlas.core import posthog_ai
     from policy_atlas.runtime.process import build_runtime, build_worker
 
     settings = load_worker_settings()
@@ -108,12 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     # The runs it holds stop at their step end and go back to the queue; one
     # still in its step after the wait is taken over by another worker.
     worker.shutdown()
-    langfuse_client = tracing.get_langfuse()
-    if langfuse_client is not None:
-        langfuse_client.shutdown()
-    otel.shutdown(otel.SHUTDOWN_FLUSH_S)
-    posthog_ai.flush()
-    runtime.engine.dispose()
+    runtime.close()
     return 0
 
 

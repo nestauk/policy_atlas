@@ -323,6 +323,15 @@ def install(database_url: Any, *, notify: bool, start: bool = True) -> TickWrite
         return _writer
 
 
+def stop() -> None:
+    """Stop this process's writer after a last pass, and forget it (the process stops)."""
+    global _writer
+    with _writer_lock:
+        writer, _writer = _writer, None
+    if writer is not None:
+        writer.stop()
+
+
 def flush() -> None:
     """Write what changed now, with this process's writer (tests call this)."""
     if _writer is not None:

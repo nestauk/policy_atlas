@@ -45,7 +45,6 @@ from policy_atlas.core import db, otel, posthog_ai, tracing
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.core.posthog_logs import (
     configure_posthog_log_exporter,
-    flush_posthog_logs,
     log_api_ready,
     log_api_stopping,
 )
@@ -732,7 +731,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         # Built once at boot so a bad Langfuse configuration fails the start,
         # not the first traced request. Per-request get_langfuse() calls return
         # this same client (the SDK keeps one client per public key).
-        langfuse_client = tracing.get_langfuse()
+        tracing.get_langfuse()
         app.state.engine = engine
         from policy_atlas.api import model_jobs
 
@@ -795,15 +794,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             waited = time.monotonic() - signalled[0] if signalled else 0.0
             worker.shutdown(step_end_s=max(0.0, STOP_SIGNAL_STEP_END_S - waited))
             http_client.close()
-            if langfuse_client is not None:
-                # Drains the span queue inside the ECS 10 s stop window.
-                # ponytail: a detached chat thread mid-turn at shutdown can
-                # still lose its tail spans; accepted.
-                langfuse_client.shutdown()
-            otel.shutdown(otel.SHUTDOWN_FLUSH_S)
-            posthog_ai.flush()
-            flush_posthog_logs()
-            engine.dispose()
+            runtime.close()
 
     return lifespan
 
