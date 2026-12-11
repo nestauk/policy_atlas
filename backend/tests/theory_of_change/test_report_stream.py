@@ -343,7 +343,7 @@ def test_the_stream_usage_is_recorded(hub: TickHub) -> None:
 
 
 def report_stream_usage() -> Any:
-    return TokenUsage(prompt=11, completion=7, total=18)
+    return TokenUsage(input=11, output=7, total=18)
 
 
 # --- A12: the streamed request and payload equal today's ------------------------------
@@ -374,7 +374,7 @@ def test_the_streamed_request_is_todays_request_streamed(
     streamed, usage = backend.report_stream(**INPUTS, on_text=pieces.append, first_content_s=None)
     assert streamed == parsed == RESPONSE
     assert "".join(pieces) == RESPONSE.model_dump_json()
-    assert usage is not None and usage.completion == 40
+    assert usage is not None and usage.output == 40
     # No option asks for usage: the Responses endpoint always sends it on its last event.
     [streamed_request] = stream_calls
     assert "stream_options" not in streamed_request

@@ -254,7 +254,7 @@ def test_stub_section_turn_default_tool_ordering_is_gated() -> None:
 
 
 #: The token usage ``tool_call_response`` and ``text_stream_events`` report by default.
-_DEFAULT_USAGE = TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+_DEFAULT_USAGE = TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
 
 
 def _backend_with_fake_client(tool_calls: list[tuple[str, str]]) -> OpenAISynthesisBackend:
@@ -1014,7 +1014,7 @@ def test_section_emit_stream_turn_matches_the_forced_tool_parse(
     assert [claim.text for claim in claims.claims] == ["next"]
     # The usage comes from the final event.
     assert usage is not None
-    assert (usage.prompt, usage.completion, usage.total) == (120, 40, 160)
+    assert (usage.input, usage.output, usage.total) == (120, 40, 160)
 
 
 def test_section_emit_stream_records_one_generation(
@@ -1099,7 +1099,7 @@ def test_section_emit_stream_cut_off_counts_its_tokens_with_the_fallbacks(
     events = text_stream_events(pieces, ending="incomplete", usage=_STREAM_USAGE)
     backend = _streaming_backend(FakeResponsesClient(events))
     fallback_turn: SectionTurn = {"tool_calls": [], "claims": None}
-    fallback_usage = TokenUsage(prompt=1, completion=2, total=3)
+    fallback_usage = TokenUsage(input=1, output=2, total=3)
     monkeypatch.setattr(
         backend, "section_turn", lambda *_args, **_kwargs: (fallback_turn, fallback_usage)
     )
@@ -1109,7 +1109,7 @@ def test_section_emit_stream_cut_off_counts_its_tokens_with_the_fallbacks(
 
     assert turn is fallback_turn
     assert usage is not None
-    assert (usage.prompt, usage.completion, usage.total) == (121, 42, 163)
+    assert (usage.input, usage.output, usage.total) == (121, 42, 163)
     [logged] = [e for e in logs if e["event"] == "synthesis.section_emit_stream.usage"]
     assert logged["total_tokens"] == 160
 

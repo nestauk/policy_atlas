@@ -484,7 +484,7 @@ def test_annotator_marks_persisted_run_scoped(conn: Connection) -> None:
     scope_id = seed_scope(conn, task_id)
     _, _cid, findings = _seed_two_finding_doc(conn, task_id, sel_run, scope_id)
     annotator = _ScriptedAnnotator(
-        priority_subjects={"coaching"}, usage=TokenUsage(prompt=4, completion=2, total=6, cached=0)
+        priority_subjects={"coaching"}, usage=TokenUsage(input=4, output=2, total=6, cached=0)
     )
 
     summary, run_id = _run(

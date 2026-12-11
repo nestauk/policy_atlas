@@ -488,7 +488,7 @@ class _PricedReads(StubReadsBackend):
 
     def first_read(self, messages: list[EasyInputMessageParam]) -> Any:
         wire, _ = super().first_read(messages)
-        return wire, TokenUsage(prompt=100, completion=10, total=110)
+        return wire, TokenUsage(input=100, output=10, total=110)
 
 
 def _landing_walk(engine: Engine, n: int) -> tuple[uuid.UUID, Any, list[uuid.UUID]]:

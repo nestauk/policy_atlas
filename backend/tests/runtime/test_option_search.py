@@ -1065,7 +1065,7 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
                 break
             time.sleep(0.05)
         assert peak == width
-        assert walk_pool.option_search_pool()._max_workers == width
+        assert walk_pool.option_search_pool().width == width
     finally:
         _cleanup(engine, task_id)
 

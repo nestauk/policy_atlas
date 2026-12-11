@@ -43,7 +43,7 @@ from tests.helpers import (
 )
 
 _USAGE = response_usage(input_tokens=11, output_tokens=7, cached=4, cache_write=2, reasoning=3)
-_TOKENS = TokenUsage(prompt=11, completion=7, total=18, cached=4, cache_write=2, reasoning=3)
+_TOKENS = TokenUsage(input=11, output=7, total=18, cached=4, cache_write=2, reasoning=3)
 _PARAMETERS = {"type": "object", "properties": {"q": {"type": "string"}}}
 _TOOLS = [
     {
@@ -188,7 +188,7 @@ def test_parse_structured_sends_the_class_schema_and_parses_the_answer_text() ->
     )
 
     assert parsed == _Answer(text="hi")
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
     text_format = sent[0]["text"]["format"]
     assert (text_format["type"], text_format["name"], text_format["strict"]) == (
         "json_schema",
