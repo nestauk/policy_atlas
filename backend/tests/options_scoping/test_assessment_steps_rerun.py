@@ -329,3 +329,20 @@ def test_an_assessment_step_cut_before_its_end_runs_again_to_the_rows_of_a_run_n
     # Work saved before the cut is not asked for again.
     expected = calls if component in _SAVED_BEFORE_THE_END else 2 * calls
     assert sum(backend.calls.values()) == expected
+
+
+@pytest.mark.slow
+def test_option_analysts_cut_after_its_first_paper_was_saved_asks_only_for_the_others_again(
+    assessments: Callable[..., Assessment],
+) -> None:
+    rows, calls = _clean(assessments, "option_analysts")
+    built = assessments("option_analysts")
+    _, cutting = _backends()
+    with cut_at(analysts_module, "store_paper", after=1), pytest.raises(Cut):
+        _run(built, "option_analysts", cutting)
+    rerun, backends = _backends()
+    assert _run(built, "option_analysts", backends).status == "succeeded"
+    assert built.rows() == rows
+    # One call for each paper: the rerun asks for every paper but the one saved.
+    assert calls > 1
+    assert sum(rerun.calls.values()) == calls - 1
