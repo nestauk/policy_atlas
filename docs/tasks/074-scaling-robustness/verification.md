@@ -35,10 +35,10 @@ A fresh conversation can go on from this table. One row for each phase of plan �
 | Slow tests made lighter, on the owner's word (11 December) | Done in four areas and joined (92a56577, 98a56a2c, 56c17e30, 67687874); a `slow` marker, and `make test-fast` runs `-m "not slow"` with the ingest file back in (f1786c5b, 9341139c) | `task/074-ta` (7 commits), `-tb` (4), `-tc` (6), `-td` (3); no product code changed; 5 tests deleted, each with a named test shown to fail for the same fault; every lightened test but one proven by breaking its rule | **Measured alone on the machine (load 22 to 64):** fast suite 14 min 46 s (6,276 passed, 2 failed); full backend suite 18 min 17 s (6,289 passed, 1 failed); the full suite took 35 min 16 s before, under heavy load, and 25 min 40 s at the last fairly quiet run. With `--dist loadfile` the fast suite ran 11 min 52 s but 25 tests failed and 5 errored (tests of one file disturb each other on one worker): not adopted | **Three failures to examine, each in one run only:** `test_a_run_whose_worker_is_told_to_stop_goes_back_whole…[longlist-True]`, `test_an_option_walk_past_its_time_limit_stops_before_its_next_step`, `test_the_reply_label_reaches_the_caller_before_any_text`. The fast suite is not yet much faster than the full one: its slowest tests are migration round-trips (25 to 38 s) and whole-run tests |
 | Three tests that each failed once, and the lean fast suite (11 December) | Two were product faults, fixed; fast suite 8 min 38 s; **the full suite fails one stream test in each run, cause not yet found** | a5146d21 (the task lock is `FOR NO KEY UPDATE`: two lock holders still exclude each other, a walk's foreign-key checks no longer wait on it), d1dc090c (a parent's cut of a child goes through the retrying write), 0fe649a6 (test), a0ea8cf3, 72b0e64a, c26a5c29, f4373d53 and two more to f5978f26 | Alone on the machine: `make test-fast` 518 s and 522 s, 6,170 passed (was 889 s); `make test` 925 s and 929 s, 6,294 tests with 1 failure in each run: `test_sse_skips_an_ephemeral_message_that_cannot_be_encoded_and_keeps_streaming` (passes alone, with its file, and in both fast runs); mypy and ruff clean | (1) Deploy drain: a child's step-opening write lost a deadlock with the parent's hand-back under the task lock, and was recorded as failed, because step openings are not tried again; this reverses the lead's recommendation on owner item 28 (now fixed at the root). (2) An option past its time limit could get the generic failure reason when the parent's cut lost a deadlock with the child's step end. Fast lane: 44 older migration tests are `slow`, guarded fast by `tests/core/test_migration_head.py` (the newest revision down and up; the database at head equals the schema); 64 cut-and-run-again cases are `slow`, with one end-write and one item-write case kept fast for each matrix, each proven by a break; RSA test keys are made once for each process. Target of 7 min not met. Open: step-opening writes still have no retry (in work) |
 | The stream test that failed in each full run; step openings tried again | Fixed; **both backend suites green alone on the machine** | d65fa2b8 (the live-progress hub), bd77d46f (step openings and a walk's other repeatable writes go through the retrying write) | `make test-fast`: 6,172 passed, 8 min 46 s. `make test`: 6,296 passed, 0 failed, 15 min 11 s. mypy clean on 787 files, ruff clean | The stream failure was a product fault: the hub's sweep (every 10 s) forgot a run that had no stage at that moment (before its first tick, or between two stages), so the run's live progress stopped reaching the tick store without any log line; reproduced by forcing a sweep in that window; fixed by keeping an idle run's memory until the time-to-live; very likely the cause of three other stream time-outs seen under load (not reproduced one by one). Not this cause, still open: `test_streams.py::test_a_new_event_reaches_a_stream_after_its_notice_and_nothing_is_read_between` (a guess: the listener connects after the test's fixed 0.2 s). Not converted to the retrying write: the join's end (its callbacks change Python state), 20 `with io.write()` item writes. Noted, unchanged: a deadlock is classed as "database unreachable" and waited out with a 0.5 to 5 s pause; the share-refresh thread of a process is never stopped |
-| Step 5c, simplify: four read-only reviews (reuse, simplification, efficiency, depth), then fixes | In work. Done: the frontend clean-up (3c2d8509), one retry loop and one run end (e77ee521), the event number at commit (339c579e to 338aeecd). To do: the backend clean-up with the owner's four rulings, a frontend follow-up | see the rows of Review handoff | After the event-number change, alone on the machine but under load from elsewhere (load 30 to 60): `make test-fast` 6,197 passed (641 s); `make test` 6,322 passed, 0 failed (1,095 s), with the six resume parity cases, the deploy-drain tests, both rewritten lock tests and the new stress test passing; mypy clean on 788 files, ruff, prompt-guard, audit-paths clean | The working list of every finding and its status is `research/simplify-findings.md`; the study and decision for the event number are in `research/event-order/` |
-| Step 5c, the backend clean-up with the owner's four rulings | Done but one item (the step signatures) | e528ec6f to f2a65110, 24 commits (`deep-reasoner`) | `make test-fast` 6,197 passed (11 min 46 s at a load of 21); `make test` 6,322 passed, 0 failed (18 min 58 s at a load of 54); mypy clean on 795 files, ruff, prompt-guard, eval-check, audit-paths, drift-check clean; infra 233 passed | Rulings: revision `ad1f84ef6d8b` adds `ix_event_log_run_status` (partial, the run-status event types) and `ix_task_owner`, built without blocking writes; the plan on 350k seeded events goes from a parallel scan (8,171 buffers, 34.6 ms) to index scans (62 buffers, 1.0 ms); laptop figures. The problem report reads the end reason and the stop flag from the run's row; the request rejects those two fields. The tick frame has no `dropped`. The slow timer is 60 s. Not done: steps still accept a plain connection through `as_step_io` (about 89 uses in 44 files; tests only). Skipped: the tick writer's repeated fence check (the finding no longer applied); reading the children's acquired count only on a status change (the "S sources" line would lag). The audit of direct `event_log` queries (by a read-only helper agent; not re-traced by the build agent): no site can miss its own event in production; two can only in the one-connection mode that tests use (`check/judge.py` `_walk_picks`, `check/selecting.py` `_link_candidates`); not fixed |
-| 13 join, simplify, exit | Not started | | | |
-| 14 staging | Not started | | | |
+| Step 5c, simplify: four read-only reviews (reuse, simplification, efficiency, depth), then fixes | Done (see "Simplification"). First: the frontend clean-up (3c2d8509), one retry loop and one run end (e77ee521), the event number at commit (339c579e to 338aeecd). To do: the backend clean-up with the owner's four rulings, a frontend follow-up | see the rows of Review handoff | After the event-number change, alone on the machine but under load from elsewhere (load 30 to 60): `make test-fast` 6,197 passed (641 s); `make test` 6,322 passed, 0 failed (1,095 s), with the six resume parity cases, the deploy-drain tests, both rewritten lock tests and the new stress test passing; mypy clean on 788 files, ruff, prompt-guard, audit-paths clean | The working list of every finding and its status is `research/simplify-findings.md`; the study and decision for the event number are in `research/event-order/` |
+| Step 5c, the backend clean-up with the owner's four rulings | Done; the step signatures followed at the last join (4eb3cb1f) | e528ec6f to f2a65110, 24 commits (`deep-reasoner`) | `make test-fast` 6,197 passed (11 min 46 s at a load of 21); `make test` 6,322 passed, 0 failed (18 min 58 s at a load of 54); mypy clean on 795 files, ruff, prompt-guard, eval-check, audit-paths, drift-check clean; infra 233 passed | Rulings: revision `ad1f84ef6d8b` adds `ix_event_log_run_status` (partial, the run-status event types) and `ix_task_owner`, built without blocking writes; the plan on 350k seeded events goes from a parallel scan (8,171 buffers, 34.6 ms) to index scans (62 buffers, 1.0 ms); laptop figures. The problem report reads the end reason and the stop flag from the run's row; the request rejects those two fields. The tick frame has no `dropped`. The slow timer is 60 s. Not done: steps still accept a plain connection through `as_step_io` (about 89 uses in 44 files; tests only). Skipped: the tick writer's repeated fence check (the finding no longer applied); reading the children's acquired count only on a status change (the "S sources" line would lag). The audit of direct `event_log` queries (by a read-only helper agent; not re-traced by the build agent): no site can miss its own event in production; two can only in the one-connection mode that tests use (`check/judge.py` `_walk_picks`, `check/selecting.py` `_link_candidates`); not fixed |
+| 13 join, simplify, exit | Done but the end-to-end run and the last gap lane (in work, 11 December): simplify done; spec changes applied; exit gate green on feb519ae | feb519ae | `make verify` exit 0: backend 6,417, infra 238, frontend 2,526 | See "Commands run" |
+| 14 staging | Not started: needs the owner at each AWS change | | | |
 
 **Gate map changed by the owner, 10 December.** The plan's map has each lane run full `make verify` before it hands back. From Phase 5b on: each lane gates with the tests of its own area, the type check and lint; the lead runs the full suite once at each join, one run at a time. Full `make verify` stays at phase ends that touch the schema and at the exit. Reason: five lanes that ran the suite together took 40 minutes and more for a 12-minute suite, with false timing failures, one 48-minute hang and one local database crash.
 
@@ -237,7 +237,7 @@ A read-only `deep-reasoner` checked every rubric box against the committed tests
 - **A safety flag on one lane**: the queue lane ran `rm -rf /tmp` by mistake (the system refused it; nothing was lost) and deleted one empty file it had created by error in the main worktree. The lead read that lane's 158 commands and scanned the other three lanes' commands: no AWS command, no push, no stash, no secret file.
 - **For the review**: with one stored draft, the last streamed text of a report section is not shown live when the next section's card arrives in the same tick-writer pass (the finished section still arrives through events).
 
-- **The accepted spec sentences** (`task/074-specs2`, 38c8c20d, `deep-reasoner`, each confirmed against the code before it was written): ticks and the sketch come from the tick store, not process memory, and the tick has no `dropped`; `artefact.section_delta` carries `attempt` and `start`; the chat cap of 4 in flight for each task beside 2 for each person; the firewall's 429 `rate_limited`; one Deprecations entry dated 2026-12-11 (removals, the routes that now answer 202 with a job id, additions); the full-text stage runs outside the process that walks the run; the rows for the newest frames and the note route's 202. `make okf-validate`: 217 concepts, 0 violations. **One proposal left for the owner, not edited:** the error envelope's code list lacks 429 `stream_limit`.
+- **The accepted spec sentences** (`task/074-specs2`, 38c8c20d, `deep-reasoner`, each confirmed against the code before it was written): ticks and the sketch come from the tick store, not process memory, and the tick has no `dropped`; `artefact.section_delta` carries `attempt` and `start`; the chat cap of 4 in flight for each task beside 2 for each person; the firewall's 429 `rate_limited`; one Deprecations entry dated 2026-12-11 (removals, the routes that now answer 202 with a job id, additions); the full-text stage runs outside the process that walks the run; the rows for the newest frames and the note route's 202. `make okf-validate`: 217 concepts, 0 violations. One proposal came back from that lane: the error envelope's code list lacked 429 `stream_limit`. The owner accepted it the same day ("Yeah, go ahead") and the lead applied it (738847bd).
 
 - **The owner's second and third rounds, as built (11 December):**
   - Fair turns on the three child-walk pools (`task/074-f1`, c53a07aa, `deep-reasoner`): the three pools are one class (`runtime/walk_pool.py`), which now admits children through the existing `FairLimiter`, keyed by task. Two tests over all three pools (`tests/runtime/test_walk_pool_fairness.py`), each shown to fail on the first-come code. **Flagged deviation from plan Decision 6** ("a fan-out holds threads only for calls that hold a slot"): a waiting child now holds an idle thread (no place, no database connection, no model call), and idle threads stay after a burst; the code carries a `shortcut:` comment. Fairness is inside one process, as C5 says. A child submitted with no task bound shares one key (the chat "add" path).
@@ -327,9 +327,180 @@ staging).
 
 ## Diff summary
 
+Against `origin/dev` (b2a24007, fully merged into the branch), from a read-only second evidence pass (`deep-reasoner`, 11 December; command outputs kept in the gitignored `research/evidence-2/raw/`). Minor deviations are flagged under "Flagged deviations" in the review handoff and under the owner's rulings above.
+
+Against `origin/dev` at b2a24007, which is fully merged into `task/074-scaling-robustness`
+(HEAD 43a0758d; the last code commit is feb519ae, the commits after it change the build
+record only). `git diff origin/dev...HEAD` therefore holds only this task's changes. Command
+output: `raw/diff-shortstat-by-area.txt`, `raw/diff-stat-other.txt`, `raw/src-added-deleted.txt`.
+
+#### Size by area
+
+| Area | Files | Lines added | Lines removed |
+|---|---:|---:|---:|
+| `backend/src` | 236 | 22,485 | 9,688 |
+| `backend/tests` | 243 | 31,067 | 4,714 |
+| `frontend/src` | 103 | 6,143 | 1,379 |
+| `infra/` (stacks, config, infra tests, `DEPLOYMENT.md`) | 32 | 3,549 | 301 |
+| `scripts/` | 29 | 2,570 | 603 |
+| `docs/` (task documents, five ADRs, 21 runbooks, four spec files, the specs log) | 39 | 5,493 | 100 |
+| `.github/` | 2 | 6 | 0 |
+| Other (`backend/alembic/env.py` and README, `backend/Dockerfile`, `backend/Makefile`, `backend/pyproject.toml`, `frontend/openapi.json`, `frontend/package.json`, `frontend/pnpm-lock.yaml`, `frontend/vite.config.ts`, migrations) | 31 | 1,930 | 136 |
+| **All** | **715** | **73,243** | **16,921** |
+
+Commits in `origin/dev..HEAD`: 372 (333 ordinary commits and 39 merges: lane joins and two
+merges of `dev`). New backend modules: 32; new frontend modules: 12 (7 of them source, 5
+tests). Eight new migration revisions (two of them merge points); one head, `0e70c4964544`.
+
+#### What changed, by contract group
+
+**A. Runs survive deploys, crashes and scale-down.**
+1. A start no longer runs a walk: every start surface stores a `queued` run with
+   `api/run_queue.py::queue_run`, and a worker (`runtime/worker.py`, started as
+   `python -m policy_atlas.worker` from `worker.py`) claims it. The queue is the
+   `capability_run` table itself.
+2. A worker holds a run through a lease on its own `worker` row (a heartbeat); the shared
+   claim queries are in `core/claims.py`. A claim raises the run's fencing number, and every
+   write transaction of the walk checks it (`runtime/fencing.py`), so a worker whose run was
+   taken over can write nothing more.
+3. A run is rebuilt from what it stored and goes on from its last finished step; a step cut
+   in the middle has its attempt marked `cut` and runs again, and the stream sends
+   `run.resumed` and `stage.restarted`. The walk loop in `runtime/runner.py` was rewritten for
+   this (the largest single change, about 2,400 lines touched).
+4. One stop flag with a reason (`runtime/stops.py`: cancel or deploy) stops a walk at its step
+   end, at a join, or before a claim; one function ends every walk (`api/run_end.py`).
+5. Deploys: each image carries a release number (`RELEASE`, the workflow's run number); a
+   worker that sees a newer release drains and protects itself from scale-in while it holds a
+   run (`runtime/task_protection.py`). `ops/deploy_stop.py` and `ops/deploy_resume.py` run the
+   full-stop deploy; `ops/takeover.py` moves the release before's in-memory work into the
+   queue at the first deploy; migrations hold a database lock so only one runs at a time
+   (`backend/alembic/env.py`), and `scripts/deploy.sh` with `scripts/deploy_path_check.py`
+   picks the rolling or full-stop path from each revision's compatibility marker.
+
+**B. Scaling by adding processes.**
+6. The infrastructure gains a worker service beside the API and ops services, autoscaled on a
+   custom metric (`RunsPerLiveWorker`; the API scales on processor use), and a small stack for
+   the migration task (`infra/infra/policy_atlas_stack.py`, `infra/infra/migrate_stack.py`).
+   Both environments stay in `in_process` mode until the rollout turns the worker service on.
+7. Live updates cross processes: each event write sends a Postgres notice that wakes every
+   API process's streams (`api/streams.py`); live progress ticks are copied to the database
+   (`core/tick_store.py`) so any API process can send them, replacing the in-memory hub's
+   subscriber queues in `core/liveness.py`.
+8. A process's share of each model-call limit follows the number of live workers
+   (`core/limits.py`), with the widest call site of a tier as its floor (ruling A9).
+
+**C. Admission and fairness.**
+9. A person's run cap counts `queued` runs, checked in the same transaction as the insert;
+   the old in-memory reservations and the 409 `capacity` answer are gone; a run waits and its
+   reason shows (`waiting_reason`).
+10. Model calls queue fairly between tasks through `FairLimiter` (`core/limits.py`), and the
+    three child-walk pools admit children through the same fair limiter keyed by task
+    (`runtime/walk_pool.py`).
+11. A token-day guard (`core/token_day.py`) keeps new runs `queued` when the account's daily
+    weighted tokens pass the set share; the scheduled function (`ops/scheduled.py`) reads the
+    account's figure from CloudWatch every five minutes.
+
+**D. Database.**
+12. A step's slow work runs while it holds no database connection: steps take a step frame
+    (`runtime/step_io.py`) with short reads, short item writes and one end write; every step
+    now takes the frame only.
+13. Every new connection sets a connect limit, a lock-wait limit and an idle-in-transaction
+    limit (`core/db.py`); a request that gets no connection or waits too long for a task's
+    lock answers 503 `busy` with `Retry-After` (`api/app.py`); item writes that lose a
+    deadlock run again through one retry loop (`CONFLICT_TRIES = 3`, `runtime/fencing.py`).
+14. Event numbers are taken at commit under a per-task lock taken last (`core/events.py`);
+    advisory locks and their order are in one place (`core/advisory_locks.py`). New indexes
+    serve the findings pages and the user stream, and the task list reads a page in a fixed
+    number of statements.
+
+**E. Providers and tokens.**
+15. One retry rule for model and search calls: a throttle keeps trying for 90 s with growing,
+    differing waits and obeys `Retry-After` up to 30 s; the runner no longer reruns a step for
+    a throttle (`core/tracing.py`, `evidence_search/sourcing/search_live.py`); search providers
+    share one pacer per worker.
+16. Output caps for every model call site live in one table (`core/output_caps.py`); nine
+    sites got lower measured caps, and an answer cut at its cap fails as a cut answer and is
+    counted. Model call sites use the Responses vocabulary (`TokenUsage.input`/`.output`).
+17. The Bedrock key can be made from the task role (`core/bedrock_key.py`, setting
+    `POLICY_ATLAS_BEDROCK_KEY_SOURCE`, `role` in both environments); staging gets its own
+    Bedrock identities (`infra/infra/bedrock_identities_stack.py`).
+
+**G. Alarms, metrics and tracing.**
+18. Metrics are written as CloudWatch Embedded Metric Format log lines (`core/metrics.py`);
+    traces of runs, steps, model calls and requests go through OpenTelemetry to a CloudWatch
+    agent sidecar (`core/otel.py`), on in both environments with prompt text.
+19. Alarms, a dashboard, budgets, cost-anomaly alerts and an alert topic are new
+    (`infra/infra/components/monitoring.py`, `alerts.py`, `scheduled_jobs.py`), each alarm
+    with a runbook under `docs/runbooks/` (21 pages and a README); every resource carries
+    `Team` and `Project` tags (`infra/infra/app_tags.py`).
+
+**H. Load-test tooling.**
+20. Stub models that take real time, report real-sized token counts and inject faults
+    (`stubs/timing.py`, `stubs/load.py`, `stubs/corpus.py`), and scripts that seed, run and
+    remove a load-test copy (`scripts/load/`); stacks take a name prefix so a copy can live in
+    the same account (`infra/infra/naming.py`).
+
+**J. Request paths.**
+21. Routes that waited on a model answer 202 with a job id and send the result or the failure
+    as a stream frame (`api/model_jobs.py`): the Task Agent turn, the check-in free-text
+    compile, adding an option, the Theory of change upload and review, the shortlist note, the
+    plan patch when it needs a model, and the missing-paper lookup. A sweep fails the jobs of a
+    process that died. The Task Agent's turn lock is a database lock across processes
+    (`api/turn_lock.py`); chat streams no longer hold a thread while they wait.
+
+**L. What the browser asks of the server.**
+22. The browser keeps one stream per open task plus a user stream (`store/userStream.ts`,
+    `GET /me/events`); timers send no request while a stream is connected or the tab is
+    hidden (`store/streamPresence.ts`); a stage frame refetches only its own keys
+    (`store/staleKeys.ts`); reads follow one retry policy (`api/readPolicy.ts`); a firewall
+    block shows as a blocked state (`api/networkBlocked.ts`); a tab reloads at a safe moment
+    after a newer release (`lib/release.ts`, the `X-Release` header). Heavy screens load in
+    their own chunks and `recharts` is removed.
+
+**Interfaces.**
+23. Three routes are added (the user stream, run cancel, the compile result), six answers
+    change code (five to 202 only, the plan patch to 200 or 202) and the review's 202 body
+    becomes a job id; 21 frame and answer models are added and 8 removed; `RunOut`
+    and `LatestRun` gain the claim time, the wait reason, the stop flag and the end reason
+    (details: fragment 05).
+
 ## Simplification (build step 5c)
 
+Run on the whole change after the last phase, with the `simplify` skill: four read-only reviewers in parallel (reuse, simplification, efficiency, altitude; each a `deep-reasoner`), then fixes in lanes, each gated, then one full gate. The working list of every finding with its state is the gitignored `research/simplify-findings.md`.
+
+**Applied**
+
+- **One retry classifier and one retry loop** for every write of a run (`runtime/fencing.py`: `classify`, `retry_write`, `fenced_write`). It also corrected a wrong classification. Owner's word: "Go ahead with B and C too."
+- **One function for a run's end** (`api/run_end.py::end_run`), called by all six end paths; the side effects that had drifted between the copies (the live-progress hub's end, the analytics event) now happen once.
+- **The event number is given at commit** (`core/events.py`): events are kept on their transaction and numbered by one commit listener under a per-task lock taken last. This removed the root of three deadlocks the build had met, the retry on a collision and its metric. Owner's word: "I think we should probably fix D at the root now too". The task lock is `FOR NO KEY UPDATE`.
+- **The backend clean-up** (24 commits): one home for the run statuses (`core/run_status.py`), for "runs held under a live lease" (`core/claims.py`) and for every advisory lock key with the lock order (`core/advisory_locks.py`); one table of job kinds and one `model_jobs.start` for the job routes; the runtime closes itself in reverse order of start-up for the API and the worker alike (`WalkRuntime.close()`), and the share-refresh thread stops; a status notice names the owner only for a top-level run and wakes workers only when a run is queued or ends; fewer queries on the stream and join paths; dead code removed (the old run pool, the hub's subscriber queues, the double storing of a paused run's state, the long-transaction step path).
+- **The owner's five rulings on findings that touch the schema or a public interface** (item 31): two indexes for the user stream's read (revision `ad1f84ef6d8b`), the problem report reads the end reason on the server, the tick frame loses `dropped`, a stream's slow timer is 60 s; `agent_turn.delta` keeps the whole text (ruled: no change).
+- **The frontend clean-up** (6 commits, then a 5-commit follow-up): one table of run statuses keyed by the generated union, one `awaitJob` helper, the generated user-stream frame, one home for "has a result"; two defects found from the screenshots fixed.
+- **Every step takes the step frame only** (45 steps; `as_step_io` deleted). First deferred, then ruled "do it now" by the owner and done at the last join.
+- **The hub's coalescing**, shown dead by a test, deleted in the gap work.
+
+**Found and not applied** (each is on the deferred candidates list in the review handoff)
+
+- `SET lock_timeout` is flipped on shared pool checkouts: measure first.
+- The tick read margin of 5 s re-reads whole drafts about ten times: tuning, after the load test.
+- Idle background queries, about 9 to 10 for each process every 10 s: small.
+- The turn lock opens an unpooled connection for each turn: count it in the pool budget.
+- `core/output_caps.py` is read only by a test: kept, as the one documented table of caps (the call sites' values sit in hash-pinned prompt files).
+- Test seams on the worker (`Worker.stop(remove=, wait_for_runs=)`, `Worker.wait_idle`).
+- Older task markers on lines the task touched but did not write.
+- A waiting child walk holds an idle thread in the fair walk pools (plan Decision 6): bound the threads if waiting walks reach the thousands.
+
+No hash-pinned prompt file was changed by the simplify step.
+
 ## Intent & assumptions
+
+- **Intent.** A run survives a deploy, a crash and a scale-down; the product scales by adding processes; one person or task cannot starve another; the database and the model providers are protected from the product's own load; a person sees a plain, true state for a run that waits, resumes, stops or is lost. Contract groups A to L.
+- **The new shape ships switched off.** Both environments' config keeps runs inside the API (`worker_mode: in_process`), resume off and event notices off. The rollout in `infra/DEPLOYMENT.md` turns each on by hand, staging first. So "the API runs no walk" is true in the code and the tests, and not yet in any environment.
+- **Nothing here is proven on AWS.** Every timing and load figure in this record is a laptop figure and is labelled so. The contract's live check is the load test on a staging copy (H3) and the staging checks of Phase 14; 39 rubric boxes wait for them (see the rubric status below).
+- **Frontend and backend deploy together**, and at most two releases run side by side during a roll; each migration says whether the release before can run on it. The first deploy of this task is a full stop.
+- **No old stored data is handled** for run shapes that never reached production in the new form; stored token totals and trace fields keep their old names so that earlier runs still read.
+- **The owner's rulings stand in for contract wording** where the build differs: they are listed under "Items for the owner's ruling" and the four rulings blocks after it. The contract, rubric and plan lines they name are to be reworded at the review, not the code changed.
+- **Stub mode** stands in for the model, search and embedding providers in every test and in the local end-to-end run; no real provider was called by the build after Phase 0's proofs.
 
 ## Known unverified items
 
@@ -348,6 +519,911 @@ staging).
 - **The hang under load: cause found, a test fault.** On 10 December two gates each stopped for 48 minutes. A `deep-reasoner` reproduced the cycle on e6d5a7bb with the real code: a test cleans up with `delete_task_data` while its walk still runs; the walk's step transaction (after the artefact insert in synthesis) holds a key-share lock on the run row; the cleanup's `DELETE FROM capability_run` waits for it; the walk's own event insert, on a second connection, waits on the deleted `runs` row. One side is in Python, so Postgres never breaks it. Fixes, test code only: `delete_task_data` sets a 60 s lock wait; three tests wait for their walk before cleanup; the claim test's workers heartbeat. The claim count of 3 against 2 was also the test's own fault: its workers never heartbeat, so after 60 s under load their leases lapsed and their claims stopped counting. Production has no path that deletes a task's run rows, and a cancel-style writer did not close the cycle in a direct test. Not checked: the other locking sites in product code (about 50) for a writer that could close it; the database's own timeouts on Aurora. Two product facts came out of it: owner items 17 and 18.
 
 ## Public safety
+
+Read-only scan, 11 December 2026, of every added line of `git diff origin/dev...HEAD` on
+`task/074-scaling-robustness` at 43a0758d (base `origin/dev` b2a24007): **73,244 added lines**
+in 715 files. Script output with every hit: `raw/public-safety-scan.txt`.
+
+**Result: no real account id, ARN with an account, IP address or allow-list, email address,
+person's name, key, token or secret was found. Every hit is a fake test value or a public
+address.**
+
+| Pattern | Hits | Judgement |
+|---|---:|---|
+| A standalone 12-digit number (an AWS account id) | 12 | All fake: 1 in `infra/tests/unit/test_alerts.py:63` (`"111111111111"`, a test account); 10 are the last block of made-up UUIDs in `frontend/src/store/reducer.test.ts` and `frontend/src/store/timers.test.tsx`; 1 is inside a SHA-256 digest in `scripts/prompt_hashes.json:54`. The deploy workflows take the account from `secrets.AWS_ACCOUNT_ID` |
+| An ARN with an account id | 0 | ARNs in infra code are built with `self.account` / `format_arn` at synth time |
+| IP addresses or ranges (CIDR) | 23 | All `127.0.0.1` (local test servers; the tracing agent's local address `127.0.0.1:4317/4318` in `infra/infra/policy_atlas_stack.py:99`) or `0.0.0.0` (the server's bind address in `backend/Dockerfile:76`). No allow-list: the ops allow-list stays in Parameter Store by name (`/policy_atlas_v3/ops/allowed_cidrs`) |
+| Email addresses | 3 | Fake: `backend/tests/api/test_feedback.py:316-317` (`updates@example.test`, `team@example.test`); `backend/tests/scripts/test_load_scripts.py:307` (`u:p@db.internal`, a made-up database URL). The alarm address is read from Parameter Store by name (`/policy_atlas_v3/alerts/email`, `infra/network_config.json`) |
+| AWS access keys (`AKIA…`, `ASIA…`), private key blocks | 0 | — |
+| Token-shaped strings (OpenAI `sk-`, GitHub `ghp_`, Slack, Langfuse `pk-lf-`/`sk-lf-`, Bedrock API keys `ABSK…`/`bedrock-api-key-`, JSON web tokens `eyJ…`, PostHog `phc_`) | 7 | All `phc_test` in `backend/tests/core/test_posthog_ai.py` (lines 33, 68, 83, 103, 134, 313, 371): a fake PostHog token |
+| Literal secret assignments (`password=`, `api_key=`, `token=` with a quoted value) | 6 | Fake: the same `phc_test` lines, and `backend/tests/api/test_streams.py:474` (`secret = "words a person wrote"`, the text a test checks never reaches a notice) |
+| Hostnames | 62 URL hits | Only `127.0.0.1`, `localhost`, `testserver`, `dev-issuer.local` (the local sign-in stand-in), `*.test`, `*.invalid`, `example.org`, `openalex.org` (a public data provider, in `backend/src/policy_atlas/stubs/corpus.py:347`), the product's public domains `v3.policyatlas.uk` / `api.v3.policyatlas.uk`, AWS service names (`bedrock.amazonaws.com`, `events.amazonaws.com`, …) and one made-up bucket URL `pa-load-docs.s3.eu-west-2.amazonaws.com` in `backend/tests/stubs/test_corpus.py:72` |
+| The owner's name | 0 | Case-insensitive grep of the owner's first and last name over all added lines |
+| Other people's names | 0 found | Heuristic grep of added lines in `docs/`, `infra/DEPLOYMENT.md`, `scripts/load/` and test fixtures for capitalised names after "ask", "contact", "by", "from", "tell", "named", "with": only product and AWS terms. Bedrock identity names are opaque (`pa-bedrock-staging-app`, `pa-bedrock-dev-1` to `-3`, `pa-bedrock-eval`). The organisation's name appears (a "Nesta rule" comment, the "Nesta AWS rules" headings, and a made-up citation `"Nesta 2021"` in a test): the organisation is public and named elsewhere in the repository |
+| Internal URLs | 0 | No internal host, VPN address or console link with an account |
+
+#### New fixture files over 200 lines
+
+Three, all under `backend/tests/fixtures/release_before/` (the release before this one, used by
+the "an old reader still reads the new answers" tests; `raw/new-fixtures-over-200.txt`):
+
+| File | Lines | What it holds |
+|---|---:|---|
+| `openapi-before-schemas.json` | 3,601 | The answer schemas of the API description published before this task |
+| `events-evidence_search.json` | 2,887 | The 99 events of one stub Evidence search run on the code before this task: synthetic titles ("Synthetic review of housing affordability policies"), no user id, no email, no real document text |
+| `start-routes-before.json` | 1,954 | Each start route's success code and answer schema before this task (nine routes) |
+
+No other new fixture file exceeds 200 lines (3 new files under any `fixtures/` folder in all).
+
+#### Not checked
+
+- Commit messages (372 commits) and branch names.
+- The gitignored `research/` folder (never committed).
+- Binary files (none added by the diff that `git` reports as binary was opened).
+
+## Steps and their cut points (rubric A9)
+
+Worktree `policy_atlas-074`, branch `task/074-scaling-robustness`, HEAD `43a0758d`. Base for "what
+this task changed": `origin/dev` `b2a24007`, which is also the merge base (dev is fully merged
+in). The first pass of this list was on `6e1bdac4` (`research/rubric-evidence.md` § 2); this pass
+re-reads every rerun test file as it is at HEAD. Read-only: nothing was run but
+`pytest --collect-only` (which lists tests without running them). Every collection used here is
+saved under `raw/` (`collect-<file>.txt` for all cases, `collect-slow-<file>.txt` for the slow
+ones).
+
+#### How a cut test works, in plain words
+
+A **step** is one unit of work in a run (for example "screen the abstracts" or "write the
+report"). A **cut** imitates a worker process killed in the middle of a step: the test makes one
+named function raise `Cut`, an exception of the `BaseException` kind, so no ordinary error
+handler in the product catches it, just as nothing catches a killed process.
+
+The helper is `backend/tests/runtime/step_checks.py`:
+
+- `cut_at(owner, name, after=n)` lets the first `n` calls of `owner.name` through and makes every
+  later call raise `Cut` (the cut is "sticky", so the step's other threads stop too).
+- `run_slot(...)` runs one step the way the runner does. Before it runs, it closes any attempt a
+  cut left open (marks it `cut`), so the step runs again in the same place, as a resumed run would.
+- `task_rows(engine, task_id)` counts everything the task owns: every table with a `task_id`
+  column (except the attempt rows, the raw event log and the live ticks), the task's documents,
+  their chunks and embeddings, and the task's events by type (except the attempts' own
+  start/end events, which a rerun writes again by design).
+- `slow_but(cases, *fast)` marks every case of a parameter list `slow` except the named ones.
+
+Each cut test runs the step twice on two fresh tasks: once never cut (the "clean run"), and once
+cut and then run again. It then compares the two.
+
+**"In calls"** means the cut fires inside the first model call, before anything is saved.
+**"Before the end"** means the cut fires as the step's last transaction (the step end) is
+stored, so everything the step saves item by item is already saved. **"After item 1"** means the
+cut fires at the second item save, so exactly one item is saved and the rest are not. This last
+point is the one that proves a step does not redo or lose saved work.
+
+**The fast lane and the slow lane.** `make test-fast` runs `pytest -m "not slow"`;
+`make test` (inside `make verify`, which CI runs) runs everything. A case marked `slow` runs
+only in the full gate.
+
+##### The assertion letters
+
+| Letter | Meaning | How the tests check it |
+|---|---|---|
+| **D** | No duplicate row | `task_rows` of the cut-and-rerun task equals the clean task's |
+| **L** | No lost row | the same comparison |
+| **M** | No second model call for a saved item | the stub model's call count on the rerun equals the clean run's count minus the saved items (exact), or the total equals the clean count (or twice it for a step that writes only at its end) |
+| **F** | No second fetch or search | the search stub's call count, the queue's message count, or the seminal-works lookup count |
+
+D and L come from one comparison of counts, so a lost row and a duplicate row in the same table
+would cancel out. "n/a" means the step makes no such call.
+
+##### File short names
+
+| Short name | File |
+|---|---|
+| ES1 | `backend/tests/evidence_search/test_shared_steps_rerun.py` |
+| ES2 | `backend/tests/evidence_search/test_report_steps_rerun.py` |
+| OS1 | `backend/tests/options_scoping/test_longlist_steps_rerun.py` |
+| OS2 | `backend/tests/options_scoping/test_baseline_steps_rerun.py` |
+| OS3 | `backend/tests/options_scoping/test_assessment_steps_rerun.py` |
+| TOC | `backend/tests/theory_of_change/test_steps_rerun.py` |
+| PAR | `backend/tests/runtime/test_resume_parity.py` |
+| DRAIN | `backend/tests/runtime/test_deploy_drain.py` |
+| JOINS | `backend/tests/runtime/test_child_joins.py` |
+| RES | `backend/tests/runtime/test_resume.py` |
+| FRAME | `backend/tests/runtime/test_step_frame.py` |
+
+Matrix test names used below:
+
+- OS1 `…in_calls[step]` = `test_a_longlist_step_cut_in_its_calls_runs_again_to_the_rows_of_a_run_never_cut[step]`; `…before_end[step]` = `test_a_longlist_step_cut_before_its_end_runs_again_to_the_rows_of_a_run_never_cut[step]`.
+- OS2 the same with `test_a_baseline_step_…`; plus `…after_item_1[step]` = `test_a_baseline_step_cut_after_its_first_item_was_saved_asks_only_for_the_others_again[step]`.
+- OS3 the same with `test_an_assessment_step_…`.
+- TOC `matrix[id]` = `test_a_step_cut_and_run_again_matches_a_step_never_cut[id]`. **The ids do not say the cut point**; from the `_CUTS` list (TOC lines 438-457): `-0` is "during the step's model call", `-1` is "before the end" (for `toc_report`: `-0` during the verdict call, `-1` during the report call, `-2` before the end); an id ending in `-` (`toc_search_new-`, `toc_judge-`, `toc_figures-`) is the only cut of that step in the matrix, "before the end".
+
+The step registry (`backend/src/policy_atlas/runtime/harness.py`, `build_graph` about line 860,
+`_SCOPING_STEPS` line 582, `_TOC_STEPS` line 656) has 45 nodes: 11 Evidence search nodes (the
+`screen` node serves the two components `screen_abstract` and `screen_full`), 23 Options scoping
+steps and 11 Theory of change steps. Every one is in the table below, plus the helper
+`screen_in`, the landed-document reader, the *add* verb's status call and the three kinds of
+fan-out (a parent run starting child runs and waiting for them, the "join").
+
+#### The table
+
+"Lane" gives each listed case as fast (F) or slow (S).
+
+##### Evidence search steps (also used by the other capabilities)
+
+| Step | How it writes | Cut points tested now | Asserts | Lane | Tests |
+|---|---|---|---|---|---|
+| `acquire` | One short item write (rows and events); then embeddings on their own connection | after the search (nothing saved); after the write; inside the embedding | D, L, M exact (query-writing calls), F exact (search calls once when saved, twice when not); embedding calls not counted | F, S, S | ES1::test_acquire_cut_and_run_again_matches_a_run_never_cut[after_search], [after_write], [in_embedding]; also RES::test_a_run_killed_inside_a_step_goes_on_from_that_step_and_says_so[acquire] (F; D, L, statuses) |
+| `acquire` twice at once | as above, under a per-task lock | two walks search, then both write | 3 distinct document links only (no row, chunk or embedding counts) | F | ES1::test_two_acquires_on_one_task_store_each_document_once |
+| `screen_abstract` | Item by item (one verdict per document), skip if saved; re-screen generation pinned | after document 1 | D, L, M exact (the saved document is not asked again; every other one as often as in the clean run) | F | ES1::test_screen_cut_after_a_documents_verdict_matches_a_run_never_cut; ES1::test_a_rescreen_run_again_after_a_cut_finishes_its_own_generation (F; generation counts only); RES `[screen]` (F) |
+| `screen_full` | Same code, stage 2 | after document 1; before the end | D, L, M exact (rerun = clean − 1; before the end: no call at all) | S, S | ES1::test_full_text_screen_cut_after_a_documents_verdict_matches_a_run_never_cut; ES1::test_full_text_screen_cut_before_its_end_asks_for_nothing_again |
+| `screen_in` (helper) | On the caller's connection (the Theory of change steps' transaction) | after document 1 | nothing written at all after the cut; D, L after a rerun; a third run changes nothing. No model call (n/a) | S | ES1::test_screen_in_cut_after_its_first_document_writes_nothing_and_runs_again_whole |
+| `classify` | Item by item, skip if saved | after document 1 | D, L, M (the saved document asked exactly once; the others are not compared with the clean run) | F | ES1::test_classify_cut_after_a_saved_document_matches_a_run_never_cut |
+| `appraise` | One item write (no model call) | in its write; before the end | D, L (M n/a) | S, S | ES1::test_appraise_cut_and_run_again_matches_a_run_never_cut[in_its_write], [before_the_end]; frame tests in FRAME use it only to count slots |
+| `ingest_full_text` | Queue claim first; then each document landed by the fetch worker; earlier try's rows adopted | after the claim; after document 1 landed | D, L, F (one queue message per document, as in the clean run); M n/a | F, S | ES1::test_ingest_cut_and_run_again_sends_no_second_message[after_the_claim], [after_the_first_document] |
+| `characterise` | At its end | in a call; in the end write | D, L. No call count | F, F | ES2::test_characterise_cut_and_run_again_matches_a_run_never_cut[in_a_call], [in_the_end_write] |
+| `select` | At its end | in a call; in the end write | D, L. No call count | S, S | ES2::test_select_cut_and_run_again_matches_a_run_never_cut[in_a_call], [in_the_end_write] |
+| `extract` | Item by item (each document's record, reused by its memo key); roll-up at the end | after document 1; before the roll-up | D, L, M exact per document for the extraction calls; the finding vetter and relevance annotator calls are not counted | S, S | ES1::test_extract_cut_and_run_again_matches_a_run_never_cut[after_first_document], [before_the_roll_up] |
+| `group` | At its end | in a call; in the end write | D, L. No call count | S, S | ES2::test_group_cut_and_run_again_matches_a_run_never_cut[in_a_call], [in_the_end_write] |
+| `synthesise` | The whole report is one item write; the section summaries at the end | in a section (nothing saved); in the summaries; in the end write | D, L (live report frames left out of the comparison), exactly one report, summaries equal; M: no section rewritten when the report was saved, every section once when not, summaries redone | S, F, S | ES2::test_synthesise_cut_and_run_again_matches_a_run_never_cut[in_a_section], [in_the_summaries], [in_the_end_write] |
+
+##### Options scoping steps
+
+| Step | How it writes | Cut points tested now | Asserts | Lane | Tests |
+|---|---|---|---|---|---|
+| `extract_interventions` | Same code as `extract` | after document 1; before the roll-up; before the end | D, L, M exact (rerun = clean − saved documents) | S, S, S | OS1::test_the_intervention_profile_cut_and_run_again_matches_a_run_never_cut[after_first_document], [before_the_roll_up], [before_the_end] |
+| `inherit` | One item write (links to the documents of a linked Evidence search); no model call | in its write; before the end | D, L (M n/a) | S, S | OS1::test_inherit_cut_and_run_again_matches_a_run_never_cut[in_its_write], [before_the_end] |
+| `suggest` | The user's own options as an item before the call; suggestions at the end | in calls (= after item 1: own options saved); before the end | in calls: D, L (no count); before the end: D, L, M (2× clean, nothing saved before the end) | F, F | OS1 `…in_calls[suggest]`, `…before_end[suggest]`; OS1::test_suggest_keeps_the_user_s_own_options_when_its_call_is_cut (F; own options kept) |
+| `longlist` | One item write before its end, skip if saved | in calls; before the end | in calls: D, L; before the end: D, L, M exact (no second call) | S, F | OS1 `…in_calls[longlist]`, `…before_end[longlist]` |
+| `longlist_status` | **One** item write for every option at once (corrects the first pass, which said "per option") | in calls; before the end | as `longlist` | S, S | OS1 `…[longlist_status]` both |
+| `option_profile` | At its end | in calls; before the end | in calls: D, L; before the end: D, L, M (2×) | S, S | OS1 `…[option_profile]` both |
+| `constrain` | **One** item write before its end (corrects the first pass) | in calls; before the end | as `longlist` | S, S | OS1 `…[constrain]` both |
+| `theme` | At its end | in calls; before the end | as `option_profile` | S, S | OS1 `…[theme]` both |
+| `shortlist` | Two item writes: clear lost picks; then the picks | in calls; after item 1 (lost picks cleared, picks not saved); before the end | D, L everywhere; M exact after item 1 and before the end | S, S, S | OS1 `…[shortlist]` both; OS1::test_shortlist_cut_after_its_lost_picks_were_cleared_runs_again_to_the_rows_of_a_run_never_cut |
+| *add* verb's status call (`_mark_added_status`, runs beside a walk, not a step) | Call with no transaction open, then one write | in the call; before the write | D, L, M exact (one call) | S, S | OS1::test_an_added_option_s_status_cut_and_run_again_matches_one_never_cut[in_the_call], [before_the_write] |
+| `first_read` | Item by item (one read per document), skip if saved | in calls; after item 1; before the end | in calls: D, L; after item 1: D, L, M exact (clean − 1); before the end: D, L, M exact | S, S, F | OS2 `…in_calls[first_read]`, `…after_item_1[first_read]`, `…before_end[first_read]` |
+| landed-document reader (started by `ingest_full_text`) | Same item saves as `first_read` | after its read 1 | D, L, M exact (the `first_read` step then asks clean − 1) | S | OS2::test_a_landed_reader_cut_after_its_first_read_leaves_the_step_only_the_others |
+| `baseline_search_plan` | At its end, skip if saved | in calls; before the end | in calls: D, L; before the end: D, L, M (2×) | F, F | OS2 `…[baseline_search_plan]` both |
+| `measures_ledger` | Item by item (each part); the merged measures as one more item | in calls; after item 1 (part 1); before the end | D, L; M exact after item 1 and before the end. Not cut between the last part and the merge call | S, S, S | OS2 `…[measures_ledger]` all three |
+| `baseline_analysts` | Item by item (each paper) | in calls; after item 1; before the end | as `measures_ledger` | S, S, S | OS2 `…[baseline_analysts]` all three |
+| `baseline_write` | At its end (report held in memory) | in calls; before the end | in calls: D, L; before the end: D, L, M (2×) | S, S | OS2 `…[baseline_write]` both |
+| `assess_options` | No model call; its read and end write | in its read; before the end | D, L (M n/a) | S, S | OS3::test_assess_options_cut_and_run_again_matches_a_run_never_cut[in_its_read], [before_the_end] |
+| `scoping_report` | At its end | in calls; before the end | in calls: D, L; before the end: D, L, M (2×) | S, S | OS3 `…[scoping_report]` both |
+| `option_search_plan` | State move at its start; at its end | in calls; before the end | as `scoping_report` | F, F | OS3 `…[option_search_plan]` both |
+| `option_screen` | At its end | in calls; before the end | as `scoping_report` | S, S | OS3 `…[option_screen]` both |
+| `scheme_ledger` | State move at its start; at its end | in calls; before the end | as `scoping_report` | S, S | OS3 `…[scheme_ledger]` both |
+| `option_map` | At its end | in calls; before the end | as `scoping_report` | S, S | OS3 `…[option_map]` both |
+| `option_analysts` | Item by item (each paper) | in calls; after item 1; before the end | in calls: D, L; after item 1: D, L, M exact (clean − 1); before the end: D, L, M exact | S, S, F | OS3 `…[option_analysts]` both; OS3::test_option_analysts_cut_after_its_first_paper_was_saved_asks_only_for_the_others_again |
+| `option_claims` | At its end | in calls; before the end | as `scoping_report` | S, S | OS3 `…[option_claims]` both |
+| `page_write` | State move at its start; at its end | in calls; before the end | as `scoping_report` | S, S | OS3 `…[page_write]` both |
+| `option_preferences` | At its end | in calls; before the end | as `scoping_report` | S, S | OS3 `…[option_preferences]` both |
+
+##### Theory of change steps
+
+Every TOC matrix case now asserts M exactly, call name by call name (commit `0dd25973`): a cut in
+a call expects the clean run's calls again; a cut before the end expects none for the steps
+that save everything before their end and the clean calls for the others. Live report frames are
+left out of the row comparison.
+
+| Step | How it writes | Cut points tested now | Asserts | Lane | Tests |
+|---|---|---|---|---|---|
+| `toc_draft` | At its end | during the call; before the end | D, L, M exact | F, F | TOC matrix[toc_draft-0], [toc_draft-1] |
+| `toc_select` | Seminal-works acquire as an item; Crossref abstracts as an item (live mode only); picks and screen rows as an item before the end | during a pick; after the seminal works stored; before the end | D, L, M exact; the seminal case also F (no second lookup) and picks made once. Not cut after the Crossref abstracts (live only; stated in verification.md line 416) | S, S, S | TOC matrix[toc_select-0], [toc_select-1]; TOC::test_select_cut_after_the_seminal_works_were_stored_does_not_look_them_up_again |
+| `toc_search_new` | As `toc_select`, without the seminal lookup | before the end only | D, L, M exact (no call again) | S | TOC matrix[toc_search_new-] |
+| `toc_discover` | One item before its end | during a call; before the end | D, L, M exact | S, S | TOC matrix[toc_discover-0], [toc_discover-1] |
+| `toc_merge` | One item before its end | during the call; before the end | D, L, M exact | S, S | TOC matrix[toc_merge-0], [toc_merge-1]; TOC::test_a_step_failing_after_its_call_leaves_no_partial_work (F; a caught failure, not a cut) |
+| `toc_judge` | Each link as an item; one change event and the programme judgements at the end | after link 1; before the end | D, L, no link judged twice, one change event, M exact (clean − links saved) | F, S | TOC::test_judge_cut_after_a_link_was_saved_judges_only_the_others_again; TOC matrix[toc_judge-] |
+| `toc_search_again` | The select half's picks first; then links as items | after its picks; after link 1 | D, L, no link judged twice, M exact (picks once; judge calls clean − saved) | S, S | TOC::test_search_again_cut_after_its_picks_were_saved_does_not_pick_again; TOC::test_search_again_cut_after_a_link_was_saved_judges_only_the_others_again |
+| `toc_figures` | Each judgement's figures and stamp as an item | after judgement 1; before the end | D, L, M exact (one call per on-topic judgement in the clean run; rerun clean − 1), every judgement stamped, `already_done == 1` | S, S | TOC::test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again; TOC matrix[toc_figures-] |
+| `toc_choose` | One item before its end | during the call; before the end | D, L, M exact | S, S | TOC matrix[toc_choose-0], [toc_choose-1] |
+| `toc_summarise` | At its end | during the call; before the end | D, L, M exact | S, S | TOC matrix[toc_summarise-0], [toc_summarise-1] |
+| `toc_report` | Report in the end write | during the verdict call; during the report call; before the end | D, L, M exact | S, S, S | TOC matrix[toc_report-0], [toc_report-1], [toc_report-2] |
+
+##### Runner stages: fan-outs and joins
+
+| Stage | How it writes | Cut points tested now | Asserts | Lane | Tests |
+|---|---|---|---|---|---|
+| Option searches (longlist starts one child search per option, then waits) | The fan-out record and all child rows commit before any child starts | fan-out before the first child starts; parent taken over with one child finished, one mid-step, one not opened; a worker whose lease was taken; worker told to stop while a child runs; stop while the parent waits in its join; a running child of a taken-over run | children start under their own ids, none twice; finished children kept; the cut child attempt marked `cut`; refused write leaves child rows as they were (`FenceLost`); D, L and walk statuses equal a run never stopped | all F | JOINS::test_the_fan_out_record_and_the_child_rows_commit_before_any_child_starts, ::test_a_parent_taken_over_keeps_finished_children_and_restarts_the_others, ::test_a_worker_whose_lease_was_taken_writes_no_child; RES::test_a_resumed_parent_takes_its_children_again_under_their_own_ids; DRAIN::test_a_run_whose_worker_is_told_to_stop_goes_back_whole_and_ends_as_one_never_stopped[longlist-True], ::test_a_stop_while_a_walk_waits_in_its_join_hands_the_run_back_before_the_children_end, ::test_a_running_child_walk_whose_run_was_taken_over_is_refused_its_next_write; PAR `[longlist]` (S) |
+| Option assessments (an assessment run starts one walk per option, then waits) | As above | before the fan-out; in the join; every step boundary of the chain | D, L (that each walk started once is shown only through equal row counts, not counted directly) | S, S, S | OS3::test_the_option_walks_fan_out_cut_and_run_again_starts_each_walk_once[before_the_fan_out], [in_the_join]; PAR `[assessment]`. **Still no fast-lane cut case** |
+| Theory of change item searches (three fan-outs: before `toc_select`, `toc_search_new`, `toc_search_again`) | As above | every step boundary of the chain, children included | D, L, walk statuses, stored state equals in-memory state | S | PAR `[theory_of_change]`; JOINS::test_a_child_that_waited_past_its_deadline_in_the_pool_then_ran_inside_it_is_not_failed[toc_item_searches] (F; timing only, not a cut) |
+
+##### Cuts across whole chains (every step boundary)
+
+PAR::test_a_run_taken_over_at_any_step_boundary_ends_as_one_never_stopped[evidence_search],
+[baseline], [longlist], [assessment], [theory_of_change] (all S): worker A is killed just after
+each step's end commits; worker B takes the run over. Asserts D, L, every walk's status, and that
+the state rebuilt from the database equals the state held in memory. Never M or F. The baseline
+chain keeps every boundary of its own walk and only the first and last of the follow-on walks
+(those are covered by their own chains). Fast form:
+PAR::test_a_run_taken_over_at_a_middle_step_boundary_ends_as_one_never_stopped (one Evidence
+search, one take-over).
+
+Other stops (all F): DRAIN::…goes_back_whole…[evidence_search-False] (stop at the first step
+boundary; D, L, statuses, no cut attempt, no crash counted);
+DRAIN::test_a_run_given_up_in_its_step_at_a_stop_is_taken_over_from_that_step_and_no_crash_counts[1], [4]
+(given up inside `screen`; asserts end status, one `cut` attempt per stop, crash count 0 and a
+`run.resumed` event; **no row comparison**);
+RES::…killed_inside_a_step…[acquire], [screen] (D, L, statuses, one `cut` attempt, one
+`stage.restarted` and one `run.resumed` frame, no attempt left running, no stage left "started").
+Step-frame cuts in FRAME (all F; frame level, on `appraise`):
+::test_a_cut_step_leaves_whole_items_and_nothing_that_reads_as_finished,
+::test_a_death_before_the_attempt_row_and_after_the_step_end_give_the_right_slot,
+::test_a_failed_try_is_counted_so_a_resumed_walk_does_not_try_again_past_the_cap,
+::test_a_cut_attempt_is_closed_with_its_event_and_counts_toward_no_retry.
+
+#### Findings
+
+##### Steps still with no cut test of their own
+
+**None among the 45 registered steps.** Since the first pass, own cut tests were added for
+`screen_full`, `screen_in`, `appraise`, `extract_interventions`, `inherit`, the landed-document
+reader, `assess_options`, the *add* verb's status call and the option-assessment fan-out. What
+remains:
+
+- **The Theory of change item-search fan-outs** have no cut test of their own; they are cut only
+  by the slow whole-chain test PAR `[theory_of_change]` (after each step end). The one JOINS test
+  that uses that stage checks a time-out rule, not a cut.
+- **The option-assessment fan-out** has its own cut tests now, but all are slow; no fast-lane case
+  cuts it.
+
+##### Steps never cut after item 1 of n
+
+Closed since the first pass: `first_read`, `measures_ledger`, `baseline_analysts`,
+`option_analysts`, `shortlist`, the landed-document reader, `screen_full`,
+`extract_interventions`, `toc_judge`, `toc_search_again`, `toc_figures`. The first pass also
+listed `longlist_status` and `constrain`; that was wrong: each writes all its work in **one**
+item, so "after item 1" equals "before the end", which is tested.
+
+Still not cut at an item boundary:
+
+- `toc_select` after the Crossref abstracts are saved (live mode only; the stub never saves
+  them). Stated as not tested in verification.md line 416.
+- `toc_search_new`: tested only before the end (no cut during a pick, no cut between its abstracts
+  item and its picks item).
+- `measures_ledger`: no cut between the last saved part and the merge call (the merge's result is
+  the step's last item).
+- `screen_in` is cut after document 1, but it writes on the caller's transaction, so the test
+  shows "nothing written", not "one item kept".
+
+##### Weak or missing assertions
+
+| Where | What is weak or missing |
+|---|---|
+| OS1, OS2, OS3 "in calls" matrices (23 steps), ES2 `characterise`, `select`, `group` | No call count at all (M missing). For a cut before anything is saved, M would be "the clean run's calls once more"; nothing checks that. |
+| `extract`, `extract_interventions` | M counts only the extraction calls; the finding vetter and relevance annotator calls are not counted. |
+| `classify` | M checks only that the saved document is asked once; the other documents' counts are not compared with the clean run. |
+| `acquire` | Embedding calls are not counted after the write or inside the embedding. |
+| `ES1::test_two_acquires_on_one_task_store_each_document_once` | Checks 3 distinct document links only; not documents, chunks, embeddings or `source.acquired` events. |
+| Option-assessment fan-out cut | "Starts each walk once" (its name) is shown only by equal row counts; child starts are not counted. |
+| PAR, DRAIN, RES (whole-chain take-overs, stops, resumes) | D, L and statuses only; never M or F. So "no second search" (F) is not checked where `ingest_full_text` or `acquire` runs inside a chain. |
+| DRAIN `…given_up_in_its_step…[1]`, `[4]` | No row comparison at all. |
+| Every D, L check | Counts per table, so a lost row and a duplicate row in the same table cancel out. |
+| ES2 `synthesise`, every TOC matrix case | Live report frames (`event:artefact.*`) are left out of the row comparison by design (a cut attempt keeps its own frames); a duplicated frame would not be caught. |
+| TOC matrix ids | `-0`, `-1`, `-2` do not name the cut point; a reader must look up `_CUTS` (TOC lines 438-457). |
+
+Fixed since the first pass: M is exact (not "under twice the clean run") for `screen_abstract`,
+`extract`, `toc_judge`, `toc_search_again`, `toc_figures`, and is now asserted on every TOC
+matrix case.
+
+##### Cases per file (from `--collect-only`)
+
+"Cut cases" counts every case that cuts, stops or kills a step and then checks the rerun (for
+ES1 the concurrent-acquire race is counted separately). First-pass figures (from reading, on
+`6e1bdac4`) in brackets.
+
+| File | Total | Slow | Fast | Cut cases | Raw file |
+|---|---:|---:|---:|---:|---|
+| ES1 | 24 (19) | 10 (5) | 14 | 15 + 1 race (10 + 1) | `raw/collect-evidence_search_test_shared_steps_rerun.txt` |
+| ES2 | 18 (18) | 6 (6) | 12 | 9 (9) | `raw/collect-evidence_search_test_report_steps_rerun.txt` |
+| OS1 | 38 (30) | 19 (11) | 19 | 23 (15) | `raw/collect-options_scoping_test_longlist_steps_rerun.txt` |
+| OS2 | 21 (17) | 11 (7) | 10 | 14 (10) | `raw/collect-options_scoping_test_baseline_steps_rerun.txt` |
+| OS3 | 33 (28) | 20 (15) | 13 | 23 (18) | `raw/collect-options_scoping_test_assessment_steps_rerun.txt` |
+| TOC | 38 (38) | 20 (20) | 18 | 23 (23) | `raw/collect-theory_of_change_test_steps_rerun.txt` |
+| PAR | 6 (6) | 5 (5) | 1 | 6 (6) | `raw/collect-runtime_test_resume_parity.txt` |
+| DRAIN | 7 (5) | 0 (0) | 7 | 6 (4) | `raw/collect-runtime_test_deploy_drain.txt` |
+| JOINS | 5 (5) | 0 (0) | 5 | 2 (2) | `raw/collect-runtime_test_child_joins.txt` |
+| RES | 4 (4) | 0 (0) | 4 | 3 (3) | `raw/collect-runtime_test_resume.txt` |
+| FRAME | 11 (11) | 0 (0) | 11 | 4, frame level (4) | `raw/collect-runtime_test_step_frame.txt` |
+| **All** | **205** | **91** | **114** | **128** | |
+
+The growth in ES1, OS1, OS2 and OS3 is 5 + 8 + 4 + 5 = **22 new cut cases, all slow**, matching
+verification.md ("22 new cut-and-run-again cases, all in the slow lane"). Slow ids per file are in
+`raw/collect-slow-<file>.txt`.
+
+**The fast lane still holds one cut case of each kind of write** (the rule written in
+`slow_but`'s docstring): a step that writes only at its end (`acquire[after_search]`,
+`characterise`, `suggest`, `baseline_search_plan`, `option_search_plan`, `toc_draft`), a step that
+saves each item before its end, cut after item 1 (`screen_abstract`, `classify`, `toc_judge`), a
+cut before the end with items saved (`longlist`, `first_read`, `option_analysts`), a report saved
+before its summaries (`synthesise[in_the_summaries]`) and the queue claim
+(`ingest[after_the_claim]`). Every cut at the first saved item of `first_read`,
+`measures_ledger`, `baseline_analysts`, `option_analysts`, `shortlist`, `screen_full`, `extract`,
+`extract_interventions`, `toc_search_again` and `toc_figures` is slow.
+
+## Fan-outs and the routes that used to wait on a model (rubric E6, J1; contract S4)
+
+Read on worktree `policy_atlas-074`, branch `task/074-scaling-robustness`, HEAD 43a0758d. Read only: no test was run.
+Paths in tables are under `backend/src/policy_atlas/` (source) or `backend/tests/` (tests, written `BE/…`).
+The grep outputs this note relies on are in `raw/03-*.txt`.
+
+Words used:
+- **Fan-out**: one step sending several model calls at once from a thread pool.
+- **Tier**: the model size a step uses (`fast`, `standard`, `frontier`), from the route file `model_routes.toml`, plus `embed` for embeddings.
+- **Limiter**: `FairLimiter` (`core/limits.py:117`), a count of free places shared fairly between tasks. There is one per tier for model calls (the "model-call limiter"). Process "slots" (`limits.slots`, `core/limits.py:376`) and the walk pools use the same class.
+- **Seam**: the shared code point every model call goes through, where the limiter is applied.
+
+#### (a) Fan-outs (rubric E6)
+
+##### The model-call limiter, and whether it is on
+
+- **Seams** (`raw/03-jobs-seams-floor.txt`):
+  - `traced_attempts` → `model_place(step)` (`core/tracing.py:850`). This covers every non-streamed step call.
+  - `with_model_place` (`core/tracing.py:205-217`) for streamed calls. Users: chat (`runtime/chat_backend_openai.py:305`), Task Agent (`runtime/task_agent.py:318`), Theory of change (`theory_of_change/backend.py:732, 743`) and synthesis (`evidence_search/synthesis/synthesis_backend.py:1547, 1556, 1822, 1831, 1968, 1977, 2190, 2199`).
+  - A fallback on every `responses.create` (`core/openai_client.py:202`, `model_place_for_model`).
+  - The two embedding requests (`core/embeddings.py:310` OpenAI and `:407` Bedrock, tier `embed`).
+- **The task key** is `liveness.current_task_id()` (`core/tracing.py:132`).
+- **What a process gets**: its places are `share()` = max(⌊limit ÷ live processes⌋, the tier's widest call site) (`core/limits.py:204`).
+- **One model call outside the seams**: `raw/03-model-client-call-grep.txt` finds four raw client calls. Three are seams. The fourth is the Bedrock Converse call in `evidence_search/sourcing/search_generation.py:383`. It goes through `tracing.traced_call` (`:437`), which takes no place (`core/tracing.py:327-359`). It only runs on the `bedrock-claude` route (`search_queries.backend = "claude"`, `model_routes.toml:299-301`). Both environments use the `bedrock` route (`infra/pa_config.json:25, 131`), where query generation runs through `openai` and the seams. So it is not live today, but it would pass the limiter on that route.
+- **The limiter is off in every environment.**
+  - Each tier's limit is read from `MODEL_CALLS_<TIER>`. When the variable is unset, the value is `None` and the tier has no limit (`api/settings.py:495-504`, `core/limits.py:253-271`).
+  - The infra code passes through only the keys present in `backend.limits` (`infra/infra/policy_atlas_stack.py:74-83, 440`). Neither `staging` (`pa_config.json:30`) nor `prod` (`:136`) sets any `model_calls_*` key.
+  - The token day cap is set: `TOKEN_DAY_CAP` is 600,000,000 on staging and 310,000,000 on prod, with share 0.85 (`policy_atlas_stack.py:467-468`, `pa_config.json:76, 183`).
+  - With no limit, `model_place` returns at once (`core/tracing.py:124`).
+- **What is set per environment** (`pa_config.json` `backend.limits`):
+
+| Setting | Code default | Staging | Prod |
+|---|---|---|---|
+| `read_slots` | 12 | 6 | 12 |
+| `classify_slots` | 48 | 24 | 48 |
+| `ingest_threads` | 10 | 5 | 10 |
+| `option_search_width` | 10 | 5 | 10 |
+| `toc_item_width` | 8 | 4 | 8 |
+| `assess_width` | 5 | 4 | 5 |
+| `model_calls_*` | none (off) | not set (off) | not set (off) |
+| `run_executor_max` | 2 | 10 | 10 |
+
+##### The fan-out list
+
+Widths are per call of the step, inside one walk. "Shared limit" names what bounds the calls *across* walks in one process. With the limiter off (today), only the process slots, the walk pools and the ingest slots do that. Tiers come from `model_routes.toml` `[steps]` (`:60-185`); the `bedrock` route's step table changes timeouts and one effort only, never a tier (`:244-275`).
+
+| # | Fan-out | file:line | Tier (step) | Width (source) | Shared limit across walks | Test |
+|---|---|---|---|---|---|---|
+| 1 | Worker's walk executor | runtime/worker.py:281 | (walks, not calls) | `RUN_EXECUTOR_MAX` setting (default 2; 10 in both environments) | the worker cap and the deployment ceiling at claim | BE/runtime/test_worker.py (first pass; not reopened) |
+| 2 | Classify | evidence_search/assess/classify.py:385 (slot :354, :357) | fast (`classify_document`) | 48 `MAX_CONCURRENT_CLASSIFY` :50, constant | process slot `classify` (`CLASSIFY_SLOTS`: 48 prod, 24 staging) + limiter via `traced_attempts` | BE/runtime/test_option_search.py:1073 `test_the_classify_slots_bound_every_walk_together`; BE/runtime/test_nested_waits.py:63 `[classify]` |
+| 3 | Screen, abstracts | evidence_search/assess/screen.py:680 | fast (`screen_abstract`) | 48 `MAX_CONCURRENT_STAGE1` :57, constant | limiter only | BE/evidence_search/assess/test_screen_shared_limit.py:82 |
+| 4 | Screen, full text | evidence_search/assess/screen.py:1318 | fast (`screen_full`) | 4 `MAX_CONCURRENT_STAGE2` :58 | limiter only | none of its own |
+| 5 | Select rerank | evidence_search/corpus/select.py:917 | fast (`select_rerank`) | 4 `MAX_CONCURRENT_RERANK_BATCHES` (corpus/ranking.py:68) | limiter only | none |
+| 6 | Extract (Evidence search / Options scoping) | evidence_search/extract/extract.py:910 | fast (`extract_*`) | 8 `MAX_CONCURRENT_EXTRACT` :158; 16 for Options scoping (`SCOPING_EXTRACT_MAX_CONCURRENT`, options_scoping/assess/limits.py:29, passed at runtime/harness.py:536) | limiter only | none |
+| 7 | Finding vetter | evidence_search/extract/extract.py:1219 | fast (`extract_vet_*`) | same `max_concurrent` as row 6 | limiter only | none |
+| 8 | Clustering assignment batches | core/clustering_engine.py:561 | fast (`group_assign`, `characterise_assign`, `longlist_assign`, `longlist_assign_themes`) | `max_concurrent_batches`: 4 (evidence_search/group/group.py:833; corpus/theme_grouping.py:33), 12 (options_scoping/longlist/longlist.py:177, reused by theme/theme.py:172) | limiter only | none |
+| 9 | Embedding pool | core/embeddings.py:628 (built at :1182 and evidence_search/sourcing/ingest_full_text.py:1800) | embed | adaptive: starts at 6 (`POOL_START_WIDTH` :75), climbs to the route's `pool_cap`: 8 openai-direct (`model_routes.toml:210`), 12 bedrock (:239) | limiter (`embed` tier) at :310 / :407 | BE/core/test_embeddings.py:1256 (width only) |
+| 10 | Ingest threads | evidence_search/sourcing/ingest_queue.py:230 | parse + embed (embeddings through row 9) | `INGEST_THREADS` setting (10 / staging 5) | parse under process slot `ingest` (ingest_full_text.py:1148); embeds through the limiter | BE/runtime/test_option_search.py:1117; BE/api/test_limit_settings.py |
+| 11 | Search fetches | evidence_search/sourcing/search_loop.py:1594 | none (search providers) | 8 `SEARCH_CONCURRENCY` :228 | provider pacers | (first pass: BE/evidence_search/sourcing/test_search_pacers.py) |
+| 12 | Search legs | evidence_search/sourcing/search_loop.py:2381 | fast (query steps inside) | one thread per leg | pacers; limiter inside | none |
+| 13 | Crossref lookups | evidence_search/sourcing/search_live.py:1280 | none | 3 `CROSSREF_WORKERS` :1221 | none (not a model call) | none |
+| 14 | Options first read | options_scoping/reads/first_read.py:307 (slot :193) | fast (`first_read`) | 12 `FIRST_READ_WIDTH` (reads/limits.py:9) | process slot `read` (`READ_SLOTS` 12 / staging 6) + limiter | BE/runtime/test_nested_waits.py:63 `[read]`; BE/api/test_limit_settings.py |
+| 15 | Landed-document reader | options_scoping/reads/first_read.py:509 | fast (`first_read`) | 12 `FIRST_READ_WIDTH` | slot `read` (same `_call`, :193) + limiter | none of its own |
+| 16 | Option screen batches | options_scoping/assess/screen.py:374 | fast (`option_screen`) | min(12, batches) | limiter only | none |
+| 17 | Option placement | options_scoping/assess/claims.py:471 | standard (`option_placement`) | min(12, links) | limiter only | none |
+| 18 | Option analysts | options_scoping/assess/analysts.py:241 | standard (`option_analyst`) | number of papers to do: 4 then 2 (assess/analyst_prompt.py:27-28) | limiter only | none |
+| 19 | Baseline analysts | options_scoping/baseline/analysts.py:598 | standard (`baseline_analyst`) | number of first papers: 4 (baseline/analyst_prompt.py:27) | limiter only | none |
+| 20 | Measures ledger | options_scoping/baseline/ledger.py:443 | standard (`measures_ledger_part`) | 8 `LEDGER_WIDTH` :83 | limiter only | none |
+| 21 | Written grounding judge | options_scoping/reads/write.py:812 | fast (`judge_grounding`) | 12 `JUDGE_WIDTH` :123 | limiter only | none |
+| 22 | Written summary judge | options_scoping/reads/write.py:1072 | standard (`synthesise_judge_summary`) | 12 `JUDGE_WIDTH` | limiter only | none |
+| 23 | Constrain batches | options_scoping/constrain/constrain.py:505 | standard (`longlist_constrain`) | 4 `CONSTRAIN_MAX_CONCURRENT` :154 | limiter only | none |
+| 24 | Constrain side calls | options_scoping/constrain/constrain.py:870 | standard (`longlist_distinct`, `longlist_authority`) | 2, literal | limiter only | none |
+| 25 | Option profile: typing | options_scoping/option_profile/option_profile.py:335 | fast (`longlist_type`) | 4 `TYPING_MAX_CONCURRENT` :174 | limiter only | none |
+| 26 | Option profile: the 11 profile calls + 2 folds | option_profile.py:1044 | mostly standard (`option_profile_*`); folds fast | 13 `OPTION_PROFILE_MAX_CONCURRENT` :177 | limiter only | none |
+| 27 | Option profile: place sentences | option_profile.py:1433 | fast (`option_profile_place_sentences`) | 24 `PLACE_SENTENCES_MAX_CONCURRENT` :179 | limiter only | none |
+| 28 | Option design | runtime/scoping_plan.py:1244 | standard (`agent_option_design`) | min(texts, 4) `OPTION_DESIGN_MAX_CONCURRENT` :1195 | limiter only | none |
+| 29 | ToC discover | theory_of_change/check/discover.py:325 → shared.py:453 | standard (`toc_discover`) | 4 `DISCOVER_WORKERS` :63 | limiter only | width-vs-floor only: BE/core/test_limits.py:347 |
+| 30 | ToC pick | theory_of_change/check/selecting.py:527 → shared.py:453 | fast (`toc_pick`) | 16 `PICK_WORKERS` :93 | limiter only | same |
+| 31 | ToC judge | theory_of_change/check/judge.py:322 → shared.py:453 | standard (`toc_judge`) | 16 `JUDGE_WORKERS` :95 | limiter only | same |
+| 32 | ToC figures | theory_of_change/check/figures.py:333 → shared.py:453 | fast (`toc_figures`) | 16 `FIGURES_WORKERS` :55 | limiter only | same |
+| 33 | API job pool (J1 jobs and Task Agent turns) | api/model_jobs.py:155 | mixed (frontier `toc_review`, `toc_import`; standard planner, design, note; and others) | 16 `WORKERS` :43, constant | own width; limiter inside | none for width |
+| 34 | Background title and chat-judge threads | api/titles.py:192 (core/background.py:31); api/routers/conversations.py:910, 920 | fast (`task_title`, `chat_title`, `judge_grounding`), standard (`chat`) | one thread per request | limiter inside only | none |
+
+Changes since the first pass:
+- The ToC fan-outs now share one helper, `theory_of_change/check/shared.py:453` (`_map_traced`).
+- The Bedrock embedding pool width is 12 (the route's `pool_cap`), and the floor table now reads that value (below).
+- The API job pool also runs the shortlist note (kind `shortlist_note`).
+- Row 34 and the Converse call above were not in the first pass.
+
+Seen together, two things matter for scale:
+1. **While the limiter is off, only the process slots and the walk pools bound calls across walks.** Every other row is bounded only by its own width inside one walk. Examples: three walks screening abstracts at once send up to 144 `fast` calls from one process. The toc_pick and toc_judge rows multiply the same way by the number of checks running.
+2. **When the limiter is turned on, every row except the Converse call goes through a seam.**
+
+##### The three child-walk pools (contract C5 fairness)
+
+All three are one class, `WalkPool` (`runtime/walk_pool.py:38`):
+- It is a `ThreadPoolExecutor` with no bound on threads.
+- It admits each submitted walk through a `FairLimiter(width)` (`:59`), keyed by `liveness.current_task_id()` read at submit time (`:66-77`).
+- A waiting walk holds an idle thread but no place, no database connection and no model call. The code marks this as a `shortcut:` (`:54`). It deviates from plan Decision 6, as verification.md records.
+- A child submitted with no task bound falls under the key `None`.
+- Pools are made lazily and cached by (kind, width) (`:86-97`).
+
+| Pool | Getter file:line | Width setting (default / staging / prod) | Who submits | Key |
+|---|---|---|---|---|
+| Option searches | walk_pool.py:100 | `OPTION_SEARCH_WIDTH` (10 / 5 / 10) | runtime/option_search.py:320 (`_submit_child`, the default pool), :1436 | task bound at submit |
+| ToC item searches (3 stages) | walk_pool.py:109 | `TOC_ITEM_WIDTH` (8 / 4 / 8) | runtime/option_search.py:1000; `_STAGE_POOLS` :1435-1441 (item, new-link and retry stages) | same |
+| Assessment option walks | walk_pool.py:121 | `ASSESS_WIDTH` (5 / 4 / 5) | runtime/assessment.py:102; option_search.py:1440 | same |
+
+Tests (opened):
+- BE/runtime/test_walk_pool_fairness.py is parametrised over all three pools, with child walks held on `threading.Event`s:
+  - `:105 test_a_second_task_gets_its_share_of_places_while_the_first_still_has_walks_waiting`
+  - `:124 test_with_more_tasks_than_places_none_waits_behind_two_turns_of_another`
+- BE/api/test_limit_settings.py:23-25 checks that each width setting changes its pool's width.
+- BE/runtime/test_nested_waits.py:73 checks that children on the shared pool finish while the parent waits.
+
+##### The floor table (`WIDEST_CALL_SITE`, `core/limits.py:39-44`)
+
+This table is the smallest share a process may get of a tier's limit (owner ruling A9).
+
+| Tier | Value now | Widest call site in the code | Matches? |
+|---|---|---|---|
+| fast | 48 (literal) | 48: classify (row 2) and screen abstracts (row 3) | Yes |
+| standard | 16 (literal) | 16: ToC judge (row 31). Next: option profile 13, placement 12, summary judge 12. The API job pool (16, mixed) is the same size. | Yes |
+| frontier | 16 (literal) | **No frontier fan-out exists.** Every frontier step (`longlist_discover`, `longlist_shortlist`, `baseline_write`, `scoping_report`, `toc_draft`, `toc_merge`, `toc_choose`, `toc_report`, `toc_review`, `toc_import`, `toc_verdict`) is one call per step. The only way to get 16 frontier calls at once is the API job pool (16 review or upload jobs), which is not one step's fan-out. | **No.** 16 is the guess recorded in verification.md:421. Under the ruling's meaning ("widest call site of the tier") the figure would be 1, or 16 if the job pool is counted as a call site. A floor above the real need lets the processes' shares add up to more than the deployment limit: for example a frontier limit of 32 with 4 live processes gives each 16, so up to 64 in flight. |
+| embed | `route().embeddings.pool_cap`: 12 on `bedrock` (deployed), 8 on `openai-direct` | the `AdaptivePool` cap is the same value (core/embeddings.py:589) | Yes (fixed since the first pass) |
+
+What the floor test checks:
+- BE/core/test_limits.py:347 runs once per route in a fresh process.
+- It checks that `widest[tier] >= width` (not `==`) for 7 fan-outs: classify, screen abstract, first read and the four ToC fan-outs. It also checks `embed >= pool cap`.
+- It does not cover rows 6, 8, 16-28 or 33. Each of those is still within its floor.
+- Because it uses `>=`, it cannot catch a floor that is too high (the frontier case).
+
+Stale text: verification.md:421 still says the floors are "`embed` 8". The code now reads the route's pool width (12 on `bedrock`).
+
+#### (b) Routes that could wait on a model (rubric J1, contract S4)
+
+How the job framework works (`api/model_jobs.py`):
+- A route stores a `model_job` row and commits it before answering (`create`, :158-198).
+- The work runs on the API process's pool (`start`, :271-318).
+- When the work ends, the job's end and its event are written in one transaction (`finish`, :201-248).
+- A failure event carries `code` (from `error_code`, :90) and `message`.
+- Frames are mapped in `api/routers/sse.py:595-642` (`_JOB_FRAMES` :628-642; the review is :601-610). Failure frames share `_FailedFrameBase {code, message}` (`api/contract/sse.py:47`), and `message` is null for `lost`.
+
+The lost-job sweep, `sweep_lost` (`model_jobs.py:330-380`):
+- It fails **every pending `model_job` of any kind** whose owning process has no live heartbeat, using that kind's failure event and code `lost`.
+- It also fails pending Task Agent turns (`agent_turn.failed`, code `lost`).
+- Every API process runs it on a timer (`api/app.py:918`).
+
+| Route | Handler | Answer now | Job kind | Result frame | Failure frame | Sweep test | Held-model test (answer proven before the call ends) |
+|---|---|---|---|---|---|---|---|
+| POST `/api/v1/tasks/{id}/task-agent-turns` | api/routers/task_agent.py:988 (work submitted :1105) | 202 `{job_id, client_turn_id}` | turn row (`task_agent_transcript`), on the job pool | `agent_turn.delta {client_turn_id, text, label}` (to the caller only); `agent_turn.completed {client_turn_id, turn_index, turn}` | `agent_turn.failed {client_turn_id, turn_index, code, message}` | BE/api/test_lost_turn_sweep.py:32 | **Yes**: BE/api/test_task_agent_stream.py:109 (`GatedTaskAgent`; 202 checked, then the planner released). Failure: :224 |
+| POST `…/check-ins/{cid}/response`, `free_text` | api/routers/check_ins.py:166 | 202 `{job_id}`; other kinds 204 (this predates the task: dev's handler answered 204, owner ruling P16a of task 045, docs/specs/system/web-api.md about line 729); result by GET `…/compile/{job_id}` (:274, caller only) | `compile` | `checkin.compiled {job_id, check_in_id}` (ids only) | `checkin.compile_failed {job_id, check_in_id, code, message}` | BE/api/test_model_jobs.py:188 | **Yes**: test_model_jobs.py:71 (`_HeldAgent`). No test of a failure caused by the model itself; the failure frame is tested only through the sweep |
+| POST `…/toc/review` | api/routers/toc.py:1351 | 202 `{job_id}` | `review` (bare: no `job_id` in its events) | `toc.review_changed {reviewing: true}` at accept, then `{reviewing: false, code: null, message: null}` | `toc.review_changed {reviewing: false, code, message}` | test_model_jobs.py:344 | **No.** :260 and :298 use an unheld stub. They show the 202 and the frames, but not that the answer comes before the call ends |
+| PATCH `…/plan` | api/routers/task_agent.py:1768 | 200 `PlanOut` when no option needs a design; 202 `{job_id}` only when one does (`_patch_design_call` :2074 does no model call; it returns a callable). Matches ruling A7 | `plan_patch` (no success event of its own) | `plan.updated {…, version, job_id}` (sse.py:853) | `plan.patch_failed {job_id, code, message}` | **No test** for kind `plan_patch`. The sweep code is kind-agnostic, so it is covered by the code but not by a test | **Yes**: BE/api/test_task_agent_scoping_options.py:288 (`_HeldDesigns`: 202 checked, call seen started, then released; failure frame `run_active`). :240 checks `plan.updated` carries the job id |
+| POST `…/options` | api/routers/longlist.py:154 | 202 `{job_id}` | `option_design` | `option.designed {job_id, option_id}` | `option.design_failed {job_id, code, message}` | test_model_jobs.py:623 | **Yes**: :425 (`_HeldDesign`); failure :470 |
+| POST `…/toc/uploads` | api/routers/toc.py:1176 | 202 `{job_id, upload_id}` | `upload` | `toc.upload_read {job_id, upload_id, answered, counts}` | `toc.upload_failed {job_id, upload_id, code, message}` | test_model_jobs.py:623 | **Yes**: :548 (`_HeldToc`); failure :585 |
+| POST `…/shortlist/note` (new since the first pass) | api/routers/longlist.py:493 | 202 `{job_id}` | `shortlist_note` | `shortlist.note_written {job_id, written}` | `shortlist.note_failed {job_id, code, message}` | test_model_jobs.py:888 | **Yes**: :770 (held writer); :808 (places changed while held); failure :850 |
+| POST `/api/v1/feedback`, kind missing paper (an OpenAlex lookup, not a model) | api/routers/feedback.py:1204; job :344-386 | **201** `FeedbackOut` with `job_id` (one route for every feedback kind) | `paper_lookup` | `feedback.paper_resolved {job_id, feedback_event_id}` | `feedback.paper_failed {job_id, feedback_event_id, code, message}` | test_model_jobs.py:677 | **Yes**: BE/api/test_feedback_missing_paper.py:217 (`HeldLookup`); failure :274 |
+
+Every J1 route above has a failure frame and a sweep. Gaps in the tests:
+- No route test holds the model during a **theory review**.
+- No test sweeps a lost **plan_patch** job.
+- No test covers a **compile** failure caused by the model (only the lost case).
+
+##### Search for a route that still waits on a model inside the request
+
+How the search was done:
+- `api/` has no raw client call or client construction. `resolve_openai_client`, `responses.create`, `.converse`, `invoke_model` and `embeddings.create` give no hit (`raw/03-api-model-grep.txt`, `raw/03-api-client-construct-grep.txt`). The only `.create(` / `stream(` hits are `db.create` and the chat stream generator.
+- Every model backend a route can reach is built in `api/deps.py:317-436` (Task Agent, runner bundle, agent, titles, chat, chat embedder, grounding judge). The one exception is `run_queue.py:730, 802`, which runs in the worker, not in a request (`raw/03-api-backend-direct-grep.txt`).
+- So every route that can reach a model declares one of those dependencies (`raw/03-api-model-deps-grep.txt`). I read each such route.
+- The helper modules with model calls (`gate_turns`, `longlist_turns`, `answer_core`, `chat_*`) are called from routers only inside the turn job (`_settle_turn`, task_agent.py:1144, :1176, :1204) or the chat worker thread (`raw/03-api-model-helpers-callers.txt`).
+
+| Hit | file:line | Where the model call runs |
+|---|---|---|
+| Task Agent turn: gate sort, verbs, planner, answer embedding | routers/task_agent.py:820, 1144-1210 | job pool (`run_turn`, :1105) |
+| Plan patch design | routers/task_agent.py:2074-2120, 1806-1828 | job (`plan_patch`), or no call |
+| Check-in compile | routers/check_ins.py:199-218 | job (`compile`); `free_text_confirm` and other kinds make no model call |
+| Option add design | routers/longlist.py:191-224 | job (`option_design`) |
+| Shortlist note | routers/longlist.py:529-591 | job (`shortlist_note`) |
+| ToC upload read | routers/toc.py:1218-1260 | job (`upload`) |
+| ToC review | routers/toc.py:1371-1390 | job (`review`) |
+| Task title after a run start, plan question edit, or turn | routers/runs.py:155-158; task_agent.py:1418-1420, 1918 | background daemon thread (`api/titles.py:192`): outside the request, no job, no frame, no sweep (a lost title is not reported; it is not a J1 route) |
+| Chat turn | routers/conversations.py:691-931 | its own daemon thread (:920); the request streams NDJSON (newline-delimited JSON) until the turn ends. It is kept as it was by plan Decision 9 ("Chat turns already stream to the caller and stay as they are"). The request thread is not held, but the HTTP connection stays open while the model streams |
+| Chat title and chat grounding judge | routers/conversations.py:809-823, 895-918 | background daemon threads |
+| ToC `/check`, `/check/full`, `/links/{id}/studies`, `/report/update`; longlist `/shortlist/suggest`, `/assessments`, `/report/rewrite`; POST `/runs` | toc.py:1047, 1107, 1307, 1479; longlist.py:338, 372, 456; runs.py:65 | queued walks (202 or 201 with the run); the worker makes the calls |
+
+**Conclusion: none left.** No route waits on a model inside the request. The shortlist note refresh, which the first pass found waiting, is now a 202 job.
+
+#### Summary for the caller
+
+- **Fan-outs with no shared limit**: in every environment the model-call limiter is off (no `MODEL_CALLS_*` set). So every fan-out except classify, first read, landed read (process slots), ingest parse and the three walk pools is bound only by its own width inside each walk. Even with the limiter on, the Bedrock Converse query call (`search_generation.py:383`, `bedrock-claude` route only, not deployed) passes no seam. The background title and chat-judge threads have no width of their own (one per request).
+- **Floor mismatch**: `frontier` = 16 matches no frontier fan-out (all frontier steps are single calls; only the API job pool reaches 16). The floor test checks `>=` on 7 sites and cannot catch a floor set too high. `fast` 48, `standard` 16 and `embed` (route `pool_cap`, 12 on `bedrock`) match. verification.md:421 still says embed 8.
+- **Routes waiting on a model in the request**: none left.
+- **J1 test gaps**: the theory review has no held-model test; `plan_patch` has no lost-job sweep test (the sweep code covers it); the compile has no model-failure test (only `lost`). Every J1 route has a failure frame and is covered by the sweep code. The feedback route answers 201, not 202.
+
+## Tests removed or changed by this task (rubric Core 5)
+
+Worktree `policy_atlas-074`, branch `task/074-scaling-robustness`, HEAD `43a0758d`. Compared with
+`origin/dev` `b2a24007`, which is the merge base (dev is fully merged in, twice over the task).
+So the three-dot diff `git diff origin/dev...HEAD` holds only this task's own changes; a test that
+dev itself deleted is not in it. Read-only: no test was run; the only pytest use was
+`--collect-only`, which lists tests without running them. Raw outputs are under `raw/` (names
+start `t2-`). "BE" below means `backend/tests`, "FE" means `frontend/src`.
+
+#### Headline
+
+| Question | Answer |
+|---|---|
+| Size of the test diff | `git diff origin/dev...HEAD --stat -- backend/tests frontend/src infra/tests`: 357 files changed, 38,532 insertions, 6,148 deletions (`raw/t2-diff-stat-tests.txt`) |
+| Test files deleted | None against dev. Two files were added and deleted inside the task (never on dev) |
+| Test names removed and not added back | 73 backend and infra, 13 frontend |
+| Deleted with no test covering the same fault | **1**: `BE/api/test_longlist_start.py::test_the_capacity_rule_counts_parentless_walks_only` (below) |
+| The seven tests the first pass found weakened | 4 restored in full, 2 changed with a mechanism deleted by design, 1 partly restored (a known gap flagged for review) |
+| `skip`, `xfail`, `.only`, `.todo` added | **0** |
+| Slow marker | New in this task (dev had none): 75 `@pytest.mark.slow` lines in 42 files plus 17 uses of the `slow_but` helper; **147 slow cases** of 6,417 backend cases; 53 of the 147 are cases of tests that already existed on dev |
+
+#### 1. Deleted test files
+
+`git log --diff-filter=D --name-only --format= origin/dev..HEAD -- backend/tests frontend/src infra/tests`
+(`raw/t2-log-deleted-files.txt`):
+
+| File | On dev? | What happened |
+|---|---|---|
+| `BE/runtime/test_item_write_retry.py` | No (`git log origin/dev -- <file>` is empty) | Added in 93b66d48, deleted in 35e2a6dd when the item-write retry joined the one write-retry loop; its tests live in `BE/runtime/test_write_retry.py` |
+| `FE/api/streamFrames.ts` | No | Not a test file: a hand-typed frame type, replaced by the generated contract type (0cfbc985) |
+
+The three-dot diff confirms it: `git diff --diff-filter=D origin/dev...HEAD` lists no deleted test
+file (`raw/t2-threedot-deleted-files.txt`). One file was renamed:
+`BE/scripts/test_prune_unlinked_snapshots.py` → `BE/ops/test_prune_snapshots.py` (94 % similar;
+`raw/t2-threedot-renamed-files.txt`). Since dev was merged twice, the log list was checked
+against dev: neither deleted file was ever on dev, so neither deletion is dev's.
+
+#### 2. Removed test functions
+
+Method: in the three-dot diff, every removed `def test_…` line (backend and infra) or `it("…")` /
+`test("…")` line (frontend test files), minus names that are added back anywhere in the diff.
+
+- Backend and infra: 95 removed `def test_` lines, 532 added; **73 removed names not added back**
+  (`raw/t2-be-removed-not-readded-with-file.txt`). The first pass found 72; the one new name is
+  `test_a_held_tick_schedules_one_flush_per_key_and_memory_one_sweep`, deleted with the hub's
+  coalescing (a2848851).
+- Frontend: 17 removed `it(`/`test(` lines; 4 come back under the same name (edited in place:
+  `reducer.test.ts`, `ArtefactView.test.tsx`, `InfoViews.test.tsx`, `TocResult.live.test.tsx`);
+  **13 not added back** (`raw/t2-fe-removed-not-readded.txt`). The first pass counted 17 because it
+  counted removed lines, not names.
+
+Classes: **renamed** = the same fault is checked by a test with a new name in the same file
+(often with wording changes the design asked for); **deleted, covered** = another test (opened
+and read) checks the same fault; **deleted by design** = the behaviour was removed on purpose;
+**deleted, not covered** = the behaviour still exists and no test checks it.
+
+| Class | Backend and infra | Frontend | Total |
+|---|---:|---:|---:|
+| renamed | 42 | 8 | 50 |
+| deleted, covered | 10 | 1 | 11 |
+| deleted by design | 20 | 4 | 24 |
+| deleted, not covered | 1 | 0 | 1 |
+| **Total** | **73** | **13** | **86** |
+
+The first pass had 0 "not covered"; the one below was filed there among the reservation tests
+deleted by design. The class counts differ slightly from the first pass (44 / 9 / 19 backend)
+because each removed name was classified again here, one by one.
+
+##### 2.1 Deleted, not covered (1)
+
+| Deleted | What it checked | Why no cover |
+|---|---|---|
+| `BE/api/test_longlist_start.py::test_the_capacity_rule_counts_parentless_walks_only` | Child walks (an option search under a longlist) never count against the run limit | The in-memory dispatch it tested is gone (by design), but the rule itself lives on in the worker's claim query (`backend/src/policy_atlas/runtime/worker.py:58`, `WHERE r.parent_capability_run_id IS NULL`) and the run counts (`api/run_queue.py:236-240`). No test seeds child walks and checks that they do not count: `BE/runtime/test_worker.py::test_a_worker_claims_no_run_over_its_cap` and `::test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run` use parentless runs only (grep of `test_worker.py`, `test_run_queue.py`, `test_runs_router.py`, `test_child_joins.py` for child or parent with a cap finds nothing). |
+
+##### 2.2 Deleted, covered (11) — each cover opened
+
+| Deleted | Cover now | What the cover asserts |
+|---|---|---|
+| `BE/core/test_events.py::test_append_and_read_ordered_by_sequence` | same file `::test_a_flush_numbers_each_tasks_events_from_one_with_no_gap`, `::test_a_transaction_reads_its_own_unwritten_events_in_order` | events read back in order with numbers 1, 2, 3; unflushed events read in order |
+| `BE/core/test_events.py::test_cross_task_event_append_rejected` | same file `::test_an_event_of_another_tasks_run_is_refused_at_commit` | `IntegrityError` at commit, nothing stored |
+| `BE/core/test_events.py::test_sequence_is_per_task` | same file `::test_a_flush_numbers_each_tasks_events_from_one_with_no_gap` | the second task's events start at 1 |
+| `BE/evidence_search/sourcing/test_search_live.py::test_retry_once_then_succeed` | same file `::test_a_passing_failure_is_retried_then_succeeds` | 3 calls, success, waits of 1 then 2 units |
+| `BE/evidence_search/sourcing/test_search_live.py::test_retry_backoff_doubles_then_succeeds` | the same cover | the same doubling waits |
+| `BE/evidence_search/sourcing/test_ingest_full_text.py::test_parse_worker_output_is_byte_identical_serial_and_concurrent` | same file `::test_parse_worker_output_is_identical_to_the_in_process_parse` (fast, light corpus) and `::test_parse_worker_output_on_the_whole_pinned_documents_matches_the_digest` (slow, whole documents, digest pinned) | worker-process parse equals in-process parse |
+| `BE/options_scoping/test_assessment_walks.py::test_an_assessment_writes_no_embedding` | `BE/options_scoping/test_option_assessment.py::test_an_option_assessment_writes_no_embedding` | at least 3 documents, 0 embeddings |
+| `BE/runtime/test_steering_events.py::test_two_walks_in_one_task_get_distinct_capability_runs` | `BE/runtime/test_steering_history.py::test_two_walk_rebuild_from_fresh_connection` | two stories with the two distinct walk ids |
+| `BE/runtime/test_steering_history.py::test_payload_partition_matches_story_walk` | the same cover | each story's event payloads carry only its own walk id; the two sets are disjoint |
+| `BE/theory_of_change/test_figures.py::test_a_judgement_already_done_is_not_asked_again` | `BE/theory_of_change/test_steps_rerun.py::test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again` (slow) | one figures call per on-topic judgement, every one stamped, `already_done == 1`, rerun asks clean − 1. The old test used a second walk; the cover uses a resumed walk; both reach the same skip (`figures.py:251`, skip when `figures_checked_at` is set, whatever walk set it) |
+| FE `store/useRunStream.test.tsx` "coalesces stage.completed invalidations into one trailing refresh" | same file "a stage frame refreshes only what its stage changes, once per window" | nothing refreshed before the window ends, then each affected query once. Weaker in one way: it sends one `stage.completed`, not several |
+
+##### 2.3 Deleted by design (24)
+
+| Behaviour removed | Contract or ruling | Deleted tests |
+|---|---|---|
+| In-memory run reservations and the one-minute start fence | contract B9, C2, C3 (0444f93b) | `BE/api/test_runs_router.py::test_a_theory_of_change_check_gives_its_reservation_back_once_the_row_exists`; `BE/options_scoping/test_assessment_walks.py::test_a_run_minted_but_never_opened_holds_the_task_for_a_minute_only` |
+| An *add*'s option search no longer left out of the owner's count (it now fences its task and counts for its owner) | contract (start rules) | `BE/api/test_longlist_start.py::test_the_capacity_rule_leaves_out_an_added_option_search` (new: `::test_an_added_option_search_fences_its_task_and_counts_for_its_owner`) |
+| The unattended follow-on is never refused by the owner's limit (inverted rule) | contract | `BE/options_scoping/test_assessment_walks.py::test_the_unattended_follow_on_keeps_to_the_owners_run_limit` (new: `::test_the_unattended_follow_on_is_never_refused_by_the_owners_run_limit`) |
+| The streamed Task Agent reply (now a 202 answer and a stored job) | contract J1 (9d500764, 585e0165) | `BE/api/test_task_agent_stream.py::test_a_client_that_stops_reading_still_gets_the_turn_stored`; FE `api/mutations.test.ts` "hands over progress and deltas in order, then returns the one terminal event", "says the connection dropped when the body ends before a terminal event" |
+| The 32-try event-number loop | item 31; verification.md (339c579e) | `BE/core/test_events.py::test_an_append_that_collides_once_logs_one_retry_and_a_clean_one_logs_nothing` |
+| The live hub's subscriber queues, the `dropped` counter and resync | item 31 (6997777d) | `BE/core/test_liveness.py::test_a_full_queue_counts_dropped_messages_and_the_next_tick_carries_the_count`, `::test_a_full_queue_is_resynced_with_the_whole_draft_and_no_partial_appends`, `::test_cards_count_as_dropped_on_a_full_queue`, `::test_queries_count_as_dropped_on_a_full_queue`, `::test_source_notes_count_as_dropped_on_a_full_queue`, `::test_sources_and_claims_count_as_dropped_on_a_full_queue`, `::test_a_publish_racing_the_snapshot_from_a_thread_is_never_lost_or_doubled`, `::test_a_tick_published_during_subscription_lands_exactly_once` (the last two are covered at the stream by `BE/api/test_sse.py::test_sse_ticks_written_while_the_stream_connects_are_each_sent_once`) |
+| The hub's coalescing window | verification.md "gap work": "shown dead by a test and deleted" (a2848851); the coalescing code is gone from `core/liveness.py` | `BE/core/test_liveness.py::test_a_burst_coalesces_to_one_tick_now_and_the_latest_after_the_window`, `::test_two_stages_coalesce_independently`, `::test_a_held_tick_schedules_one_flush_per_key_and_memory_one_sweep` (its memory-sweep half lives on in `::test_memory_arms_one_sweep_and_it_re_arms_while_a_task_is_remembered`) |
+| The baseline writer's own two-call retry (one shared retry loop instead) | contract E1 (5331d1da) | `BE/options_scoping/test_baseline.py::test_a_writer_stream_that_goes_silent_once_is_sent_again_and_stored`, `::test_a_writer_stream_that_goes_silent_twice_fails_the_write_after_two_calls` (new: `::test_a_writer_stream_that_goes_silent_is_not_sent_again_by_the_writer`) |
+| The whole-task refresh on a stage frame | contract L2 (0131b658) | FE `store/useRunStream.test.tsx` "a parent stage.completed refreshes every query under the task", "a window with both parent and child frames refreshes everything once" |
+| Follow-ups listed again on every task | owner's direction on feedback (183e1861) | `BE/api/test_feedback_follow_up.py::test_an_answered_or_dismissed_follow_up_is_not_listed_again` (new: `::test_an_answered_or_dismissed_follow_up_can_be_changed`) |
+
+##### 2.4 Renamed (50)
+
+Backend and infra (42), old → new, same file unless shown:
+
+| File | Old → new |
+|---|---|
+| `BE/api/test_analytics.py` | `test_a_finished_run_is_an_event_for_the_owner_of_the_task` → `test_a_run_end_is_one_event_for_the_owner_of_the_task_once_it_commits`; `test_a_run_of_a_task_with_no_owner_sends_nothing` → `test_a_run_the_user_did_not_start_sends_nothing` (now also child walks and the chat verb's search) |
+| `BE/api/test_continuation_protocol.py` | `test_crash_after_claim_is_reexecuted_not_interrupted` → `test_with_resume_on_a_claimed_continuation_whose_worker_died_walks_on`; `test_crash_before_claim_drains_then_resumes` → `test_an_answer_committed_before_a_crash_stays_queued_and_resumes`; `test_crash_mid_execution_after_claim_is_interrupted` and `test_orphan_sweep_double_boot_is_idempotent` → both in `test_with_resume_off_a_run_whose_worker_died_is_interrupted_once` (interrupted, and a second scan adds no event); `test_sweep_fails_the_assessments_…` → `test_an_interrupted_assessment_walk_fails_the_assessments_it_left_on_their_way`; `test_sweep_survives_running_walk_with_no_attachment` → `test_a_lost_run_with_no_attachment_is_interrupted` |
+| `BE/api/test_effective_limits.py` | `test_user_at_run_cap_with_no_cap_is_never_at_the_cap` → `test_the_person_limit_with_no_cap_never_refuses` |
+| `BE/api/test_feedback_missing_paper.py` | `test_a_slow_resolution_answers_pending_and_finishes_later` → `test_a_report_answers_before_the_lookup_and_its_end_names_the_record`; `test_an_openalex_failure_is_tried_again_and_then_leaves_the_record_pending` → `…_and_then_fails_the_lookup` (end state changed with the job design) |
+| `BE/api/test_longlist_start.py` | `test_the_opener_counts_reservations_against_the_cap` → `test_the_opener_counts_waiting_walks_against_the_cap` |
+| `BE/api/test_runs_router.py` | `test_reservations_count_against_the_cap` → `test_queued_runs_count_against_the_cap` |
+| `BE/api/test_sse.py` | `test_sse_drains_every_queued_message_in_one_poll` → `test_sse_sends_every_tick_one_read_finds`; `test_sse_snapshot_race_loses_nothing` → `test_sse_ticks_written_while_the_stream_connects_are_each_sent_once` |
+| `BE/api/test_task_agent_stream.py` | `…planner_failure_is_one_failed_line…` → `…one_failed_frame…`; `test_a_ready_turn_streams_and_approves_the_plan` → `test_a_ready_turn_approves_the_plan`; `test_refusals_before_the_stream_are_json_errors` → `test_refusals_before_the_answer_are_json_errors`; `test_the_completed_line_does_not_wait_for_the_task_title` → `test_the_completed_frame_…`; `test_the_stream_sends_progress_deltas_and_one_completed_turn` → `test_a_turn_answers_202_before_the_planner_and_its_end_is_one_completed_frame` with `test_a_turns_live_text_reaches_its_caller_and_not_a_colleague_on_the_same_task` |
+| `BE/core/test_liveness.py` | `…card_for_another_section_starts_a_fresh_draft_and_flushes_held_text` → `test_a_card_for_another_section_starts_a_fresh_draft` (see § 3); `…claim_flushes_the_held_append_first…` → `test_a_claim_sends_the_held_append_first_and_is_remembered`; `…lone_surrogate_reaches_a_subscriber…` → `…reaches_a_stream…`; `test_appends_merge_and_replace_and_revising_flush_the_held_append_first` → `test_appends_between_two_reads_arrive_as_one_and_revising_comes_after_its_text`; `test_the_draft_concatenates_resets_and_is_capped_while_the_stream_is_not` → `…_and_a_stream_sees_it_to_the_cap` |
+| `BE/core/test_openai_turns.py` | `…goes_silent_mid_answer_is_not_tried_again_here` → `…is_a_passing_failure`; `test_send_turn_translates_the_request_…` → `test_send_turn_sends_the_request_…` |
+| `BE/core/test_traced_attempts.py` | `test_passing_failures_are_retried_once` → `test_passing_failures_are_retried`; `test_rate_limit_waits_for_retry_after_up_to_the_cap` → `…up_to_30_seconds` |
+| `BE/evidence_search/extract/test_extract_write_order.py` | `test_memo_keys_are_locked_in_sorted_order_before_the_first_write` → `test_each_document_is_written_in_its_own_transaction_under_its_memo_lock` |
+| `BE/evidence_search/sourcing/test_search_live.py` | `test_retry_exhausted_raises_search_transport_error` → `test_a_passing_failure_is_sent_three_times_then_raises_redacted` |
+| `BE/evidence_search/synthesis/test_summary_runtime.py` | `test_summaries_are_post_commit_and_absent_when_synthesis_does_not_commit` → `test_summaries_need_a_saved_synthesis_result` |
+| `BE/options_scoping/test_option_assessment.py` | `…share_the_status_papers_response_format` → `…answer_format` |
+| `BE/runtime/test_option_search.py` | `test_a_child_abandoned_before_its_row_ends_interrupted_on_opening` → `test_a_child_stopped_before_it_opened_runs_no_step`; `test_a_fan_out_that_raises_part_way_interrupts_the_children_it_sent` → `test_a_fan_out_whose_submit_fails_ends_the_children_not_yet_started`; `test_interrupting_a_still_queued_child_does_not_deadlock` → `…ends_it_at_once` |
+| `BE/runtime/test_task_agent.py` | `test_streamed_turn_retries_at_most_once` → `test_streamed_turn_tries_a_dropped_connection_at_most_three_times` |
+| `BE/theory_of_change/test_edits.py` | `test_a_stop_request_is_seen_by_the_runner_check` → `test_a_stop_sets_the_checks_stop_flag_and_drops_the_checks_waiting_behind_it` |
+| `infra/tests/unit/test_ingest_worker.py` | `…with_a_cap_of_twenty` → `…with_the_configured_cap` (plus a per-environment test) |
+| `infra/tests/unit/test_service_wiring.py` | `test_alb_timeout_and_migration_deploy_export_are_present_without_autoscaling` → `…are_present` (autoscaling now exists; own tests in `test_synth.py`); `test_only_the_api_task_role_may_use_the_uploads_bucket_under_tasks` → `test_only_the_api_and_worker_task_roles_may_…` |
+| `infra/tests/unit/test_synth.py` | `test_removed_service_discovery_and_autoscaling_resources_are_absent` → `test_removed_service_discovery_resources_are_absent` |
+
+Frontend (8): `mutations.test.ts` "useArchiveProject … (round 11)" → same without the tag;
+`sse.test.ts` "stays within the 1s floor at attempt 0" → "spreads the first reconnect from half a
+second to five seconds" (the wait changed by design); `mock/api.test.ts` "serves the planner turn
+as a stream…" → "answers the planner turn 202 and sends it on the task stream…";
+`transcript.test.ts` "fills the pending turn from the stream: the progress label and the deltas
+joined (task 058, N9)" → "…the step label, then each text replacing the one before", "keeps what
+streamed when the connection drops…" → "keeps what arrived while the turn waits…";
+`useRunStream.test.tsx` "a tick from any other stage refreshes nothing" → "a tick of a stage that
+writes only at its end refreshes nothing"; `MissingPaper.test.tsx` "shows the stage that a later
+poll brings" → "…that the lookup's answer brings"; `TaskAgentPane.test.tsx` "fills the pending
+turn from deltas under the action line…" → "fills the pending turn as its text grows under the
+step line…".
+
+#### 3. The seven tests the first pass found weakened: their state now (each opened)
+
+| Test (now) | First-pass finding | State now |
+|---|---|---|
+| `BE/theory_of_change/test_steps_rerun.py::test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again` | Asserted only "fewer than twice the clean calls" and `already_done > 0` | **Restored** (10c86516): one figures call per on-topic judgement in the clean run, every judgement stamped after the rerun, `already_done == 1`, rerun calls = clean − 1 |
+| `BE/core/test_liveness.py::test_the_draft_concatenates_resets_and_is_capped_and_a_stream_sees_it_to_the_cap` | "The stream sends the long text uncut" gone; docstring stale | **Changed by design, not weak**: the draft store is capped at 200,000 characters (`DRAFT_MAX_CHARS`) and streams read the draft; the test asserts a stream gets the text whole up to the cap and nothing past it. The docstring is now correct (`core/liveness.py:680`) |
+| `BE/core/test_liveness.py::test_a_card_for_another_section_starts_a_fresh_draft` | No longer asserts the held text is sent before the card | **Partly restored**: the section's text reaches the stream before the next section's card **when a read comes between them** (the test reads after the text, then publishes the card). When both land in one pass of the tick writer the last text is not sent live; verification.md names this "for the review" (only the finished section arrives, through events). Not asserted either way |
+| `BE/core/test_liveness.py::test_appends_between_two_reads_arrive_as_one_and_revising_comes_after_its_text` | The 0.1 s coalescing window no longer asserted | **Mechanism deleted by design** (a2848851): the window no longer exists. The test asserts appends between two reads merge into one, a later append arrives as an append, and a revising mark comes after its text |
+| `BE/api/test_run_queue.py::test_nothing_updates_a_run_row_between_its_claim_and_its_end` | Left out `run_state` (ruling pending) | **Restored to ruling A4** (1aa19d04): every column equal between the claim and the end except `run_state`, which may change only inside the walk's own fenced transactions (checked at every fence check), and the `pending_checks` key of `queue_payload`. **Stale line**: verification.md's "gap work" bullet still says "Not restored: the `run_state` check…"; a later bullet in the same file records the fix |
+| `BE/api/test_task_agent_stream.py::test_a_turns_live_text_reaches_its_caller_and_not_a_colleague_on_the_same_task` (the split pair) | "Deltas joined equal the reply" became "the reply starts with the text so far"; stored suggestions not asserted | **Restored** (684d3bd9): waits for the first frame with text, asserts that text is the reply's start, the end frame carries the whole reply, and the stored turn is `completed` with that reply and 3 suggestions. Verification.md says the earlier form compared against an empty string and could not fail |
+| `BE/api/test_analytics.py::test_a_run_end_is_one_event_for_the_owner_of_the_task_once_it_commits` | "No analytics client configured sends nothing" dropped | **Restored** (8b2ccd9b): with no client configured, a run end sends nothing and still commits |
+
+#### 4. `skip`, `xfail`, `.only`, `.todo` added
+
+**None.**
+
+- `git diff origin/dev...HEAD | grep -n "^+.*\(skip\|xfail\)"` finds 125 lines
+  (`raw/t2-grep-skip-xfail-added.txt`); every one is a product or fixture word ("skipped" counters,
+  `skip_locked`, "skips what it already wrote"), not a test marker.
+- The marker search over `backend/tests`, `infra/tests`, `frontend/src` and `scripts` for
+  `mark.skip`, `mark.xfail`, `pytest.skip(`, `pytest.xfail(`, `skipif`, `importorskip`, `.skip(`,
+  `.only(`, `.todo(`, `.fails(`, `xit(`, `xdescribe(`, `xtest(` on added lines finds 0
+  (`raw/t2-grep-test-skip-markers-added.txt`), and none was removed either.
+
+#### 5. Tests marked slow
+
+**The slow marker is new in this task**: dev has no `mark.slow` line and no `slow_but` use
+(`git grep` on `origin/dev`: 0). On dev, `make test-fast` instead left out one whole file,
+`tests/evidence_search/sourcing/test_ingest_full_text.py`.
+
+- Marker lines added: **75** `@pytest.mark.slow` lines (or `marks=pytest.mark.slow`) in **42
+  files**, plus **17** uses of `slow_but(...)`, which marks every case of a parameter list slow but
+  the named ones (`raw/t2-slow-marker-lines-added.txt`, by file in
+  `raw/t2-slow-marker-lines-by-file.txt`). 26 of the 42 files are in `BE/core`, 23 of them migration tests.
+- Cases: `pytest --collect-only -q -m slow tests` (collection only; no database work):
+  **147 slow of 6,417** backend cases (`raw/t2-collect-slow-whole-backend.txt`).
+- Of the 147, **53 are cases of test functions that already existed on dev**, now taken out of the
+  fast lane (`raw/t2-slow-cases-of-tests-already-on-dev.txt`): migration round trips and
+  downgrade guards (most of them), the fixture-corpus parse and inline-versus-workers runs,
+  `test_no_truncation_long_report`, `test_start_drafts_then_checks_and_the_thread_stays_open`,
+  `test_an_os_longlist_and_a_toc_check_join_side_by_side`,
+  `test_the_baseline_and_longlist_walks_write_no_vector`. The other **94** are cases of tests new
+  in this task (chiefly the rerun matrices and the whole-chain take-over test). Meanwhile the fast
+  lane gained the rest of `test_ingest_full_text.py`, which dev's fast lane left out whole.
+
+**The rule for what stays fast**, written in three places:
+
+- `backend/pyproject.toml` lines 95-98: slow is "a test that is slow by nature and guards one
+  mechanism (a whole chain run again, two real server processes, a corpus parse). The fast gate
+  leaves these out; the full gate runs them."
+- `backend/Makefile` lines 62-66: `test-fast` runs `pytest -n auto -m "not slow"`; `test` (and so
+  `make verify`, which CI runs: `.github/workflows/verify.yml` line 37) runs everything.
+- `backend/tests/runtime/step_checks.py` `slow_but` docstring: a cut-and-run-again matrix "keeps
+  one fast case for each way a step writes (all at its end; each item before its end, skipped once
+  saved); the full suite runs every case". `02-step-list.md` shows the fast lane holds one cut case
+  of each such kind.
+
+AGENTS.md says only that `make verify-fast` gates intermediate commits and `make verify` is the
+green bar; it does not state the slow rule. So the full gate, and CI, still run every slow case;
+what moved is only what an intermediate commit is checked against.
+
+## Hard-gate changes
+
+Read-only check, 11 December 2026, on `task/074-scaling-robustness` at 43a0758d. The base is
+`origin/dev` at b2a24007, which is fully merged into the task branch, so
+`git diff origin/dev...HEAD` holds only this task's own changes. The contract's gate table is
+`contract.md` lines 729-737 ("Constraints & approval gates"); owner rulings are in
+`verification.md` (items 1 to 32, "The owner's rulings of 11 December", rulings A1 to A15 and
+the later rounds). Command outputs are in `raw/`.
+
+**NOT COVERED: two public-interface additions from the gap work** (marked below): the frames
+`shortlist.note_written {job_id, written}` and `shortlist.note_failed`, and the new `code` and
+`message` fields on `toc.review_changed`. Contract § S4 asks that a J1 route's result and
+failure arrive as frames, but the gate row approves "plan § 2 (the new frames with their
+fields)", and plan § 2 has neither (plan.md:327 lists `toc.review_changed` with `reviewing`
+only). The same kind of additive change (`stop_requested`, `end_reason`) needed ruling A15.
+Every other change below sits in a gate-table row, in plan § 2 or § 3 (which the owner
+confirmed at the plan gate), or in a recorded owner ruling. Two wording gaps remain for the
+review to reword (not code changes), listed at the end.
+
+#### Schema (migrations)
+
+`alembic heads` gives one head: `0e70c4964544` (`raw/alembic-heads.txt`). Every new revision
+states `compatible_with_previous` (can the release before run on the schema it makes?); the
+deploy script (`scripts/deploy.sh`, `scripts/deploy_path_check.py`) takes the rolling path
+only when every new revision says True, and a revision with no marker counts as False
+(`backend/alembic/README`).
+
+Revisions this task added (`raw/migrations-added.txt`):
+
+| Revision | What it does | Marker | Covered by |
+|---|---|---|---|
+| `216c9b734c10` run queue, workers and live ticks | Run-row queue columns, the `queued` status, `runs.component`/`slot`, the `cut` status, new tables (`worker`, `live_tick`, `model_job`, `token_day`, `deploy_state`), two Task Agent transcript columns, two access-notice triggers, one-active-walk unique rule | False | Schema row; plan § 3; OD13, OD19 |
+| `b7d41e0c9a15` findings page order indexes | Two indexes (by task, newest first) | True | Schema row ("indexes that a query plan justifies", D9) |
+| `9ec018bbe334` model job: option design and upload | Widens `model_job.kind` | True | Schema row ("jobs for the J1 routes") |
+| `2a16b6fcd0fe` merge | Joins the run-queue chain with `dev`'s feedback chain; no schema change | True | Merge of `dev` |
+| `1b51b9fd11ee` model job: paper lookup | Adds kind `paper_lookup` | True | The owner's direction of 10 December on feedback (verif progress row 34, line ~390) |
+| `ad1f84ef6d8b` user stream indexes | `ix_event_log_run_status` (partial) and `ix_task_owner`, built without blocking writes (`CONCURRENTLY`, 10 s lock limit) | True | Item 31 (ruled) |
+| `601c880dc411` model job: shortlist note | Adds kind `shortlist_note` | True | Schema row ("jobs for the J1 routes"): the shortlist note route waited on a model, so it is a J1 route; plan Decision 9 does not name it by name |
+| `0e70c4964544` merge | Joins the run-queue tail with `dev`'s self sign-up chain; no schema change | True | Second merge of `dev` |
+
+`dev`'s own revisions that this task edited (only to add the marker; `raw/migrations-marker-on-dev-revisions.txt`): 15 files. Thirteen say True; two say False: `c8e2a5f71d46` (drops columns the release before writes) and `a3d8e6f1b702` (the release before reads professions through a closed list). Covered by the deploy rule A13 and the merge rows of verif.
+
+`backend/alembic/env.py`: every migration run now holds a Postgres advisory lock (key
+`740740001`) so a second run waits (rubric A13). Scaffold, inside the CI/deploy row.
+
+#### Dependencies
+
+`raw/deps-diff.txt`: across `backend/pyproject.toml`, `backend/uv.lock`, `frontend/package.json`,
+`frontend/pnpm-lock.yaml` and `infra/requirements*.txt`:
+
+| Change | Covered by |
+|---|---|
+| `recharts` removed from `frontend/package.json`; its lock entries (redux toolkit, d3 types, etc.) gone from `pnpm-lock.yaml` | Dependencies row (L10) |
+| `immer@11.1.15` in the lock becomes `optional: true` (it was only pulled in through `recharts`) | Lock side effect of the removal; no new package |
+| `backend/pyproject.toml`: only the pytest `slow` marker declaration (4 lines) | Not a dependency |
+| `backend/uv.lock`, `infra/requirements*.txt`: no change | No Python package added. The Bedrock key from the role is signed with `botocore`, already installed (item 4) |
+| CloudWatch agent sidecar image `public.ecr.aws/cloudwatch-agent/cloudwatch-agent:1.300075.0b2061` (`infra/infra/policy_atlas_stack.py:96`) | Dependencies row ("the CloudWatch agent as a sidecar container", G6) |
+
+OpenTelemetry packages were already on `dev`. Font files: `frontend/vite.config.ts` preloads
+`woff2` Averta files only if a deploy copied them in (the licensed binaries are not committed);
+item 5 ruled.
+
+#### CI
+
+`.github/` (`raw/ci-diff.txt`): the two deploy workflows each gain one environment value,
+`RELEASE: ${{ github.run_number }}` (the release number the image carries). Covered by the CI
+row (three services, rolling deploy).
+
+`scripts/deploy.sh` (+426/-74 lines), new `scripts/deploy_path_check.py` (chooses rolling or
+full-stop from the compatibility markers), `scripts/test_deploy_build_guard.sh`,
+`scripts/test_deploy_migration_wait.sh`: CI row ("the rolling deploy, the full-stop deploy,
+the migration lease"). `backend/Dockerfile`: `ARG/ENV RELEASE` and uvicorn
+`--timeout-graceful-shutdown 100`: production config row ("stop, drain and lease times").
+
+#### Production configuration
+
+`raw/infra-json-diff.txt`. Production (`prod`) blocks:
+
+| File and key | Change | Covered by |
+|---|---|---|
+| `db_config.json` `writer_instance_size` | `t3.medium` to `t4g.large` | Production config row ("writer class"); OD3 |
+| `pa_config.json` `bedrock_key_source` | `role` (the app makes a short-term Bedrock key from its task role; no stored key) | Owner ruling of 11 December, "production also makes its Bedrock key from the task role" |
+| `pa_config.json` `tracing` | `{"enabled": true, "model_io": true}`: traces on, with prompt and answer text | Owner ruling of 11 December on OD7 (verif line ~224); the hand actions in the production account before the first deploy are listed there |
+| `pa_config.json` `token_day` | daily cap 310,000,000, alarm share 0.85 | Item 27 (owner, 11 December) |
+| `pa_config.json` `tags` | `Team: methods-discovery`, `Project: policy-atlas` | Item 7 (owner, 11 December) |
+| `network_config.json` `alerts` | alarm address read from Parameter Store by name, `notify_all_alarms: true`, monthly budget 1,500 USD | Item 8 (budget, owner); production config row (alarms, budgets) |
+| `pa_config.json` `worker` block | worker service: 2 vCPU, 8 GiB, min 1 max 2 (marked provisional), pool 10 + 5, health command | Production config row (worker service, autoscaling) |
+| `pa_config.json` `worker_mode` | `in_process` (walks stay in the API until the rollout) | Production config row; plan § 10 |
+| `pa_config.json` `drain_seconds` | 1800 (staging 300) | Production config row ("drain times"); ruling A3 |
+| `pa_config.json` `run_resume`, `events_notify`, `auto_rollback` | all `false` | Production config row (the three settings of A18) |
+| `pa_config.json` `limits` | read 12, classify 48, ingest 10, option search 10, ToC item 8, assess 5 and the join/time limits: the old constants (staging gets half) | Production config row ("every P1 setting") |
+| `pa_config.json` `ingest_max_concurrency` | 20 (the fetch cap as a setting) | Production config row ("the fetch cap"); C6 / SC6 |
+| `pa_config.json` `service_mode_size`, `min_count`, `max_count` | API size for worker mode; API autoscaling range 1 to 2 | Production config row (autoscaling) |
+| `pa_config.json` `alarms` | 12 thresholds, all marked provisional | Production config row; item 14 (provisional until the load test) |
+| `pa_config.json` `ops` | ops pool 5 + 5 | Production config row ("pools") |
+| `pa_config.json` `name_prefix` | `""` (no change to any deployed name; a load-test copy sets one) | Production config row / OD17 (load-test copy) |
+
+No token limit on model calls is set in either environment (`MODEL_CALLS_*` absent): the
+model-call limiter stays off until the load test sets it (fragment 03).
+
+#### Public interfaces
+
+`raw/openapi-diff.txt` (`frontend/openapi.json` on `origin/dev` against HEAD; generated by
+`make openapi-sync`).
+
+| Change | Covered by |
+|---|---|
+| Route added `GET /api/v1/me/events` (the user stream) | S5; plan § 2 |
+| Route added `POST /api/v1/tasks/{task_id}/runs/{run_id}/cancel` | S2 |
+| Route added `GET /api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}` | Plan Decision 9 (the compile result is for the caller only) |
+| Routes removed | none |
+| `POST …/task-agent-turns` 200 to 202 | J1 / S4 |
+| `POST …/check-ins/{id}/response` declared 200 to 202 and 204 | J1 for `free_text` (202 with a job id). The 204 for every other kind is not new: `dev`'s handler already returned 204 (owner, task 045 plan review P16a, in `docs/specs/system/web-api.md`); `dev`'s OpenAPI only failed to declare it |
+| `POST …/options` 201 to 202; `POST …/toc/uploads` 201 to 202; `POST …/shortlist/note` 200 to 202 | J1 / S4 |
+| `PATCH …/plan` 200 to 200 or 202 | Ruling A7 (item 19) |
+| `POST …/toc/review` 202 body: a free-form map to `JobAcceptedOut` | J1 / S4 |
+| `GET /api/v1/feedback/follow-ups`: `task_id` becomes required | The owner's direction on feedback (10 December) |
+| Answer models added: `JobAcceptedOut`, `TaskAgentTurnAcceptedOut`, `TocUploadAcceptedOut` | Plan § 2 |
+| Frame models added: `RunResumedFrame`, `StageRestartedFrame`, `AgentTurnDeltaFrame`, `AgentTurnCompletedFrame`, `AgentTurnFailedFrame`, `CheckinCompiledFrame`, `CheckinCompileFailedFrame`, `OptionDesignedFrame`, `OptionDesignFailedFrame`, `PlanPatchFailedFrame`, `TocReviewChangedFrame`, `TocUploadReadFrame`, `TocUploadFailedFrame`, `UserRunStatusFrame` | Plan § 2 |
+| Frames added: `ShortlistNoteWrittenFrame`, `ShortlistNoteFailedFrame` | **NOT COVERED** by a named row or ruling (S4 in principle; not in plan § 2) |
+| `TocReviewChangedFrame` carries `code` and `message` on an end that did not finish (the frame itself is in plan § 2 with `reviewing` only) | **NOT COVERED** by a named row or ruling (same reason) |
+| Frames added: `FeedbackPaperResolvedFrame`, `FeedbackPaperFailedFrame` | The owner's direction on feedback |
+| Schemas removed: `TaskAgentCompletedEvent`, `TaskAgentDeltaEvent`, `TaskAgentFailedEvent`, `TaskAgentFailedEventError`, `TaskAgentProgressEvent`, `OptionAddedOut`, `TocUploadOut` | J1 (the old streamed and synchronous answers) |
+| Schema removed: `FollowUpTarget`; `FollowUpShownIn` body `targets` to `task_id` | The owner's direction on feedback |
+| `RunOut`, `LatestRun` gain `first_claimed_at`, `waiting_reason` | Plan § 2 |
+| `RunOut`, `LatestRun` gain `stop_requested`, `end_reason` | Ruling A15 |
+| `ArtefactSectionDeltaFrame` gains `attempt`, `start` | Ruling A1 (item 1) |
+| `TickFrame` loses `dropped` | Item 31 (ruled) |
+| `PlanUpdatedFrame` gains `job_id` | Plan Decision 9 |
+| `FeedbackOut` gains `job_id` | The owner's direction on feedback |
+| `RunStatusFrame.status` gains `queued` | Schema / public interface rows (the `queued` status) |
+| Seven answer models (`TaskAgentTurnOut`, `TurnActionOut`, `TurnDecisionOut`, `AnswerPayloadOut`, `CitedSourceOut`, `PartOptionOut`, `PartProposalOut`) mark optional fields `default: null`; `SseFrame`'s union gains the new frames; the other 22 "changed" schemas differ in descriptions only | No shape change for a reader |
+| Not in `openapi.json`: 503 `busy` with `Retry-After`; 429 on the firewall block and on the 11th stream; the `X-Release` header; the SSE comment `: replay.done`; the problem report request loses its end-reason fields | Public interface row (503, 429); plan § 2; item 31 (the problem report) |
+
+#### Auth and secrets
+
+| Change | Covered by |
+|---|---|
+| The user stream `GET /me/events` and its access rule (a person sees only runs of tasks they may read) | Auth row (S5) |
+| Stream access checked again on an access notice | Auth row (B4, OD20) |
+| Staging: IAM users for the deployment, three developers and evaluations, with `bedrock:CallWithBearerToken` and invoke rights (`infra/infra/bedrock_identities_stack.py`); opaque names | Auth row (E7, OD15); item 9 (three developers, owner) |
+| Both environments: the walker task role gains the deployment's Bedrock invoke rights and `bedrock:CallWithBearerToken` when `bedrock_key_source` is `role` (`policy_atlas_stack.py:573-576`); `AWS_BEARER_TOKEN_BEDROCK` is then not passed from the app secret | Owner rulings of 11 December (staging, third round; production, same day) |
+| Worker task role: `ecs:UpdateTaskProtection`, `ecs:GetTaskProtection` on its own cluster's tasks | Auth row ("IAM permissions for task protection") |
+| Scheduled function: `cloudwatch:GetMetricData` on `*`, read of the database secret | Auth row ("the scheduled function") |
+| Migration task role: get and put the ops database login secret | Production config row ("a small stack for the migration task") |
+| SNS topic resource policy (`sns:Publish` from CloudWatch, Budgets, EventBridge, limited to the account) | Production config row (alarms, budgets) |
+| `AWSXrayWriteOnlyAccess` on the task role where tracing is on | Egress / dependencies rows (G6) |
+| Load-test users with a lifted limit (`scripts/load/make_test_users.py`) | Auth row (H2) |
+
+#### Runtime egress (the running product sending data out)
+
+`raw/egress-grep.txt`. The zero-egress guard
+(`backend/tests/evidence_search/sourcing/test_acquire.py::test_acquire_module_has_no_http_client`)
+lists the modules that may hold an HTTP client; this task added one.
+
+| New outbound call | Data | Covered by |
+|---|---|---|
+| `runtime/task_protection.py`: `PUT $ECS_AGENT_URI/task-protection/v1/state`, the container service's own agent inside the task | Fixed body; no project data | Ruling A12 (item 29) |
+| `core/otel.py`: spans to the CloudWatch agent sidecar on `127.0.0.1:4318`, which sends them to CloudWatch in the same account | With `model_io` on, prompt and answer text | Egress row for staging (G6, OD18); production by the owner's ruling on OD7, 11 December |
+| `ops/scheduled.py`: CloudWatch `GetMetricData` (the account's Bedrock token figure) | None leaves; reads a metric | Production config row ("a scheduled function"); E9, K1 |
+| `core/bedrock_key.py`: signs a short-term key locally with `botocore` (no network call of its own) | — | Owner rulings on the key source |
+| `stubs/corpus.py`: reads stub documents from an S3 bucket, load-test mode only | Test documents | H1; load-test mode only |
+| Staging's Bedrock calls go to the staging account | Model calls | Egress row (OD4) |
+
+#### The project scaffold
+
+| Change | Covered by |
+|---|---|
+| Root `Makefile`: no change | — |
+| `backend/Makefile` `test-fast`: from "skip the ingest file" to `-m "not slow"` | Scaffold change inside the test lanes; the marker is declared in `backend/pyproject.toml` ("slow by nature; run by the full gate only"). Not a gate-table row; the full gate still runs every test |
+| New `scripts/load/` (load-test tooling: seed, run, remove, stub profile) | H1, H2, H5 |
+| `scripts/prune_unlinked_snapshots.py` moved to `backend/src/policy_atlas/ops/prune_snapshots.py` (run by the scheduled function) | K1 / the scheduled function |
+| `scripts/prompt_hashes.json`: 60 prompt files re-pinned | The owner's addition of 9 December (model call sites use the Responses vocabulary, 44bebf65; this reshaped the synthesis tool schema in `section_prompt.py`) and the E5 output caps (owner ruling of 10 December; the caps live in hash-pinned prompt files) |
+| `infra/infra/naming.py` and a name prefix through every stack (empty in both environments) | OD17 (a load-test copy in the same account) |
+| New stacks `migrate_stack.py`, `bedrock_identities_stack.py`; components `alerts.py`, `monitoring.py`, `scheduled_jobs.py`, `app_tags.py` | Production config row; E7; G1 to G8; K1 |
+
+#### Wording the review must fix (not code)
+
+1. `contract.md` § "Model route" (line 778-780): "No route or prompt change … the prompt hashes
+   do not move." 60 prompt hashes moved (the owner-added Responses rename and the E5 caps).
+2. Plan Decision 9 does not name the shortlist note route; it was converted as a J1 route
+   in the gap work (`601c880dc411`, frames `shortlist.note_written`/`note_failed`).
 
 ## Review handoff (step-7/8 inputs)
 
@@ -418,7 +1494,7 @@ staging).
   - The client for the 202 routes, open: the step label under a Task Agent reply (for example "Drafting the plan") is gone, because the new frames carry none (a visible regression; the backend adds a `label` to `agent_turn.delta`, in work). The first `plan.updated` after a 202 is taken as that edit's result until the frame carries its `job_id` (in work). Failure frames carry a code only, so some failures show generic words (the backend adds the old message, in work). A `lost` job shows each surface's existing generic failure; words of its own are in the design annex, which the owner has not seen. A retry of an old failed turn in the first 2 seconds after opening a task could be ended by the old failure frame in the replay (not guarded).
   - Decision 9, the last two routes: `POST /options` answers 202 `{job_id}`; frames `option.designed {job_id, option_id}` and `option.design_failed {job_id, code, message}` (the plan gave the failure frame an `option_id`; no option exists when a design fails). The upload answers 202 `{job_id, upload_id}`; frames `toc.upload_read` and `toc.upload_failed`. Revision `9ec018bbe334` widens the job kinds to `option_design` and `upload`; its downgrade refuses while such a job is pending and deletes ended ones. The reply's step label is worked out by the stream from the task's capability (no column) and sent with empty text before the first text. Failure frames carry the old error's message, null for `lost`; a compile failure now carries `already_answered` or `confirm_expired` where it carried `model_failed`.
   - The client, proposals not built: the upload's planner turn is sent by the browser after the read frame, so a tab the stream cannot reach for 3 minutes shows `lost` though the diagram was read (the server could send the turn itself); `option.designed` carries only the id, so each add costs one more read; an add the client gave up on may still land later.
-  - Decision 6 as built (Phase 7): the limiter (`FairLimiter`) is in `core/limits.py`, not `runtime/walk_pool.py` (`core` cannot import `runtime`). It gates at the shared call seams (`traced_attempts`, `with_model_place` for streams, a fallback in the Responses request, the embedding requests), not through one `fan_out` helper, so a thread that waits for a place is held. A call keeps its place across its attempts and throttle waits; the chat and Task Agent streams hold it for each attempt only. A process's share is the limit divided by the live processes (API and worker both counted), never below the widest call site of the tier (the plan's rule; contract B6 says 1). The widest sites are a hand-kept table (`fast` 48, `standard` 16, `frontier` 16 as a guess, `embed` 8). The plan's start check against the largest worker count is not built (the app has no setting for it). Decision 13: the guard opens when there is no cap, no row for today, or a figure older than 20 minutes; else while the day's weighted tokens are at or below cap × 0.85. Stub run alone, laptop: 1.65 s with the limiter off, 1.69 s on (Phase 0 baseline 10.8 s; the drop is from earlier phases).
+  - Decision 6 as built (Phase 7): the limiter (`FairLimiter`) is in `core/limits.py`, not `runtime/walk_pool.py` (`core` cannot import `runtime`). It gates at the shared call seams (`traced_attempts`, `with_model_place` for streams, a fallback in the Responses request, the embedding requests), not through one `fan_out` helper, so a thread that waits for a place is held. A call keeps its place across its attempts and throttle waits; the chat and Task Agent streams hold it for each attempt only. A process's share is the limit divided by the live processes (API and worker both counted), never below the widest call site of the tier (the plan's rule; contract B6 says 1). The widest sites are a hand-kept table (`fast` 48, `standard` 16, `frontier` 16 as a guess, `embed` 8; since the gap work `embed` reads the route's pool width, 12 on Bedrock). The plan's start check against the largest worker count is not built (the app has no setting for it). Decision 13: the guard opens when there is no cap, no row for today, or a figure older than 20 minutes; else while the day's weighted tokens are at or below cap × 0.85. Stub run alone, laptop: 1.65 s with the limiter off, 1.69 s on (Phase 0 baseline 10.8 s; the drop is from earlier phases).
   - Decision 4 as built (Phase 6): `run_state` version 1 holds `slots`, `retries`, `outcomes`, `flags`, `completed`, `follow_on`, `agent`, `unattended`, `plan`, `joins`, `boundary` (the after-step boundary still to run; a run taken over with one runs it first) and `parked`. The stored plan is used only while the walk is not paused; a paused walk goes on with the task's latest approved plan, because an answer can amend it. Child lists are read from each fan-out's record, not from the child rows alone (rows cannot tell the three Theory of change fan-outs apart). A run past three take-overs ends `interrupted` with reason `resume_limit` (contract A10), read as `end_reason: resumes_exhausted`. The parity test kills the holder just after each step's end commits, for every boundary of five chains with their children, and compares the built state and the final rows; left out: `scope_context` beyond the keys the walk opened with, and the counts of `run.resumed` and of `run.opened` for a walk opened again.
   - Resume faults found and fixed in Phase 6: a deadlock between a reopened run and its children (the reopen no longer updates the run row); the second and third Theory of change fan-outs found nothing to do on resume; tries used by an earlier worker in the same slot were not counted; `run.resumed` could lack a stage.
   - D5 as built: `StepIO.write_item(fn)`, a callable short write that is tried again on a deadlock or a serialisation conflict (3 tries, random wait). Only the Theory of change figures save uses it; the other 21 item writes keep the `with` form, which cannot repeat its body. The step-opening write has no retry. So D5 holds for one site and for the step ends (5 tries), not for every short write.
