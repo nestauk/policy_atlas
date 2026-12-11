@@ -8,6 +8,7 @@ interrupted (resume off) by the claim, never by a process start.
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -22,14 +23,22 @@ from sqlalchemy.engine import Engine
 from structlog.testing import capture_logs
 
 from policy_atlas.api.routers import runs as runs_router
-from policy_atlas.api.run_queue import RunRefused, execute_claim, queue_run
+from policy_atlas.api.run_queue import RunRefused, check_user_capacity, execute_claim, queue_run
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import capability_run, deploy_state, event_log, worker
 from policy_atlas.runtime import capability_registry, option_search, runner
 from policy_atlas.runtime.process import WalkRuntime, build_worker
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
-from tests.helpers import delete_task_data, now, run_queued, seed_run, seed_scope, seed_walk
+from tests.helpers import (
+    a_session_waits_on_a_lock,
+    delete_task_data,
+    now,
+    run_queued,
+    seed_run,
+    seed_scope,
+    seed_walk,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -542,3 +551,52 @@ def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
         taker.stop()
         with engine.begin() as conn:
             delete_task_data(conn, task_id)
+
+
+def test_two_starts_by_one_person_one_place_below_their_limit_admit_exactly_one(
+    engine: Engine,
+) -> None:
+    """The count and the insert share one transaction: the second start waits, then counts."""
+    owner = f"owner-{uuid.uuid4()}"
+    with seeded(engine) as conn:
+        busy = make_task(conn, owner_user_id=owner)
+        seed_walk(conn, busy, capability="evidence_search", status="running")
+        first_task, second_task = (make_task(conn, owner_user_id=owner) for _ in range(2))
+    outcome: dict[str, str] = {}
+
+    def second_start() -> None:
+        with engine.begin() as conn:
+            try:
+                check_user_capacity(conn, owner_user_id=owner, cap=2)
+            except RunRefused as refused:
+                outcome["second"] = refused.reason
+                return
+            seed_walk(conn, second_task, capability="evidence_search", status="queued")
+            outcome["second"] = "accepted"
+
+    try:
+        with engine.connect() as first:
+            with first.begin():
+                check_user_capacity(first, owner_user_id=owner, cap=2)
+                seed_walk(first, first_task, capability="evidence_search", status="queued")
+                racer = threading.Thread(target=second_start, daemon=True)
+                racer.start()
+                deadline = time.monotonic() + 30
+                while not a_session_waits_on_a_lock(engine):
+                    assert time.monotonic() < deadline, "the second start never waited"
+                    time.sleep(0.02)
+                assert "second" not in outcome
+        racer.join(timeout=30)
+        assert outcome == {"second": "user_capacity"}
+        with engine.connect() as conn:
+            held = conn.execute(
+                select(capability_run.c.task_id).where(
+                    capability_run.c.task_id.in_((busy, first_task, second_task)),
+                    capability_run.c.status.in_(("queued", "running")),
+                )
+            ).scalars().all()
+        assert sorted(map(str, held)) == sorted(map(str, (busy, first_task)))
+    finally:
+        with engine.begin() as conn:
+            for each in (busy, first_task, second_task):
+                delete_task_data(conn, each)
