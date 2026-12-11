@@ -602,6 +602,18 @@ A read-only `deep-reasoner` checked all 121 rubric boxes against the code at feb
 - *Waiting for the owner:* the items under "Open rulings at the end of the build phase" below.
 - *Known and untested:* a process that makes a model call before its first recount of live workers would size itself as if alone.
 
+### The server's connection settings (rubric J2)
+
+As built in `backend/Dockerfile:76` (the API container's start command) and the infrastructure:
+
+| Setting | Value | Why |
+|---|---|---|
+| `--timeout-keep-alive` | 125 s | The load balancer keeps an idle connection for 120 s (`infra/infra/network_stack.py`, `idle_timeout`). The server's default of 5 s closed connections first and caused 502 answers; 125 s outlasts the balancer |
+| `--proxy-headers` with `FORWARDED_ALLOW_IPS` | The VPC's address range (`infra/infra/policy_atlas_stack.py`, API and ops containers) | The real client address is read from `X-Forwarded-For`, trusted only when the request comes from inside the VPC (the load balancer) |
+| `--no-server-header` | on | The answer carries no `server: uvicorn` header |
+| `--timeout-graceful-shutdown` | 100 s | On the stop signal the server waits at most 100 s for open requests, so its shutdown code runs inside the container's 120 s stop time |
+| Load balancer deregistration delay | 60 s | A task leaving the balancer finishes its open requests first |
+
 ### Open rulings at the end of the build phase
 
 | # | Item | The lead's recommendation |
@@ -1985,5 +1997,19 @@ lists the modules that may hold an HTTP client; this task added one.
   - `docs/knowledge/child-walks-outlive-their-parent.md` names the removed constant `ASSESS_WIDTH`; step 8 updates it.
   - The commit hook that blocks commits on `dev` reads the branch of the session's folder, so it blocks commits in every worktree while that folder is on `dev`.
 - **Deferred candidates:**
+  - *For step 8 (the close-out writes `docs/deferred.md` against the final code; the build phase may not write that file, so rubric Core 7 closes there). Each line below is a candidate entry:*
+  - The evidence (Sources) page is not paged in SQL (item 20); offered by the owner to task 075.
+  - Raise the two output caps where answers were already cut at the cap, the baseline analyst and the first read (item 30); offered by the owner to task 075. Three approved caps were not lowered (the two extract sites, search query generation): open ruling R2.
+  - A waiting child walk holds an idle thread in the fair walk pools (plan Decision 6): bound the threads if waiting walks reach the thousands.
+  - The limit can be passed by more than one share when a tier's limit divided by the processes is below its floor; the plan's start check against the largest worker count is not built (open ruling R5). A process that makes a model call before its first recount of live workers sizes itself as if alone (no test).
+  - With one stored draft, the last streamed text of a report section is not shown live when the next section's card arrives in the same tick-writer pass.
+  - Two workers on one host share a worker id unless each has its own container metadata address (local set-ups only).
+  - Production's switch to the role-made Bedrock key and to tracing with prompt text is proven only by the first staging deploy and one key renewal; the privacy notice and data protection record check for the trace text is the owner's.
+  - ADR 0053 decision 1 (a longlist that works while its searches run) stays unbuilt; the append race that blocked it is gone, so it could be reopened with a staging measurement.
+  - `token_day.weighted_tokens(prompt=, completion=)` keeps the older words; stored and public usage names keep them by design.
+  - `SET lock_timeout` flipped on shared pool checkouts; the tick read margin of 5 s; about ten idle background queries for each process every 10 s; the turn lock's unpooled connection; the worker's test seams; `core/output_caps.py` read only by a test (all from the simplify step, see "Simplification").
+  - The link-label join's row estimate (fine at this size; watch the statement's time on staging).
+  - The Codex second-family review is owed (Codex was at its spend cap during the build).
+  - About 50 leftover worktrees `policy_atlas-074-*` and their `*_074_*_test` databases on the build machine.
   - `tests/ops/test_pa_ops_login.py` and `tests/ops/test_db_role.py` both switch the login right of the one `pa_ops` role of the database server; in different test workers they can collide (seen once in a full gate). Not from this task.
   - Two timing tests fail under machine load and pass alone (`test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time`, `test_option_searches_run_at_the_configured_width`). They fail the same way on the commit before this task. They make a full `make verify` stop early on a loaded laptop.
