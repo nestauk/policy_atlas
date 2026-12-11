@@ -190,7 +190,9 @@ Closed by later work in the build, no ruling needed: item 24 (every item write i
 the one retry loop), item 28 (the event number is taken at commit; the task lock is `FOR NO KEY
 UPDATE`), item 18 (every session has a lock time limit), item 6 (the load test decides, as planned).
 
-Still waiting for the owner: items 3, 4, 5, 7, 8, 9, 10, 11 (b), 14, 20, 27, 30; fairness between
+Ruled by the owner, 11 December: item 7, the `Team` tag is `policy-atlas` (set in `infra/pa_config.json`; no code reads the tag, it is a label for the organisation's cost reports); item 9, three developer Bedrock identities on staging (three developers work on the project).
+
+Still waiting for the owner: items 3, 4, 5, 8, 10, 11 (b), 14, 20, 27, 30; fairness between
 tasks on the three walk pools (contract C5); the task filter of item 2 (`child_acquired_total`, not
 yet built); the wait reason on the Agent tab; the unreachable Result-tab banner of state 7; the
 header of the access-ended view; the step signatures (`as_step_io`); the six spec sentences listed
