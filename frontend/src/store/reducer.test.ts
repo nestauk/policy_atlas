@@ -135,7 +135,6 @@ function tick(overrides: Partial<TickFrame> = {}): TickFrame {
     unit: null,
     section: null,
     heartbeat: false,
-    dropped: 0,
     capability_run_id: null,
     occurred_at: "2026-07-21T10:02:00Z",
     ephemeral: true,
@@ -1135,14 +1134,13 @@ describe("reduceRunStreamFrame — tick transience", () => {
     expect(withTick.liveness.screen).toEqual({
       activity: "Screening abstracts",
       heartbeat: false,
-      dropped: 0,
       occurredAt: "2026-07-21T10:02:00Z",
     });
     expect(withTick.lastSequence).toBe(base.lastSequence);
     expect({ ...withTick, liveness: {} }).toEqual({ ...base, liveness: {} });
   });
 
-  it("keeps a tick's counts, unit, section line, heartbeat and dropped counter (task 058, N5)", () => {
+  it("keeps a tick's counts, unit, section line and heartbeat", () => {
     const state = reduceRunStreamFrame(
       createInitialRunStreamState(),
       tick({
@@ -1153,7 +1151,6 @@ describe("reduceRunStreamFrame — tick transience", () => {
         unit: "sections",
         section: "Section 3 of 7 · Costs",
         heartbeat: true,
-        dropped: 2,
       }),
     );
     expect(state.liveness.synthesise).toEqual({
@@ -1163,7 +1160,6 @@ describe("reduceRunStreamFrame — tick transience", () => {
       unit: "sections",
       section: "Section 3 of 7 · Costs",
       heartbeat: true,
-      dropped: 2,
       occurredAt: "2026-07-21T10:02:00Z",
     });
   });
@@ -1188,7 +1184,6 @@ describe("reduceRunStreamFrame — tick transience", () => {
     expect(withTick.liveness._global).toEqual({
       activity: "Warming up",
       heartbeat: false,
-      dropped: 0,
       occurredAt: "2026-07-21T10:00:00Z",
     });
   });
@@ -1462,7 +1457,6 @@ describe("reduceRunStreamFrame — child walks", () => {
       unit: null,
       section: null,
       heartbeat: false,
-      dropped: 0,
       capability_run_id: runId,
       occurred_at: "2026-09-22T10:00:02Z",
     });
@@ -1509,7 +1503,6 @@ describe("a tick with no run (round 15)", () => {
       unit: null,
       section: null,
       heartbeat: false,
-      dropped: 0,
       capability_run_id: null,
       occurred_at: "2026-11-09T10:00:00Z",
     } as unknown as SseFrame;

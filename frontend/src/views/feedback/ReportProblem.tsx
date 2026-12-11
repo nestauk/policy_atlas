@@ -106,8 +106,6 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
       page: context.page,
       step_reached: context.stepReached,
       step_status: context.stepStatus,
-      end_reason: context.endReason,
-      stop_requested: context.stopRequested,
       // The research question always goes with the report (review of PR #127).
       query_text: question,
       client: { browser: context.browser, time: context.time.toISOString() },

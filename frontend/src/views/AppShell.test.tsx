@@ -259,7 +259,7 @@ const tickFrame = (stage: string, activity: string): SseFrame =>
     unit: null,
     section: null,
     heartbeat: false,
-    dropped: 0,
+    capability_run_id: null,
     ephemeral: true,
     occurred_at: now(),
   }) as SseFrame;

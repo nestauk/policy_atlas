@@ -64,7 +64,6 @@ function stream(status: RunStatus | null, overrides: Partial<RunStreamState> = {
         activity: "Looking for: childcare cost as a barrier to take-up",
         section: "Section 3 of 7 · Costs and funding",
         heartbeat: false,
-        dropped: 0,
         occurredAt: ago(1),
       },
     },

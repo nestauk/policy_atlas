@@ -2307,7 +2307,6 @@ function tick(
     unit: extra.unit ?? null,
     section: extra.section ?? null,
     heartbeat: extra.heartbeat ?? false,
-    dropped: 0,
     // The walk the line belongs to; null applies to any walk.
     capability_run_id: extra.runId ?? null,
     occurred_at: frameTime(),

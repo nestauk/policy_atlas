@@ -57,7 +57,6 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
     const entry: StageLiveness = {
       activity: frame.activity,
       heartbeat: frame.heartbeat,
-      dropped: frame.dropped,
       occurredAt: frame.occurred_at,
     };
     // Null on the wire means "no such value for this tick"; leave it out.

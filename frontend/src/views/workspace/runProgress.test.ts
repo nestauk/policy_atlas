@@ -54,7 +54,7 @@ function standardPlan(): PlanDraft {
 }
 
 function tick(overrides: Partial<StageLiveness> = {}): StageLiveness {
-  return { activity: "40 of 118 classified", heartbeat: false, dropped: 0, occurredAt: T0, ...overrides };
+  return { activity: "40 of 118 classified", heartbeat: false, occurredAt: T0, ...overrides };
 }
 
 describe("cardRows — rows from the server's plan steps (task 058, D5)", () => {

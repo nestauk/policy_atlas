@@ -98,8 +98,6 @@ export interface StageLiveness {
   /** True when the server repeated the tick because a model call is still
    *  running, not because anything changed. */
   heartbeat: boolean;
-  /** The server's dropped-tick counter for this task. */
-  dropped: number;
   occurredAt: string;
 }
 

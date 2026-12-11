@@ -955,9 +955,8 @@ describe("mock API", () => {
       expect(ticks.length).toBeGreaterThan(10);
       for (const entry of ticks) {
         expect(Object.keys(entry).sort()).toEqual(
-          ["activity", "capability_run_id", "done", "dropped", "ephemeral", "heartbeat", "occurred_at", "section", "stage", "total", "type", "unit"],
+          ["activity", "capability_run_id", "done", "ephemeral", "heartbeat", "occurred_at", "section", "stage", "total", "type", "unit"],
         );
-        expect(entry.dropped).toBe(0);
         expect(entry).not.toHaveProperty("sequence");
       }
       const lines = ticks.map((entry) => entry.activity);

@@ -78,7 +78,7 @@ describe("the run status bar on a theory of change (A10)", () => {
     renderBar();
     live(
       stream({ id: "check", status: "running", startedAt: ago(500) }, [judging], {
-        toc_judge: { activity: "judging · 30 of 64 documents", heartbeat: false, dropped: 0, occurredAt: ago(1) },
+        toc_judge: { activity: "judging · 30 of 64 documents", heartbeat: false, occurredAt: ago(1) },
       }),
     );
     const bar = screen.getByTestId("run-status-bar");

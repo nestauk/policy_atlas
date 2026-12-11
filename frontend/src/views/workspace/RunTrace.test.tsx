@@ -52,7 +52,7 @@ const CLASSIFYING: StageEntry[] = [
 ];
 
 const classifyTick = (occurredAt = ago(0)): Record<string, StageLiveness> => ({
-  classify: { activity: "40 of 118 classified", done: 40, total: 118, heartbeat: false, dropped: 0, occurredAt },
+  classify: { activity: "40 of 118 classified", done: 40, total: 118, heartbeat: false, occurredAt },
 });
 
 type Props = Partial<ComponentProps<typeof RunTrace>>;
@@ -209,7 +209,6 @@ describe("RunTrace — live", () => {
             total: 1234,
             unit: "candidates",
             heartbeat: false,
-            dropped: 0,
             occurredAt: ago(0),
           },
         },
@@ -257,7 +256,7 @@ describe("RunTrace — live", () => {
           entry({ stage: "acquire", label: "Searching", status: "completed", startedAt: ago(600), seconds: 40, summary: { acquired: 312 } }),
           entry({ stage: "screen", label: "Screening", status: "started", startedAt: ago(60) }),
         ],
-        liveness: { screen: { activity: "screening 87 new abstracts · 104 relevant so far", heartbeat: false, dropped: 0, occurredAt: ago(0) } },
+        liveness: { screen: { activity: "screening 87 new abstracts · 104 relevant so far", heartbeat: false, occurredAt: ago(0) } },
       }),
     );
     expect(flat(rowOf("Searching").textContent)).toBe("Searching, done312 found · 40 s ·Sources →");
@@ -277,7 +276,6 @@ describe("RunTrace — live", () => {
             activity: "Looking for: childcare cost as a barrier to take-up",
             section: "Section 3 of 7 · Costs and funding",
             heartbeat: false,
-            dropped: 0,
             occurredAt: ago(0),
           },
         },

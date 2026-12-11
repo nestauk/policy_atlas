@@ -110,7 +110,6 @@ describe("RunStreamProvider / useRunStream", () => {
     unit: null,
     section: null,
     heartbeat: false,
-    dropped: 0,
     occurred_at: "2026-07-21T10:00:00Z",
     ephemeral: true,
   });

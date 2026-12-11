@@ -82,7 +82,7 @@ describe("ReportProblem", () => {
     expect(dialog).toHaveTextContent("Goes to the Policy Atlas team");
   });
 
-  it("shows and sends why the latest run ended", async () => {
+  it("shows why the latest run ended and leaves it to the server to send", async () => {
     const user = userEvent.setup();
     renderButton({
       ...TASK,
@@ -99,9 +99,9 @@ describe("ReportProblem", () => {
     const dialog = screen.getByRole("dialog", { name: "Report a problem" });
     expect(dialog).toHaveTextContent("Screening · interrupted · resumes_exhausted · stop requested");
     await user.click(screen.getByRole("button", { name: "Send report" }));
-    expect(state.submit).toHaveBeenCalledWith(
-      expect.objectContaining({ end_reason: "resumes_exhausted", stop_requested: true }),
-    );
+    const sent = state.submit.mock.calls[0][0];
+    expect(sent).not.toHaveProperty("end_reason");
+    expect(sent).not.toHaveProperty("stop_requested");
   });
 
   it("sends the description and the question, which is on by default", async () => {
