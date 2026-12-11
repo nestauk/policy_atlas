@@ -37,6 +37,19 @@ ADRs 0054 to 0058).
   `toc.review_changed` in the frame table; the user stream `/me/events` (SC7). A stream
   checks access before every frame and again when access changes, through a notice; the slow
   timer is the net, and with notices off a short timer reads, as before (SC8).
+* **Update**: [web-api § SSE](system/web-api.md) — live ticks, the section draft and the
+  Theory of change sketch reach a reconnect from the tick store in the database, not one
+  process's memory; the tick loses `dropped`; `artefact.section_delta` gains `attempt` and
+  `start`; `toc.review_changed` carries `code` and `message`; rows for the missing-paper
+  lookup's and the shortlist note's frames; the shortlist note answers 202 (owner, 11 December).
+* **Update**: [web-api § Error envelope, § Conversations](system/web-api.md) — `chat_capacity`
+  also caps a task at 4 chat turns in flight, beside 2 for each person; a 429 `rate_limited`
+  comes from the web firewall, in the same envelope (owner, 11 December).
+* **Update**: [web-api § Deprecations](system/web-api.md) — one entry for task 074: what was
+  removed, the answers that became 202, and what was added (owner, 11 December).
+* **Update**: [execution-orchestration § Durability](system/execution-orchestration.md) — the
+  full-text stage's work runs outside the process that walks the run, not "the first work
+  outside the API process" (owner, 11 December).
 
 ## 2026-12-09 (task 073, the longlist's overlapping work is not built)
 * **Update**: [OS components](capabilities/options-scoping/components.md) — spec change SC4 is put

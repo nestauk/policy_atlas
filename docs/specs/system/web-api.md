@@ -3,7 +3,7 @@ type: System contract
 title: Web API
 description: The /api/v1 surface — resources, error envelope, pagination, SSE event vocabulary, auth boundary. One schema generates both ends; additive-only evolution.
 tags: [system, api, sse, auth, contract]
-timestamp: 2026-12-10
+timestamp: 2026-12-11
 ---
 
 # System contract — Web API (`/api/v1`)
@@ -155,11 +155,15 @@ arrived after its window — task 064a Q15) · 422 `validation_error`
 also the code for a non-admin passing `owner_email` and for a PATCH body
 carrying both `visibility` and `project_ids` — not a third semantic) ·
 429 `chat_capacity`
-(too many in-flight chat turns, never a run conflict) · 500 `internal`
+(too many in-flight chat turns, for the caller or for the task, never a run
+conflict) · 500 `internal`
 (opaque) · 503 `busy` (the server could not get a database connection in
 time, or a request waited too long for a lock on its task; the answer carries
 `Retry-After`, and the client tries again then — a busy moment is not a server
-fault).
+fault). A 429 `rate_limited` comes from the web firewall in front of the app,
+not from the app: one address sent too many requests. It carries the same
+envelope and `Retry-After`, and the client tells it from the app's own 429s by
+its code.
 
 ## Pagination
 
@@ -608,8 +612,9 @@ archived conversations are the same 404.
   than ten minutes is first terminally expired to `failed`) · 409
   `no_completed_run` (the task has never finished a run) · 409
   `run_active` (the task's walk is currently `running` or `paused` —
-  finish or park it first) · 429 `chat_capacity` (an owner-wide in-flight
-  chat-turn cap). A generated
+  finish or park it first) · 429 `chat_capacity` (the caller already has 2
+  chat turns in flight across their tasks, or the task has 4 in flight across
+  its members). A generated
   answer is also capped by a fixed output-token ceiling.
 - `POST /conversations/{cid}/turns/{turn_id}/cancel` → `CancelTurnOut
   {status}` — the explicit stop signal (bare disconnect does not cancel; see
@@ -797,8 +802,10 @@ handler as the chat verb; it answers 202 at once with a job id, because a
 model proposes the option's design, and the result arrives on the stream as
 `option.designed` or `option.design_failed`) · `POST .../options/{option_id}/exclude` and
 `.../include` (with the user's reason) · `POST /api/v1/tasks/{id}/shortlist/note`
-(owner only: rewrites the shortlist note; 404 on no shortlist, 409 while a walk
-runs, 503 when the writer fails; task 058, round 11). Each write is logged as
+(owner only: rewrites the shortlist note; 404 on no longlist, 409 while a walk
+runs; otherwise 202 with a job id, and the result arrives on the stream as
+`shortlist.note_written` or, when the writer fails, `shortlist.note_failed`;
+task 058, round 11). Each write is logged as
 the user's turn in History (OS ruling 1). `RunOut.stages` (`RunStageOut`) lists
 a run's stages with their status and timings (task 058, N23). All additive.
 
@@ -894,7 +901,9 @@ Frame vocabulary (discriminated union, `type` names are contract):
 | `checkin.compiled` · `checkin.compile_failed` | `{check_in_id, job_id}` · `{check_in_id, job_id, code, message}` | a free-text check-in compile ended; ids only, the result is read by its caller |
 | `option.designed` · `option.design_failed` | `{job_id, option_id}` · `{job_id, code, message}` | an option added by hand was designed and added, or was not |
 | `toc.upload_read` · `toc.upload_failed` | `{job_id, upload_id, answered, counts}` · `{job_id, upload_id, code, message}` | an uploaded theory diagram was read, or was not |
-| `toc.review_changed` | `{reviewing}` | the Theory of change review started or ended (replaces the page's poll) |
+| `toc.review_changed` | `{reviewing, code, message}` | the Theory of change review started or ended (replaces the page's poll); on an end that did not finish, `code` and `message` say why (`lost` when the process that ran it stopped); both null otherwise |
+| `feedback.paper_resolved` · `feedback.paper_failed` | `{job_id, feedback_event_id}` · `{job_id, feedback_event_id, code, message}` | the lookup of a reported missing paper ended (ids only: the reporter reads the answer from the feedback read), or failed (`lost` when the process that ran it stopped) |
+| `shortlist.note_written` · `shortlist.note_failed` | `{job_id, written}` · `{job_id, code, message}` | the rewrite of the shortlist's note, accepted with 202, ended: `written` false when the note was already current or the places changed meanwhile; or failed |
 | `agent_turn.delta` | `{client_turn_id, text, label, ephemeral: true}` | **ephemeral**, to the turn's caller only: the Task Agent's reply so far, whole; `label` says what it is doing |
 | `stage.started` | `{stage, label, blurb}` | component run start |
 | `stage.completed` | `{stage, label, summary, seconds, counts: [{value, noun}]}` (`counts` is what the done row shows, in the server's words; task 058) | component terminal |
@@ -907,8 +916,8 @@ Frame vocabulary (discriminated union, `type` names are contract):
 | `checkin.resolved` | `{check_in_id, response, decided_by}` | `steering.decision` |
 | `plan.updated` | `{plan, version}` | plan row supersession |
 | `task.updated` | `{name?, question?, status?}` | lifecycle audit events |
-| `tick` | `{stage?, activity, done, total, unit, section, heartbeat, dropped, ephemeral: true}` (`done`, `total`, `unit` and `section` null when absent) | **ephemeral channel** — never persisted, never state-bearing, no `id:` |
-| `artefact.section_delta` | `{index, text, mode: "append" \| "replace", occurred_at, ephemeral: true}` | **ephemeral**: prose appended to the section being written (task 058); display-only, never replayed |
+| `tick` | `{stage?, activity, done, total, unit, section, heartbeat, ephemeral: true}` (`done`, `total`, `unit` and `section` null when absent) | **ephemeral channel** — never persisted, never state-bearing, no `id:` |
+| `artefact.section_delta` | `{index, text, mode: "append" \| "replace", attempt, start, occurred_at, ephemeral: true}` | **ephemeral**: prose appended to the section being written (task 058); display-only, never replayed; `attempt` (the section's restart counter) and `start` (where `text` begins in that attempt's draft) let the client drop a cut attempt's text and not show text twice after a reconnect |
 | `artefact.section_revising` | `{index, spans: [{start, end}], occurred_at, ephemeral: true}` | **ephemeral**: the sentences the judge failed, sent before the repair (task 058); display-only, never replayed |
 | `artefact.section_sources` | `{index, sources: [{source_id, title}], occurred_at, ephemeral: true}` | **ephemeral**: the sources the writer has read for the section (task 058, round 7) |
 | `artefact.section_claim` | `{index, start, end, sources, occurred_at, ephemeral: true}` | **ephemeral**: a cited sentence as the writer's claim closes, shown as a muted provisional marker (task 058, round 7) |
@@ -945,14 +954,15 @@ count: no total known before its loop started), `unit` (`documents`,
 `batches`, `abstracts`, `searches`, `sections`, `windows`, `options`; null
 with no count), `section` (the writer's section line, null outside writing),
 `heartbeat` (true when the server repeated the current tick because a model
-call is still in flight, every 10 s) and `dropped` (the server's dropped-tick
-counter for the task, for the silent-gap measure). Ticks are coalesced to at
-most one per task per stage per 500 ms. A client that connects mid-run
-receives, after the durable replay, the last tick per stage and the current
-section draft as one `artefact.section_delta` with `mode: "replace"`, from
-process-local memory that is cleared when the stage or the run ends and
-expires after ten minutes. Nothing else internal (module names, model ids,
-raw payload keys) is observable. The frontend store must rebuild idempotently from
+call is still in flight, every 10 s). The process that walks the run writes
+what changed to a tick store in the database every half second, and a stream
+sends only what changed between two writes. A client that connects mid-run,
+to any API process, receives, after the durable replay, the last tick per
+stage and the current section draft as one `artefact.section_delta` with
+`mode: "replace"`, from that store: a stage's entries are deleted when the
+stage ends, the run's when the run ends, and an entry not updated for ten
+minutes (with no model call open) is dropped. Nothing else internal (module
+names, model ids, raw payload keys) is observable. The frontend store must rebuild idempotently from
 replay alone — mid-run refresh, server restart with a parked pending
 check-in, and reconnect-mid-stream are the tested cases.
 
@@ -964,7 +974,7 @@ stored ids. An empty frame means the draft is being written again (the stream
 failed and the ordinary call runs, or the draft failed its checks and is
 retried): the page drops its sketch. The stored graph (`GET /toc`, read when
 `toc_draft` completes) replaces the sketch. A reconnect gets the sketch so far
-from process-local memory, cleared when the stage ends. Only a draft that
+from the tick store, cleared when the stage ends. Only a draft that
 becomes the canvas as written is sketched; a user's own diagram is not.
 
 `artefact.*` frames other than the ephemeral ones (`tick`, the five
@@ -1038,6 +1048,31 @@ honestly, never silently).
 
 Additive changes append here with dates; removals require a documented
 deprecation window and never break the generated client within `/api/v1`.
+
+- **2026-12-11 — task 074, scaling and robustness; removals without a
+  window.** The frontend and backend deploy together, and at most two releases
+  run side by side (§ Deployment posture, Deploys). *Removed:* 409 `capacity`
+  (a start is stored `queued`); the tick's `dropped`; the follow-ups read
+  without a `task_id` (the every-task list), and `targets` on the shown mark,
+  which now takes one `task_id`; the wait of a missing-paper submit for its
+  answer; the Task Agent turn's streamed body. *Changed answers:* 202 with a
+  job id from the Task Agent turn, a plan edit that needs a model call, the
+  free-text check-in compile (its preview read from
+  `GET .../check-ins/{check_in_id}/compile/{job_id}`), adding an option (was
+  201 with the option), the Theory of change upload (was 201 with what was
+  read), the Theory of change review (already 202, now with a job id) and the
+  shortlist note (was 200); a missing-paper submit's answer carries its
+  lookup's `job_id`. *Added:* the run status `queued`; `first_claimed_at`,
+  `waiting_reason`, `stop_requested` and `end_reason` on the run reads;
+  `POST /tasks/{id}/runs/{run_id}/cancel`; `attempt` and `start` on
+  `artefact.section_delta`; the frames `run.resumed`, `stage.restarted`, the
+  job frames (`agent_turn.completed` · `.failed` · `.delta`,
+  `plan.patch_failed`, `checkin.compiled` · `.compile_failed`,
+  `option.designed` · `.design_failed`, `toc.upload_read` · `.upload_failed`,
+  `feedback.paper_resolved` · `.paper_failed`, `shortlist.note_written` ·
+  `.note_failed`) and `toc.review_changed` with `code` and `message`; the user
+  stream `GET /me/events`; 429 `stream_limit`, 503 `busy`, and the firewall's
+  429 `rate_limited`.
 
 - **2026-11-09 — task 058 at the review (owner-accepted proposals B1 to
   B13), additive.** Six more ephemeral SSE frames (`artefact.section_sources`,
