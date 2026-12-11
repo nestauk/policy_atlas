@@ -4,6 +4,8 @@
 Owner-accepted spec changes SC1 to SC10 of [the contract](../tasks/074-scaling-robustness/contract.md)
 (§ Spec items), accepted on 2026-12-09, written as built ([verification](../tasks/074-scaling-robustness/verification.md);
 ADRs 0054 to 0058).
+* **Update**: [web-api § Error envelope, § SSE](system/web-api.md) — the code list names 429
+  `stream_limit`, the refusal of one stream too many (owner, 11 December).
 * **Update**: [execution-orchestration § Durability](system/execution-orchestration.md) — an
   event's number is given when its transaction commits, under a per-task lock taken last;
   the retry on a collision is gone (owner, 11 December).

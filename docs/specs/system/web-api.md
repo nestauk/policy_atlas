@@ -156,7 +156,9 @@ also the code for a non-admin passing `owner_email` and for a PATCH body
 carrying both `visibility` and `project_ids` — not a third semantic) ·
 429 `chat_capacity`
 (too many in-flight chat turns, for the caller or for the task, never a run
-conflict) · 500 `internal`
+conflict) | `stream_limit` (the caller already holds the allowed number of
+event streams on this API process; the answer carries `Retry-After`, § SSE) ·
+500 `internal`
 (opaque) · 503 `busy` (the server could not get a database connection in
 time, or a request waited too long for a lock on its task; the answer carries
 `Retry-After`, and the client tries again then — a busy moment is not a server
@@ -886,7 +888,7 @@ occurred_at}`). It has no cursor: on connect it sends the user's waiting,
 running and paused runs as they are, then each change. Access to each task is
 checked before each frame, as on the task stream. A user may hold ten
 streams (task and user streams together) on one API process; one more is
-refused with 429 and `Retry-After`, and the browser falls back to a
+refused with 429 `stream_limit` and `Retry-After`, and the browser falls back to a
 slow timer.
 
 Frame vocabulary (discriminated union, `type` names are contract):
