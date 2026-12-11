@@ -170,6 +170,9 @@ def _fetcher_for(url: str, body: bytes) -> _ScriptedFetcher:
 # --- The stage on the committed fixture corpus: worker counts and modes ---
 
 
+# Slow: parses the corpus three times. Fast: test_ingest_corpus.py keeps its statuses, and
+# test_connection_count_stays_within_the_pool_during_a_4_worker_run a 4-worker run.
+@pytest.mark.slow
 def test_fixture_corpus_same_statuses_inline_and_at_workers_1_and_4(engine: Engine) -> None:
     """N6: the fixture corpus gives today's statuses and reasons, and
     byte-identical chunks, on the in-process thread pool at 1 and 4 workers and in
