@@ -475,6 +475,8 @@ task = Table(
     ),
     CheckConstraint("visibility IN ('org', 'private')", name="ck_task_visibility"),
     Index("ix_task_org_visibility_status", "org_id", "visibility", "status"),
+    # The stream of a person's run statuses finds that person's tasks by it.
+    Index("ix_task_owner", "owner_user_id"),
 )
 
 artefact = Table(
@@ -646,6 +648,17 @@ event_log = Table(
     ),
     # Ordering key: (task_id, sequence) — not occurred_at (ties/clock skew)
     UniqueConstraint("task_id", "sequence", name="uq_event_log_task_sequence"),
+    # The stream of a person's run statuses reads each task's recent run status
+    # events; the types are ``events.RUN_STATUS_EVENTS``.
+    Index(
+        "ix_event_log_run_status",
+        "task_id",
+        "occurred_at",
+        postgresql_where=text(
+            "event_type IN ('run.queued', 'run.opened', 'run.parked', "
+            "'run.interrupted', 'run.finished', 'continuation.claimed')"
+        ),
+    ),
 )
 
 # --- Corpus / source model ---

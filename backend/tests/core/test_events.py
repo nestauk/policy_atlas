@@ -1,6 +1,7 @@
 """The event log: buffered appends, numbering at commit, read-back and after-commit callbacks."""
 
 import random
+import re
 import threading
 import time
 import uuid
@@ -264,3 +265,9 @@ def test_many_writers_give_gap_free_numbers_that_a_polling_reader_never_skips(
     assert [number for _type, number in log] == list(range(1, written + 1))
     assert all(event_type == "kept" for event_type, _number in log)
     assert problems == []
+
+
+def test_the_run_status_index_holds_exactly_the_run_status_events() -> None:
+    (index,) = [i for i in event_log.indexes if i.name == "ix_event_log_run_status"]
+    predicate = str(index.dialect_options["postgresql"]["where"])
+    assert set(re.findall(r"'([^']+)'", predicate)) == events.RUN_STATUS_EVENTS
