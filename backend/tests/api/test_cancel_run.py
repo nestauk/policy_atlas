@@ -35,7 +35,7 @@ from policy_atlas.runtime import option_search, runner, stops
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
 from tests.helpers import (
-    an_event_insert_waits,
+    a_session_waits_on_a_lock,
     delete_task_data,
     now,
     run_queued,
@@ -458,11 +458,10 @@ def test_a_run_a_deploy_hands_back_waits_again_and_the_claim_clears_its_flag(
 def test_a_walk_s_event_written_while_its_run_is_handed_back_lands_and_the_run_goes_back(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A child step writes its event just as the hand-back holds the task row: neither fails.
+    """A child step writes its event just as the hand-back holds the task row: both land.
 
     The hand-back locks the task row, then appends ``run.queued``. The child's
-    event, written in between, takes the next event number first; the
-    hand-back's append must then retry the number, not lock the child out.
+    event, written in between, neither fails nor locks the hand-back out.
     """
     from policy_atlas.api import run_queue
     from policy_atlas.core import events
@@ -505,9 +504,9 @@ def test_a_walk_s_event_written_while_its_run_is_handed_back_lands_and_the_run_g
         )
         back.start()
         assert locked.wait(timeout=60)
-        # The child's write has ended, or waits on a lock inside its insert.
+        # The child's write has ended, or waits on a lock.
         deadline = time.monotonic() + 60
-        while child.is_alive() and not an_event_insert_waits(engine):
+        while child.is_alive() and not a_session_waits_on_a_lock(engine):
             assert time.monotonic() < deadline, "the child's write neither ended nor waited"
             time.sleep(0.01)
         child_in.set()

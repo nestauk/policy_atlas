@@ -16,8 +16,8 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api import app as app_module
 from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
+from policy_atlas.api.locks import task_lock
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events
 from tests.api.test_sse import _owned_seed
 from tests.helpers import delete_task_data
 
@@ -89,23 +89,19 @@ def test_a_request_that_gets_no_database_connection_in_time_answers_busy(
     )
 
 
-def test_a_request_that_waits_too_long_for_a_tasks_event_log_answers_busy(
+def test_a_request_that_waits_too_long_for_a_tasks_lock_answers_busy(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A walk's open transaction holds the task's next event number; the rename gives up.
-
-    The walk's event insert also holds a share lock on the task's row, so the
-    rename's task lock is where it waits first; either wait ends in "busy".
-    """
+    """Another open transaction holds the task lock; the rename gives up waiting for it."""
     monkeypatch.setattr(app_module, "REQUEST_LOCK_WAIT_SECONDS", 0.3)
     task_ids: list[uuid.UUID] = []
 
     async def request(client: httpx.AsyncClient, headers: dict[str, str], owner: str) -> Any:
         task_id, _ = _owned_seed(engine, owner)
         task_ids.append(task_id)
-        with engine.begin() as walk:
-            events.append(walk, task_id=task_id, run_id=None, event_type="task.renamed", payload={})
-            # The walk's transaction is still open while the request appends.
+        with engine.begin() as holder:
+            task_lock(holder, task_id)
+            # The holder's transaction is still open while the request renames.
             return await client.patch(
                 f"/api/v1/tasks/{task_id}", headers=headers, json={"name": "Renamed"}
             )

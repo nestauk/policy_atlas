@@ -37,7 +37,7 @@ from policy_atlas.runtime.scoping_plan import (
     ScopingPlan,
     YourOption,
 )
-from tests.helpers import an_event_insert_waits, now, seed_scope, seed_walk
+from tests.helpers import a_session_waits_on_a_lock, now, seed_scope, seed_walk
 from tests.runtime.test_baseline_gate import (
     insert_scoping_plan_row,
     scoping_plan,
@@ -1351,11 +1351,11 @@ def test_interrupting_a_still_queued_child_ends_it_at_once(engine: Engine) -> No
 
 
 def test_a_child_cut_off_while_its_step_end_commits_is_still_ended(engine: Engine) -> None:
-    """The parent cuts a child just as the child's step end writes: the cut is not lost.
+    """The parent cuts a child just as the child's step end writes: both land.
 
     The child's step end appends its event, then writes its own row; the cut
-    writes the child's row, then appends its event. The database breaks the
-    deadlock by failing the cut, which tries its write again.
+    writes the child's row, then appends its event. Neither is a deadlock
+    victim: the step end ends without an error and the cut is not lost.
     """
     task_id: uuid.UUID | None = None
     appended, go = threading.Event(), threading.Event()
@@ -1391,9 +1391,9 @@ def test_a_child_cut_off_while_its_step_end_commits_is_still_ended(engine: Engin
             )
         )
         cutting.start()
-        # The cut holds the child's row and waits for the event number.
+        # The cut has ended, or waits on a lock.
         deadline = time.monotonic() + 60
-        while cutting.is_alive() and not an_event_insert_waits(engine):
+        while cutting.is_alive() and not a_session_waits_on_a_lock(engine):
             assert time.monotonic() < deadline, "the cut neither ended nor waited"
             time.sleep(0.01)
         go.set()

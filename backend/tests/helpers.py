@@ -39,14 +39,14 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def an_event_insert_waits(engine: Engine) -> bool:
-    """Whether a session of this test database waits on a lock inside an event insert."""
+def a_session_waits_on_a_lock(engine: Engine) -> bool:
+    """Whether a session of this test database waits on a lock now."""
     # Autocommit: each look is its own transaction, so it sees the sessions as they are now.
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         return conn.execute(
             text(
                 "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() "
-                "AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO event_log%'"
+                "AND wait_event_type = 'Lock'"
             )
         ).first() is not None
 
