@@ -1247,6 +1247,8 @@ describe("TaskAgentPane — the run trace", () => {
       const view = renderPane({ runStatus: "queued", stream: waiting("2026-11-05T09:30:00Z") });
       const trace = screen.getByRole("region", { name: "Analysis run" });
       expect(trace).toHaveTextContent(sentence);
+      // A screen reader hears that the run waits, then why.
+      expect(within(trace).getByRole("status")).toHaveTextContent(`Waiting to start. ${sentence}`);
       // One home: the run status bar's line ends with the same sentence.
       expect(waitingLine(reason)).toBe(`Waiting to start. ${waitingReasonSentence(reason)}`);
       expect(waitingReasonSentence(reason)).toBe(sentence);

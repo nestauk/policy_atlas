@@ -649,7 +649,7 @@ function TraceCard({
           the ticking clock stays out of it. A past run says nothing new. */}
       {!past && (
         <p role="status" aria-live="polite" className="sr-only">
-          {scrub(words)}
+          {scrub(words) || (waiting ? `${WAITING_WORD}.` : "")}
           {slotLine !== null && ` ${slotLine}`}
         </p>
       )}
