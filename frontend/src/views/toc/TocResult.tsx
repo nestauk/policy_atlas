@@ -12,12 +12,14 @@ import type { LiveSection, LiveSketch } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
+import { runInProgress } from "../../ui/brand/taskStatus";
 import { useToast } from "../../ui/radix/Toast";
 import { theoryVerdictColour, VERDICT_RULE_BLOCK_CLASS, VerdictRule } from "../../ui/brand/verdictTones";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
 import { ReportExpandScope, seedReportExpanded } from "../ArtefactOutline";
 import { LiveDraft, SeePlanLink, SourceDossier, usePrefersReducedMotion } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
+import { hasResult } from "../lifecycle";
 import { OutputQuestion } from "../feedback/OutputQuestion";
 import { TOC_QUESTIONS } from "../feedback/questions";
 import type { UseIntentHandle } from "../feedback/UseIntentPrompt";
@@ -216,7 +218,7 @@ function TocPage({ taskId }: { taskId: string }) {
     graph != null &&
     report === null &&
     parts.size > 0 &&
-    (runStatus === "running" || runStatus === "paused" || runStatus === "succeeded" || runStatus === "degraded");
+    (runInProgress(runStatus) || hasResult(runStatus));
   const active = useActivePart(parts);
   const sources = useLiveSourceNames(stream?.run?.id ?? null, [...parts.values()]);
 
@@ -227,7 +229,7 @@ function TocPage({ taskId }: { taskId: string }) {
   const key = reportKey(report);
   const stages = stream?.stages ?? [];
   const updateRunning =
-    (runStatus === "running" || runStatus === "paused") && stages.length > 0 && stages.every((entry) => UPDATE_STAGES.has(entry.stage));
+    runInProgress(runStatus) && stages.length > 0 && stages.every((entry) => UPDATE_STAGES.has(entry.stage));
   if (requested !== null && graph != null && (key !== requested.from || graph.check_status === "failed" || graph.check_status === "stopped")) {
     setRequested(null);
   }

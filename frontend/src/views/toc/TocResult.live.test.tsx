@@ -70,7 +70,7 @@ function skeleton(overrides: Record<number, Partial<LiveSection>> = {}): Record<
   return Object.fromEntries(titles.map((title, index) => [index, part(index, title, overrides[index])]));
 }
 
-function stream(liveSections: Record<number, LiveSection>, status: "running" | "succeeded" = "running", stages: StageEntry[] = []): RunStreamState {
+function stream(liveSections: Record<number, LiveSection>, status: "queued" | "running" | "succeeded" = "running", stages: StageEntry[] = []): RunStreamState {
   return {
     ...createInitialRunStreamState(),
     connectionStatus: "connected",
@@ -214,6 +214,19 @@ describe("the live report (A13)", () => {
     expect(within(document.getElementById("toc-tests") as HTMLElement).getByTestId("placeholder-lines")).toBeInTheDocument();
   });
 
+  it("keeps the parts written so far when the run waits to start again", () => {
+    const written = skeleton({ 4: { state: "filled", prose: "Chile restricted adverts [1].", sources } });
+    live(stream(written, "running"));
+    const { unmount } = render(page(graph({ report: null })));
+    const running = screen.getByLabelText("Detailed information").textContent;
+    unmount();
+    live(stream(written, "queued"));
+    render(page(graph({ report: null })));
+    const info = screen.getByLabelText("Detailed information");
+    expect(info.textContent).toBe(running);
+    expect(within(info).getByText(/Chile restricted adverts/)).toBeInTheDocument();
+  });
+
   it("marks the part being written with ◆ Writing", () => {
     const first = stream(skeleton({ 6: { state: "writing", draft: "Brands" } }));
     live(first);
@@ -264,6 +277,15 @@ describe("a report written before the reader's changes", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Updating the report");
     expect(screen.queryByText(/New words/)).toBeNull();
     expect(screen.queryByTestId("placeholder-lines")).toBeNull();
+  });
+
+  it("still shows the update under way when its run waits to start again", () => {
+    const fixture = graph({ check_status: "checking", can_edit: true });
+    const report = fixture.report as NonNullable<TocGraph["report"]>;
+    const steps: StageEntry[] = [{ stage: "toc_summarise", label: "Titles", status: "completed", startedAt: T0 }];
+    live(stream({}, "queued", steps));
+    render(page({ ...fixture, report: { ...report, stale: true } }));
+    expect(screen.getByRole("status")).toHaveTextContent("Updating the report");
   });
 
   it("offers no update to a reader who cannot edit", () => {
