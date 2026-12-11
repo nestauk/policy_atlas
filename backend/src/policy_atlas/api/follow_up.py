@@ -29,6 +29,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import run_status
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     artefact,
     capability_run,
@@ -118,7 +119,7 @@ def toc_report_walk(conn: Connection, task_id: uuid.UUID) -> Any | None:
         )
         .where(
             capability_run.c.task_id == task_id,
-            capability_run.c.parent_capability_run_id.is_(None),
+            parentless_walk(),
             capability_run.c.status.in_(run_status.WITH_RESULT),
             evidence_scope.c.purpose == TOC_PURPOSE,
             evidence_scope.c.context[TOC_WALK_KEY].astext == TOC_WALK_CHECK,

@@ -27,7 +27,6 @@ from policy_atlas.api.routers.common import (
     active_parentless_walk,
     effective_limits,
     executor_walk,
-    parentless_walk,
     run_artefact_id_column,
     run_out,
     run_purpose_column,
@@ -45,6 +44,7 @@ from policy_atlas.api.run_queue import (
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_question
 from policy_atlas.core import tracing
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import capability_run, task_agent_transcript
 from policy_atlas.runtime.capability_registry import (
     THEORY_OF_CHANGE,

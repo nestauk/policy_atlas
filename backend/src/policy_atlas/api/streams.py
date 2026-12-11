@@ -189,9 +189,6 @@ class StreamRegistry:
             waker.closing = True
             waker.rung.set()
 
-    def held_by(self, user_id: str) -> int:
-        """How many streams the user holds on this process."""
-        return len(self._by_user.get(user_id, ()))
 
 
 def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
@@ -212,7 +209,7 @@ def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
         return False
     if not isinstance(data, dict):
         return False
-    task_id = _uuid(data.get("task_id"))
+    task_id = uuid_or_none(data.get("task_id"))
     user_id = data.get("user_id")
     if channel == ACCESS_CHANNEL:
         if task_id is not None:
@@ -227,7 +224,7 @@ def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
         return False
     if isinstance(data.get("tick"), list):
         for pair in data["tick"]:
-            ticked = _uuid(pair[0]) if isinstance(pair, list) and pair else None
+            ticked = uuid_or_none(pair[0]) if isinstance(pair, list) and pair else None
             if ticked is not None:
                 registry.wake_task(ticked, ticks=True)
         return False
@@ -238,10 +235,11 @@ def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
     return data.get("wake") is True
 
 
-def _uuid(value: Any) -> uuid.UUID | None:
+def uuid_or_none(value: Any) -> uuid.UUID | None:
+    """Parse an id from a notice or a stored payload; ``None`` when it is not one."""
     try:
         return uuid.UUID(str(value))
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 

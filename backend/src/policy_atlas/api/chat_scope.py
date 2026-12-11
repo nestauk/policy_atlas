@@ -35,6 +35,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events, run_status
 from policy_atlas.core.embeddings import EmbeddingBackend, StubEmbeddingBackend
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     capability_run,
     evidence_scope,
@@ -168,7 +169,7 @@ def _resolve_scoping(conn: Connection, *, task_id: uuid.UUID) -> ResolvedRunScop
         )
         .where(capability_run.c.task_id == task_id)
         .where(capability_run.c.status.in_(run_status.WITH_RESULT))
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(evidence_scope.c.purpose.is_distinct_from(TARGETED_PURPOSE))
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)

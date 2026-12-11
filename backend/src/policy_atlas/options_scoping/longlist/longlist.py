@@ -95,6 +95,7 @@ from policy_atlas.core.clustering_engine import (
     ClusterUnit,
     cluster_units,
 )
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     capability_run,
     evidence_scope,
@@ -1345,7 +1346,7 @@ def _option_search_scopes(conn: Connection, *, task_id: uuid.UUID) -> list[uuid.
         )
         .where(capability_run.c.task_id == task_id)
         .where(evidence_scope.c.purpose == TARGETED_PURPOSE)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(capability_run.c.status.in_(run_status.WITH_RESULT))
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
     ).all()

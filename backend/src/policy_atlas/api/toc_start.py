@@ -536,23 +536,6 @@ def clear_queue(conn: Connection, task_id: uuid.UUID) -> None:
     )
 
 
-def take_queued_check(engine: Engine, *, task_id: uuid.UUID, ended_run_id: uuid.UUID) -> bool:
-    """Queue one check walk for the checks that waited behind a walk that ended.
-
-    :func:`write_waiting_checks` in a transaction of its own.
-
-    Args:
-        engine: Database engine.
-        task_id: The task.
-        ended_run_id: The walk that ended, whose ``queue_payload`` holds the checks.
-
-    Returns:
-        Whether a check walk was queued.
-    """
-    with engine.begin() as conn:
-        return write_waiting_checks(conn, task_id=task_id, ended_run_id=ended_run_id)
-
-
 def write_waiting_checks(conn: Connection, *, task_id: uuid.UUID, ended_run_id: uuid.UUID) -> bool:
     """Queue one check walk for the oldest check that waited behind a walk that ended.
 

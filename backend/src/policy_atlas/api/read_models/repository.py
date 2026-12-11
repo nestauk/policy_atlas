@@ -93,6 +93,7 @@ from policy_atlas.api.lifecycle import LIFECYCLE_EVENT_KINDS, both_generations
 from policy_atlas.api.read_models import history
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import run_status
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     GROUPING_FACETS,
     OPTION_SHORTLIST_STATES,
@@ -2039,7 +2040,7 @@ def decisions_page(
             conn.execute(
                 select(capability_run.c.capability_run_id).where(
                     capability_run.c.task_id == task_id,
-                    capability_run.c.parent_capability_run_id.is_(None),
+                    parentless_walk(),
                 )
             ).scalars()
         )
@@ -4147,7 +4148,7 @@ def _assessment_runs(conn: Connection, task_id: uuid.UUID) -> dict[str, uuid.UUI
             evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id,
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(evidence_scope.c.purpose == ASSESSMENT_PURPOSE)
     ).tuples():
         for value in _string_list(_as_mapping(context).get(OPTION_ASSESSMENT_IDS_KEY)):
@@ -4354,7 +4355,7 @@ def _added_searches(
             )
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(evidence_scope.c.purpose == "targeted")
         .where(evidence_scope.c.context["option_id"].astext.in_(wanted))
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())

@@ -214,6 +214,18 @@ def _child(
         span.end()
 
 
+def run_trace_id(capability_run_id: uuid.UUID) -> str:
+    """The trace id of a run, as traces and log lines write it: the run's own id.
+
+    Args:
+        capability_run_id: The run.
+
+    Returns:
+        32 lower-case hex digits.
+    """
+    return format(capability_run_id.int, "032x")
+
+
 @contextmanager
 def run_span(
     *,

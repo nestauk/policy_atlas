@@ -21,9 +21,9 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from policy_atlas.api.contract import PlanStep, ScopingPlanDraft
-from policy_atlas.api.routers.common import parentless_walk
 from policy_atlas.core import run_status
 from policy_atlas.core.model_routes import route
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     artefact,
     capability_run,

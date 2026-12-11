@@ -96,7 +96,7 @@ from policy_atlas.api.stage_vocabulary import (
 from policy_atlas.api.stage_vocabulary import (
     stage_for_payload as _stage,
 )
-from policy_atlas.api.streams import StreamRegistry
+from policy_atlas.api.streams import StreamRegistry, uuid_or_none
 from policy_atlas.core import events, tick_store
 from policy_atlas.core import run_status as statuses
 from policy_atlas.core.liveness import (
@@ -112,6 +112,7 @@ from policy_atlas.core.liveness import (
     Tick,
     TocSketch,
 )
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import capability_run, event_log, runs, task, task_plan
 from policy_atlas.core.tick_store import StoredTick, TickReader
 from policy_atlas.runtime import steering_events
@@ -366,7 +367,7 @@ def walk_stages(
     folded: dict[uuid.UUID, list[RunStageOut]] = {}
     open_fan_out: uuid.UUID | None = None
     for frame in _map_rows(conn, task_id=task_id, rows=rows, through=None):
-        walk = _uuid(frame.get("capability_run_id"))
+        walk = uuid_or_none(frame.get("capability_run_id"))
         if frame["stage"] == "option_searches":
             if frame["type"] == "stage.started":
                 open_fan_out = walk
@@ -444,7 +445,7 @@ def _frames_for_row(
     stage_walk = (
         (walks or {}).get(row["run_id"])
         if row.get("run_id") is not None
-        else _uuid(payload.get("capability_run_id"))
+        else uuid_or_none(payload.get("capability_run_id"))
     )
     if event_type in events.RUN_STATUS_EVENTS:
         found = run_status(event_type, payload)
@@ -455,7 +456,7 @@ def _frames_for_row(
         )
         return [run_frame.model_dump(mode="json")]
     if event_type == "run.resumed":
-        capability_run_id = _uuid(payload.get("capability_run_id"))
+        capability_run_id = uuid_or_none(payload.get("capability_run_id"))
         if capability_run_id is None:
             return []
         resumed_stage = payload.get("stage")
@@ -643,7 +644,7 @@ def run_status(event_type: str, payload: dict[str, Any]) -> tuple[uuid.UUID, Run
     Returns:
         ``(capability_run_id, status)``.
     """
-    capability_run_id = _uuid(payload.get("capability_run_id"))
+    capability_run_id = uuid_or_none(payload.get("capability_run_id"))
     status = _RUN_STATUS_OF.get(event_type, payload.get("status"))
     if capability_run_id is None or status not in statuses.ALL:
         return None
@@ -653,14 +654,6 @@ def run_status(event_type: str, payload: dict[str, Any]) -> tuple[uuid.UUID, Run
 def _persisted_kwargs(row: dict[str, Any]) -> dict[str, Any]:
     """Extract the common persisted-frame fields from one event row."""
     return {"sequence": row["sequence"], "occurred_at": row["occurred_at"]}
-
-
-def _uuid(value: Any) -> uuid.UUID | None:
-    """Parse a UUID payload value without letting malformed historical rows leak."""
-    try:
-        return uuid.UUID(str(value))
-    except (TypeError, ValueError):
-        return None
 
 
 def _summary(payload: dict[str, Any]) -> dict[str, int | float | str]:
@@ -754,7 +747,7 @@ def _decision_frames(
     persisted: dict[str, Any],
 ) -> list[CheckinResolvedFrame | PlanUpdatedFrame]:
     """Map a decision and, when it created one, its superseding plan version."""
-    check_in_id = _uuid(payload.get("check_in_id"))
+    check_in_id = uuid_or_none(payload.get("check_in_id"))
     # Steering decisions identify the preceding pause by capability walk rather
     # than duplicating its event id. Resolve that relationship deterministically.
     if check_in_id is None:
@@ -840,7 +833,7 @@ def _plan_frame(
         type="plan.updated",
         **plan_slot(draft),
         version=version,
-        job_id=_uuid(payload.get("job_id")),
+        job_id=uuid_or_none(payload.get("job_id")),
         **persisted,
     )
 
@@ -1289,7 +1282,7 @@ def _user_runs_now(
             )
             .join(task, task.c.task_id == capability_run.c.task_id)
             .where(task.c.owner_user_id == user_id)
-            .where(capability_run.c.parent_capability_run_id.is_(None))
+            .where(parentless_walk())
             .where(capability_run.c.status.in_(statuses.ACTIVE))
             .order_by(capability_run.c.started_at)
         ).all()
@@ -1349,7 +1342,7 @@ def _user_changes(
             for row in conn.execute(
                 select(capability_run.c.capability_run_id, capability_run.c.capability)
                 .where(capability_run.c.capability_run_id.in_({run for _, run, _, _ in changes}))
-                .where(capability_run.c.parent_capability_run_id.is_(None))
+                .where(parentless_walk())
             )
         }
         return [

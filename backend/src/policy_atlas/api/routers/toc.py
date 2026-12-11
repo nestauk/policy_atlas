@@ -104,6 +104,7 @@ from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.toc_start import post_agent_message, queued_link_ids
 from policy_atlas.core import events, run_status, uploads
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     capability_run,
     event_log,
@@ -181,7 +182,7 @@ def _latest_walk(conn: Connection, task_id: uuid.UUID) -> Row[Any] | None:
             )
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(evidence_scope.c.purpose == TOC_PURPOSE)
         .order_by(capability_run.c.started_at.desc())
         .limit(1)

@@ -49,6 +49,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api import analytics
 from policy_atlas.core import advisory_locks, metrics, run_status
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import capability_run, event_log, evidence_scope, task
 
 log = structlog.get_logger()
@@ -291,7 +292,7 @@ def _write(conn: Connection, pending: list[dict[str, Any]]) -> None:
             conn.execute(
                 select(capability_run.c.capability_run_id)
                 .where(capability_run.c.capability_run_id.in_(sorted(status_runs, key=str)))
-                .where(capability_run.c.parent_capability_run_id.is_(None))
+                .where(parentless_walk())
             ).scalars()
         )
     # 2. The numbers: one advisory lock per task, in key order, last.

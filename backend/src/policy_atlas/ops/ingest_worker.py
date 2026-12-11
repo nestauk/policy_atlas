@@ -66,6 +66,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 
+from policy_atlas.core import otel
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.evidence_search.sourcing.fetch_live import LiveDocumentFetcher
 from policy_atlas.evidence_search.sourcing.ingest_document import (
@@ -325,7 +326,7 @@ def _trace_id(engine: Engine, run_id: uuid.UUID) -> str | None:
     except Exception as exc:  # noqa: BLE001 - the trace link must never cost the document
         log.warning("ingest_worker.trace_id_not_found", error_type=type(exc).__name__)
         return None
-    return format(uuid.UUID(walk_id).int, "032x") if walk_id else None
+    return otel.run_trace_id(uuid.UUID(walk_id)) if walk_id else None
 
 
 def _ingest(

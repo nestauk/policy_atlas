@@ -390,22 +390,6 @@ class OpenAITocBackend:
             prompt_version=TOC_DRAFT_PROMPT_VERSION,
         )
 
-    def draft_stream_request(self, messages: list[EasyInputMessageParam]) -> dict[str, Any]:
-        """The streamed draft call's request: :meth:`draft`'s request, streamed.
-
-        Args:
-            messages: The draft call's messages (:func:`build_draft_messages`).
-
-        Returns:
-            Keyword arguments for ``responses.create``.
-        """
-        return self._stream_request(
-            messages,
-            step=DRAFT_STEP,
-            text_format=DraftResponse,
-            max_output_tokens=TOC_DRAFT_MAX_OUTPUT_TOKENS,
-        )
-
     def draft_stream(
         self,
         *,
@@ -616,24 +600,6 @@ class OpenAITocBackend:
             step="toc_report",
             max_output_tokens=TOC_REPORT_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_REPORT_PROMPT_VERSION,
-        )
-
-    def report_stream_request(
-        self, messages: list[EasyInputMessageParam]
-    ) -> dict[str, Any]:
-        """The streamed report call's request: :meth:`report`'s request, streamed.
-
-        Args:
-            messages: The report call's messages (:func:`build_report_messages`).
-
-        Returns:
-            Keyword arguments for ``responses.create``.
-        """
-        return self._stream_request(
-            messages,
-            step=REPORT_STEP,
-            text_format=ReportResponse,
-            max_output_tokens=TOC_REPORT_MAX_OUTPUT_TOKENS,
         )
 
     def report_stream(

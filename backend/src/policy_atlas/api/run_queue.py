@@ -30,6 +30,7 @@ from policy_atlas.core import (
     token_day,
     tracing,
 )
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import capability_run, task, task_plan
 from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime.continuation_state import ContinuationState
@@ -108,7 +109,7 @@ def check_user_capacity(conn: Connection, *, owner_user_id: str | None, cap: int
         .select_from(capability_run.join(task, task.c.task_id == capability_run.c.task_id))
         .where(task.c.owner_user_id == owner_user_id)
         .where(capability_run.c.status.in_(("queued", "running")))
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
     ).scalar_one()
     if int(held) >= cap:
         log.info("run.refused", reason="user_capacity", owner_user_id=owner_user_id, cap=cap)

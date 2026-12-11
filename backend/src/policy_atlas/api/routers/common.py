@@ -26,6 +26,7 @@ from policy_atlas.api.run_queue import run_end_facts, waiting_reason
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import presentation, stage_for_payload
 from policy_atlas.core import run_status
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
@@ -90,21 +91,6 @@ class Limits:
         default_factory=lambda: LimitSource("default"), compare=False
     )
     runs_from: LimitSource = field(default_factory=lambda: LimitSource("default"), compare=False)
-
-
-def parentless_walk() -> ColumnElement[bool]:
-    """Return the predicate "this walk has no parent walk" (task 045, S15).
-
-    The admission fences — ``POST /runs``, ``confirm-baseline`` and the Task
-    Agent turn route — consider parentless walks only, so a longlist walk's
-    option searches (its children) never block a user action; the parent
-    itself is parentless and still does. An option search the chat verb
-    *add* starts has no parent by design, so it blocks like any walk.
-
-    Returns:
-        A clause over ``capability_run`` for a ``.where()``.
-    """
-    return capability_run.c.parent_capability_run_id.is_(None)
 
 
 def active_parentless_walk(conn: Connection, task_id: uuid.UUID) -> RowMapping | None:

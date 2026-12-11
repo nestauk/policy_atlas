@@ -23,6 +23,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import TocPlanDraft
 from policy_atlas.core import run_status
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import capability_run, evidence_scope
 from policy_atlas.runtime.capability_registry import (
     THEORY_OF_CHANGE,
@@ -113,7 +114,7 @@ def read_theory_state(conn: Connection, task_id: uuid.UUID) -> tuple[str, bool]:
             )
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(evidence_scope.c.purpose == TOC_PURPOSE)
         .order_by(capability_run.c.started_at.desc())
     ).all()

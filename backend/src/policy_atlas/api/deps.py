@@ -340,8 +340,8 @@ def runner_backends_for(
 ) -> RunnerBackends:
     """Build the runner backend bundle, key-driven exactly like `agent`.
 
-    Shared by the request path (:func:`get_runner_backends`) and the startup
-    re-execution of interrupted walks (``app._claim_and_execute``).
+    Shared by the request path (:func:`get_runner_backends`) and each
+    process's walk runtime (``runtime.process.build_runtime``).
 
     Args:
         engine: The process engine; the full-text ingest queue's workers take

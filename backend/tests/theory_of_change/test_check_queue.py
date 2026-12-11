@@ -12,7 +12,7 @@ from policy_atlas.api.toc_start import (
     clear_queue,
     queue_check,
     queued_link_ids,
-    take_queued_check,
+    write_waiting_checks,
 )
 from policy_atlas.core.schema import capability_run, evidence_scope
 from tests.helpers import now, seed_toc_task, seed_walk
@@ -44,7 +44,7 @@ def test_queued_checks_of_one_mode_run_as_one_walk(
         assert queued_link_ids(conn, task_id) == ["a", "b", "c"]
         _end(conn, walk.walk_id)
 
-    assert take_queued_check(engine, task_id=task_id, ended_run_id=walk.walk_id)
+    assert _take_queued_check(engine, task_id=task_id, ended_run_id=walk.walk_id)
     with engine.begin() as conn:
         queued = conn.execute(
             select(capability_run.c.capability_run_id, evidence_scope.c.context)
@@ -61,7 +61,12 @@ def test_queued_checks_of_one_mode_run_as_one_walk(
         clear_queue(conn, task_id)
         assert queued_link_ids(conn, task_id) == []
         _end(conn, queued.capability_run_id)
-    assert not take_queued_check(engine, task_id=task_id, ended_run_id=queued.capability_run_id)
+    assert not _take_queued_check(engine, task_id=task_id, ended_run_id=queued.capability_run_id)
+
+
+def _take_queued_check(engine: Engine, *, task_id: uuid.UUID, ended_run_id: uuid.UUID) -> bool:
+    with engine.begin() as conn:
+        return write_waiting_checks(conn, task_id=task_id, ended_run_id=ended_run_id)
 
 
 def _end(conn: Any, walk_id: uuid.UUID) -> None:

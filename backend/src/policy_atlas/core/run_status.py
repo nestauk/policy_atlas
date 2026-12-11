@@ -11,6 +11,10 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
+from sqlalchemy.sql.elements import ColumnElement
+
+from policy_atlas.core.schema import capability_run
+
 #: A run's status.
 RunStatus = Literal[
     "queued",
@@ -43,3 +47,18 @@ def sql_list(statuses: tuple[RunStatus, ...]) -> str:
         The parenthesised, quoted list.
     """
     return "(" + ", ".join(f"'{status}'" for status in statuses) + ")"
+
+
+def parentless_walk() -> ColumnElement[bool]:
+    """Return the predicate "this walk has no parent walk".
+
+    The admission fences (``POST /runs``, ``confirm-baseline`` and the Task
+    Agent turn route) consider parentless walks only, so a longlist walk's
+    option searches (its children) never block a user action; the parent
+    itself is parentless and still does. An option search the chat verb
+    *add* starts has no parent by design, so it blocks like any walk.
+
+    Returns:
+        A clause over ``capability_run`` for a ``.where()``.
+    """
+    return capability_run.c.parent_capability_run_id.is_(None)
