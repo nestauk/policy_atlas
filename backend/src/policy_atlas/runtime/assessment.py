@@ -189,7 +189,8 @@ def run_option_assessments(
         # A walk the wait's ceiling cut off, or one that never opened, leaves
         # its row on its way: it ends here. A child's own end, or its own time
         # limit, has already failed the rest.
-        left.extend(
+        # Replaced, not added to: the transaction may run again.
+        left[:] = list(
             conn.execute(
                 select(
                     option_assessment.c.option_assessment_id,

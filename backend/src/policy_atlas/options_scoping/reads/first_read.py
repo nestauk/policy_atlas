@@ -74,7 +74,7 @@ from policy_atlas.options_scoping.reads.lines import (
 from policy_atlas.options_scoping.reads.reads_backend import FIRST_READ_STEP, ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io, item_writes
 
 log = structlog.get_logger()
 
@@ -299,7 +299,7 @@ def first_read_scope(
                 own,
                 task_id=task_id,
                 capability_run_id=capability_run_id,
-                store=connect if connect is not None else io.write,
+                store=item_writes(connect) if connect is not None else io.write_item,
             )
         with lock:
             tally.merge(own)
@@ -407,7 +407,7 @@ def _settle(
     *,
     task_id: uuid.UUID,
     capability_run_id: uuid.UUID | None,
-    store: ConnectFactory,
+    store: ItemWrite,
 ) -> None:
     """Count one finished call and store its read, unless another walk stored one."""
     for call_usage in outcome.usages:
@@ -419,7 +419,9 @@ def _settle(
     content = _content(job, outcome.value)
     tally.notes_out_of_range += content["notes_out_of_range"]
     now = datetime.now(UTC)
-    with store() as db:
+    read_id = uuid.uuid4()
+
+    def save(db: Connection) -> bool:
         # Another walk on the task may have read it meanwhile: the
         # document's row lock orders the two stores, then the check.
         db.execute(
@@ -429,11 +431,10 @@ def _settle(
             .with_for_update()
         )
         if _already_read(db, task_id=task_id, ids=[job.tss_id]):
-            tally.raced += 1
-            return
+            return False
         db.execute(
             document_read.insert().values(
-                document_read_id=uuid.uuid4(),
+                document_read_id=read_id,
                 task_id=task_id,
                 task_source_snapshot_id=job.tss_id,
                 purpose="first_read",
@@ -453,7 +454,12 @@ def _settle(
             .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
             .values(card=content["card"])
         )
-    tally.read += 1
+        return True
+
+    if store(save):
+        tally.read += 1
+    else:
+        tally.raced += 1
 
 
 class LandedFirstReader:
@@ -539,7 +545,7 @@ class LandedFirstReader:
             outcome = _call(self._backend, job.messages)
             _settle(
                 job, outcome, tally, task_id=self._task_id,
-                capability_run_id=self._capability_run_id, store=self._connect,
+                capability_run_id=self._capability_run_id, store=item_writes(self._connect),
             )
         except Exception:  # noqa: BLE001 - a store failure leaves it to the step
             log.warning(

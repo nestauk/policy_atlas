@@ -488,9 +488,14 @@ def _mark_added_status(
     """
     try:
         plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, plan_row["payload"]))
+
+        def write_once[T](write: Callable[[Connection], T]) -> T:
+            with engine.begin() as conn:
+                return write(conn)
+
         mark_status(
             engine.connect,
-            engine.begin,
+            write_once,
             task_id=task_id,
             plan=plan,
             backend=backends.reads or StubReadsBackend(),

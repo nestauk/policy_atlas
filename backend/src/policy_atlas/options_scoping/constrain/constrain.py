@@ -962,7 +962,7 @@ def constrain_scope(
         final_state[row.option_id] = state
         decided.append((row, verdicts, state, values))
 
-    with io.write() as conn:
+    def save_judgements(conn: Connection) -> tuple[Counter[str], int, int, int, Counter[str]]:
         # 3. The merges' writes: memberships to the kept option, its coverage
         # recomputed; then the deterministic in-scope check (no model call) over
         # the options on the list, reading the moved memberships.
@@ -1097,6 +1097,9 @@ def constrain_scope(
                 coverage={**coverage, **coverage_updates},
             )
         )
+        return states, cannot_check, guess_count, no_in_scope, labelled
+
+    states, cannot_check, guess_count, no_in_scope, labelled = io.write_item(save_judgements)
     summary = {
         "options": len(rows),
         "excluded": states["excluded"],

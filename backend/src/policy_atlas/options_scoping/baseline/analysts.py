@@ -23,6 +23,7 @@ built retries fails the step.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import threading
@@ -82,7 +83,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io, item_writes, short_transactions
 
 log = structlog.get_logger()
 
@@ -489,9 +490,10 @@ def baseline_analysts_scope(
         RuntimeError: If an analyst fails after the built retries.
     """
     io = as_step_io(target, task_id=task_id, run_id=run_id)
-    write: Callable[[], AbstractContextManager[Connection]] = (
-        connect if connect is not None else io.write
+    tool_connect: Callable[[], AbstractContextManager[Connection]] = (
+        connect if connect is not None else io.ingest_connect
     )
+    write = item_writes(connect) if connect is not None else io.write_item
     with io.read() as conn:
         walk = capability_run_of(conn, run_id)
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
@@ -501,7 +503,7 @@ def baseline_analysts_scope(
         stored = stored_papers(conn, task_id=task_id, capability_run_id=walk)
         entries = load_ledger(conn, task_id=task_id, capability_run_id=walk)
     tools = DocumentTools(
-        db=write,
+        db=tool_connect,
         task_id=task_id,
         held=frozenset(held),
         purpose="analyst",
@@ -517,9 +519,10 @@ def baseline_analysts_scope(
     corrections: dict[str, int] = {}
     powers = drivers = 0
 
-    def keep(kind: str, paper_id: uuid.UUID, paper: AnalystPaperWire, db: Connection) -> None:
-        nonlocal corrections, powers, drivers
-        applied = _apply_paper(
+    def apply(
+        kind: str, paper_id: uuid.UUID, paper: AnalystPaperWire, db: Connection
+    ) -> dict[str, Any]:
+        return _apply_paper(
             db,
             paper_id=paper_id,
             kind=kind,
@@ -529,6 +532,9 @@ def baseline_analysts_scope(
             capability_run_id=walk,
             held=held,
         )
+
+    def count(applied: dict[str, Any]) -> None:
+        nonlocal corrections, powers, drivers
         corrections = applied["corrections"] or corrections
         powers += applied["powers"]
         drivers += applied["drivers"]
@@ -536,8 +542,14 @@ def baseline_analysts_scope(
     # A stored paper whose code part was never applied is applied now, once.
     for kind, row in stored.items():
         if not (row.meta or {}).get(APPLIED_KEY):
-            with lock, write() as db:
-                keep(kind, row.scoping_paper_id, _stored_paper_wire(row), db)
+            with lock:
+                count(
+                    write(
+                        functools.partial(
+                            apply, kind, row.scoping_paper_id, _stored_paper_wire(row)
+                        )
+                    )
+                )
 
     def brief(kind: BaselinePaperKind, other_papers: str = "") -> AnalystBrief:
         return build_baseline_analyst_brief(
@@ -566,11 +578,15 @@ def baseline_analysts_scope(
             gate=gate,
         )
         # Stored, with its code part, the moment it is finished.
-        with lock, write() as db:
+
+        def save(db: Connection) -> dict[str, Any]:
             paper_id = store_paper(
                 db, task_id=task_id, capability_run_id=walk, kind=kind, result=result
             )
-            keep(kind, paper_id, result.paper, db)
+            return apply(kind, paper_id, result.paper, db)
+
+        with lock:
+            count(write(save))
             made[kind] = result
         return result
 

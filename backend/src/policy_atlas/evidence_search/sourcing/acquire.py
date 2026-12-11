@@ -1198,7 +1198,7 @@ def embed_acquired(
     No connection is held while the provider is called.
 
     Args:
-        connect: Opens one short write transaction (the step's ``io.write``).
+        connect: Opens one short write transaction (the step's ``io.ingest_connect``).
         context: The scope; a scope with embedding off writes nothing.
         embedder: The embedding backend; ``None`` is the stub.
         task_id: The task.

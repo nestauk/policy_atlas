@@ -570,8 +570,9 @@ def _inherit_sources(
     Safe to run again: a document the task already holds is left alone.
     """
     del context  # inherit reads the task's links, not the scope
-    with as_step_io(target, task_id=task_id, run_id=run_id).write() as conn:
-        return inherit_documents(conn, task_id=task_id, run_id=run_id).as_summary()
+    return as_step_io(target, task_id=task_id, run_id=run_id).write_item(
+        lambda conn: inherit_documents(conn, task_id=task_id, run_id=run_id).as_summary()
+    )
 
 
 #: The options-scoping nodes: the step and the state key of its backend.

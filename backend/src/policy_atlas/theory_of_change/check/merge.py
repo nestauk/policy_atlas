@@ -255,7 +255,8 @@ def toc_merge_scope(
     )
     if response is None:
         raise RuntimeError("toc_merge: the merge call failed")
-    with io.write() as conn:
+
+    def save_merges(conn: Connection) -> dict[str, Any]:
         log_ = store.ChangeLog()
         changes: list[store.Change] = []
         # Box folds first: the pathway decisions were made on the folded boxes.
@@ -315,16 +316,18 @@ def toc_merge_scope(
         store.record(
             conn, task_id=task_id, run_id=run_id, step="toc_merge", log=log_, changes=changes
         )
-    summary = {
-        "pathways": len(order),
-        "kept": len(order) - merged - set_aside,
-        "merged": merged,
-        "set_aside": set_aside,
-        "box_folds": box_folds,
-        "box_folds_refused": refused,
-        "skipped": len(log_.skipped),
-        "backend_mode": backend.mode,
-        "usage_totals": usage.payload(),
-    }
+        return {
+            "pathways": len(order),
+            "kept": len(order) - merged - set_aside,
+            "merged": merged,
+            "set_aside": set_aside,
+            "box_folds": box_folds,
+            "box_folds_refused": refused,
+            "skipped": len(log_.skipped),
+            "backend_mode": backend.mode,
+            "usage_totals": usage.payload(),
+        }
+
+    summary = io.write_item(save_merges)
     log.info("toc_merge.done", **{k: v for k, v in summary.items() if k != "usage_totals"})
     return summary

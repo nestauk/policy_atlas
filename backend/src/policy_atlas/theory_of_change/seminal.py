@@ -119,7 +119,11 @@ def fetch_seminal_works(
         # An earlier try of this slot stored them: only what is not embedded yet is left.
         counts["resolved"] = int(stored.get("result_count") or 0)
         acquire.embed_acquired(
-            io.write, context=acquire_context, embedder=embedder, task_id=task_id, run_id=run_id
+            io.ingest_connect,
+            context=acquire_context,
+            embedder=embedder,
+            task_id=task_id,
+            run_id=run_id,
         )
         return counts
     if not targets or openalex is None:
@@ -137,7 +141,8 @@ def fetch_seminal_works(
     found.sort(key=lambda r: rank.get(record_short_id(r) or "", len(rank)))
     counts["resolved"] = len(found)
     backend: SearchBackendBase = openalex
-    with io.write() as conn:
+
+    def save_sources(conn: Connection) -> None:
         acquire.acquire_sources(
             conn,
             task_id=task_id,
@@ -161,7 +166,13 @@ def fetch_seminal_works(
             depth="link",
             pools={"openalex": [(r, SEMINAL_ORIGIN, "fetch_references") for r in found]},
         )
+
+    io.write_item(save_sources)
     acquire.embed_acquired(
-        io.write, context=acquire_context, embedder=embedder, task_id=task_id, run_id=run_id
+        io.ingest_connect,
+        context=acquire_context,
+        embedder=embedder,
+        task_id=task_id,
+        run_id=run_id,
     )
     return counts

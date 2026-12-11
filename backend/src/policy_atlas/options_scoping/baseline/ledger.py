@@ -698,10 +698,18 @@ def measures_ledger_scope(
 
     def keep(index: int, answer: MeasuresLedgerWire) -> None:
         key = keys[todo[index]]
-        with lock, (connect() if connect is not None else io.write()) as db:
+
+        def store(db: Connection) -> None:
             _store_part(
                 db, task_id=task_id, capability_run_id=walk, documents=key, rows=answer.measures
             )
+
+        with lock:
+            if connect is not None:
+                with connect() as db:
+                    store(db)
+            else:
+                io.write_item(store)
             parts[key] = answer.measures
 
     _calls(
@@ -749,10 +757,14 @@ def measures_ledger_scope(
         return merged
 
     rows = merge(part_rows) if part_rows else []
-    with io.write() as conn:
+
+    def save_measures(conn: Connection) -> dict[str, int]:
         totals = insert_measures(
             conn, rows, task_id=task_id, capability_run_id=walk, held=held
         )
+        return totals
+
+    totals = io.write_item(save_measures)
     summary = {
         "documents": len(items),
         "parts": len(batches),

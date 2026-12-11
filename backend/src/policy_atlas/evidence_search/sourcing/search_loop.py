@@ -2146,7 +2146,8 @@ def _acquire_user_dois(
         status="ok" if error is None else "error",
         error=error,
     )
-    with io.write() as conn:
+
+    def save_sources(conn: Connection) -> dict[str, Any]:
         counts = acquire.acquire_sources(
             conn,
             task_id=task_id,
@@ -2158,8 +2159,11 @@ def _acquire_user_dois(
             depth="link",
             embed=False,
         )
+        return counts
+
+    counts = io.write_item(save_sources)
     counts["embed"] = acquire.embed_acquired(
-        io.write, context=context, embedder=embedder, task_id=task_id, run_id=run_id
+        io.ingest_connect, context=context, embedder=embedder, task_id=task_id, run_id=run_id
     )
     counts["search"] = {
         "depth": "link",
@@ -2259,7 +2263,7 @@ def run_search(
         option_search = _is_option_search(conn, context.scope_id)
     if saved is not None:
         saved["embed"] = acquire.embed_acquired(
-            io.write, context=context, embedder=embedder, task_id=task_id, run_id=run_id
+            io.ingest_connect, context=context, embedder=embedder, task_id=task_id, run_id=run_id
         )
         return saved
     user_dois = context.context.get(USER_DOIS_KEY)
@@ -2409,7 +2413,7 @@ def run_search(
     if scope_wire_params is not None and local_filters:
         scope_wire_params["semantic_local_filters"] = local_filters
 
-    with io.write() as conn:
+    def save_sources(conn: Connection) -> dict[str, Any]:
         counts = acquire.acquire_sources(
             conn,
             task_id=task_id,
@@ -2437,8 +2441,11 @@ def run_search(
             round_index=round_index,
             search_found=live.found,
         )
+        return counts
+
+    counts = io.write_item(save_sources)
     counts["embed"] = acquire.embed_acquired(
-        io.write, context=context, embedder=embedder, task_id=task_id, run_id=run_id
+        io.ingest_connect, context=context, embedder=embedder, task_id=task_id, run_id=run_id
     )
     legs = {name: summaries.get(name, _LegSummary()) for name in names}
     counts["search"] = {

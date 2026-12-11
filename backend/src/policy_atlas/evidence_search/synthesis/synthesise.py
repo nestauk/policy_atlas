@@ -6406,7 +6406,9 @@ def _write_report(
 
     # The whole report in one short transaction: a reader sees all of it or
     # none of it, and a rerun of this slot finds it and does not write it again.
-    with io.write() as conn:
+    result_id = uuid.uuid4()
+
+    def save_report(conn: Connection) -> None:
         conn.execute(
             artefact.insert().values(
                 artefact_id=artefact_id,
@@ -6419,7 +6421,7 @@ def _write_report(
         rows.save(conn)
         conn.execute(
             synthesis_result.insert().values(
-                synthesis_result_id=uuid.uuid4(),
+                synthesis_result_id=result_id,
                 task_id=task_id,
                 evidence_scope_id=context.scope_id,
                 run_id=run_id,
@@ -6435,6 +6437,8 @@ def _write_report(
                 created_at=created_at,
             )
         )
+
+    io.write_item(save_report)
     log.info("synthesise.completed", blocks_written=len(block_ids), flags=flags)
     return {
         "artefact_id": str(artefact_id),

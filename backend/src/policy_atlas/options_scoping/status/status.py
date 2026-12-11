@@ -47,7 +47,7 @@ from policy_atlas.options_scoping.status.longlist_status_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io, short_transactions
 
 log = structlog.get_logger()
 
@@ -97,7 +97,7 @@ def _status_inputs(
 
 def mark_status(
     read: Connect,
-    write: Connect,
+    write: ItemWrite,
     *,
     task_id: uuid.UUID,
     plan: ScopingPlan,
@@ -113,7 +113,7 @@ def mark_status(
 
     Args:
         read: Opens a short read connection.
-        write: Opens one short write transaction, committed when it closes.
+        write: Runs one write in a short transaction of its own.
         task_id: The scoping task.
         plan: The plan the question and the place are read from.
         backend: The reads model seam.
@@ -232,7 +232,8 @@ def mark_status(
         )
         counts["marked"] += 1
     if marks:
-        with write() as conn:
+
+        def save_marks(conn: Connection) -> None:
             for option_id, values in marks:
                 conn.execute(
                     option.update()
@@ -240,6 +241,8 @@ def mark_status(
                     .where(option.c.status.is_(None))
                     .values(**values)
                 )
+
+        write(save_marks)
     counts["unmarked"] = len(rows) - counts["marked"]
     log.info(
         "longlist_status.marked",
@@ -272,4 +275,4 @@ def longlist_status_scope(
     io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    return mark_status(io.read, io.write, task_id=task_id, plan=plan, backend=backend)
+    return mark_status(io.read, io.write_item, task_id=task_id, plan=plan, backend=backend)

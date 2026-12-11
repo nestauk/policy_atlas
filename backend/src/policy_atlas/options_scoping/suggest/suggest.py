@@ -401,8 +401,7 @@ def suggest_options(
     if fallback_designs:
         log.warning("suggest.own_option_without_design", count=fallback_designs)
     if own_rows:
-        with io.write() as conn:
-            _save(own_rows)(conn)
+        io.write_item(_save(own_rows))
 
     response = backend.suggest_options(
         plan=suggest_plan_context(plan, existing_options),

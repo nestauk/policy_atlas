@@ -74,8 +74,7 @@ def test_a_converted_step_holds_no_connection_during_its_slow_call(
         with io.read() as conn:
             conn.execute(select(1))
         held_connections.sample()  # the slow call
-        with io.write() as conn:
-            _item(conn, task_id, run_id, "test.item")
+        io.write_item(lambda conn: _item(conn, task_id, run_id, "test.item"))
         io.at_end(lambda conn: _item(conn, task_id, run_id, "test.end"))
         return {"items": 1}
 
@@ -143,8 +142,7 @@ def test_a_failed_step_leaves_whole_items_and_no_end_block(
         def step(
             io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: Any
         ) -> dict[str, Any]:
-            with io.write() as conn:
-                _item(conn, task_id, run_id, "test.item")
+            io.write_item(lambda conn: _item(conn, task_id, run_id, "test.item"))
             io.at_end(lambda conn: _item(conn, task_id, run_id, "test.end"))
             raise ValueError("the model call failed")
 
@@ -177,8 +175,7 @@ def test_a_cut_step_leaves_whole_items_and_nothing_that_reads_as_finished(
     def step(
         io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: Any
     ) -> dict[str, Any]:
-        with io.write() as conn:
-            _item(conn, task_id, run_id, "test.item")
+        io.write_item(lambda conn: _item(conn, task_id, run_id, "test.item"))
         io.at_end(lambda conn: _item(conn, task_id, run_id, "test.end"))
         raise Cut("the worker died")
 
@@ -423,8 +420,7 @@ def test_an_item_save_by_a_worker_whose_lease_was_taken_is_refused(engine: Engin
         io = StepIO(engine=engine, task_id=task_id, run_id=uuid.uuid4())
         held = fencing.Fence(root_id=walk_id, worker_id=worker, number=7)
         with fencing.holding(held):
-            with io.write() as conn:
-                _item(conn, task_id, None, "test.before")  # type: ignore[arg-type]
+            io.write_item(lambda conn: _item(conn, task_id, None, "test.before"))  # type: ignore[arg-type]
             # Another worker takes the run.
             with engine.begin() as conn:
                 conn.execute(
@@ -432,8 +428,8 @@ def test_an_item_save_by_a_worker_whose_lease_was_taken_is_refused(engine: Engin
                     .where(capability_run.c.capability_run_id == walk_id)
                     .values(claimed_by=uuid.uuid4(), fence=8)
                 )
-            with pytest.raises(fencing.FenceLost), io.write() as conn:
-                _item(conn, task_id, None, "test.after")  # type: ignore[arg-type]
+            with pytest.raises(fencing.FenceLost):
+                io.write_item(lambda conn: _item(conn, task_id, None, "test.after"))  # type: ignore[arg-type]
         written = _event_types(engine, task_id)
         assert "test.before" in written and "test.after" not in written
     finally:

@@ -23,8 +23,9 @@ A converted step, in short::
             todo = load_todo(conn, context.scope_id)   # leaves out items already saved
         for item in todo:
             answer = backend.call(item)                 # slow: no connection held
-            with io.write() as conn:                    # one whole item, fenced
-                save_item(conn, item, answer, run_id=run_id)
+            io.write_item(                              # one whole item, fenced
+                lambda conn: save_item(conn, item, answer, run_id=run_id)
+            )
         io.at_end(lambda conn: save_result(conn, run_id=run_id))
         return {"items": len(todo)}
 """
@@ -37,7 +38,7 @@ import sys
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import Column, Select, exists, false, select
 from sqlalchemy.engine import Connection, Engine
@@ -91,6 +92,40 @@ def fenced_connect(
             fencing.check(conn)
 
     return opened
+
+
+class ItemWrite(Protocol):
+    """Runs one item write (a function of a connection) in a short transaction of its own."""
+
+    def __call__[T](self, write: Callable[[Connection], T], /) -> T: ...
+
+
+def item_writes(
+    connect: Callable[[], contextlib.AbstractContextManager[Connection]],
+) -> ItemWrite:
+    """Item writes on the transactions ``connect`` opens, tried again as a walk's writes are.
+
+    For a step handed a connection factory of its own (the runner's
+    ``ingest_connect``, already fenced): each write runs in one transaction
+    from ``connect`` and, after a passing database failure, runs again as
+    :func:`~policy_atlas.runtime.fencing.fenced_write` runs it. So each write
+    must be safe to run twice (see :meth:`StepIO.write_item`).
+
+    Args:
+        connect: Opens one short transaction, committed when it closes.
+
+    Returns:
+        A function that runs one item write and returns what it returned.
+    """
+
+    def write_item[T](write: Callable[[Connection], T]) -> T:
+        def attempt() -> T:
+            with connect() as conn:
+                return write(conn)
+
+        return fencing.retry_write(attempt, name="step.item_write")
+
+    return write_item
 
 
 def as_step_io(
@@ -403,12 +438,15 @@ class StepIO:
             yield conn
 
     @contextlib.contextmanager
-    def write(self) -> Iterator[Connection]:
-        """A short write of one whole item, committed when the block ends.
+    def ingest_connect(self) -> Iterator[Connection]:
+        """One fenced transaction, for shared code that takes a connection factory.
 
-        Its last statement is the fence check on the run's row: a worker that
-        lost the run has the write refused (:class:`~policy_atlas.runtime.fencing.FenceLost`).
-        An error inside the block writes nothing.
+        For the embedding of acquired documents and the analysts' document
+        tools only: that code opens its own transactions with
+        ``with connect() as conn``, which cannot be run again, so they are not
+        tried again after a passing failure. The embedding adds rows that are
+        missing (a chunk left unembedded is embedded later); a tool's write
+        failing fails its tool call. A step's own writes use :meth:`write_item`.
         """
         if self._conn is not None:
             with self._conn.begin_nested():
@@ -419,12 +457,15 @@ class StepIO:
             yield conn
 
     def write_item[T](self, write: Callable[[Connection], T]) -> T:
-        """:meth:`write` as a callable, tried again after a passing database failure.
+        """A short write of one whole item, committed when ``write`` returns.
 
-        For an item save whose body is safe to run twice (it only writes
-        values worked out before it, and changes no Python state): the whole
-        write runs again as :func:`~policy_atlas.runtime.fencing.fenced_write`
-        runs it.
+        Its last statement is the fence check on the run's row: a worker that
+        lost the run has the write refused
+        (:class:`~policy_atlas.runtime.fencing.FenceLost`). An error inside
+        ``write`` writes nothing. A passing database failure runs the whole
+        write again (:func:`~policy_atlas.runtime.fencing.fenced_write`), so
+        ``write`` only writes values worked out before it and changes no Python
+        state: return what the caller needs and apply it after.
 
         Args:
             write: The item's writes, given the connection.

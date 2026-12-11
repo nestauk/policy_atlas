@@ -306,7 +306,6 @@ def toc_discover_scope(
     # An uploaded diagram kept as drawn: found routes wait as one suggestion.
     suggest_only = as_drawn(plan)
     code_of = {short[key]: graph_rows.boxes[key].code or short[key] for key in graph.boxes}
-    suggested: list[Any] = []
     # Each checked proposal's documents and quotes, for the suggestion and the report.
     evidence_of: dict[str, list[dict[str, str]]] = {}
     data = plan_data(plan)
@@ -335,8 +334,6 @@ def toc_discover_scope(
     }
     # Conditions already in the theory: a discovered link never repeats one.
     taken = [c for link in graph.links.values() for c in link.conditions]
-    log_ = store.ChangeLog()
-    changes: list[store.Change] = []
     accepted = rejected = failed_batches = 0
     # Every batch's checked proposals, held back: one consolidate call joins
     # the repeats and reuses boxes before anything is written.
@@ -383,7 +380,20 @@ def toc_discover_scope(
             ),
             usage,
         )
-    with io.write() as conn:
+    def save_routes(
+        conn: Connection,
+        *,
+        layers: dict[str, str],
+        back: dict[str, str],
+        pairs: set[tuple[str, str]],
+        link_of_pair: dict[tuple[str, str], str],
+        taken: list[str],
+        accepted: int,
+        rejected: int,
+    ) -> tuple[int, int]:
+        suggested: list[Any] = []
+        log_ = store.ChangeLog()
+        changes: list[store.Change] = []
         new_boxes = {box.key: box for box in consolidated.new_boxes} if consolidated else {}
         clash = set(new_boxes) & set(layers)
         ids = {str(candidate["id"]) for candidate in candidates}
@@ -522,6 +532,21 @@ def toc_discover_scope(
         store.record(
             conn, task_id=task_id, run_id=run_id, step="toc_discover", log=log_, changes=changes
         )
+        return accepted, rejected
+
+    # Each try starts from copies: the write adds to them as it adds boxes and links.
+    accepted, rejected = io.write_item(
+        lambda conn: save_routes(
+            conn,
+            layers=dict(layers),
+            back=dict(back),
+            pairs=set(pairs),
+            link_of_pair=dict(link_of_pair),
+            taken=list(taken),
+            accepted=accepted,
+            rejected=rejected,
+        )
+    )
     summary = {
         "documents": len(documents),
         "batches": len(batches),

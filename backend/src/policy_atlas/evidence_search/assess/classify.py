@@ -528,11 +528,13 @@ def classify_sources(
             )
 
         classified_at = datetime.now(UTC)
-        with io.write() as conn:
+        row_id = uuid.uuid4()
+
+        def write(conn: Connection) -> bool:
             inserted = conn.execute(
                 pg_insert(source_classification_result)
                 .values(
-                    source_classification_result_id=uuid.uuid4(),
+                    source_classification_result_id=row_id,
                     evidence_scope_id=context.scope_id,
                     task_source_snapshot_id=doc.tss_id,
                     task_id=task_id,
@@ -543,8 +545,7 @@ def classify_sources(
                 .on_conflict_do_nothing(constraint="uq_scr_scope_source")
             ).rowcount
             if not inserted:
-                # Another attempt saved this document first; its row stands.
-                return
+                return False
             insert_source_tags(
                 conn,
                 task_id=task_id,
@@ -568,6 +569,11 @@ def classify_sources(
                     "tags": written_tags,
                 },
             )
+            return True
+
+        if not io.write_item(write):
+            # Another attempt saved this document first; its row stands.
+            return
 
         counts["classified"] += 1
         counts["tags_written"] += len(written_tags)

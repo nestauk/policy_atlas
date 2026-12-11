@@ -1046,6 +1046,8 @@ def join_option_searches(
             soon as they are marked ``interrupted``.
         on_end: Called inside the transaction that writes the stage's
             completion, with the counts (the parent stores its state there).
+            That transaction runs again after a passing database failure, so
+            ``on_end`` must be safe to run twice.
 
     Returns:
         The counts.
@@ -1104,7 +1106,8 @@ def join_option_searches(
         failed=len(child_ids) - finished,
         interrupted=tuple(interrupted),
     )
-    with fencing.fenced_begin(engine) as conn:
+
+    def end(conn: Connection) -> None:
         events.append(
             conn,
             task_id=task_id,
@@ -1123,6 +1126,8 @@ def join_option_searches(
         )
         if on_end is not None:
             on_end(conn, outcome)
+
+    fencing.fenced_write(engine, end, name="join.ended")
     log.info(
         "option_search.joined",
         task_id=str(task_id),

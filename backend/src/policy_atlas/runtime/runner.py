@@ -1179,7 +1179,11 @@ def _run_plan_impl(
     def join_ended(
         join: str, conn: Connection, *, stage: str | None = None, reason: str | None = None
     ) -> None:
-        """Inside a join's end transaction: count its failed children in, store the state."""
+        """Inside a join's end transaction: count its failed children in, store the state.
+
+        The transaction runs again after a passing database failure, so each
+        change here can be made twice and still counts once.
+        """
         nonlocal option_searches_joined, options_assessed, toc_joined, toc_new_joined
         nonlocal toc_retry_joined
         if join == "option_searches":
@@ -1193,17 +1197,17 @@ def _run_plan_impl(
         else:
             toc_retry_joined = True
         if stage is not None and reason is not None:
-            step_outcomes.append(
-                RunStepOutcome(
-                    component=stage,
-                    run_id=None,
-                    status="skipped",
-                    wall_clock_s=None,
-                    skipped=True,
-                    reason=reason,
-                )
+            skipped = RunStepOutcome(
+                component=stage,
+                run_id=None,
+                status="skipped",
+                wall_clock_s=None,
+                skipped=True,
+                reason=reason,
             )
-            flagged_events.append({"component": stage, "status": "skipped", "reason": reason})
+            if not step_outcomes or step_outcomes[-1] != skipped:
+                step_outcomes.append(skipped)
+                flagged_events.append({"component": stage, "status": "skipped", "reason": reason})
         step_io.store_walk_state(conn, capability_run_id=capability_run_id, walk=walk_state())
 
     def toc_plan_row() -> dict[str, Any]:
