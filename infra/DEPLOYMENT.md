@@ -1067,22 +1067,30 @@ calls it with one of two jobs, and never retries a failed call:
 Its logs are in `/policy_atlas_v3/scheduled`. To run a job by hand:
 `aws lambda invoke --function-name policy-atlas-v3-scheduled --payload '{"job": "token_day"}' --cli-binary-format raw-in-base64-out out.json`.
 
-### Tracing on staging
+### Tracing
 
-`tracing.enabled` in `pa_config.json` (true on staging, false on production
-until the owner rules) adds the CloudWatch agent beside the API and worker
+`tracing.enabled` in `pa_config.json` (true in both environments) adds the CloudWatch agent beside the API and worker
 containers. The app sends OpenTelemetry traces to it on `localhost:4318`; the
 agent sends them to AWS X-Ray, and Transaction Search keeps every span in the
 log group `aws/spans`. `tracing.model_io` (`TRACE_MODEL_IO`) decides whether
-model calls' prompt and answer text go on their spans too (staging: yes). The
-ingest function gets X-Ray's active tracing.
+model calls' prompt and answer text go on their spans too (yes in both
+environments). The ingest function gets X-Ray's active tracing.
+
+With `model_io` on, the spans hold what users asked and text from their
+documents. So the log group `aws/spans` is personal data: in each account, set
+how long it is kept (its retention) and check who can read it, as for the
+application logs. To stop the text for one environment, set its `model_io` to
+`false` and deploy; the timings and ids still arrive.
 
 **By hand, not in CDK** (each exists on staging already, made in November; a
-CloudFormation create would collide with it, so it is recorded here instead):
+CloudFormation create would collide with it, so it is recorded here instead).
+Production needs the same two steps once, **before its first deploy with
+tracing on**; without Transaction Search the spans reach X-Ray only and are not
+kept in `aws/spans`:
 
 - Transaction Search: on, destination CloudWatch Logs, 1% indexing
-  (`aws xray get-trace-segment-destination` shows `ACTIVE`). For production,
-  when the owner turns tracing on: `aws xray update-trace-segment-destination --destination CloudWatchLogs`.
+  (`aws xray get-trace-segment-destination` shows `ACTIVE`). To turn it on in
+  an account: `aws xray update-trace-segment-destination --destination CloudWatchLogs`.
 - The CloudWatch Omni space and its dataset integration, with the two roles the
   console made (`CloudWatchOmniSpaceAccessRole-…`,
   `CloudWatchOmniDatasetIntegrationExecutionRole-…`). Sign-in through IAM

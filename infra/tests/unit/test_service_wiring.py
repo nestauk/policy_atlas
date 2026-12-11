@@ -1,5 +1,7 @@
 """Assertions for the Policy Atlas API and migration task wiring."""
 import json
+
+import pytest
 import tomllib
 from pathlib import Path
 
@@ -576,9 +578,13 @@ def test_alb_timeout_and_migration_deploy_export_are_present():
     assert parameter_names == {"/policy_atlas_v3/deploy/migrate_task_def_arn"}
 
 
-def test_staging_traces_through_a_cloudwatch_agent_beside_the_api_and_the_workers():
+@pytest.mark.parametrize("environment_name", ["staging", "prod"])
+def test_each_environment_traces_through_a_cloudwatch_agent_beside_the_api_and_the_workers(
+    environment_name,
+):
+    template = TEMPLATES["app"] if environment_name == "staging" else PROD_APP_TEMPLATE
     for family, service in (("policy-atlas-v3-api", "api"), ("policy-atlas-v3-worker", "worker")):
-        task = _task_definition(family)
+        task = _task_definition(family, template)
         agent = next(c for c in task["ContainerDefinitions"] if c["Name"] == "cloudwatch-agent")
         assert agent["Image"].startswith("public.ecr.aws/cloudwatch-agent/cloudwatch-agent:")
         assert not agent["Image"].endswith(":latest")
@@ -589,30 +595,16 @@ def test_staging_traces_through_a_cloudwatch_agent_beside_the_api_and_the_worker
         assert app["DependsOn"] == [{"Condition": "START", "ContainerName": "cloudwatch-agent"}]
         # The containers' memory fits the task's.
         assert app["Memory"] + agent["Memory"] == int(task["Memory"])
-        environment = _environment(family, TEMPLATES["app"])
+        environment = _environment(family, template)
         assert environment["OTEL_SERVICE_NAME"] == f"policy-atlas-{service}"
         assert environment["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://localhost:4318"
-        assert "deployment.environment.name=staging" in environment["OTEL_RESOURCE_ATTRIBUTES"]
+        assert "deployment.environment.name=" in environment["OTEL_RESOURCE_ATTRIBUTES"]
         assert environment["TRACE_MODEL_IO"] == "1"
         role = task["TaskRoleArn"]["Fn::GetAtt"][0]
-        managed = json.dumps(TEMPLATES["app"]["Resources"][role]["Properties"].get("ManagedPolicyArns", []))
+        managed = json.dumps(template["Resources"][role]["Properties"].get("ManagedPolicyArns", []))
         assert "AWSXrayWriteOnlyAccess" in managed
-
-
-def test_production_has_no_tracing_agent_and_no_model_text_in_traces():
-    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
-        task = _task_definition(family, PROD_APP_TEMPLATE)
-        assert [c["Name"] for c in task["ContainerDefinitions"]] == [_container(task)["Name"]]
-        environment = _environment(family, PROD_APP_TEMPLATE)
-        assert environment["TRACE_MODEL_IO"] == "0"
-        assert not [name for name in environment if name.startswith("OTEL_")]
     function = next(
-        resource["Properties"] for _, resource in _resources(PROD_APP_TEMPLATE, "AWS::Lambda::Function")
+        resource["Properties"] for _, resource in _resources(template, "AWS::Lambda::Function")
         if resource["Properties"].get("FunctionName") == "policy-atlas-v3-ingest"
     )
-    assert "TracingConfig" not in function
-    staging_function = next(
-        resource["Properties"] for _, resource in _resources(TEMPLATES["app"], "AWS::Lambda::Function")
-        if resource["Properties"].get("FunctionName") == "policy-atlas-v3-ingest"
-    )
-    assert staging_function["TracingConfig"] == {"Mode": "Active"}
+    assert function["TracingConfig"] == {"Mode": "Active"}

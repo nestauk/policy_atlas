@@ -178,7 +178,7 @@
                 "function_throttles": 10
             },
             "token_day": {"daily_cap": 310000000, "alarm_share": 0.85},
-            "tracing": {"enabled": false, "model_io": false},
+            "tracing": {"enabled": true, "model_io": true},
             "ops": {
                 "subdomain": "ops",
                 "cpu": 256,

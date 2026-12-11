@@ -221,6 +221,8 @@ Ruled by the owner (11 December): item 27, the day's token caps stay at 600 mill
 
 Item 5 ruled by the owner (11 December): the font licence covers use on a website (the organisation uses the typeface across its websites and publications), so the five files may be converted to `woff2` and uploaded; the conversion and upload stay an action by hand at the deploy.
 
+Ruled by the owner (11 December), two changes to production's configuration: (1) production also makes its Bedrock key from the task role in this task (the owner deploys production by hand, after watching a key renewal on staging); (2) contract OD7, which was open for production: tracing is on in production too, with prompt and answer text (`tracing.enabled` and `tracing.model_io` true). The lead told the owner beforehand what OD7 records: with the text on, users' questions and document text are stored in CloudWatch. Actions by hand that follow, in the production account before its first deploy with tracing on: turn Transaction Search on, set the retention of the log group `aws/spans`, and check who can read it; the privacy notice and the data protection record are the owner's to check.
+
 Still waiting for the owner: item 10 (read the change set for the database writer on the first staging deploy: an action at Phase 14, not a ruling now).
 
 ## What the browser now needs from the server (Phase 8 builds it)
