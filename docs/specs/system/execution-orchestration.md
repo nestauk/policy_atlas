@@ -3,7 +3,7 @@ type: System contract
 title: Execution & orchestration
 description: Agent and sub-agents, the tool registry + universal core, steering modes, the routing rule and durability.
 tags: [system, orchestration, execution, tools, steering, durability]
-timestamp: 2026-12-10
+timestamp: 2026-12-11
 ---
 
 # System contract — Execution & orchestration
@@ -263,8 +263,8 @@ ask* / *flag & continue* / *silently log & continue*, by **kind of decision × m
 - **"Serial" ≠ no within-step fan-out** — data-parallel fan-out over a corpus (appraise/extract N
   docs) is **retained**; atomic to the durability engine (block/component boundary = checkpoint),
   needs no durable cross-branch exactly-once. *As built (task 057, S3, 2026-11-03):* the
-  full-text reading stage is the first component whose work runs **outside the API process**
-  (queued functions filling the shared document store). The component boundary stays the
+  full-text reading stage's work runs **outside the process that walks the run** (queued
+  functions filling the shared document store). The component boundary stays the
   checkpoint **because** a function's result that lands after the stage closed does not
   change this run's rows: the link write is guarded on the row still being `queued`, so a
   late result only joins the store for later runs. The store is the hand-over; no
