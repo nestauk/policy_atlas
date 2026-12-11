@@ -204,6 +204,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
     for route, stack_id in (("bedrock", "PaV3AppStackBedrock"), ("openai-direct", "PaV3AppStackOpenAI")):
         route_config = json.loads(json.dumps(PA_CONFIG))
         route_config["policy_atlas_config"]["backend"]["model_route"] = route
+        # The stored key: staging's own key source is checked on TEMPLATES["app"].
+        route_config["policy_atlas_config"]["backend"].pop("bedrock_key_source", None)
         ROUTE_APP_STACKS[route] = PolicyAtlasStack(
             APP,
             stack_id,
