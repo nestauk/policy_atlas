@@ -85,10 +85,14 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     otel.configure()
     # Imported here: the health check needs none of the walk machinery.
-    from policy_atlas.core import tracing
+    from policy_atlas.core import posthog_ai, tracing
     from policy_atlas.runtime.process import build_runtime, build_worker
 
     settings = load_worker_settings()
+    # Installed before the runtime: building the backends turns on the Bedrock spans.
+    posthog_ai.install(
+        posthog_ai.build_client(settings.posthog_project_token, settings.posthog_host)
+    )
     runtime = build_runtime(settings)
     worker = build_worker(
         runtime, settings, kind="worker", runs_walks=True, worker_id=host_worker_id()
@@ -109,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     if langfuse_client is not None:
         langfuse_client.shutdown()
     otel.shutdown(otel.SHUTDOWN_FLUSH_S)
+    posthog_ai.flush()
     runtime.engine.dispose()
     return 0
 
