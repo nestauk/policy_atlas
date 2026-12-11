@@ -467,18 +467,17 @@ def test_tick_frame_fields_are_one_set_for_every_stage() -> None:
             "total": 4,
             "unit": "documents",
             "heartbeat": True,
-            "dropped": 2,
         }
     )
     assert isinstance(with_counts, TickFrame)
     assert (with_counts.done, with_counts.total, with_counts.unit) == (1, 4, "documents")
-    assert (with_counts.section, with_counts.heartbeat, with_counts.dropped) == (None, True, 2)
+    assert (with_counts.section, with_counts.heartbeat) == (None, True)
     bare = _adapter().validate_python(
         {"type": "tick", "occurred_at": _now().isoformat(), "activity": "Writing"}
     )
     assert isinstance(bare, TickFrame)
     assert (bare.done, bare.total, bare.unit, bare.section) == (None, None, None, None)
-    assert (bare.heartbeat, bare.dropped) == (False, 0)
+    assert bare.heartbeat is False
     with pytest.raises(ValidationError):
         _adapter().validate_python(
             {

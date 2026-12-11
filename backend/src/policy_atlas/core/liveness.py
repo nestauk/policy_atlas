@@ -2,10 +2,8 @@
 
 While a task's run is working, the stage loops, the model-call wrapper and the
 report writer publish short-lived messages here: an activity line ("tick") per
-stage, and the report section's text as it streams. The hub hands each message
-to every browser connection (a "subscriber") watching that task, and remembers
-just enough to greet a newly connected browser with where things stand: the
-last tick per stage and the section text written so far.
+stage, and the report section's text as it streams. The hub remembers where
+things stand: the last tick per stage and the section text written so far.
 While a section is written the hub also passes on the sources the writer has
 just read and, as each of the writer's citations closes, the stretch of text it
 marks; it remembers both beside the section text, so a newly connected browser
@@ -48,7 +46,6 @@ publish without depending on the web layer.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import heapq
 import threading
@@ -107,8 +104,6 @@ class Tick:
         unit: What is being counted ("documents", "batches", ...), or ``None``.
         section: The report section being written, or ``None`` outside writing.
         heartbeat: ``True`` when this is a repeat sent while a model call is open.
-        dropped: How many messages for this task had been dropped from full
-            subscriber queues when this tick was sent.
         run_id: The walk the line belongs to (a longlist walk's option search
             is its own walk), or ``None`` when unknown.
     """
@@ -121,7 +116,6 @@ class Tick:
     unit: str | None = None
     section: str | None = None
     heartbeat: bool = False
-    dropped: int = 0
     run_id: uuid.UUID | None = None
 
 
@@ -449,17 +443,6 @@ def _rows(memory: _TaskMemory) -> LiveRows:
 
 
 @dataclass(slots=True)
-class _Subscriber:
-    """One queue, the event loop that owns it, and how far a resync covered."""
-
-    loop: asyncio.AbstractEventLoop
-    queue: asyncio.Queue[HubMessage]
-    #: Messages numbered up to this one are already in the resync this queue
-    #: was refilled with, so they are not placed again.
-    resynced_through: int = 0
-
-
-@dataclass(slots=True)
 class _StageMemory:
     """What the hub keeps for one task and stage."""
 
@@ -578,123 +561,39 @@ def normalise_query(query: object, limit: int = ACTIVITY_QUERY_MAX) -> str:
 
 
 class TickHub:
-    """Fans live messages out to each task's subscribers and remembers the latest state.
+    """Remembers each task's latest live state and marks which tasks changed.
 
-    Publishers call from worker threads; subscribers are asyncio queues on their
-    own event loops. One lock guards all state, and messages reach a queue
-    through its loop's ``call_soon_threadsafe``. A full queue is emptied and
-    refilled with the task's remembered state, the section draft first, and
-    the task's dropped counter goes up by one.
+    Publishers call from worker threads; one lock guards all state. The tick
+    writer takes the changed tasks' state (:meth:`take_changes`) and copies it
+    to the tick store, which the streams read.
     """
 
     def __init__(
         self,
         *,
-        queue_size: int = 32,
         clock: Callable[[], float] = time.monotonic,
         schedule: Schedule | None = None,
     ) -> None:
         """Create an empty hub.
 
         Args:
-            queue_size: How many messages each subscriber queue holds.
             clock: A steady clock in seconds, used for coalescing, heartbeats
                 and forgetting old state. Tests pass a fake one.
             schedule: ``schedule(delay_s, fn)`` arranges one later call of
                 ``fn``. With ``None`` nothing is arranged and the caller runs
                 :meth:`flush` and :meth:`sweep` itself (tests do this).
         """
-        self._queue_size = queue_size
         self._clock = clock
         self._schedule = schedule
         self._lock = threading.Lock()
-        self._subscribers: dict[uuid.UUID, list[_Subscriber]] = {}
         self._tasks: dict[uuid.UUID, _TaskMemory] = {}
-        self._dropped: dict[uuid.UUID, int] = {}
         self._sweep_scheduled = False
-        #: Every message fanned out gets the next number (see ``_offer``).
-        self._sent = 0
         #: Tasks whose remembered state changed since the tick writer last took it.
         self._changed: set[uuid.UUID] = set()
         #: Runs whose memory ended since then (run id → task id and fence).
         self._ended: dict[uuid.UUID, tuple[uuid.UUID, object | None]] = {}
         #: Returns what the calling thread's worker holds; set by the tick writer.
         self.fence_hook: Callable[[], object | None] | None = None
-
-    # Subscribers ---------------------------------------------------------
-
-    async def subscribe(self, task_id: uuid.UUID) -> asyncio.Queue[HubMessage]:
-        """Register and return a bounded queue for one task's messages.
-
-        Args:
-            task_id: The task to follow.
-
-        Returns:
-            The queue new messages arrive on.
-        """
-        queue: asyncio.Queue[HubMessage] = asyncio.Queue(maxsize=self._queue_size)
-        subscriber = _Subscriber(asyncio.get_running_loop(), queue)
-        with self._lock:
-            self._subscribers.setdefault(task_id, []).append(subscriber)
-        return queue
-
-    async def subscribe_with_snapshot(
-        self, task_id: uuid.UUID
-    ) -> tuple[asyncio.Queue[HubMessage], list[HubMessage]]:
-        """Register a queue and return the task's remembered state in one step.
-
-        Both happen under the hub's lock, so a message published at the same
-        moment lands either in the returned state or in the queue, never both
-        and never neither.
-
-        Args:
-            task_id: The task to follow.
-
-        Returns:
-            The queue, and the remembered state: the run's search queries
-            so far (each in its latest state, in the order first sent),
-            its themes once found and the theory of change draft's sketch
-            so far; then the last tick of each stage (in the
-            order the stages first appeared), then, if a section is being
-            written, one ``replace`` delta carrying its text so far (even
-            when empty, so a client drops what it held before), the sources
-            read so far (when there are any),
-            each citation bound so far and each case-study card closed so
-            far; then the run's source notes so far, in order.
-        """
-        queue: asyncio.Queue[HubMessage] = asyncio.Queue(maxsize=self._queue_size)
-        subscriber = _Subscriber(asyncio.get_running_loop(), queue)
-        with self._lock:
-            snapshot = self._remembered(task_id)
-            self._subscribers.setdefault(task_id, []).append(subscriber)
-        return queue, snapshot
-
-    async def unsubscribe(self, task_id: uuid.UUID, queue: asyncio.Queue[HubMessage]) -> None:
-        """Remove a queue returned by :meth:`subscribe` or :meth:`subscribe_with_snapshot`.
-
-        Args:
-            task_id: The task the queue follows.
-            queue: The queue to remove.
-        """
-        with self._lock:
-            subscribers = self._subscribers.get(task_id)
-            if subscribers is None:
-                return
-            subscribers[:] = [s for s in subscribers if s.queue is not queue]
-            if not subscribers:
-                del self._subscribers[task_id]
-
-    def dropped(self, task_id: uuid.UUID) -> int:
-        """Return how many of the task's messages full queues have dropped.
-
-        Args:
-            task_id: The task.
-
-        Returns:
-            The count since the task's current run began.
-        """
-        with self._lock:
-            return self._dropped.get(task_id, 0)
 
     # Ticks ---------------------------------------------------------------
 
@@ -1157,7 +1056,7 @@ class TickHub:
 
         A top-level run forgets everything the task's earlier run left
         (ticks, held ticks, open calls, draft, held text, source notes,
-        search queries, themes, dropped count). A
+        search queries, themes). A
         child run (one with a parent) changes nothing, so a parent's and its
         children's activity never wipe each other out.
 
@@ -1176,7 +1075,6 @@ class TickHub:
             self._tasks[task_id] = _TaskMemory(
                 run_id=run_id, fence=fence, run_touched_at=self._clock()
             )
-            self._dropped.pop(task_id, None)
             self._changed.add(task_id)
 
     def end_run(self, task_id: uuid.UUID, run_id: uuid.UUID) -> None:
@@ -1193,7 +1091,6 @@ class TickHub:
             if memory is None or memory.run_id != run_id:
                 return
             del self._tasks[task_id]
-            self._dropped.pop(task_id, None)
             self._ended[run_id] = (task_id, memory.fence)
 
     def end_stage(
@@ -1294,7 +1191,6 @@ class TickHub:
                             entry.last,
                             heartbeat=True,
                             occurred_at=_now_utc(),
-                            dropped=self._dropped.get(task_id, 0),
                         )
                         # Remembered, so the tick writer passes the repeat on.
                         entry.last = repeated
@@ -1392,7 +1288,6 @@ class TickHub:
         source: TickSource,
         now: float,
     ) -> None:
-        tick = dataclasses.replace(tick, dropped=self._dropped.get(task_id, 0))
         entry.last = tick
         entry.last_source = source
         entry.last_emit = now
@@ -1424,95 +1319,10 @@ class TickHub:
             ),
         )
 
-    def _remembered(self, task_id: uuid.UUID) -> list[HubMessage]:
-        """Build the task's remembered state, as :meth:`subscribe_with_snapshot` returns it."""
-        now = self._clock()
-        memory = self._tasks.get(task_id)
-        snapshot: list[HubMessage] = []
-        if memory is None:
-            return snapshot
-        if memory.pending_delta is not None:
-            # The draft already holds the held text; send it to the existing
-            # subscribers now so a newcomer does not get it twice.
-            self._emit_pending_delta(task_id, memory)
-        if memory.search_queries and now - memory.search_queries_at < MEMORY_TTL_SECONDS:
-            snapshot.extend(memory.search_queries.values())
-        if memory.themes and now - memory.themes_at < MEMORY_TTL_SECONDS:
-            snapshot.extend(memory.themes.values())
-        if memory.sketch is not None and now - memory.sketch_at < MEMORY_TTL_SECONDS:
-            snapshot.append(memory.sketch)
-        for stage_memory in memory.stages.values():
-            last = stage_memory.last
-            if last is None or now - stage_memory.updated_at >= MEMORY_TTL_SECONDS:
-                continue
-            snapshot.append(dataclasses.replace(last, heartbeat=False))
-        draft = memory.draft
-        if draft is not None and now - draft.updated_at < MEMORY_TTL_SECONDS:
-            # Sent even when empty: a client that held text from before (the
-            # fallback's reset) drops it, and its cards and citations with it.
-            snapshot.append(
-                SectionDelta(
-                    index=draft.index,
-                    text=draft.text,
-                    mode="replace",
-                    occurred_at=_now_utc(),
-                    attempt=draft.attempt,
-                )
-            )
-            if draft.sources:
-                snapshot.append(
-                    SectionSources(
-                        index=draft.index, sources=draft.sources, occurred_at=_now_utc()
-                    )
-                )
-            snapshot.extend(draft.claims)
-            snapshot.extend(draft.cards)
-        if memory.source_notes and now - memory.source_notes_at < MEMORY_TTL_SECONDS:
-            snapshot.extend(memory.source_notes)
-        return snapshot
-
     def _fan_out(self, task_id: uuid.UUID, message: HubMessage) -> None:
-        self._sent += 1
+        """Every message the hub emits passes here: the task changed for the tick writer."""
         self._changed.add(task_id)
         self._schedule_sweep()
-        for subscriber in self._subscribers.get(task_id, ()):
-            try:
-                subscriber.loop.call_soon_threadsafe(
-                    self._offer, task_id, subscriber, message, self._sent
-                )
-            except RuntimeError:
-                # A closed loop is a disconnected client.
-                continue
-
-    def _offer(
-        self, task_id: uuid.UUID, subscriber: _Subscriber, message: HubMessage, number: int
-    ) -> None:
-        """Place one message without waiting; resync a full queue (loop thread).
-
-        Dropping messages would leave a hole in the client's draft, so a full
-        queue is emptied and refilled with the task's remembered state, the
-        section draft first. Messages fanned out before the resync was built
-        are in it already and are not placed again.
-        """
-        if number <= subscriber.resynced_through:
-            return
-        queue = subscriber.queue
-        try:
-            queue.put_nowait(message)
-            return
-        except asyncio.QueueFull:
-            pass
-        with self._lock:
-            resync = self._remembered(task_id)
-            subscriber.resynced_through = self._sent
-            self._dropped[task_id] = self._dropped.get(task_id, 0) + 1
-        while not queue.empty():
-            queue.get_nowait()
-        drafts = (SectionDelta, SectionSources, SectionClaim, SectionCard)
-        ordered: list[HubMessage] = [m for m in resync if isinstance(m, drafts)]
-        ordered += [m for m in resync if not isinstance(m, drafts)]
-        for item in ordered[: queue.maxsize]:
-            queue.put_nowait(item)
 
     def _schedule_sweep(self) -> None:
         if self._schedule is None or self._sweep_scheduled or not self._tasks:

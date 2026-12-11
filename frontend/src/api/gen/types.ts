@@ -9668,8 +9668,6 @@ export interface components {
          *         heartbeat: True when the hub repeated the current tick because a
          *             model call is still in flight (every 10 s), not because anything
          *             changed.
-         *         dropped: The hub's dropped-tick counter for this task (slow
-         *             subscriber evictions), for the silent-gap measure (N25).
          *         capability_run_id: The walk the line belongs to (round 11): a
          *             longlist walk's option searches are walks of their own and run
          *             the same stages, so the page keeps the tracked walk's lines only.
@@ -9688,11 +9686,6 @@ export interface components {
              * @default null
              */
             done: number | null;
-            /**
-             * Dropped
-             * @default 0
-             */
-            dropped: number;
             /**
              * Ephemeral
              * @default true

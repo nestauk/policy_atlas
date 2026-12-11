@@ -904,7 +904,6 @@ def _encode_ephemeral(message: HubMessage) -> str:
                 unit=message.unit,
                 section=message.section,
                 heartbeat=message.heartbeat,
-                dropped=message.dropped,
                 capability_run_id=message.run_id,
                 occurred_at=message.occurred_at,
             )

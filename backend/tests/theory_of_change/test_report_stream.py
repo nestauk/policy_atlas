@@ -8,7 +8,6 @@ the equality of the streamed and non-streamed paths.
 
 from __future__ import annotations
 
-import asyncio
 import time
 import uuid
 from collections.abc import Iterator
@@ -48,6 +47,7 @@ from tests.helpers import (
     text_response,
     text_stream_events,
 )
+from tests.liveness_support import Store
 from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_check_steps import _summary
 from tests.theory_of_change.test_walks import _walks, seed_toc
@@ -114,6 +114,8 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Iterator[TickHub]:
     monkeypatch.setattr(fresh, "_fan_out", record)
     monkeypatch.setattr(liveness, "tick_hub", fresh)
     fresh.sent = sent  # type: ignore[attr-defined]
+    fresh.store = Store(fresh)  # type: ignore[attr-defined]
+    fresh.begin_run(TASK, uuid.uuid4())
     with liveness.task_liveness(TASK, stage="toc_report"):
         yield fresh
 
@@ -137,12 +139,7 @@ def _pieces(text: str, size: int = 7) -> list[str]:
 
 
 def _snapshot(hub: TickHub) -> list[Any]:
-    async def take() -> list[Any]:
-        queue, snapshot = await hub.subscribe_with_snapshot(TASK)
-        await hub.unsubscribe(TASK, queue)
-        return snapshot
-
-    return asyncio.run(take())
+    return hub.store.snapshot(TASK)  # type: ignore[attr-defined,no-any-return]
 
 
 def _fallback(backend: StubTocBackend) -> Any:

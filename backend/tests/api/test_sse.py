@@ -485,14 +485,12 @@ def test_tick_with_counts_serialises_them() -> None:
         total=10,
         unit="documents",
         heartbeat=True,
-        dropped=2,
     )
     data = _tick_data(_encode_ephemeral(tick))
     assert data["stage"] == "ingest"
     assert (data["done"], data["total"], data["unit"]) == (3, 10, "documents")
     assert data["activity"] == "Reading full texts"
     assert data["heartbeat"] is True
-    assert data["dropped"] == 2
 
 
 def test_tick_without_counts_sends_them_as_null() -> None:
@@ -513,7 +511,6 @@ def test_tick_without_counts_sends_them_as_null() -> None:
         "unit",
         "section",
         "heartbeat",
-        "dropped",
         "capability_run_id",
         "occurred_at",
     }
@@ -521,7 +518,6 @@ def test_tick_without_counts_sends_them_as_null() -> None:
     assert data["section"] is None
     assert data["capability_run_id"] is None
     assert data["heartbeat"] is False
-    assert data["dropped"] == 0
     stageless = _tick_data(
         _encode_ephemeral(
             Tick(stage=None, activity="Working", occurred_at=datetime.now(UTC))

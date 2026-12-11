@@ -13905,7 +13905,7 @@
         "type": "object"
       },
       "TickFrame": {
-        "description": "Ephemeral activity frame (task 058, D2): what the model is doing now.\n\nNever persisted, never state-bearing, carries no `id:` line \u2014 so it has\nno `sequence` field at all (unlike every other frame type). One set of\nfields for every stage.\n\nArgs:\n    stage: The stage the activity belongs to.\n    activity: The activity line, in the server's plain voice; the client\n        shows it as it is.\n    done: Items finished so far, or null when the stage has no honest\n        count (no total known before its loop started).\n    total: The total known before the loop started, or null.\n    unit: What `done` and `total` count (`documents`, `batches`,\n        `searches`, `sections`), or null with no count.\n    section: The writer's section line (\"Section 3 of 7 \u00b7 Costs\"), or\n        null outside writing.\n    heartbeat: True when the hub repeated the current tick because a\n        model call is still in flight (every 10 s), not because anything\n        changed.\n    dropped: The hub's dropped-tick counter for this task (slow\n        subscriber evictions), for the silent-gap measure (N25).\n    capability_run_id: The walk the line belongs to (round 11): a\n        longlist walk's option searches are walks of their own and run\n        the same stages, so the page keeps the tracked walk's lines only.\n        Null when the server could not tell.",
+        "description": "Ephemeral activity frame (task 058, D2): what the model is doing now.\n\nNever persisted, never state-bearing, carries no `id:` line \u2014 so it has\nno `sequence` field at all (unlike every other frame type). One set of\nfields for every stage.\n\nArgs:\n    stage: The stage the activity belongs to.\n    activity: The activity line, in the server's plain voice; the client\n        shows it as it is.\n    done: Items finished so far, or null when the stage has no honest\n        count (no total known before its loop started).\n    total: The total known before the loop started, or null.\n    unit: What `done` and `total` count (`documents`, `batches`,\n        `searches`, `sections`), or null with no count.\n    section: The writer's section line (\"Section 3 of 7 \u00b7 Costs\"), or\n        null outside writing.\n    heartbeat: True when the hub repeated the current tick because a\n        model call is still in flight (every 10 s), not because anything\n        changed.\n    capability_run_id: The walk the line belongs to (round 11): a\n        longlist walk's option searches are walks of their own and run\n        the same stages, so the page keeps the tracked walk's lines only.\n        Null when the server could not tell.",
         "properties": {
           "activity": {
             "title": "Activity",
@@ -13935,11 +13935,6 @@
             ],
             "default": null,
             "title": "Done"
-          },
-          "dropped": {
-            "default": 0,
-            "title": "Dropped",
-            "type": "integer"
           },
           "ephemeral": {
             "const": true,
