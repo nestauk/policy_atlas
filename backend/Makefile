@@ -59,10 +59,11 @@ reset-test-db:
 test: reset-test-db
 	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto
 
-# Inner-loop convenience: everything except the ingest integration tests (~11 real
-# document-ingest runs, minutes). Full `make test` / `make verify` remain the gate.
+# Inner-loop convenience: everything except the tests marked "slow" (slow by nature:
+# whole-corpus parses, whole chains run again). Full `make test` / `make verify`
+# remain the gate.
 test-fast: reset-test-db
-	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto --ignore=tests/evidence_search/sourcing/test_ingest_full_text.py -m "not slow"
+	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto -m "not slow"
 
 typecheck:
 	uv run mypy src tests
