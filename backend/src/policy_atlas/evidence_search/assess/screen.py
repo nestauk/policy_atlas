@@ -44,7 +44,7 @@ from policy_atlas.evidence_search.assess.screening_backend import (
     ScreeningBackend,
     StubScreeningBackend,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -1481,7 +1481,6 @@ def _run_stage2(
     return {**counts, "usage_totals": usage_totals, "rescreen": rescreen}
 
 
-@short_transactions
 def screen_sources(
     target: Connection | StepIO,
     *,

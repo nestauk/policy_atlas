@@ -37,7 +37,7 @@ from policy_atlas.options_scoping.reads.first_read import (
 )
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -105,7 +105,6 @@ def landed_reader(
         return None
 
 
-@short_transactions
 def chain_first_read_scope(
     target: Connection | StepIO,
     *,

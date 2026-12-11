@@ -20,7 +20,7 @@ from policy_atlas.core.schema import (
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.runtime.toc_plan import (
     as_drawn,
 )
@@ -268,7 +268,6 @@ def _route_suggestion(
     return ops
 
 
-@short_transactions
 def toc_discover_scope(
     target: Connection | StepIO,
     *,

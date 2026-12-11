@@ -66,7 +66,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle, resolve_
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -635,7 +635,6 @@ def _store_part(
     )
 
 
-@short_transactions
 def measures_ledger_scope(
     target: Connection | StepIO,
     *,

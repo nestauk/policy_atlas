@@ -142,7 +142,7 @@ from policy_atlas.runtime.inherit import inherit_documents
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Config
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions, takes_step_io
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.runtime.task_plan import registry_component_for
 from policy_atlas.theory_of_change import report as toc_report
 from policy_atlas.theory_of_change.backend import StubTocBackend, TocBackend
@@ -263,19 +263,8 @@ def _missing_scope(state: HarnessState, *, stamped: bool = True) -> HarnessState
 
 
 def _call_step(state: HarnessState, step: Callable[..., Any], context: Any) -> Any:
-    """Run a step on a :class:`StepIO`, or, not yet converted, on the long transaction.
-
-    A step on the long transaction runs inside a savepoint: when it raises,
-    everything it wrote rolls back, so a failed step leaves only whole items
-    (those it saved on connections of its own) and its failure record.
-    """
-    io = state["io"]
-    kwargs = {"task_id": state["task_id"], "run_id": state["run_id"], "context": context}
-    if takes_step_io(step):
-        return step(io, **kwargs)
-    conn = io.connection
-    with conn.begin_nested():
-        return step(conn, **kwargs)
+    """Run a step on the walk's :class:`StepIO`."""
+    return step(state["io"], task_id=state["task_id"], run_id=state["run_id"], context=context)
 
 
 def _run_scope_component(
@@ -338,14 +327,25 @@ def _run_classify(state: HarnessState) -> HarnessState:
 
 
 def _run_appraise(state: HarnessState) -> HarnessState:
-    return _run_scope_component(state, AppraiseContext, appraise_sources)
+    return _run_scope_component(state, AppraiseContext, _appraise_step)
+
+
+def _appraise_step(
+    io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: AppraiseContext
+) -> dict[str, Any]:
+    """Appraise the scope's documents in one short write (no model call, no slow work).
+
+    Safe to run again: a document already appraised is left alone.
+    """
+    return io.write_item(
+        lambda conn: appraise_sources(conn, task_id=task_id, run_id=run_id, context=context)
+    )
 
 
 def _run_ingest_full_text(state: HarnessState) -> HarnessState:
     connect = state["ingest_connect"]
     reads_backend = state["reads_backend"]
 
-    @short_transactions
     def sources_fn(
         io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: IngestFullTextContext
     ) -> dict[str, Any]:
@@ -390,7 +390,6 @@ def _run_select(state: HarnessState) -> HarnessState:
     return _run_scope_component(state, context_cls, sources_fn)
 
 
-@short_transactions
 def _run_directed_extract_scope(
     io: StepIO,
     *,
@@ -500,7 +499,6 @@ def _scope_tagging_context(
     return plan_tagging_context(plan)
 
 
-@short_transactions
 def _extract_interventions_scope(
     io: StepIO,
     *,
@@ -557,7 +555,6 @@ def _run_extract_interventions(state: HarnessState) -> HarnessState:
     return _run_scope_component(state, context_cls, sources_fn)
 
 
-@short_transactions
 def _inherit_sources(
     target: Connection | StepIO,
     *,
@@ -1241,9 +1238,6 @@ def run_harness(
                 ),
                 succeeded=not result["error"],
             )
-    except BaseException:
-        io.abandon()
-        raise
     finally:
         if bound is not None:
             liveness.tick_hub.end_stage(task_id, bound, walk_id)

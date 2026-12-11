@@ -143,7 +143,7 @@ from policy_atlas.evidence_search.extract.relevance_annotator import (
 from policy_atlas.evidence_search.extract.relevance_prompt import (
     FINDING_RELEVANCE_PROMPT_VERSION,
 )
-from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -2266,7 +2266,6 @@ def _run_relevance_annotator(
 # --- Public entry point -----------------------------------------------------
 
 
-@short_transactions
 def extract_scope(
     target: Connection | StepIO,
     *,

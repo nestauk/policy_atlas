@@ -53,7 +53,7 @@ from policy_atlas.options_scoping.reads.repair_prompt import (
 )
 from policy_atlas.options_scoping.reads.write import SummaryJudge, write_sections
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -67,7 +67,6 @@ BASELINE_ARTEFACT_TITLE = "Current policy and where it is heading"
 BASELINE_TEMPLATE = "baseline"
 
 
-@short_transactions
 def baseline_write_scope(
     target: Connection | StepIO,
     *,

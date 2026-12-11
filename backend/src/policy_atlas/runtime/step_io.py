@@ -8,14 +8,11 @@ one transaction in which those results, the attempt's status, the
 ``component.completed`` event, the walk's stored state and the fence check
 commit together. That commit is the step's checkpoint.
 
-A step opts in by taking a :class:`StepIO` as its first argument and wearing
-:func:`short_transactions`. A step that has not been converted yet still takes
-a ``Connection``: the harness opens one fenced transaction for it, held to the
-step's end, exactly as before.
+Every step takes a :class:`StepIO` as its first argument. Each write the
+database may end to break a deadlock, or lose to a dropped connection, runs
+again (:meth:`StepIO.write_item`), so a write is a function of a connection
+that is safe to run twice. A step, in short::
 
-A converted step, in short::
-
-    @short_transactions
     def my_step(io: StepIO, *, task_id, run_id, context, backend) -> dict:
         with io.read() as conn:
             if io.saved(conn, my_result.c.run_id):     # this slot already finished
@@ -33,8 +30,6 @@ A converted step, in short::
 from __future__ import annotations
 
 import contextlib
-import functools
-import sys
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
@@ -53,26 +48,6 @@ from policy_atlas.runtime import fencing
 #: outcomes, flags, finished steps, follow-on, watch agent and unattended
 #: switches, current plan, joins, and the step whose boundary is still to run.
 RUN_STATE_VERSION = 1
-
-
-def short_transactions[F: Callable[..., Any]](step: F) -> F:
-    """Mark a step as taking a :class:`StepIO` instead of one long transaction.
-
-    Args:
-        step: The step function, ``step(io, *, task_id, run_id, context, ...)``.
-
-    Returns:
-        The same function, marked.
-    """
-    step.uses_step_io = True  # type: ignore[attr-defined]
-    return step
-
-
-def takes_step_io(step: Callable[..., Any]) -> bool:
-    """Whether a step (or a ``functools.partial`` of one) wears :func:`short_transactions`."""
-    while isinstance(step, functools.partial):
-        step = step.func
-    return bool(getattr(step, "uses_step_io", False))
 
 
 def fenced_connect(
@@ -411,8 +386,6 @@ class StepIO:
         self.component = component
         self.slot = slot
         self._end_writes: list[Callable[[Connection], None]] = []
-        self._held: contextlib.ExitStack | None = None
-        self._held_conn: Connection | None = None
 
     @classmethod
     def over_connection(cls, conn: Connection, **kwargs: Any) -> StepIO:
@@ -510,28 +483,11 @@ class StepIO:
 
     # -- the frame's side: not for steps -------------------------------------------------
 
-    @property
-    def connection(self) -> Connection:
-        """The one long transaction of a step not yet converted.
-
-        Opened on first use and held to the step's end, where the end writes
-        commit on it.
-        """
-        if self._conn is not None:
-            return self._conn
-        if self._held_conn is None:
-            assert self._engine is not None
-            stack = contextlib.ExitStack()
-            self._held_conn = stack.enter_context(fencing.fenced_begin(self._engine))
-            self._held = stack
-        return self._held_conn
-
     def end(self, write: Callable[[Connection], None], *, succeeded: bool) -> None:
         """Commit the step's end: its handed-over writes (on success), then ``write``.
 
-        A step that held the long transaction ends on it; a converted step ends
-        in one fenced transaction of its own that waits while the database
-        cannot be reached.
+        One fenced transaction, tried again after a passing database failure
+        (:func:`~policy_atlas.runtime.fencing.fenced_write`).
         """
 
         def everything(conn: Connection) -> None:
@@ -543,24 +499,5 @@ class StepIO:
         if self._conn is not None:
             write(self._conn)
             return
-        if self._held_conn is not None:
-            stack, conn = self._held, self._held_conn
-            self._held, self._held_conn = None, None
-            assert stack is not None
-            try:
-                everything(conn)
-            except BaseException:
-                stack.__exit__(*sys.exc_info())
-                raise
-            stack.close()
-            return
         assert self._engine is not None
         fencing.fenced_write(self._engine, everything, name="step.end")
-
-    def abandon(self) -> None:
-        """Roll back a long transaction still open (the step raised past the harness)."""
-        if self._held is not None:
-            stack = self._held
-            self._held, self._held_conn = None, None
-            error = RuntimeError("step abandoned")
-            stack.__exit__(RuntimeError, error, None)

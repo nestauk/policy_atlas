@@ -15,7 +15,7 @@ from policy_atlas.evidence_search.assess.appraise import appraise_sources
 from policy_atlas.runtime import fencing, harness, step_io
 from policy_atlas.runtime import runner as runner_module
 from policy_atlas.runtime.capability_registry import compose_plan
-from policy_atlas.runtime.step_io import StepIO, short_transactions
+from policy_atlas.runtime.step_io import StepIO
 from tests.runtime.step_checks import (
     Cut,
     HeldConnections,
@@ -67,7 +67,6 @@ def _appraise(
 def test_a_converted_step_holds_no_connection_during_its_slow_call(
     engine: Engine, held_connections: HeldConnections, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    @short_transactions
     def step(
         io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: Any
     ) -> dict[str, Any]:
@@ -78,7 +77,7 @@ def test_a_converted_step_holds_no_connection_during_its_slow_call(
         io.at_end(lambda conn: _item(conn, task_id, run_id, "test.end"))
         return {"items": 1}
 
-    monkeypatch.setattr(harness, "appraise_sources", step)
+    monkeypatch.setattr(harness, "_appraise_step", step)
     task_id = None
     try:
         task_id, scope_id = _seed_task(engine)
@@ -97,40 +96,6 @@ def test_a_converted_step_holds_no_connection_during_its_slow_call(
         _cleanup(engine, task_id)
 
 
-def test_a_step_not_yet_converted_runs_in_one_transaction_held_to_its_end(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[Any] = []
-
-    def step(
-        conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID, context: Any
-    ) -> dict[str, Any]:
-        seen.append(conn.get_transaction())
-        _item(conn, task_id, run_id, "test.item")
-        return {"items": 1}
-
-    written: list[tuple[str, Any]] = []
-    append = events.append
-
-    def recording(conn: Any, **kwargs: Any) -> uuid.UUID:
-        written.append((kwargs["event_type"], conn.get_transaction()))
-        return append(conn, **kwargs)
-
-    monkeypatch.setattr(harness, "appraise_sources", step)
-    monkeypatch.setattr(events, "append", recording)
-    task_id = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        walk_id = open_walk(engine, task_id=task_id, scope_id=scope_id)
-        assert _appraise(engine, task_id, scope_id, walk_id).status == "succeeded"
-        by_type = {kind: transaction for kind, transaction in written}
-        # The step's own write, its end and its completion: one transaction.
-        assert by_type["test.item"] is by_type["run.completed"] is by_type["component.completed"]
-        assert seen == [by_type["test.item"]]
-    finally:
-        _cleanup(engine, task_id)
-
-
 @pytest.mark.parametrize("converted", [True, False])
 def test_a_failed_step_leaves_whole_items_and_no_end_block(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, converted: bool
@@ -138,7 +103,6 @@ def test_a_failed_step_leaves_whole_items_and_no_end_block(
     step: Any
     if converted:
 
-        @short_transactions
         def step(
             io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: Any
         ) -> dict[str, Any]:
@@ -154,7 +118,7 @@ def test_a_failed_step_leaves_whole_items_and_no_end_block(
             _item(conn, task_id, run_id, "test.end")  # half of a final block
             raise ValueError("the model call failed")
 
-    monkeypatch.setattr(harness, "appraise_sources", step)
+    monkeypatch.setattr(harness, "_appraise_step" if converted else "appraise_sources", step)
     task_id = None
     try:
         task_id, scope_id = _seed_task(engine)
@@ -171,7 +135,6 @@ def test_a_failed_step_leaves_whole_items_and_no_end_block(
 def test_a_cut_step_leaves_whole_items_and_nothing_that_reads_as_finished(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    @short_transactions
     def step(
         io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: Any
     ) -> dict[str, Any]:
@@ -179,7 +142,7 @@ def test_a_cut_step_leaves_whole_items_and_nothing_that_reads_as_finished(
         io.at_end(lambda conn: _item(conn, task_id, run_id, "test.end"))
         raise Cut("the worker died")
 
-    monkeypatch.setattr(harness, "appraise_sources", step)
+    monkeypatch.setattr(harness, "_appraise_step", step)
     task_id = None
     try:
         task_id, scope_id = _seed_task(engine)

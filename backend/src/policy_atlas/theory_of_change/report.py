@@ -42,7 +42,7 @@ from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing.acquire import normalize_doi
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.runtime.progress import ProgressEmitter
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.runtime.toc_plan import TOC_CHECK_MODE_KEY
 from policy_atlas.theory_of_change import sense_check, store
 from policy_atlas.theory_of_change.backend import TocBackend
@@ -601,7 +601,6 @@ def streams_to_page(conn: Connection, *, task_id: uuid.UUID, context: ScopeConte
     return latest_report(conn, task_id) is None
 
 
-@short_transactions
 def toc_report_scope(
     target: Connection | StepIO,
     *,

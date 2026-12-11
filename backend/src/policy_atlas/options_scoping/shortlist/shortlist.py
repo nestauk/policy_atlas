@@ -66,7 +66,7 @@ from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import RISK_APPETITE_LABELS, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -275,7 +275,6 @@ def _input_chars(messages: Sequence[EasyInputMessageParam]) -> int:
     return sum(len(str(message.get("content") or "")) for message in messages)
 
 
-@short_transactions
 def shortlist_scope(
     target: Connection | StepIO,
     *,

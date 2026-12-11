@@ -45,7 +45,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -99,7 +99,6 @@ def option_catalogue(
     return entries
 
 
-@short_transactions
 def option_map_scope(
     target: Connection | StepIO,
     *,

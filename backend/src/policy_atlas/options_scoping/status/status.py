@@ -47,7 +47,7 @@ from policy_atlas.options_scoping.status.longlist_status_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -251,7 +251,6 @@ def mark_status(
     return counts
 
 
-@short_transactions
 def longlist_status_scope(
     target: Connection | StepIO,
     *,

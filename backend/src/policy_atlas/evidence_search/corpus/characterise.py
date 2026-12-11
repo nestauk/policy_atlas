@@ -50,7 +50,7 @@ from policy_atlas.evidence_search.corpus.theme_grouping import (
     Theme,
     ThemeGroupingBackend,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -796,7 +796,6 @@ def _summary(
     }
 
 
-@short_transactions
 def characterise_scope(
     target: Connection | StepIO,
     *,

@@ -766,8 +766,10 @@ def test_db_abort_backstop_records_failure_event_and_fails_spine_plan(
         **kwargs: Any,
     ) -> Any:
         if config.component == "screen":
-            _abort_current_transaction(cast(Any, conn).connection, task_id=task_id, run_id=run_id)
-            raise RuntimeError(escaped_message)
+            # A transaction of the step's own, aborted by the database, then the raise.
+            with cast(Any, conn).read() as aborted:
+                _abort_current_transaction(aborted, task_id=task_id, run_id=run_id)
+                raise RuntimeError(escaped_message)
         return original_run_harness(
             conn,
             config=config,

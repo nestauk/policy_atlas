@@ -1790,7 +1790,6 @@ def ingest_full_text_sources(
     """
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
         LocalQueueClient,
-        inline_connect,
         make_ingest_handler,
     )
 
@@ -1807,7 +1806,7 @@ def ingest_full_text_sources(
     stage_embedder: _StageEmbedder | None = None
     embeds = scope_embeds(context.context)
     if connect is None:
-        connect = inline_connect(io.connection)
+        connect = io.ingest_connect
     elif embeds:
         stage_embedder = _StageEmbedder(
             connect=connect, embedder=embedder, pool=pool, task_id=task_id, run_id=run_id
@@ -1848,10 +1847,6 @@ def ingest_full_text_sources(
         if reader is not None:
             reader.stop()
         raise
-
-
-#: Takes the step's ``StepIO`` (see :func:`policy_atlas.runtime.step_io.short_transactions`).
-ingest_full_text_sources.uses_step_io = True  # type: ignore[attr-defined]
 
 
 def _run_stage(

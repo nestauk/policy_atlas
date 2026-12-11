@@ -49,7 +49,7 @@ from policy_atlas.evidence_search.sourcing.search_prompts import (
     QueriesPayload,
     validated_queries,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -2214,7 +2214,6 @@ def _saved_acquire(
     }
 
 
-@short_transactions
 def run_search(
     target: Connection | StepIO,
     *,

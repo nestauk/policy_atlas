@@ -146,7 +146,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     source_labelling,
 )
 from policy_atlas.runtime.progress import INTRO_SECTION_LINE, ProgressEmitter
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -5457,7 +5457,6 @@ def _write_full_report_intro(
         return None, 0, UsageAccumulator().payload()
 
 
-@short_transactions
 def synthesise_scope(
     target: Connection | StepIO,
     *,

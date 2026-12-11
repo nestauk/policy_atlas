@@ -6746,53 +6746,49 @@ def _step_attempt(
                     **reference_kwargs,
                 )
             )
-            try:
-                harness_outcome = run_harness(
-                    io,
-                    config=config,
-                    task_id=task_id,
-                    run_id=run_id,
-                    provider=StubEchoProvider(),
-                    embedding_backend=backends.embedding,
-                    theme_grouping_backend=backends.theme_grouping,
-                    screening_backend=backends.screening,
-                    classification_backend=backends.classification,
-                    ranking_backend=backends.ranking,
-                    extraction_backend=backends.extraction,
-                    finding_vetter_backend=backends.finding_vetter,
-                    icf_extraction_backend=backends.icf_extraction,
-                    icf_finding_vetter_backend=backends.icf_finding_vetter,
-                    interventions_backend=backends.interventions,
-                    group_clustering_backend=backends.group_clustering,
-                    synthesis_backend=backends.synthesis,
-                    grounding_judge_backend=backends.grounding_judge,
-                    suggest_backend=backends.suggest,
-                    longlist_backend=backends.longlist,
-                    reads_backend=backends.reads,
-                    toc_backend=backends.toc,
-                    search_backends=backends.search_backends,
-                    search_generation_backend=backends.search_generation,
-                    document_fetcher=ingest_backends.document_fetcher,
-                    ingest_queue=ingest_backends.queue,
-                    # Each item a step saves on a transaction of its own is
-                    # fenced: a worker that lost the run saves nothing more.
-                    ingest_connect=step_io.fenced_connect(
-                        ingest_backends.connect
-                        if ingest_backends.connect is not None
-                        else engine.begin
-                    ),
-                    progress_emitter=(
-                        ProgressEmitter(engine, task_id=task_id, run_id=run_id)
-                        # The ToC report streams to the page too.
-                        if registry_component in ("synthesise", "toc_report")
-                        else None
-                    ),
-                    stage=stamped,
-                    step_end=step_end,
-                )
-            except BaseException:
-                io.abandon()  # a stand-in harness may leave the long transaction open
-                raise
+            harness_outcome = run_harness(
+                io,
+                config=config,
+                task_id=task_id,
+                run_id=run_id,
+                provider=StubEchoProvider(),
+                embedding_backend=backends.embedding,
+                theme_grouping_backend=backends.theme_grouping,
+                screening_backend=backends.screening,
+                classification_backend=backends.classification,
+                ranking_backend=backends.ranking,
+                extraction_backend=backends.extraction,
+                finding_vetter_backend=backends.finding_vetter,
+                icf_extraction_backend=backends.icf_extraction,
+                icf_finding_vetter_backend=backends.icf_finding_vetter,
+                interventions_backend=backends.interventions,
+                group_clustering_backend=backends.group_clustering,
+                synthesis_backend=backends.synthesis,
+                grounding_judge_backend=backends.grounding_judge,
+                suggest_backend=backends.suggest,
+                longlist_backend=backends.longlist,
+                reads_backend=backends.reads,
+                toc_backend=backends.toc,
+                search_backends=backends.search_backends,
+                search_generation_backend=backends.search_generation,
+                document_fetcher=ingest_backends.document_fetcher,
+                ingest_queue=ingest_backends.queue,
+                # Each item a step saves on a transaction of its own is
+                # fenced: a worker that lost the run saves nothing more.
+                ingest_connect=step_io.fenced_connect(
+                    ingest_backends.connect
+                    if ingest_backends.connect is not None
+                    else engine.begin
+                ),
+                progress_emitter=(
+                    ProgressEmitter(engine, task_id=task_id, run_id=run_id)
+                    # The ToC report streams to the page too.
+                    if registry_component in ("synthesise", "toc_report")
+                    else None
+                ),
+                stage=stamped,
+                step_end=step_end,
+            )
             summary = harness_outcome.get("summary")
             component_summary = summary if isinstance(summary, dict) else None
             if component_summary is not None and not harness_outcome.get("error"):

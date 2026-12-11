@@ -45,7 +45,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -74,7 +74,6 @@ def known_handles(handles: list[str], held: Collection[str]) -> tuple[list[str],
     return kept, dropped
 
 
-@short_transactions
 def scheme_ledger_scope(
     target: Connection | StepIO,
     *,

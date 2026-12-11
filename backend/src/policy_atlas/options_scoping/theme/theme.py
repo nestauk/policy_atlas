@@ -64,7 +64,7 @@ from policy_atlas.options_scoping.theme.theme_prompt import (
     THEME_DESCRIPTION_MAX,
     THEME_LABEL_MAX,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -198,7 +198,6 @@ def _option_payload(row: Any) -> dict[str, object]:
     }
 
 
-@short_transactions
 def theme_scope(
     target: Connection | StepIO,
     *,

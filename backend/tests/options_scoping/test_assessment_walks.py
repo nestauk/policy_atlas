@@ -195,16 +195,17 @@ def _failing_for(engine: Engine, failing: uuid.UUID) -> Callable[..., dict[str, 
     """An ``option_map`` that fails for one option and runs as built for the rest."""
     original, _ = harness._SCOPING_STEPS["option_map"]
 
-    def step(conn: Any, **kwargs: Any) -> dict[str, Any]:
-        row = conn.execute(
-            select(option_assessment.c.option_id).where(
-                option_assessment.c.option_assessment_id
-                == uuid.UUID(kwargs["context"].context[OPTION_ASSESSMENT_KEY])
-            )
-        ).scalar_one()
+    def step(io: Any, **kwargs: Any) -> dict[str, Any]:
+        with io.read() as conn:
+            row = conn.execute(
+                select(option_assessment.c.option_id).where(
+                    option_assessment.c.option_assessment_id
+                    == uuid.UUID(kwargs["context"].context[OPTION_ASSESSMENT_KEY])
+                )
+            ).scalar_one()
         if row == failing:
             raise RuntimeError("the map could not be drawn")
-        return original(conn, **kwargs)
+        return original(io, **kwargs)
 
     return step
 

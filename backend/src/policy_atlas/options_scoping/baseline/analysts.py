@@ -83,7 +83,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, item_writes, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io, item_writes
 
 log = structlog.get_logger()
 
@@ -455,7 +455,6 @@ def _stored_paper_wire(row: Any) -> AnalystPaperWire:
     return wire.model_validate({**fields, "paper_markdown": row.content})
 
 
-@short_transactions
 def baseline_analysts_scope(
     target: Connection | StepIO,
     *,

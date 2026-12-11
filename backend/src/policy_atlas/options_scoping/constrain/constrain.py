@@ -146,7 +146,7 @@ from policy_atlas.options_scoping.scoping_backend import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -799,7 +799,6 @@ def _saved_summary(counts: Any) -> dict[str, Any]:
     }
 
 
-@short_transactions
 def constrain_scope(
     target: Connection | StepIO,
     *,

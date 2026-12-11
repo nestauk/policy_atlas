@@ -40,7 +40,7 @@ from policy_atlas.evidence_search.assess.classify_prompt import (
     provider_priors,
 )
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -444,7 +444,6 @@ def _bounded_tags(tags: list[str]) -> tuple[list[str], int]:
     return accepted, rejected
 
 
-@short_transactions
 def classify_sources(
     target: Connection | StepIO,
     *,

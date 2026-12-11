@@ -87,7 +87,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT, FIRST
 from policy_atlas.options_scoping.reads.lines import document_metadata
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -264,7 +264,6 @@ def _confidence(decision: Mapping[str, Any]) -> float:
     return share if decision["keep"] else 1.0 - share
 
 
-@short_transactions
 def option_screen_scope(
     target: Connection | StepIO,
     *,

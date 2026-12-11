@@ -536,7 +536,7 @@ def test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
     clean_calls, calls, _clean, other = _cut_and_run_again(
-        engine, walks, "toc_figures", _at(step_io.StepIO, "write", after=1), clean_runs
+        engine, walks, "toc_figures", _at(step_io.StepIO, "write_item", after=1), clean_runs
     )
     assert clean_calls.counts["figures"] > 1
     # The judgement saved before the cut is not asked about again, and is counted as done.

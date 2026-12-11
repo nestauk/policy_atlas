@@ -157,7 +157,7 @@ from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -1663,7 +1663,6 @@ def _unclustered(placement: tuple[str, _Answer | None]) -> bool:
 _SUMMARY_KEYS = ("options", "unclustered", "not_an_option", "units")
 
 
-@short_transactions
 def longlist_scope(
     target: Connection | StepIO,
     *,

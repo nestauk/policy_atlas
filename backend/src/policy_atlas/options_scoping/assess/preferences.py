@@ -44,7 +44,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -55,7 +55,6 @@ OPTION_PREFERENCES_STEP = "option_preferences"
 NOT_CHECKED = "Not checked."
 
 
-@short_transactions
 def option_preferences_scope(
     target: Connection | StepIO,
     *,

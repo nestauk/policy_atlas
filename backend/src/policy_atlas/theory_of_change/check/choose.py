@@ -21,7 +21,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.grade import (
@@ -91,7 +91,6 @@ def critical_link(graph: Graph, verdicts: Mapping[str, LinkVerdict]) -> str | No
 CRITICAL_ABOVE = "leaning_supports"
 
 
-@short_transactions
 def toc_choose_scope(
     target: Connection | StepIO,
     *,

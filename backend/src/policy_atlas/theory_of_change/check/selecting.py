@@ -53,7 +53,7 @@ from policy_atlas.evidence_search.sourcing.search_live import crossref_abstracts
 from policy_atlas.evidence_search.sourcing.search_loop import RCT_CLAUSE, SR_CLAUSE
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
     TOC_FIND_MORE_PER_LINK,
@@ -329,7 +329,6 @@ def _fill_abstracts(
     return out
 
 
-@short_transactions
 def toc_select_scope(
     target: Connection | StepIO,
     *,
@@ -809,7 +808,6 @@ def links_without_search(conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.
     return [key for key in keys if key not in searched]
 
 
-@short_transactions
 def toc_search_new_scope(
     target: Connection | StepIO,
     *,

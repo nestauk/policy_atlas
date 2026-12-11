@@ -68,7 +68,7 @@ from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.inherit import linked_reports
 from policy_atlas.runtime.scoping_plan import ScopingPlan, YourOption
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -301,7 +301,6 @@ def _mint(
     )
 
 
-@short_transactions
 def suggest_options(
     target: Connection | StepIO,
     *,

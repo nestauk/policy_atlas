@@ -42,7 +42,6 @@ from policy_atlas.runtime.step_io import (
     StepIO,
     as_step_io,
     item_writes,
-    short_transactions,
 )
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
@@ -148,7 +147,6 @@ def neighbour_lines(graph: Graph, key: str) -> str:
     )
 
 
-@short_transactions
 def toc_judge_scope(
     target: Connection | StepIO,
     *,
@@ -650,7 +648,6 @@ def _written_by_this_step(
     return out
 
 
-@short_transactions
 def toc_search_again_scope(
     target: Connection | StepIO,
     *,
