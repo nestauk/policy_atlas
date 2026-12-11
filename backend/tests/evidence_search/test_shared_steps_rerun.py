@@ -24,7 +24,9 @@ from policy_atlas.core.embeddings import StubEmbeddingBackend, embed_pending_chu
 from policy_atlas.core.schema import (
     runs,
     source_classification_result,
+    source_extraction_record,
     source_screening_result,
+    source_snapshot,
     task_source_snapshot,
 )
 from policy_atlas.evidence_search.assess import classify as classify_module
@@ -32,6 +34,7 @@ from policy_atlas.evidence_search.assess import screen as screen_module
 from policy_atlas.evidence_search.assess.classification_backend import (
     StubClassificationBackend,
 )
+from policy_atlas.evidence_search.assess.screen import ScreenContext, screen_in
 from policy_atlas.evidence_search.assess.screening_backend import StubScreeningBackend
 from policy_atlas.evidence_search.extract import extract as extract_module
 from policy_atlas.evidence_search.extract.extraction_backend import StubExtractionBackend
@@ -42,8 +45,10 @@ from policy_atlas.evidence_search.sourcing.ingest_queue import SendResult
 from policy_atlas.evidence_search.sourcing.search_generation import (
     StubSearchGenerationBackend,
 )
+from policy_atlas.runtime import harness as harness_module
+from policy_atlas.runtime import step_io
 from policy_atlas.runtime.runner import RunnerBackends
-from tests.helpers import oa_record
+from tests.helpers import oa_record, seed_run
 from tests.runtime.step_checks import (
     Cut,
     HeldConnections,
@@ -284,14 +289,147 @@ def test_screen_cut_after_a_documents_verdict_matches_a_run_never_cut(
     backend, calls = _screening()
     with cut_at(screen_module, "_append_screened_event", after=1), pytest.raises(Cut):
         _slot(engine, cut, "screen_abstract", _backends(screening=backend))
-    saved_first = set(calls)
+    at_cut = Counter(calls)
+    [saved] = _screened_documents(engine, cut[0])
     assert _slot(engine, cut, "screen_abstract", _backends(screening=backend)).status == (
         "succeeded"
     )
     assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
-    # The document saved before the cut was not screened again.
-    assert sum(calls.values()) < 2 * sum(clean_calls.values())
-    assert any(calls[key] == 1 for key in saved_first)
+    # The document saved before the cut was not screened again; every other
+    # document was asked for as often as in the run never cut.
+    rerun = calls - at_cut
+    saved_calls = sum(n for key, n in at_cut.items() if key.startswith(f"{saved}:"))
+    assert saved_calls > 0 and not any(key.startswith(f"{saved}:") for key in rerun)
+    assert sum(rerun.values()) == sum(clean_calls.values()) - saved_calls
+
+
+def _screened_documents(engine: Engine, task_id: uuid.UUID, stage: int = 1) -> list[uuid.UUID]:
+    """The documents with a verdict that is not ``failed`` at ``stage``."""
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(source_screening_result.c.task_source_snapshot_id)
+                .where(source_screening_result.c.task_id == task_id)
+                .where(source_screening_result.c.screen_stage == stage)
+                .where(source_screening_result.c.status != "failed")
+            ).scalars()
+        )
+
+
+def _full_screening() -> tuple[Any, Counter[str]]:
+    stub = StubScreeningBackend()
+    counted = Counted(stub, lambda payload: str(payload.tss_id), lambda: None)
+    stub.screen_fulltext = counted.wrap("screen_fulltext")  # type: ignore[method-assign]
+    return stub, counted.calls
+
+
+def _screen_full(engine: Engine, task: Any, backend: Any) -> Any:
+    return _slot(engine, task, "screen_full", _backends(screening=backend),
+                 directive_delta={"screening": {"stage": 2}})
+
+
+@pytest.mark.slow
+def test_full_text_screen_cut_after_a_documents_verdict_matches_a_run_never_cut(
+    engine: Engine, tasks: Any
+) -> None:
+    clean, cut = tasks(), tasks()
+    for task in (clean, cut):
+        _screened(engine, task)
+    clean_backend, clean_calls = _full_screening()
+    assert _screen_full(engine, clean, clean_backend).status == "succeeded"
+    assert sum(clean_calls.values()) > 1
+    backend, calls = _full_screening()
+    with cut_at(screen_module, "_append_screened_event", after=1), pytest.raises(Cut):
+        _screen_full(engine, cut, backend)
+    at_cut = Counter(calls)
+    [saved] = _screened_documents(engine, cut[0], stage=2)
+    assert _screen_full(engine, cut, backend).status == "succeeded"
+    assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
+    # One call per document: the rerun asks for every document but the one saved.
+    rerun = calls - at_cut
+    assert str(saved) not in rerun
+    assert sum(rerun.values()) == sum(clean_calls.values()) - 1
+
+
+@pytest.mark.slow
+def test_full_text_screen_cut_before_its_end_asks_for_nothing_again(
+    engine: Engine, tasks: Any
+) -> None:
+    clean, cut = tasks(), tasks()
+    for task in (clean, cut):
+        _screened(engine, task)
+    clean_backend, clean_calls = _full_screening()
+    assert _screen_full(engine, clean, clean_backend).status == "succeeded"
+    backend, calls = _full_screening()
+    # Every verdict saved; the cut comes as the step's end is stored.
+    with cut_at(step_io, "store_step_end"), pytest.raises(Cut):
+        _screen_full(engine, cut, backend)
+    at_cut = Counter(calls)
+    assert sum(at_cut.values()) == sum(clean_calls.values())
+    assert _screen_full(engine, cut, backend).status == "succeeded"
+    assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
+    assert calls == at_cut
+
+
+def _screen_in(engine: Engine, task: Any) -> None:
+    task_id, scope_id, walk_id = task
+    with engine.connect() as conn:
+        documents = set(
+            conn.execute(
+                select(task_source_snapshot.c.task_source_snapshot_id)
+                .where(task_source_snapshot.c.task_id == task_id)
+            ).scalars()
+        )
+    with engine.begin() as conn:
+        screen_in(
+            conn,
+            task_id=task_id,
+            run_id=seed_run(conn, task_id, capability_run_id=walk_id),
+            context=ScreenContext(scope_id=scope_id, intent="Zoning", context={}),
+            tss_ids=documents,
+            status="relevant",
+            reason="picked",
+        )
+
+
+@pytest.mark.slow
+def test_screen_in_cut_after_its_first_document_writes_nothing_and_runs_again_whole(
+    engine: Engine, tasks: Any
+) -> None:
+    clean, cut = tasks(), tasks()
+    _screen_in(engine, clean)
+    before = task_rows(engine, cut[0])
+    # On the caller's connection: a cut after one document leaves nothing at all.
+    with cut_at(screen_module, "_append_screened_event", after=1), pytest.raises(Cut):
+        _screen_in(engine, cut)
+    assert task_rows(engine, cut[0]) == before
+    _screen_in(engine, cut)
+    assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
+    # Run again after it ended, it screens no document twice.
+    _screen_in(engine, cut)
+    assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
+
+
+# --- appraise ----------------------------------------------------------------
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "cut_point",
+    [(harness_module, "appraise_sources"), (step_io, "store_step_end")],
+    ids=["in_its_write", "before_the_end"],
+)
+def test_appraise_cut_and_run_again_matches_a_run_never_cut(
+    engine: Engine, tasks: Any, cut_point: tuple[Any, str]
+) -> None:
+    clean, cut = tasks(), tasks()
+    for task in (clean, cut):
+        _screened(engine, task)
+    assert _slot(engine, clean, "appraise", _backends()).status == "succeeded"
+    with cut_at(*cut_point), pytest.raises(Cut):
+        _slot(engine, cut, "appraise", _backends())
+    assert _slot(engine, cut, "appraise", _backends()).status == "succeeded"
+    assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
 
 
 def test_a_rescreen_run_again_after_a_cut_finishes_its_own_generation(
@@ -474,12 +612,59 @@ def test_extract_cut_and_run_again_matches_a_run_never_cut(
     owner, name, after = cut_point
     with cut_at(owner, name, after=after), pytest.raises(Cut):
         _extract(engine, cut, selection, backend)
-    first_calls = sum(calls.values())
+    at_cut = Counter(calls)
+    with engine.connect() as conn:
+        saved = set(
+            _by_document(
+                engine,
+                Counter(
+                    str(tss_id)
+                    for tss_id in conn.execute(
+                        select(source_extraction_record.c.task_source_snapshot_id)
+                        .where(source_extraction_record.c.task_id == cut[0])
+                    ).scalars()
+                ),
+            )
+        )
+    assert len(saved) == (1 if name == "_write_doc" else len(_by_document(engine, clean_calls)))
     assert _extract(engine, cut, selection, backend).status == "succeeded"
     assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
-    # Every document written before the cut is reused, never extracted again.
-    rerun_calls = sum(calls.values()) - first_calls
-    assert rerun_calls < sum(clean_calls.values()) or first_calls == 0
+    # Every document written before the cut is reused, never extracted again;
+    # every other one is asked for as often as in the run never cut.
+    expected = {
+        document: n
+        for document, n in _by_document(engine, clean_calls).items()
+        if document not in saved
+    }
+    assert _by_document(engine, calls - at_cut) == expected
+
+
+def _by_document(engine: Engine, calls: Counter[str]) -> dict[str, int]:
+    """Calls keyed by a task's document link, re-keyed by the document's locator.
+
+    Each task seeds its own copies of the same documents: the locator names
+    one document across tasks.
+    """
+    with engine.connect() as conn:
+        documents: dict[uuid.UUID, str] = dict(
+            conn.execute(
+                select(
+                    task_source_snapshot.c.task_source_snapshot_id,
+                    source_snapshot.c.source_locator,
+                )
+                .join(
+                    source_snapshot,
+                    source_snapshot.c.source_snapshot_id
+                    == task_source_snapshot.c.source_snapshot_id,
+                )
+                .where(
+                    task_source_snapshot.c.task_source_snapshot_id.in_(
+                        [uuid.UUID(str(key)) for key in calls]
+                    )
+                )
+            ).tuples().all()
+        )
+    return {documents[uuid.UUID(str(key))]: n for key, n in calls.items() if n}
 
 
 # --- ingest ------------------------------------------------------------------
