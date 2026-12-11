@@ -22,6 +22,7 @@ from policy_atlas.core.liveness import SectionCard, SectionDelta, SectionSources
 from policy_atlas.core.schema import event_log
 from policy_atlas.core.usage import TokenUsage, UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change import backend as toc_backend
 from policy_atlas.theory_of_change import report_stream
 from policy_atlas.theory_of_change.backend import OpenAITocBackend, StubTocBackend
@@ -431,7 +432,7 @@ def test_a_streamed_report_is_stored_as_the_same_answer_unstreamed(
     with engine.connect() as conn:
         assert not streams_to_page(conn, task_id=task_id, context=context)
         again = toc_report_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=context,

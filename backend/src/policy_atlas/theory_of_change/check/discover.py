@@ -20,7 +20,7 @@ from policy_atlas.core.schema import (
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import (
     as_drawn,
 )
@@ -269,7 +269,7 @@ def _route_suggestion(
 
 
 def toc_discover_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -284,7 +284,7 @@ def toc_discover_scope(
     write, it writes nothing more.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -293,7 +293,6 @@ def toc_discover_scope(
     Returns:
         Batch and proposal counts and the usage totals.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         if saved_by_slot(conn, io, store.TOC_CHANGED_EVENT, step="toc_discover") is not None:
             return already_saved(backend)

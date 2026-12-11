@@ -42,7 +42,7 @@ from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing.acquire import normalize_doi
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.runtime.progress import ProgressEmitter
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import TOC_CHECK_MODE_KEY
 from policy_atlas.theory_of_change import sense_check, store
 from policy_atlas.theory_of_change.backend import TocBackend
@@ -602,7 +602,7 @@ def streams_to_page(conn: Connection, *, task_id: uuid.UUID, context: ScopeConte
 
 
 def toc_report_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -619,7 +619,7 @@ def toc_report_scope(
     is stored as the step's end event, in the step's end transaction.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -634,7 +634,6 @@ def toc_report_scope(
     Raises:
         RuntimeError: If the report call failed.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
         graph, rows = store.load_graph(conn, task_id)

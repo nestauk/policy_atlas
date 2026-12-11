@@ -20,7 +20,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.shared import (
@@ -166,7 +166,7 @@ def fold_box(
 
 
 def toc_merge_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -185,7 +185,7 @@ def toc_merge_scope(
     writes nothing more.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -197,7 +197,6 @@ def toc_merge_scope(
     Raises:
         RuntimeError: If the merge call failed twice.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         if saved_by_slot(conn, io, store.TOC_CHANGED_EVENT, step="toc_merge") is not None:
             return already_saved(backend)

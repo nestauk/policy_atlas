@@ -40,7 +40,6 @@ from policy_atlas.options_scoping.model_calls import CallOutcome
 from policy_atlas.runtime.step_io import (
     ItemWrite,
     StepIO,
-    as_step_io,
     item_writes,
 )
 from policy_atlas.runtime.toc_plan import (
@@ -148,7 +147,7 @@ def neighbour_lines(graph: Graph, key: str) -> str:
 
 
 def toc_judge_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -171,7 +170,7 @@ def toc_judge_scope(
     topic are written in the step's end transaction.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -186,7 +185,6 @@ def toc_judge_scope(
     Returns:
         Link, call and judgement counts, ``unverified_dropped`` and the usage.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     named = context.context.get(TOC_LINKS_KEY)
     with io.read() as conn:
         plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
@@ -649,7 +647,7 @@ def _written_by_this_step(
 
 
 def toc_search_again_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -671,7 +669,7 @@ def toc_search_again_scope(
     stop does not pick again, and the judge leaves alone the links it wrote.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -683,7 +681,6 @@ def toc_search_again_scope(
     Returns:
         The links searched again, the select counts and the judge counts.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
         retried = {

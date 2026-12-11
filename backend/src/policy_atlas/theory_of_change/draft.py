@@ -32,7 +32,7 @@ from policy_atlas.runtime.capability_registry import (
     expect_toc_plan,
     validate_plan,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import TocPlan, as_drawn
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
@@ -542,7 +542,7 @@ def suggest_the_rest(
 
 
 def toc_draft_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -556,7 +556,7 @@ def toc_draft_scope(
     record that it finished, so a stop leaves either the whole draft or none.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The theory-of-change task.
         run_id: This ``toc_draft`` run.
         context: The draft walk's intent record.
@@ -569,7 +569,6 @@ def toc_draft_scope(
         DraftFailure: If the retry still fails the structure checks; the
             message lists the problems.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
         # The user's own boxes on the canvas are their theory, with any diagram they uploaded.

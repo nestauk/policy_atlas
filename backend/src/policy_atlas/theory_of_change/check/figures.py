@@ -29,7 +29,7 @@ from policy_atlas.core.schema import (
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.extract.quote_verify import _apply_bounds, _parse_numeric
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.figures_prompt import (
@@ -198,7 +198,7 @@ class _Job:
 
 
 def toc_figures_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -214,7 +214,7 @@ def toc_figures_scope(
     again after a stop asks only for the judgements not yet stamped.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -223,7 +223,6 @@ def toc_figures_scope(
     Returns:
         Call and figure counts, the drops by reason, and the usage totals.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
         graph, _rows = store.load_graph(conn, task_id)
