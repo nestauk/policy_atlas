@@ -2137,17 +2137,23 @@ def _park_capability_run(
             .where(capability_run.c.task_id == task_id)
             .values(status="paused")
         )
+        # The walk's state at the pause is stored once: in ``run_state`` when
+        # the walk has one, else in the event (which a resume also reads).
+        snapshot = (
+            {
+                "flagged_events": flagged_events,
+                "step_outcomes": [_serialise_step_outcome(outcome) for outcome in step_outcomes],
+                "completed_components": completed_components,
+            }
+            if walk is None
+            else {}
+        )
         events.append(
             conn,
             task_id=task_id,
             run_id=attachment_run_id,
             event_type="run.parked",
-            payload={
-                "capability_run_id": str(capability_run_id),
-                "flagged_events": flagged_events,
-                "step_outcomes": [_serialise_step_outcome(outcome) for outcome in step_outcomes],
-                "completed_components": completed_components,
-            },
+            payload={"capability_run_id": str(capability_run_id), **snapshot},
         )
         if walk is not None:
             step_io.store_walk_state(

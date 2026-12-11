@@ -991,6 +991,7 @@ def _persist_confirm_plan(
             "option_id": "confirm_plan",
             **_baseline_gate_decision(pause.payload, state),
         },
+        touch=False,
     )
     end_run(
         conn,
@@ -1031,6 +1032,7 @@ def _persist_abort(
         response="abort",
         action=None,
         extra=extra,
+        touch=False,
     )
     if state.plan_row_id is not None:
         conn.execute(
@@ -1364,15 +1366,18 @@ def _append_decision(
     rerun_mode: Literal["replacement", "additive"] | None = None,
     user_text: str | None = None,
     extra: dict[str, Any] | None = None,
+    touch: bool = True,
 ) -> uuid.UUID:
     """Use the shared steering payload builder for one durable decision.
 
     ``extra`` carries the point-specific record a decision needs beyond the
     canonical attribution fields — at the baseline gate, the plan version and
     the baseline artefact the user answered against. An answer is work on the
-    task, so it touches the task's modified time.
+    task, so it touches the task's modified time, unless the caller ends the
+    walk in the same transaction (``touch=False``: the walk's end touches it).
     """
-    touch_task(conn, task_id)
+    if touch:
+        touch_task(conn, task_id)
     base = steering_events.base_payload(
         capability_run_id=pause.capability_run_id,
         plan_id=state.plan_id,
