@@ -47,7 +47,7 @@ from policy_atlas.options_scoping.status.longlist_status_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io
+from policy_atlas.runtime.step_io import ItemWrite, StepIO
 
 log = structlog.get_logger()
 
@@ -252,7 +252,7 @@ def mark_status(
 
 
 def longlist_status_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -262,7 +262,7 @@ def longlist_status_scope(
     """Mark every option of the longlist that has no status (a non-spine step).
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record.
@@ -271,7 +271,6 @@ def longlist_status_scope(
     Returns:
         The counts of :func:`mark_status`.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     return mark_status(io.read, io.write_item, task_id=task_id, plan=plan, backend=backend)

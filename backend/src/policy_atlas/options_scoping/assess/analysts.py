@@ -31,7 +31,6 @@ from datetime import date
 from typing import Any
 
 import structlog
-from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import ConnectFactory
@@ -70,7 +69,7 @@ from policy_atlas.options_scoping.reads.analyst import (
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -140,7 +139,7 @@ def core_notes(tools: DocumentTools, option_map: Mapping[str, Any] | None) -> st
 
 
 def option_analysts_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -151,7 +150,7 @@ def option_analysts_scope(
     """Write the option's six working papers, storing each as it is finished.
 
     Args:
-        target: The step's database access (or one open connection); it
+        io: The step's database access; it
             only reads, in a short transaction before the analysts start.
         task_id: The task.
         run_id: This component run.
@@ -169,7 +168,6 @@ def option_analysts_scope(
     Raises:
         RuntimeError: If an analyst fails after the built retries.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         row = assessment_for_step(conn, task_id=task_id, context=context)
         walk = capability_run_of(conn, run_id)

@@ -166,7 +166,7 @@ from policy_atlas.options_scoping.scoping_backend import (
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import clean_text, fold_text
 from policy_atlas.runtime.scoping_plan import PROFILE_LINE_KEYS
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -963,7 +963,7 @@ def _folding_calls(
 
 
 def option_profile_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -979,7 +979,7 @@ def option_profile_scope(
     walk's latest ``longlist_result`` — commit with the step's end.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This ``option_profile`` run.
         context: The walk's intent record.
@@ -995,7 +995,6 @@ def option_profile_scope(
         OptionProfileFailure: If the walk has no ``longlist_result``, or a
             profile call or a folding call failed twice (nothing is written).
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
         result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)

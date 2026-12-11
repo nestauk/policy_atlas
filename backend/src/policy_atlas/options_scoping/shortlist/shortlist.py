@@ -66,7 +66,7 @@ from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import RISK_APPETITE_LABELS, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -276,7 +276,7 @@ def _input_chars(messages: Sequence[EasyInputMessageParam]) -> int:
 
 
 def shortlist_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -301,7 +301,7 @@ def shortlist_scope(
     makes no call again.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This ``shortlist`` run.
         context: The walk's intent record.
@@ -318,7 +318,6 @@ def shortlist_scope(
             the ceiling with every document line cut, the proposal fails its
             checks twice, or the longlist changed while the call ran.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         result_row = latest_longlist(conn, task_id=task_id)
         if result_row is None:

@@ -65,6 +65,7 @@ from policy_atlas.runtime.scoping_plan import (
     ScopingConstraint,
     ScopingPlan,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.api.org_support import (
     Principal,
     make_org,
@@ -174,10 +175,11 @@ class _Breaks(StubLonglistBackend):
 def _constrain(engine: Engine, built: _Built, backend: StubLonglistBackend) -> None:
     """Run the walk's constrain step again (a rebuild's last step)."""
     with engine.begin() as conn:
+        run_id = seed_run(conn, built.task_id, capability_run_id=built.walk_id)
         constrain_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=built.task_id, run_id=run_id),
             task_id=built.task_id,
-            run_id=seed_run(conn, built.task_id, capability_run_id=built.walk_id),
+            run_id=run_id,
             context=ScopeContext(scope_id=built.scope_id, intent="", context={}),
             backend=backend,
         )

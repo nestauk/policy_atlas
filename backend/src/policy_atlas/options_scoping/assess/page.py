@@ -80,7 +80,7 @@ from policy_atlas.options_scoping.reads.write import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -312,7 +312,7 @@ def _set_page(
 
 
 def page_write_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -325,7 +325,7 @@ def page_write_scope(
     """Move the assessment to ``writing``, then write and store the option's page.
 
     Args:
-        target: The step's database access (or one open connection). The page
+        io: The step's database access. The page
             and its artefact are written with the step's end, so a failed or
             stopped step leaves no artefact behind.
         task_id: The task.
@@ -345,7 +345,6 @@ def page_write_scope(
         WriteFailed: If no writer reply held the page's sections in order with
             a paragraph for every step of the chain.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(

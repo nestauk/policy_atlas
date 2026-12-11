@@ -74,7 +74,7 @@ from policy_atlas.options_scoping.reads.lines import (
 from policy_atlas.options_scoping.reads.reads_backend import FIRST_READ_STEP, ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io, item_writes
+from policy_atlas.runtime.step_io import ItemWrite, StepIO, item_writes
 
 log = structlog.get_logger()
 
@@ -215,7 +215,7 @@ def _content(job: _Job, wire: FirstReadWire) -> dict[str, Any]:
 
 
 def first_read_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -228,7 +228,7 @@ def first_read_scope(
     """Give every document of the scope that passed the screen one first read.
 
     Args:
-        target: The step's database access (or one open connection). It
+        io: The step's database access. It
             reads in a short transaction; no connection is held through a call.
         task_id: The scoping task.
         run_id: This component run.
@@ -252,7 +252,6 @@ def first_read_scope(
         ``notes_out_of_range`` (notes dropped because their line range is
         outside the text sent or runs backwards), and ``usage_totals``.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     tally = _Tally()
     todo: list[uuid.UUID] = []
     with io.read() as conn:

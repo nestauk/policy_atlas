@@ -53,7 +53,7 @@ from policy_atlas.options_scoping.reads.repair_prompt import (
 )
 from policy_atlas.options_scoping.reads.write import SummaryJudge, write_sections
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -68,7 +68,7 @@ BASELINE_TEMPLATE = "baseline"
 
 
 def baseline_write_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -80,7 +80,7 @@ def baseline_write_scope(
     """Write and store the baseline from the walk's stored papers, drivers and ledger.
 
     Args:
-        target: The step's database access (or one open connection). The
+        io: The step's database access. The
             calls run holding no connection; the artefact, the drivers'
             measures and the ``synthesis_result`` are written with the step's end.
         task_id: The scoping task.
@@ -98,7 +98,6 @@ def baseline_write_scope(
         RuntimeError: If a paper is missing.
         WriteFailed: If no writer reply held the baseline's sections in order.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         walk = capability_run_of(conn, run_id)
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)

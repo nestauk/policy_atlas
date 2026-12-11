@@ -83,7 +83,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, item_writes
+from policy_atlas.runtime.step_io import StepIO, item_writes
 
 log = structlog.get_logger()
 
@@ -456,7 +456,7 @@ def _stored_paper_wire(row: Any) -> AnalystPaperWire:
 
 
 def baseline_analysts_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -472,7 +472,7 @@ def baseline_analysts_scope(
     the step, and a rerun applies and writes only what is missing.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
@@ -488,7 +488,6 @@ def baseline_analysts_scope(
     Raises:
         RuntimeError: If an analyst fails after the built retries.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     tool_connect: Callable[[], AbstractContextManager[Connection]] = (
         connect if connect is not None else io.ingest_connect
     )

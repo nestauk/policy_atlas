@@ -13,16 +13,15 @@ import uuid
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.engine import Connection
 
 from policy_atlas.core.schema import option_assessment
 from policy_atlas.options_scoping.assess.store import listed_assessment_ids
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 
 def assess_options_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -31,7 +30,7 @@ def assess_options_scope(
     """Count the run's options by how they ended.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The task.
         run_id: This component run.
         context: The assessment run's intent record; it lists the rows.
@@ -40,7 +39,6 @@ def assess_options_scope(
         ``options``, ``assessed`` and ``failed``; ``degrades_walk`` when any
         option failed.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     ids = listed_assessment_ids(context.context)
     with io.read() as conn:
         states = list(

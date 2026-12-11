@@ -45,7 +45,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -100,7 +100,7 @@ def option_catalogue(
 
 
 def option_map_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -111,7 +111,7 @@ def option_map_scope(
     """Write the map of the option's documents and store it.
 
     Args:
-        target: The step's database access (or one open connection). The
+        io: The step's database access. The
             call runs holding no connection; the map commits with the step's end.
         task_id: The task.
         run_id: This component run.
@@ -128,7 +128,6 @@ def option_map_scope(
         RuntimeError: If the call fails after its retry.
     """
     del connect
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     usage = UsageAccumulator()
     catalogue: list[dict[str, Any]] = []
     with io.read() as conn:

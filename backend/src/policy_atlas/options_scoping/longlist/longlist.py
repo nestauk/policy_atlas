@@ -158,7 +158,7 @@ from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -1665,7 +1665,7 @@ _SUMMARY_KEYS = ("options", "unclustered", "not_an_option", "units")
 
 
 def longlist_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1682,7 +1682,7 @@ def longlist_scope(
     typing: ``option_profile`` types the options after this step.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This ``longlist`` run.
         context: The walk's intent record.
@@ -1699,7 +1699,6 @@ def longlist_scope(
     # The stage line while the discovery call runs: the
     # loop's own words, which the wrapper's verb never overwrites.
     liveness.publish_progress(activity=activity("longlist.clustering"))
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         if io.saved(conn, longlist_result.c.run_id):
             saved = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)

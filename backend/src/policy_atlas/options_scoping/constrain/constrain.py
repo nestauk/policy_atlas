@@ -146,7 +146,7 @@ from policy_atlas.options_scoping.scoping_backend import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -800,7 +800,7 @@ def _saved_summary(counts: Any) -> dict[str, Any]:
 
 
 def constrain_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -810,7 +810,7 @@ def constrain_scope(
     """Judge every option of the walk's longlist and write the verdicts.
 
     Args:
-        target: The step's database access (or one open connection). Every
+        io: The step's database access. Every
             model call runs holding no connection; the verdicts, merges and
             the longlist row are written in one short transaction, which a
             rerun of the same step slot finds and does not make again.
@@ -830,7 +830,6 @@ def constrain_scope(
     Raises:
         ConstrainFailure: If the walk has no ``longlist_result``.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
         result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)

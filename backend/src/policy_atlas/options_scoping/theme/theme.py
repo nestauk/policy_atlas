@@ -64,7 +64,7 @@ from policy_atlas.options_scoping.theme.theme_prompt import (
     THEME_DESCRIPTION_MAX,
     THEME_LABEL_MAX,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -199,7 +199,7 @@ def _option_payload(row: Any) -> dict[str, object]:
 
 
 def theme_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -209,7 +209,7 @@ def theme_scope(
     """Group the walk's included options into themes and write them.
 
     Args:
-        target: The step's database access (or one open connection). It reads
+        io: The step's database access. It reads
             in a short transaction, calls holding no connection, and writes the
             themes with the step's end.
         task_id: The scoping task.
@@ -225,7 +225,6 @@ def theme_scope(
         ThemeFailure: If the walk has no ``longlist_result`` or the clustering
             fails.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
         result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
