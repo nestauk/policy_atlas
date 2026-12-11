@@ -171,10 +171,13 @@ def _fetcher_for(url: str, body: bytes) -> _ScriptedFetcher:
 
 
 def test_fixture_corpus_same_statuses_inline_and_at_workers_1_and_4(engine: Engine) -> None:
-    """N6: the committed fixture corpus gives today's statuses and reasons, and
+    """N6: the fixture corpus gives today's statuses and reasons, and
     byte-identical chunks, on the in-process thread pool at 1 and 4 workers and in
     the inline mode on a rolled-back connection. Each committed leg's snapshots are
-    deleted before the next leg, so every leg really parses (no store hits)."""
+    deleted before the next leg, so every leg really parses (no store hits). The
+    long PDFs are cut to two pages: the legs differ in threads and connections,
+    not in what the parser does with a long document (``run_ingest`` and
+    ``local_queue`` fetch from the light corpus)."""
     legs: dict[str, tuple[dict[str, Any], list[tuple[Any, ...]]]] = {}
     for workers in (1, 4):
         with engine.connect() as c:
@@ -1162,10 +1165,12 @@ def test_queued_some_late_the_deadline_closes_them_and_the_late_write_changes_no
         # The third function starts in time (it reads its row while ``queued``)
         # but is still parsing when the stage stops waiting.
         release = threading.Event()
+        parked = threading.Event()
         real_find = ingest_document_module.find_in_store
 
         def slow_find(*args: Any, **kwargs: Any) -> Any:
             if threading.current_thread() is in_flight:
+                parked.set()
                 assert release.wait(30)
             return real_find(*args, **kwargs)
 
@@ -1178,6 +1183,9 @@ def test_queued_some_late_the_deadline_closes_them_and_the_late_write_changes_no
             if len(workers.sleeps) == 1:
                 monkeypatch.setattr(ingest_document_module, "find_in_store", slow_find)
                 in_flight.start()
+                # Past its ``queued`` read before the stage polls again, however
+                # slowly the thread is scheduled.
+                assert parked.wait(30)
 
         workers.sleep = sleep_then_start  # type: ignore[method-assign]
         summary, _ticks = _run_queued(engine, monkeypatch, task_id, run_id, scope_id, workers)
