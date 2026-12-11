@@ -46,28 +46,13 @@ _bedrock_instrumented = False
 _bedrock_provider: Any | None = None
 
 
-def posthog_environment() -> str:
-    """Name the deployment that sends an event, so one PostHog project can tell them apart.
-
-    Each PostHog client adds the name to every event as the property
-    ``environment``. The browser sends the same property
-    (``frontend/src/lib/analytics.ts``).
-
-    Returns:
-        ``staging`` or ``prod`` on a deployed service, and ``local`` when the
-        process names no deployment.
-    """
-    # ponytail: the stack already gives each service its name in the variable
-    # that Langfuse reads; add a variable of our own if the two must differ.
-    return os.environ.get("LANGFUSE_TRACING_ENVIRONMENT") or "local"
-
-
-def build_client(project_token: str | None, host: str | None) -> Posthog | None:
+def build_client(project_token: str | None, host: str | None, environment: str) -> Posthog | None:
     """Build the PostHog client of a process that serves no request (a worker).
 
     Args:
         project_token: The PostHog project token, or ``None``.
         host: The PostHog host address, or ``None``.
+        environment: The deployment every event names in its ``environment`` property.
 
     Returns:
         The client in privacy mode, or ``None`` when the token or the host is
@@ -80,7 +65,7 @@ def build_client(project_token: str | None, host: str | None) -> Posthog | None:
         project_token,
         host=host,
         privacy_mode=True,
-        super_properties={"environment": posthog_environment()},
+        super_properties={"environment": environment},
     )
 
 

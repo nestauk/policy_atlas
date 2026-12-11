@@ -111,6 +111,11 @@ class Settings:
         posthog_project_token: Public PostHog project token, optional so analytics
             configuration never prevents the API from starting.
         posthog_host: PostHog ingestion host, optional with the project token.
+        posthog_environment: The deployment each PostHog event names in its
+            ``environment`` property: ``staging`` or ``prod`` from
+            ``LANGFUSE_TRACING_ENVIRONMENT`` (the stack sets it on each service),
+            ``local`` when unset. The browser sends the same property
+            (``frontend/src/lib/analytics.ts``).
         service_role: Whether this process serves the public API or the isolated
             operations service (``POLICY_ATLAS_SERVICE_ROLE``; ``api`` by default).
         self_signup_enabled: Whether the waitlist sweep is on until an operator
@@ -195,6 +200,7 @@ class Settings:
     pa_version: str | None = None
     posthog_project_token: str | None = None
     posthog_host: str | None = None
+    posthog_environment: str = "local"
     service_role: Literal["api", "ops"] = "api"
     self_signup_enabled: bool = False
     self_signup_max_per_hour: int = 100
@@ -292,6 +298,7 @@ def load_settings() -> Settings:
         pa_version=_optional("POLICY_ATLAS_VERSION"),
         posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
         posthog_host=_optional("POSTHOG_HOST"),
+        posthog_environment=_optional("LANGFUSE_TRACING_ENVIRONMENT") or "local",
         service_role=service_role,
         self_signup_enabled=_optional("POLICY_ATLAS_SELF_SIGNUP") == "1",
         self_signup_max_per_hour=_positive_int(
@@ -340,6 +347,7 @@ def load_worker_settings() -> Settings:
         ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
         posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
         posthog_host=_optional("POSTHOG_HOST"),
+        posthog_environment=_optional("LANGFUSE_TRACING_ENVIRONMENT") or "local",
         limits=limits_from_env(),
         events_notify=_flag("EVENTS_NOTIFY"),
         **worker_settings_from_env(run_executor_max),

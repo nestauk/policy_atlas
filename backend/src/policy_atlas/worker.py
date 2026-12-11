@@ -91,7 +91,9 @@ def main(argv: list[str] | None = None) -> int:
     settings = load_worker_settings()
     # Installed before the runtime: building the backends turns on the Bedrock spans.
     posthog_ai.install(
-        posthog_ai.build_client(settings.posthog_project_token, settings.posthog_host)
+        posthog_ai.build_client(
+            settings.posthog_project_token, settings.posthog_host, settings.posthog_environment
+        )
     )
     runtime = build_runtime(settings)
     worker = build_worker(

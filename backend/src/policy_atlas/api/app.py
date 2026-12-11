@@ -407,7 +407,7 @@ def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
         # The privacy notice says no content of a person's work goes to PostHog:
         # model calls send their usage figures, not their prompts and answers.
         privacy_mode=True,
-        super_properties={"environment": posthog_ai.posthog_environment()},
+        super_properties={"environment": settings.posthog_environment},
     )
     app.state.posthog = client
     configure_posthog_log_exporter(project_token, host)
