@@ -9,6 +9,7 @@ database shared, so the test leaves the chain at head.
 
 from __future__ import annotations
 
+import pytest
 from alembic import command
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
@@ -42,6 +43,8 @@ def _view_definition(conn: Connection) -> str:
     return str(conn.execute(query).scalar_one())
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_revision_round_trips(engine: Engine) -> None:
     cfg = _alembic_cfg()
     try:

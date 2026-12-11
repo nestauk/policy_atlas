@@ -89,6 +89,8 @@ def _seed(conn: Connection) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]
     return task_id, option_id, scope_id, run_id
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_revision_round_trips(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_id: uuid.UUID | None = None

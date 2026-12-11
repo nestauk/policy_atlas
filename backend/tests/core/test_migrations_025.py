@@ -89,6 +89,8 @@ def _seed_capability_run(
     return capability_run_id
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_025_migrations_roundtrip_with_populated_predecessor(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

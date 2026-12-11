@@ -181,6 +181,8 @@ def _swapped(payload: dict[str, Any], old: str, new: str) -> dict[str, Any]:
     return dict(json.loads(raw))
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_revision_round_trips(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_id: uuid.UUID | None = None
@@ -531,6 +533,8 @@ def _untouched(conn: Connection, ids: dict[str, uuid.UUID]) -> dict[str, str]:
     }
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_facet_key_and_its_group_ids_move_everywhere_and_back(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_id: uuid.UUID | None = None

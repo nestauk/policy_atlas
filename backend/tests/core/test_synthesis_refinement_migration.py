@@ -305,6 +305,8 @@ def _seed_pre_migration_dataset(conn: Connection) -> dict[str, uuid.UUID]:
     }
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_synthesis_refinement_migration_rewrites_grouping_and_consumers(
     engine: Engine,
 ) -> None:
@@ -382,6 +384,8 @@ def test_synthesis_refinement_migration_rewrites_grouping_and_consumers(
             conn.close()
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_synthesis_refinement_migration_downgrade_round_trips_one_facet(
     engine: Engine,
 ) -> None:
@@ -450,6 +454,8 @@ def test_synthesis_refinement_migration_downgrade_round_trips_one_facet(
             conn.close()
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_synthesis_refinement_downgrade_refuses_multifacet_grouping(
     engine: Engine,
 ) -> None:

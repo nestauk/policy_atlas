@@ -167,6 +167,8 @@ def _insert_json_only_unit(
 # --- 1. Round trip -----------------------------------------------------------------
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_revisions_round_trip(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_id: uuid.UUID | None = None
@@ -347,6 +349,8 @@ def test_the_revisions_round_trip(engine: Engine) -> None:
                 delete_task_data(conn, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_rev1_runs_again_on_a_database_that_has_it(engine: Engine) -> None:
     """Every rev1 statement is rerun-safe: running it twice changes nothing.
 
@@ -576,6 +580,8 @@ def test_rev3_fills_rows_the_old_code_wrote_after_the_pre_run(engine: Engine) ->
                 delete_task_data(conn, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("bad_json", "label"),
     [("null", "JSON null"), ('{"not": "a list"}', "non-array")],

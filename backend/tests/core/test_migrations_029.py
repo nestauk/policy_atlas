@@ -181,6 +181,8 @@ def _conversations_for(conn: Connection, task_id: uuid.UUID) -> list[RowMapping]
     )
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_029_backfill_follows_the_approved_truth_table(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,6 +381,8 @@ def test_029_backfill_follows_the_approved_truth_table(
         _drop_scratch_database(shared, scratch, scratch_url)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_029_migration_roundtrip_preserves_legacy_rows_and_enforces_new_invariants(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

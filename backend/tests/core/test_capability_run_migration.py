@@ -45,6 +45,8 @@ from tests.helpers import (
 PRE_MIGRATION_REVISION = "7a4d9c2e1f6b"
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_capability_run_and_screen_generation_migration_roundtrip(engine: Engine) -> None:
     cfg = _alembic_cfg()
     command.downgrade(cfg, PRE_MIGRATION_REVISION)
@@ -183,6 +185,8 @@ def test_capability_run_and_screen_generation_migration_roundtrip(engine: Engine
             connection.close()
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_downgrade_blocked_by_superseded_generation(engine: Engine) -> None:
     """Review fix C: downgrade's guard query must raise BEFORE any DDL runs
     when a re-screen (screen_generation > 0) has happened — the narrow

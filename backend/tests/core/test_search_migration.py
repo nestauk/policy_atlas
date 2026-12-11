@@ -92,6 +92,8 @@ def _insert_coverage_row(
     )
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_stop_condition_widen_migration_roundtrip(engine: Engine) -> None:
     cfg = _alembic_cfg()
     try:
@@ -193,6 +195,8 @@ def _insert_screening_row(
     )
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_stop_grain_and_retraction_widen_migration_roundtrip(engine: Engine) -> None:
     """Downgrade/upgrade roundtrip for 921d3a781f3f (task 019 Phase D).
 
