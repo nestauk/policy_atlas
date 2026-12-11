@@ -1403,7 +1403,7 @@ fixture corpus are intentionally omitted from the deployed task.
 | `POLICY_ATLAS_INGEST_QUEUE_URL` | stack value: the ingest queue's URL | backend ingest stage (task 057) |
 | `POLICY_ATLAS_FIXTURE_CORPUS` | omitted (development/test fixture override) | `evidence_search/sourcing/ingest_full_text.py` |
 | `POLICY_ATLAS_SEARCH_CACHE_TTL_S` | omitted (development tuning; application default) | `evidence_search/sourcing/search_live.py` |
-| `POSTHOG_HOST` | config value: `posthog_host`, passed only when it is set (staging only today) | `api/settings.py` |
+| `POSTHOG_HOST` | config value: `posthog_host`, passed only when it is set (staging and production today) | `api/settings.py` |
 | `POSTHOG_PROJECT_TOKEN` | Secrets Manager field: `policy_atlas_v3/app` `POSTHOG_PROJECT_TOKEN`, passed only when `posthog_host` is set. `scripts/deploy.sh` gives the same two values to the frontend build as `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` | `api/settings.py`, `frontend/src/lib/analytics.ts` |
 | `RUN_EXECUTOR_MAX` | config value: `backend.run_executor_max` | `api/settings.py` |
 | `RUNS_PER_USER` | config value: `backend.runs_per_user` (3 in both environments; task 064a, Q7): how many runs one person may have running at once; administrators are exempt | `api/settings.py` |

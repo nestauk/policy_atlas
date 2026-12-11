@@ -131,13 +131,13 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_VERSION"] == ""
 
 
-def test_feedback_is_on_for_staging_and_off_for_prod():
-    """Staging has every element on. Production ships dark: an owner turns an
-    element on by name."""
+def test_feedback_is_on_for_staging_and_for_prod():
+    """Both environments have every element on. An owner turns an element off
+    by taking its name out of the list."""
     config = json.loads((REPO_ROOT / "infra/pa_config.json").read_text())
     assert {env: config[env]["policy_atlas_config"]["backend"]["feedback"] for env in config} == {
         "staging": STAGING_FEEDBACK,
-        "prod": "",
+        "prod": STAGING_FEEDBACK,
     }
     # The scores of users' corrections are off too.
     assert not any(
@@ -374,16 +374,13 @@ def test_bedrock_route_adds_only_the_bedrock_key_from_the_app_secret():
     assert "policy_atlas_v3/app" in reference
 
 
-def test_posthog_reaches_the_api_only_where_the_config_names_its_host():
-    """Staging names posthog_host; production does not, and must not name the token."""
-    staging = _container(_task_definition("policy-atlas-v3-api", TEMPLATES["app"]))
-    staging_environment = {item["Name"]: item["Value"] for item in staging["Environment"]}
-    assert staging_environment["POSTHOG_HOST"] == "https://eu.i.posthog.com"
-    assert "policy_atlas_v3/app" in json.dumps(_secret_map(staging)["POSTHOG_PROJECT_TOKEN"])
-
-    prod = _container(_task_definition("policy-atlas-v3-api", PROD_APP_TEMPLATE))
-    assert "POSTHOG_HOST" not in {item["Name"] for item in prod["Environment"]}
-    assert "POSTHOG_PROJECT_TOKEN" not in _secret_map(prod)
+def test_posthog_reaches_the_api_in_each_environment_that_names_its_host():
+    """Staging and production both name posthog_host, so each API gets the host and the token."""
+    for template in (TEMPLATES["app"], PROD_APP_TEMPLATE):
+        api = _container(_task_definition("policy-atlas-v3-api", template))
+        environment = {item["Name"]: item["Value"] for item in api["Environment"]}
+        assert environment["POSTHOG_HOST"] == "https://eu.i.posthog.com"
+        assert "policy_atlas_v3/app" in json.dumps(_secret_map(api)["POSTHOG_PROJECT_TOKEN"])
 
 
 def test_every_configured_model_route_exists_in_the_backend_route_file():

@@ -307,6 +307,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
     no_sign_in_config = json.loads(json.dumps(prod_config))
     del no_sign_in_config["policy_atlas_config"]["sign_in"]
     no_sign_in_config["policy_atlas_config"]["csp_mode"] = "report-only"
+    # No analytics either: the baseline is the stack with each optional part off.
+    no_sign_in_config["policy_atlas_config"].pop("posthog_host", None)
     no_sign_in_config["policy_atlas_config"]["email"]["enabled"] = False
     no_sign_in_config["policy_atlas_config"]["backend"]["waf"]["captcha"] = False
     NO_SIGN_IN_APP_STACK = PolicyAtlasStack(

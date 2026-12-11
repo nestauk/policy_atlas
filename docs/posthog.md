@@ -59,9 +59,9 @@ From these two values the deploy does three things. It gives the API its two `PO
 variables. It gives the frontend build its two `VITE_POSTHOG_*` variables. It lets the browser
 talk to PostHog (`connect-src` in `infra/infra/components/security_headers.py`).
 
-Staging has the host. Production does not, so PostHog is off there: read "Before you turn it
-on for real people" at the end of this guide before you add it. The ingest function gets no
-PostHog values, so PostHog is off in it.
+Staging and production both have the host, so PostHog is on in both: read "Before you turn
+it on for real people" at the end of this guide. The ingest function gets no PostHog values,
+so PostHog is off in it.
 
 ## Tell the environments apart
 
@@ -303,7 +303,7 @@ use. Staging is such an environment, because people can sign up there.
    not recorded"). Three points are open. They come from
    `docs/tasks/069-privacy-notice/contract.md`, open points 1 and 3:
    - The notice says that PostHog does not store the IP address. This is a setting in
-     PostHog, not in our code. In each PostHog project (one for staging, one for production),
+     PostHog, not in our code. In the PostHog project (one project serves every environment),
      turn on "Discard client IP data".
      Then check that PostHog keeps no location (country, city). The setting is for events
      from the browser: PostHog sees the address of each request that a browser makes. Events
