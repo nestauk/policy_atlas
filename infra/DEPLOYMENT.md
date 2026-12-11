@@ -525,26 +525,40 @@ database role.
    Only the CLI can grant `is_ops`; no web page can. Until this step the pages
    run but nobody can use them.
 
-**Self-signup.** `self_signup.enabled` in `pa_config.json` is false by default
-(`max_per_hour` caps the invitations the sweep sends, and its failed attempts, per hour; an enrolment of an existing account sends nothing and is not capped). Before switching it on, make sure the
-Nesta organisation exists and has its domain:
+**Self-signup.** There are two places that say whether self-signup is on:
+
+- `self_signup.enabled` in `pa_config.json` is the start value: true on
+  production and false on staging.
+- The switch on the ops pages (People, then "Self-signup"). Once an operator has
+  used it, its value replaces the one in `pa_config.json`, also after later
+  deploys. The page shows the value in force.
+
+The same page lists the email domains. An operator adds a domain there (it
+starts off), turns each domain on or off, and removes one. The command line
+does the same with `org-domain-add` (the domain starts on).
+
+`pa_config.json` also sets the hourly cap
+(`max_per_hour` caps the invitations the sweep sends, and its failed attempts, per hour; an enrolment of an existing account sends nothing and is not capped). Before switching it on in an environment, make sure each
+organisation exists and has its domain (one `org-domain-add` for each domain):
 
 ```bash
-export PA_OPS_ACCOUNT_STAGING=<account id>   # operator-asserted, never derived
-make org-create ENV=staging NAME=Nesta
-make org-domain-add ENV=staging DOMAIN=nesta.org.uk ORG=Nesta
+export PA_OPS_ACCOUNT_PROD=<account id>   # operator-asserted, never derived
+make org-create ENV=prod NAME=Nesta
+make org-domain-add ENV=prod DOMAIN=nesta.org.uk ORG=Nesta
 ```
 
-Then set `enabled` to true and deploy. On production, do this only after the
-WAF (web application firewall) rate rule from task 064b is live.
+Then turn the switch on (the ops page, or `enabled` true and a deploy where no
+operator has used the switch yet). On production, do this only after the
+WAF (web application firewall) rate rule from task 064b is live. The sweep also
+serves requests that were already waiting when it starts: look at the Requests
+page first and reject the ones that must not get an invitation.
 
 **Invite links.** An operator makes an invite link on the ops pages ("Invite
 links"): one organisation, optional cohorts, 1 to 10 email domains, a maximum
 number of uses and an end date. A person who uses Request access through the
 link gets an account without an operator. Things to know:
 
-- Links work only where the sweep runs, so only where `self_signup.enabled` is
-  true. With the switch off, a request that carries a code waits on the
+- Links work only where self-signup is on (see above). With the switch off, a request that carries a code waits on the
   Requests page like any other.
 - The ops service builds the link's web address from `PUBLIC_SITE_URL`, which
   the infrastructure code sets to `https://{domain_name}` on the ops container.
@@ -556,8 +570,8 @@ link gets an account without an operator. Things to know:
   waits 15 minutes before the next try. Only one sweep run works at a time, also
   when two ops tasks overlap during a deploy.
 - `max_per_hour` covers link accounts and listed-domain accounts together.
-- To stop one link, use Revoke on the page. To stop all of them, set
-  `self_signup.enabled` to false and deploy.
+- To stop one link, use Revoke on the page. To stop all of them, turn
+  self-signup off on the "Self-signup" page. This also stops the listed domains.
 - A link is never deleted from the page. Delete organisation removes the
   organisation's links that are revoked and have no uses; any other link makes
   it refuse.
@@ -577,7 +591,10 @@ link gets an account without an operator. Things to know:
   reads the quota and cohort tables and writes the first-sign-in column, so it
   must be stopped, and the API image you start afterwards must be one from
   before task 065.
-- Self-signup and invite links: set `self_signup.enabled` to false and deploy.
+- Self-signup and invite links: turn self-signup off on the ops "Self-signup"
+  page. It takes effect within a minute, with no deploy. (Setting
+  `self_signup.enabled` to false and deploying works only while no operator has
+  used the switch.)
   The sweep stops, so listed domains and invite links both stop making
   accounts. Requests keep arriving and wait. The 065 schema is removed only by
   the full downgrade above.

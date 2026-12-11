@@ -124,9 +124,9 @@ def _assert_refused(statement: str, pa_ops_engine: Engine) -> None:
         "UPDATE task SET name = name",
         "CREATE TABLE pa_ops_probe (x int)",
         "INSERT INTO capability_run DEFAULT VALUES",
-        # The ops service reads these two tables and stamps one; it inserts neither.
-        "INSERT INTO organisation_domain (domain, org_id, created_at) "
-        "VALUES ('probe.test', gen_random_uuid(), now())",
+        # A domain keeps its organisation: only its switch can change.
+        "UPDATE organisation_domain SET org_id = org_id",
+        # The ops service reads the waitlist and stamps it; it inserts no request.
         "INSERT INTO waitlist_entry (entry_id, email, name, role_or_reason, created_at) "
         "VALUES (gen_random_uuid(), 'probe@example.test', 'Probe', 'probe', now())",
         # Only the person sets or clears the product-update opt-out.
@@ -420,7 +420,8 @@ def test_pa_ops_cannot_grant_a_role_through_the_command_functions(
 _EXPECTED_TABLE_GRANTS: dict[str, set[str]] = {
     "app_user": {"SELECT", "INSERT"},
     "organisation": {"SELECT", "INSERT", "DELETE"},
-    "organisation_domain": {"SELECT"},
+    "organisation_domain": {"SELECT", "INSERT", "DELETE"},
+    "self_signup_setting": {"SELECT", "INSERT", "UPDATE"},
     "waitlist_entry": {"SELECT", "DELETE"},
     "ops_action": {"SELECT", "INSERT"},
     "task": {"SELECT"},
@@ -451,7 +452,30 @@ _EXPECTED_COLUMN_UPDATES: dict[str, set[str]] = {
     },
     "announcement_recipient": {"status", "reason", "updated_at"},
     "invite_link": {"label", "max_uses", "expires_at", "revoked_at"},
+    "organisation_domain": {"enabled"},
 }
+
+
+def test_pa_ops_manages_self_signup_domains_and_the_switch(
+    pa_ops_engine: Engine, engine: Engine
+) -> None:
+    """The Self-signup page's commands run within the ops login's grants."""
+    from policy_atlas.core.schema import organisation_domain, self_signup_setting
+
+    org = _org(engine)
+    domain = f"grants-{uuid.uuid4().hex[:8]}.test"
+    try:
+        with _as_pa_ops(pa_ops_engine) as conn:
+            commands.add_domain(conn, domain=domain, org=org, enabled=False)
+            commands.set_domain_enabled(conn, domain=domain, enabled=True)
+            commands.remove_domain(conn, domain=domain)
+            commands.set_self_signup(conn, enabled=False)
+            commands.set_self_signup(conn, enabled=True)
+            assert commands.self_signup_enabled(conn, default=False) is True
+    finally:
+        with engine.begin() as conn:
+            conn.execute(self_signup_setting.delete())
+            conn.execute(organisation_domain.delete().where(organisation_domain.c.domain == domain))
 
 
 def test_pa_ops_creates_updates_and_revokes_an_invite_link(
@@ -540,7 +564,7 @@ def test_pa_ops_sweep_redeems_a_request_through_an_invite_link(
     settings = replace(
         Settings("http://dev-issuer.local", "sweep-test", None, None,
                  "http://app.example.test", "unused"),
-        self_signup_max_per_hour=1,
+        self_signup_enabled=True, self_signup_max_per_hour=1,
     )
     with cognito() as (client, stubber):
         expect_lookup(stubber, email=email, sub=None)

@@ -20,7 +20,7 @@ from typing import Any, NamedTuple
 import pytest
 from botocore.stub import Stubber
 from fastapi.testclient import TestClient
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.engine import Engine, RowMapping
 from structlog.testing import capture_logs
 
@@ -104,6 +104,11 @@ _OPS_ROUTES = {
     ("POST", "/api/v1/ops/invite-links"),
     ("POST", "/api/v1/ops/invite-links/{invite_link_id}"),
     ("POST", "/api/v1/ops/invite-links/{invite_link_id}/revoke"),
+    ("GET", "/api/v1/ops/self-signup"),
+    ("POST", "/api/v1/ops/self-signup"),
+    ("POST", "/api/v1/ops/self-signup/domains"),
+    ("POST", "/api/v1/ops/self-signup/domains/{domain}"),
+    ("DELETE", "/api/v1/ops/self-signup/domains/{domain}"),
 }
 
 #: The public site's origin the ops-mode test application puts in front of an invite link.
@@ -286,7 +291,8 @@ def test_every_ops_route_refuses_without_a_token_or_the_role(
         with seeded(engine) as conn:
             ops_enrol(conn, user_id=plain.user_id)
         ids = {"org_id": uuid.uuid4(), "entry_id": uuid.uuid4(), "cohort_id": uuid.uuid4(),
-               "feature": "theory_of_change", "invite_link_id": uuid.uuid4()}
+               "feature": "theory_of_change", "invite_link_id": uuid.uuid4(),
+               "domain": "probe.test"}
         filled = [(m, p.format(**ids)) for m, p in routes]
         for method, path in filled:
             assert client.request(method, path).status_code == 401, (method, path)
@@ -2011,3 +2017,75 @@ def test_read_routes_carry_own_settings_and_a_persons_access_with_its_source(
     finally:
         remove_committed(ops.engine, user_ids=[person], cohort_ids=[cohort_id],
                          org_ids=[org_id])
+
+
+def test_self_signup_page_adds_a_domain_off_then_turns_it_on_and_removes_it(ops: Harness) -> None:
+    """A new domain serves no one until an operator turns it on; each write is audited."""
+    org_id = _seed_org(ops)
+    domain = f"page-{uuid.uuid4().hex[:8]}.test"
+    _seed_request(ops, email=f"waiting@{domain}")
+    url = "/api/v1/ops/self-signup"
+
+    def row(body: dict[str, Any]) -> dict[str, Any]:
+        found: dict[str, Any] = next(d for d in body["domains"] if d["domain"] == domain)
+        return found
+
+    try:
+        added = ops.client.post(f"{url}/domains", headers=ops.actor.headers,
+                                json={"domain": domain.upper(), "org_id": str(org_id)})
+        assert added.status_code == 201, added.text
+        assert row(added.json())["enabled"] is False
+        assert row(added.json())["waiting"] == 1
+        assert row(added.json())["organisation"]["org_id"] == str(org_id)
+
+        again = ops.client.post(f"{url}/domains", headers=ops.actor.headers,
+                                json={"domain": domain, "org_id": str(org_id)})
+        assert again.status_code == 409, again.text
+        for refused in ("not a domain", "gmail.com"):
+            response = ops.client.post(f"{url}/domains", headers=ops.actor.headers,
+                                       json={"domain": refused, "org_id": str(org_id)})
+            assert response.status_code == 409, response.text
+
+        turned_on = ops.client.post(f"{url}/domains/{domain}", headers=ops.actor.headers,
+                                    json={"enabled": True})
+        assert turned_on.status_code == 200, turned_on.text
+        assert row(turned_on.json())["enabled"] is True
+        listed = ops.client.get("/api/v1/ops/requests", headers=ops.actor.headers).json()
+        assert domain in listed["self_signup"]["domains"]
+
+        removed = ops.client.delete(f"{url}/domains/{domain}", headers=ops.actor.headers)
+        assert removed.status_code == 200, removed.text
+        assert all(d["domain"] != domain for d in removed.json()["domains"])
+        missing = ops.client.post(f"{url}/domains/{domain}", headers=ops.actor.headers,
+                                  json={"enabled": False})
+        assert missing.status_code == 404, missing.text
+
+        actions = [(a["action"], a["target"]) for a in _audit(ops)]
+        assert actions[-3:] == [
+            ("signup_domain.add", f"{domain} -> {org_id}"), ("signup_domain.on", domain),
+            ("signup_domain.remove", domain),
+        ]
+    finally:
+        # A domain left off would make every later migration downgrade refuse.
+        with ops.engine.begin() as conn:
+            conn.execute(delete(organisation_domain).where(organisation_domain.c.domain == domain))
+
+
+def test_self_signup_switch_replaces_the_configured_value_on_both_pages(ops: Harness) -> None:
+    """The switch starts at the configured value (off here); the Requests page follows it."""
+    from policy_atlas.core.schema import self_signup_setting
+
+    url = "/api/v1/ops/self-signup"
+    try:
+        assert ops.client.get(url, headers=ops.actor.headers).json()["enabled"] is False
+        on = ops.client.post(url, headers=ops.actor.headers, json={"enabled": True})
+        assert on.status_code == 200, on.text
+        assert on.json()["enabled"] is True
+        listed = ops.client.get("/api/v1/ops/requests", headers=ops.actor.headers).json()
+        assert listed["self_signup"]["enabled"] is True
+        off = ops.client.post(url, headers=ops.actor.headers, json={"enabled": False})
+        assert off.json()["enabled"] is False
+        assert [a["action"] for a in _audit(ops)][-2:] == ["self_signup.on", "self_signup.off"]
+    finally:
+        with ops.engine.begin() as conn:
+            conn.execute(self_signup_setting.delete())

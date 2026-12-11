@@ -4,7 +4,6 @@ import { useNavigate } from "react-router";
 import { formatCount } from "../../lib/format";
 import { Figures } from "../../lib/figures";
 import { Button } from "../../ui/brand/Button";
-import { StatusMark } from "../../ui/brand/Card";
 import { cn } from "../../ui/brand/cn";
 import { PANE_LABEL_CLASS } from "../../ui/brand/label";
 import { ListEmpty } from "../../ui/brand/list/ListStates";
@@ -27,6 +26,7 @@ import {
   FailedLine,
   FIGURE_CLASS,
   Loading,
+  OnOff,
   RowMenu,
   SearchField,
   ShowMoreFoot,
@@ -62,12 +62,7 @@ const ofPeople = (feature: Feature) => `${formatCount(feature.people_with_access
 /** A feature's state: the filled mark and "On", the empty mark and "Off", or a grey "Inherit" for no setting. */
 function State({ value }: { value: boolean | null | undefined }) {
   if (value == null) return <span className="text-grey">Inherit</span>;
-  return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap">
-      <StatusMark tone={value ? "complete" : "idle"} className={cn(!value && "border border-grey bg-transparent")} />
-      {value ? "On" : "Off"}
-    </span>
-  );
+  return <OnOff value={value} />;
 }
 
 /** A section of the tab: its pane heading, one line under it, then its content. */

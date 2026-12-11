@@ -164,7 +164,20 @@ organisation_domain = Table(
     Column("domain", Text, primary_key=True),
     Column("org_id", UUID(as_uuid=True), ForeignKey("organisation.org_id"), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    # Off: the domain stays listed, and the sweep gives its addresses no account.
+    Column("enabled", Boolean, nullable=False, server_default=text("true")),
     CheckConstraint("domain = lower(domain)", name="ck_organisation_domain_lower"),
+)
+
+# An operator's on or off for the whole self-signup sweep. One row at most; no
+# row means the configured value (`Settings.self_signup_enabled`) applies.
+self_signup_setting = Table(
+    "self_signup_setting",
+    metadata,
+    Column("only_row", Boolean, primary_key=True, server_default=text("true")),
+    Column("enabled", Boolean, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("only_row", name="ck_self_signup_setting_only_row"),
 )
 
 # Named groups of people for pilots and research.

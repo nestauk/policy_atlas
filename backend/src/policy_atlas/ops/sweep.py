@@ -81,7 +81,9 @@ def sweep_once(
     A request is eligible when its code names an invite link that accepts it
     (it is redeemed through the link, also in a listed domain) or when its email
     domain is listed. A request that failed waits :data:`RETRY_WAIT` before its
-    next try. One tick runs at a time: a tick that finds another running does
+    next try. Nothing happens while the switch is off (the operator's choice on
+    the ops pages, or the configured value until there is one). A listed domain
+    that is off is not served. One tick runs at a time: a tick that finds another running does
     nothing. Each candidate is handled in its own transaction, so a malformed or
     transiently failing entry cannot prevent subsequent requests from being
     processed.
@@ -95,6 +97,10 @@ def sweep_once(
     Returns:
         Counts for the outcomes observed during this tick.
     """
+    with engine.connect() as conn:
+        if not commands.self_signup_enabled(conn, default=settings.self_signup_enabled):
+            return SweepReport()
+
     if identity.cognito is None or identity.pool_id is None:
         log.info("ops.sweep_skipped", reason="no_identity")
         return SweepReport()
@@ -163,7 +169,9 @@ def _candidates(tick_now: datetime) -> Select[Any]:
             waitlist_entry.c.rejected_at.is_(None),
             or_(
                 invite_link.c.invite_link_id.is_not(None),
-                domain.in_(select(organisation_domain.c.domain)),
+                domain.in_(
+                    select(organisation_domain.c.domain).where(organisation_domain.c.enabled)
+                ),
             ),
             ~held_back,
         )
@@ -183,7 +191,9 @@ def _tick(
             for row in conn.execute(
                 select(
                     organisation_domain.c.domain, organisation.c.org_id, organisation.c.name
-                ).join(organisation, organisation.c.org_id == organisation_domain.c.org_id)
+                )
+                .join(organisation, organisation.c.org_id == organisation_domain.c.org_id)
+                .where(organisation_domain.c.enabled)
             ).mappings()
         }
         candidates = conn.execute(_candidates(tick_now)).mappings().all()

@@ -17,6 +17,7 @@ export type ActionResult = components["schemas"]["ActionResult"];
 export type Cohort = components["schemas"]["CohortOut"];
 export type CohortSave = components["schemas"]["CohortSave"];
 export type InviteLink = components["schemas"]["InviteLinkOut"];
+export type SelfSignup = components["schemas"]["SelfSignupPageOut"];
 export type ImportRow = components["schemas"]["ImportRow"];
 export type ImportProblem = components["schemas"]["ImportProblem"];
 export type Audience = components["schemas"]["AudienceIn"];
@@ -147,6 +148,7 @@ const ANNOUNCEMENTS = [...OPS, "announcements"] as const;
 const DRAFTS = [...OPS, "announcement-drafts"] as const;
 const FEATURES = [...OPS, "features"] as const;
 const INVITE_LINKS = [...OPS, "invite-links"] as const;
+const SELF_SIGNUP = [...OPS, "self-signup"] as const;
 
 export function usePeople() {
   const client = useOpsClient();
@@ -169,6 +171,12 @@ export function useCohorts() {
 export function useInviteLinks() {
   const client = useOpsClient();
   return useQuery({ queryKey: INVITE_LINKS, queryFn: () => unwrap(client.GET("/api/v1/ops/invite-links")) });
+}
+
+/** The self-signup switch and the listed domains. */
+export function useSelfSignup() {
+  const client = useOpsClient();
+  return useQuery({ queryKey: SELF_SIGNUP, queryFn: () => unwrap(client.GET("/api/v1/ops/self-signup")) });
 }
 
 /** Create a cohort (no id) or replace one's details. */

@@ -46,7 +46,7 @@
                 "allowed_cidrs_parameter_name": "/policy_atlas_v3/ops/allowed_cidrs"
             },
             "self_signup": {
-                "enabled": true,
+                "enabled": false,
                 "max_per_hour": 100
             },
             "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.v3.policyatlas.uk"}
@@ -99,8 +99,8 @@
                 "allowed_cidrs_parameter_name": "/policy_atlas_v3/ops/allowed_cidrs"
             },
             "self_signup": {
-                "enabled": false,
-                "max_per_hour": 5
+                "enabled": true,
+                "max_per_hour": 100
             },
             "sign_in": {"mfa": "app", "page": "managed", "domain": "auth.policyatlas.uk"}
         },

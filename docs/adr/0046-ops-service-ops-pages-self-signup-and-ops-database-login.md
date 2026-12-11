@@ -306,3 +306,48 @@ link with no domain rule (an invitation could go to any address); one bulk-creat
 (500 Cognito calls would pass the load balancer's 60-second limit and lose the per-person
 outcome); a queue or a Lambda function in place of the 60-second loop (a new moving part
 for a wait of at most one minute).
+
+## Amendment (2026-12-08): self-signup on for production, off for staging
+
+Asked for by the owner (Karlis Kanders) on 2026-12-08. `self_signup.enabled` becomes true
+for production and false for staging. Staging had the switch on only to test the sweep and
+the invite links (task 071), and that test is done. The ordering rule of decision 7 is met in
+the committed config: production has the firewall on in block mode, with the rate rule of
+task 064b. Production's `max_per_hour` goes from 5 to 100, the value staging ran with, so
+that a launch message to two teams does not leave people waiting for an hour. The listed
+domains are rows an operator adds with `org domain add`, not config.
+
+When the switch goes on, the sweep also serves requests that were already waiting: every
+request of a listed domain that has no account and that no operator rejected, oldest first.
+An operator looks at the Requests page before the deploy and rejects the ones that must not
+get an invitation.
+
+## Amendment (2026-12-10): the switch and the domains move to the ops pages
+
+Asked for by the owner (Karlis Kanders) on 2026-12-10: an operator turns self-signup on or
+off, and manages the listed domains, on the ops pages.
+
+- **The switch.** A one-row table, `self_signup_setting`, holds the operator's choice. With
+  no row, `self_signup.enabled` from the committed config applies; once an operator has used
+  the switch, the row wins, also after later deploys. The sweep loop now always runs on the
+  ops service and reads the switch on each tick, so a change takes effect within a minute.
+  This replaces the rollback above: turn the switch off on the page, with no deploy.
+- **The domains.** `organisation_domain` gets an `enabled` column. A domain that is off stays
+  listed and is not served. The page adds a domain (it starts off, so the operator sees how
+  many requests wait before anyone gets an invitation), turns one on or off, and removes one.
+- **The grants get wider.** The review of task 065 left the ops login with read access only
+  on `organisation_domain`, because only the command line added domains. It now also has
+  INSERT, DELETE and UPDATE of `enabled` there, and SELECT, INSERT and UPDATE on
+  `self_signup_setting`. So a person with the ops role can open self-signup to every
+  address of a domain. The guards: the domain's shape is checked, a short list of public
+  email providers (gmail.com and the like) is refused, a new domain starts off,
+  turning on asks for a confirmation that states how many requests get an invitation, the
+  hourly cap still holds, and each write leaves an `ops_action` row.
+- **Accepted limit.** Nothing checks who owns a domain, and the list of public providers is
+  short, not complete. A sweep run that has started finishes after the switch goes off (at
+  most one minute, within the hourly cap). There is no way back to "use the configured
+  value" except deleting the row.
+
+*Rejected:* the config as a ceiling over the switch (staging could then never be turned on
+from the page, and the page would show a switch that does nothing); a switch kept in
+memory (two ops tasks would disagree, and a restart would lose it).

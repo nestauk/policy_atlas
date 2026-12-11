@@ -809,6 +809,15 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
 
   // --- Identity + projects -------------------------
   if (method === "GET" && path.endsWith("/api/v1/me")) return json(currentMe);
+  if (method === "PATCH" && path.endsWith("/api/v1/me")) {
+    const body = await requestBody(request, init);
+    const name = isRecord(body) && typeof body.display_name === "string" ? body.display_name.trim() : "";
+    if (name === "" || name.includes("@")) {
+      return json({ error: { code: "validation_error", message: "Invalid name" } }, 422);
+    }
+    currentMe = { ...currentMe, display_name: name };
+    return json(currentMe);
+  }
   if (method === "GET" && path.endsWith("/api/v1/projects")) {
     // `status`: active by default, as the server lists.
     const status = url.searchParams.get("status") ?? "active";
