@@ -10,7 +10,7 @@
         "alerts": {
             "email_parameter_name": "/policy_atlas_v3/alerts/email",
             "notify_all_alarms": false,
-            "monthly_budget_usd": 1000
+            "monthly_budget_usd": 1500
         }
     },
     "prod": {
@@ -24,7 +24,7 @@
         "alerts": {
             "email_parameter_name": "/policy_atlas_v3/alerts/email",
             "notify_all_alarms": true,
-            "monthly_budget_usd": 1000
+            "monthly_budget_usd": 1500
         }
     }
 }

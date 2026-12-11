@@ -215,7 +215,9 @@ Item 3 closed after the investigation the owner asked for (a `deep-reasoner`, re
 
 Item 2 ruled "build now" by the owner (11 December) and built by the lead: `child_acquired_total` takes the task's id and filters the event log by it (no schema change; the file's 31 tests, lint and the type check pass). Its plan was not measured again.
 
-Still waiting for the owner: items 5, 8, 10, 14, 27.
+Item 8 ruled by the owner (11 December): the monthly budget is 1,500 USD in both environments (`infra/network_config.json`).
+
+Still waiting for the owner: items 5, 10, 14, 27.
 
 ## What the browser now needs from the server (Phase 8 builds it)
 
