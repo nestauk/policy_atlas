@@ -247,8 +247,9 @@ def test_a_throttled_then_answered_model_call_publishes_its_calls_error_throttle
     from policy_atlas.core import tracing
 
     request = httpx.Request("POST", "https://api.example.test/v1/responses")
+    throttled = httpx.Response(429, request=request)
     answers: list[Any] = [
-        openai.RateLimitError("slow down", response=httpx.Response(429, request=request), body=None),
+        openai.RateLimitError("slow down", response=throttled, body=None),
         "an answer",
     ]
 
