@@ -51,6 +51,7 @@ from tests.runtime.step_checks import (
     held_connections,
     open_walk,
     run_slot,
+    slow_but,
     task_rows,
 )
 from tests.runtime.test_runner import _base_plan, _cleanup, _seed_task
@@ -190,13 +191,19 @@ class _Generation(StubSearchGenerationBackend):
         return super().generate_queries(payload)
 
 
+#: Where acquire is cut, and whether the rerun searches again.
+_ACQUIRE_CUTS = [
+    ((acquire_module, "acquire_sources"), True),  # after the search, nothing saved
+    ((acquire_module, "embed_acquired"), False),  # after the write block
+    ((acquire_module, "embed_pending_chunks"), False),  # in the embedding
+]
+
+
+# Fast: the cut before anything is saved; the classify cut below keeps a step that saves
+# each item before its end fast.
 @pytest.mark.parametrize(
     ("cut_point", "searched_again"),
-    [
-        ((acquire_module, "acquire_sources"), True),  # after the search, nothing saved
-        ((acquire_module, "embed_acquired"), False),  # after the write block
-        ((acquire_module, "embed_pending_chunks"), False),  # in the embedding
-    ],
+    slow_but(_ACQUIRE_CUTS, _ACQUIRE_CUTS[0]),
     ids=["after_search", "after_write", "in_embedding"],
 )
 def test_acquire_cut_and_run_again_matches_a_run_never_cut(
@@ -449,6 +456,8 @@ def test_extract_holds_no_connection_during_its_calls(
     assert _extract(held_connections.engine, task, selection, backend).status == "succeeded"
 
 
+# Slow: the classify cut keeps a step that saves each item before its end fast.
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "cut_point",
     [(extract_module, "_write_doc", 1), (extract_module, "_write_rollup", 0)],
@@ -527,7 +536,9 @@ def test_ingest_holds_no_connection_while_it_waits_for_fetches(
     assert queue.sent
 
 
-@pytest.mark.parametrize("cut_point", ["after_the_claim", "after_the_first_document"])
+@pytest.mark.parametrize(
+    "cut_point", slow_but(["after_the_claim", "after_the_first_document"], "after_the_claim")
+)
 def test_ingest_cut_and_run_again_sends_no_second_message(
     engine: Engine, tasks: Any, cut_point: str
 ) -> None:

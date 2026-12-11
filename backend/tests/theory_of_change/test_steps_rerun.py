@@ -39,6 +39,7 @@ from tests.runtime.step_checks import (
     cut_at,
     held_connections,
     run_slot,
+    slow_but,
     task_rows,
 )
 from tests.theory_of_change.test_check_steps import (
@@ -402,28 +403,34 @@ def _at(owner: Any, attribute: str, after: int = 0) -> Callable[[_Calls], Any]:
 _BEFORE_THE_END = _at(step_io.StepIO, "end")
 
 
+#: Each step cut at a model call or before its end transaction. The fast lane keeps the
+#: draft (it writes all at its end); the judge's own test below keeps a step that saves
+#: each item before its end. The full suite runs every case.
+_CUTS = [
+    ("toc_draft", _during("draft")),
+    ("toc_draft", _BEFORE_THE_END),
+    ("toc_select", _during("pick")),
+    ("toc_select", _BEFORE_THE_END),
+    ("toc_search_new", _BEFORE_THE_END),
+    ("toc_discover", _during("discover")),
+    ("toc_discover", _BEFORE_THE_END),
+    ("toc_merge", _during("merge")),
+    ("toc_merge", _BEFORE_THE_END),
+    ("toc_judge", _BEFORE_THE_END),
+    ("toc_figures", _BEFORE_THE_END),
+    ("toc_choose", _during("choose")),
+    ("toc_choose", _BEFORE_THE_END),
+    ("toc_summarise", _during("summarise")),
+    ("toc_summarise", _BEFORE_THE_END),
+    ("toc_report", _during("theory_verdict")),
+    ("toc_report", _during("report")),
+    ("toc_report", _BEFORE_THE_END),
+]
+
+
 @pytest.mark.parametrize(
     ("step", "cut"),
-    [
-        ("toc_draft", _during("draft")),
-        ("toc_draft", _BEFORE_THE_END),
-        ("toc_select", _during("pick")),
-        ("toc_select", _BEFORE_THE_END),
-        ("toc_search_new", _BEFORE_THE_END),
-        ("toc_discover", _during("discover")),
-        ("toc_discover", _BEFORE_THE_END),
-        ("toc_merge", _during("merge")),
-        ("toc_merge", _BEFORE_THE_END),
-        ("toc_judge", _BEFORE_THE_END),
-        ("toc_figures", _BEFORE_THE_END),
-        ("toc_choose", _during("choose")),
-        ("toc_choose", _BEFORE_THE_END),
-        ("toc_summarise", _during("summarise")),
-        ("toc_summarise", _BEFORE_THE_END),
-        ("toc_report", _during("theory_verdict")),
-        ("toc_report", _during("report")),
-        ("toc_report", _BEFORE_THE_END),
-    ],
+    slow_but(_CUTS, *_CUTS[:2]),
     ids=lambda value: value if isinstance(value, str) else "",
 )
 def test_a_step_cut_and_run_again_matches_a_step_never_cut(
@@ -432,6 +439,8 @@ def test_a_step_cut_and_run_again_matches_a_step_never_cut(
     _cut_and_run_again(engine, walks, step, cut, clean_runs)
 
 
+# Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
+@pytest.mark.slow
 def test_select_cut_after_the_seminal_works_were_stored_does_not_look_them_up_again(
     engine: Engine, walks: Walks, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -491,6 +500,8 @@ def test_judge_cut_after_a_link_was_saved_judges_only_the_others_again(
     assert calls.counts["judge"] < 2 * clean_calls.counts["judge"]
 
 
+# Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
+@pytest.mark.slow
 def test_search_again_cut_after_its_picks_were_saved_does_not_pick_again(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
@@ -503,6 +514,8 @@ def test_search_again_cut_after_its_picks_were_saved_does_not_pick_again(
     assert len(judged) == len(set(judged))
 
 
+# Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
+@pytest.mark.slow
 def test_search_again_cut_after_a_link_was_saved_judges_only_the_others_again(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
@@ -518,6 +531,8 @@ def test_search_again_cut_after_a_link_was_saved_judges_only_the_others_again(
     assert calls.counts["judge"] < 2 * clean_calls.counts["judge"]
 
 
+# Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
+@pytest.mark.slow
 def test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:

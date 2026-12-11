@@ -233,3 +233,18 @@ def counting(calls: dict[str, int], key: str, fn: Callable[..., Any]) -> Callabl
         return fn(*args, **kwargs)
 
     return wrapped
+
+
+def slow_but(cases: list[Any], *fast: Any) -> list[Any]:
+    """The cases, each but ``fast`` marked ``slow``.
+
+    A cut-and-run-again matrix keeps one fast case for each way a step writes
+    (all at its end; each item before its end, skipped once saved); the full
+    suite runs every case.
+    """
+    return [
+        case
+        if case in fast
+        else pytest.param(*case if isinstance(case, tuple) else (case,), marks=pytest.mark.slow)
+        for case in cases
+    ]

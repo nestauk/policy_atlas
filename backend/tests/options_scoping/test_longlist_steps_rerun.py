@@ -42,6 +42,7 @@ from tests.runtime.step_checks import (
     cut_at,
     held_connections,
     run_slot,
+    slow_but,
     task_rows,
 )
 from tests.runtime.test_option_search import _longlist_plan, _seed_longlist
@@ -251,7 +252,7 @@ def test_a_stop_during_a_longlist_step_s_call_is_not_held_up_by_it(
         worker.join(timeout=120)
 
 
-@pytest.mark.parametrize("component", _STEPS)
+@pytest.mark.parametrize("component", slow_but(_STEPS, "suggest"))
 def test_a_longlist_step_cut_in_its_calls_runs_again_to_the_rows_of_a_run_never_cut(
     walks: Callable[[str], Walk], component: str
 ) -> None:
@@ -265,7 +266,8 @@ def test_a_longlist_step_cut_in_its_calls_runs_again_to_the_rows_of_a_run_never_
     assert walk.rows() == rows
 
 
-@pytest.mark.parametrize("component", _STEPS)
+# Fast: suggest writes at its end, longlist saves its work before its end.
+@pytest.mark.parametrize("component", slow_but(_STEPS, "suggest", "longlist"))
 def test_a_longlist_step_cut_before_its_end_runs_again_to_the_rows_of_a_run_never_cut(
     walks: Callable[[str], Walk], component: str
 ) -> None:

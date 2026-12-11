@@ -40,6 +40,7 @@ from tests.runtime.step_checks import (
     HeldConnections,
     cut_at,
     held_connections,
+    slow_but,
     task_rows,
 )
 
@@ -308,6 +309,8 @@ def test_characterise_cut_and_run_again_matches_a_run_never_cut(
     assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
 
 
+# Slow: the characterise cuts keep this kind of step (it writes at its end) fast.
+@pytest.mark.slow
 @pytest.mark.parametrize("cut_point", ["in_a_call", "in_the_end_write"])
 def test_select_cut_and_run_again_matches_a_run_never_cut(
     engine: Engine, tasks: Any, cut_point: str
@@ -325,6 +328,8 @@ def test_select_cut_and_run_again_matches_a_run_never_cut(
     assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
 
 
+# Slow: the characterise cuts keep this kind of step (it writes at its end) fast.
+@pytest.mark.slow
 @pytest.mark.parametrize("cut_point", ["in_a_call", "in_the_end_write"])
 def test_group_cut_and_run_again_matches_a_run_never_cut(
     engine: Engine, tasks: Any, cut_point: str
@@ -370,13 +375,19 @@ def _summaries(engine: Engine, task_id: uuid.UUID) -> Counter[str | None]:
         )
 
 
+#: Where synthesise is cut, and whether its report is saved by then.
+_SYNTHESISE_CUTS = [
+    (("section_turn", 1), False),  # after the first section's call: nothing saved
+    (("write_block_summary", 1), True),  # in the summary pass: the report is saved
+    ("store_step_end", True),  # in the end transaction: the summaries roll back
+]
+
+
+# Fast: the cut after the report was saved (the characterise cuts keep a step that
+# writes at its end fast).
 @pytest.mark.parametrize(
     ("cut_point", "report_saved"),
-    [
-        (("section_turn", 1), False),  # after the first section's call: nothing saved
-        (("write_block_summary", 1), True),  # in the summary pass: the report is saved
-        ("store_step_end", True),  # in the end transaction: the summaries roll back
-    ],
+    slow_but(_SYNTHESISE_CUTS, _SYNTHESISE_CUTS[1]),
     ids=["in_a_section", "in_the_summaries", "in_the_end_write"],
 )
 def test_synthesise_cut_and_run_again_matches_a_run_never_cut(
