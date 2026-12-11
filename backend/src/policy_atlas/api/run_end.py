@@ -7,13 +7,11 @@ take-over command. The log line, the metric and the analytics event of a run's
 end follow from its end event (``core.events``).
 
 **Lock order.** Every writer takes the rows it needs in one order, so two of
-them can only wait for each other, never deadlock: the task's row first (the
-API's task lock, or :func:`~policy_atlas.api.lifecycle.touch_task`, which takes
-the same row), then the walk's row, then the task's next event number. A
-caller that ends a tree of walks takes the task lock before the first one. A
-child's own step end takes its event number before its row (the other order);
-when the two meet, Postgres breaks the deadlock, and the loser's write is tried
-again (``fencing.fenced_write``).
+them can only wait for each other: the task's row first (the API's task lock,
+or :func:`~policy_atlas.api.lifecycle.touch_task`, which takes the same row),
+then the walk's row. A caller that ends a tree of walks takes the task lock
+before the first one. The events are numbered last, at commit
+(``core.events``), so the number is never part of a wait.
 """
 
 from __future__ import annotations

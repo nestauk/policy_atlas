@@ -16,7 +16,6 @@ from typing import NamedTuple
 import pytest
 from sqlalchemy.engine import Engine
 
-from policy_atlas.core import events
 from policy_atlas.runtime import option_search
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.theory_of_change.backend import StubTocBackend
@@ -27,15 +26,9 @@ from tests.theory_of_change.test_walks import Records, _start, await_children, s
 def _walk_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Set what every walk in these tests runs with.
 
-    More event-append retries than production has: a check walk's six child walks
-    can make the parent's append lose more than ``APPEND_ATTEMPTS`` races on a loaded
-    runner, a known production ceiling (docs/deferred.md, the event-log sequence retry
-    entry). The fix is its own slice; until then these tests should not fail on it.
-
     A join that looks at its child walks every 50 ms, not every half second: the
     test waits on the children, not on the clock.
     """
-    monkeypatch.setattr(events, "APPEND_ATTEMPTS", 256)
     monkeypatch.setattr(option_search, "OPTION_SEARCH_JOIN_POLL", 0.05)
 
 

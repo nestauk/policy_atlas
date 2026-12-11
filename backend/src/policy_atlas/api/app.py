@@ -140,8 +140,8 @@ _request_lock_wait_ms: contextvars.ContextVar[int] = contextvars.ContextVar(
 def limit_request_lock_waits(engine: Engine) -> None:
     """Make a connection taken for a request wait at most a few seconds for a lock.
 
-    A walk's open transaction can hold a task's row and its next event number;
-    a request must not wait on it for long. When a connection leaves the pool
+    A walk's or another request's open transaction can hold a task's row (the
+    task lock); a request must not wait on it for long. When a connection leaves the pool
     for a request, its session gets ``lock_timeout`` of a few seconds; for any
     other use (a walk on the in-process worker) it goes back to every session's
     limit, ``db.LOCK_TIMEOUT_MS``, which the connection starts with. Past the

@@ -15,9 +15,8 @@ def task_lock(conn: Connection, task_id: uuid.UUID) -> RowMapping:
 
     The lock is ``FOR NO KEY UPDATE``: two holders still wait for each other,
     but a walk that writes a row pointing at the task (its foreign-key check
-    takes ``FOR KEY SHARE``) does not wait for the holder. A ``FOR UPDATE``
-    here made such a write wait while it held the task's next event number,
-    which the holder's own event then waited for: a deadlock.
+    takes ``FOR KEY SHARE``, as does the event write at commit, see
+    ``core.events``) does not wait for the holder.
 
     Args:
         conn: Open transaction that owns the lock.

@@ -1347,8 +1347,7 @@ def child_walk_cut_off_before_commit(
         return False
     try:
         # NOWAIT: only a writer ending or stopping the walk ever holds a
-        # child's row, and waiting on it could deadlock (that writer next
-        # appends an event, whose sequence this transaction may already hold).
+        # child's row; this check does not wait for that writer.
         with conn.begin_nested():
             locked = conn.execute(
                 select(capability_run.c.status, capability_run.c.stop_reason)

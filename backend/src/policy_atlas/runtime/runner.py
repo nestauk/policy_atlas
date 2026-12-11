@@ -6573,8 +6573,8 @@ def _step_attempt(
     try:
         # The step's opening writes sit inside its error handling: a write
         # that still fails after its tries (as a step end's write is tried:
-        # after a deadlock, and while the database is out of reach) fails the
-        # step through the backstop below, as any other failure does. Each
+        # while the database is out of reach) fails the step through the
+        # backstop below, as any other failure does. Each
         # opening transaction is safe to run again: its ids are made before it.
         def open_attempt(conn: Connection) -> StageKey | None:
             stamped = _stamped_stage(

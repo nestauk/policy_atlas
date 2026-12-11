@@ -36,8 +36,6 @@ Metric = Literal[
     "provider.throttles",
     # A request sent again after a failure.
     "provider.retries",
-    # An event number that was taken by another writer, so the append read again.
-    "events.number_retries",
     # Seconds one request to a provider took, by its outcome.
     "provider.call_seconds",
     # A model call's tokens as the daily cap weighs them (sum a minute for the rate).

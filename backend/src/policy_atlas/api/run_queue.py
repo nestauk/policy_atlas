@@ -513,9 +513,6 @@ def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> Non
 
     def requeue(conn: Connection) -> None:
         task_lock(conn, claim.task_id)
-        # The event first, the run's row last: a child step still ending
-        # appends its event and then checks the run's row, so the other
-        # order could deadlock with it.
         events.append(
             conn,
             task_id=claim.task_id,

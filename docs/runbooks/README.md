@@ -118,7 +118,6 @@ are the five questions above.
 | `provider.calls`, `provider.errors`, `provider.throttles`, `provider.retries` (by `Provider`, `Step`) | metric | Calls to a model or search service, the failed ones, the ones refused for a rate limit, the ones sent again | 3 |
 | `model_limit.wait_seconds`, `model_limit.held` (by `Tier`) | metric | How long a model call waited for a place under the shared limit, and how many places are taken | 3, 4 |
 | `WeightedTokensDay`, `TokenDayAgeSeconds` | metric | Today's model tokens for the account, and how old that figure is | 4 |
-| `events.number_retries` | metric | An event number taken by another writer, so the write tried again | 4 |
 | `capability_run_id`, `task_id` | log field | The run and its task, on every line written while the run is worked on | 5 |
 | `walk_id`, `step` | log field | The walk (a run, or a search under it) and the step, on every line written inside a step | 1, 5 |
 | `trace_id` | log field | The run's trace (staging); the same as the run's id without dashes | 5 |
