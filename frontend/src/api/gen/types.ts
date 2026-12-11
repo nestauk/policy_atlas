@@ -374,7 +374,23 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename Me
+         * @description Change the caller's own name.
+         *
+         *     The name is the only field a person can change here. The email, the
+         *     organisation and the administrator flag stay with the operations team.
+         *
+         *     Args:
+         *         payload: The new name.
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *         settings: Application settings.
+         *
+         *     Returns:
+         *         The caller's identity with the new name.
+         */
+        patch: operations["rename_me_api_v1_me_patch"];
         trace?: never;
     };
     "/api/v1/me/profile": {
@@ -5254,6 +5270,17 @@ export interface components {
             task_quota?: components["schemas"]["TaskQuotaOut"] | null;
             /** User Id */
             user_id: string;
+        };
+        /**
+         * MeUpdate
+         * @description Body of ``PATCH /api/v1/me``: the one thing a person can change about themselves.
+         *
+         *     Args:
+         *         display_name: The new name, without leading or trailing spaces.
+         */
+        MeUpdate: {
+            /** Display Name */
+            display_name: string;
         };
         /**
          * MeasureEventIO
@@ -11185,6 +11212,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeOut"];
+                };
+            };
+        };
+    };
+    rename_me_api_v1_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

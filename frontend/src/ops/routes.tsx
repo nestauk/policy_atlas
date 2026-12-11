@@ -13,6 +13,7 @@ import { OrganisationsView } from "./views/OrganisationsView";
 import { PeopleView } from "./views/PeopleView";
 import { CohortQuotaView, OrganisationQuotaView, PersonQuotaView } from "./views/QuotaView";
 import { RequestsView } from "./views/RequestsView";
+import { SelfSignupView } from "./views/SelfSignupView";
 
 /** The ops pages' routes (ops-pages-copy.md § Addresses and shell). */
 export const opsRoutes: RouteObject[] = [
@@ -31,6 +32,7 @@ export const opsRoutes: RouteObject[] = [
       { path: "cohorts", element: <CohortsView /> },
       { path: "cohorts/:cohortId/quota", element: <CohortQuotaView /> },
       { path: "invite-links", element: <InviteLinksView /> },
+      { path: "self-signup", element: <SelfSignupView /> },
       { path: "cohorts/:cohortId/features", element: <CohortFeaturesView /> },
       { path: "features", element: <FeaturesView /> },
       { path: "announcements", element: <AnnouncementsView /> },

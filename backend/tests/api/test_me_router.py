@@ -181,3 +181,48 @@ def test_me_reports_the_task_quota_and_null_for_an_administrator(
                     )
                 ).scalars():
                     delete_task_data(conn, task_id)
+
+
+def test_a_person_renames_themselves_and_nothing_else(engine: Engine, tmp_path: Path) -> None:
+    """The new name is stored trimmed; the other fields and other people stay."""
+    with tenancy_client(tmp_path, count=2) as (client, (caller, other)):
+        with seeded(engine) as conn:
+            org_id = make_org(conn)
+            ops_enrol(conn, user_id=caller.user_id, org_id=org_id, display_name="Ops Name",
+                      email="ops@example.test", is_admin=True)
+        before = client.get("/api/v1/me", headers=other.headers).json()
+
+        response = client.patch(
+            "/api/v1/me", headers=caller.headers, json={"display_name": "  Priya Nair  "}
+        )
+
+        assert response.status_code == 200, response.text
+        body = client.get("/api/v1/me", headers=caller.headers).json()
+        assert response.json() == body
+        assert body["display_name"] == "Priya Nair"
+        assert body["email"] == "ops@example.test"
+        assert body["is_admin"] is True
+        assert client.get("/api/v1/me", headers=other.headers).json() == before
+
+
+def test_a_rename_refuses_an_empty_name_an_address_and_other_fields(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A name is never empty and never an address; no other field can be sent."""
+    del engine
+    with tenancy_client(tmp_path, count=1) as (client, (caller,)):
+        for body in (
+            {"display_name": "   "},
+            {"display_name": "priya@example.test"},
+            {"display_name": "\u200b"},
+            {"display_name": "Priya\u202eNair"},
+            {"display_name": "\u3164"},
+            {"display_name": "---"},
+            {"display_name": "x" * 201},
+            {"display_name": "Priya", "is_admin": True},
+        ):
+            response = client.patch("/api/v1/me", headers=caller.headers, json=body)
+            assert response.status_code == 422, body
+        # A joiner is ordinary spelling in Persian and in several Indian scripts.
+        joined = {"display_name": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"}
+        assert client.patch("/api/v1/me", headers=caller.headers, json=joined).status_code == 200

@@ -94,6 +94,11 @@ never clobbers ops-set fields; ops enrolment is the deliberate
 (task 065), so the ops pages can tell a used invitation from an unused one.
 `get_current_user` stays DB-free and Cognito-free.
 
+`PATCH /api/v1/me` with `{display_name}` lets a person change their own name, and nothing
+else: 1 to 200 characters after trimming, no `@` (a name is never an address), no control,
+invisible or text-direction characters, and at least one letter or number. It answers the same shape as the GET. The "Your profile" page
+(`/profile`) offers it to everyone.
+
 Listing filters: `scope=all|mine` (default `all` = owner ∪ org-visible;
 for an admin, `all` spans every organisation) on both listings ·
 `project_id` on `GET /tasks` · `owner_email` on both listings,
@@ -204,8 +209,8 @@ Splash-page **Request access** intake. Public — no bearer token.
   organisation and cohorts, only for an address in one of the link's email
   domains, while the link is not revoked, not expired and not full.
 
-With the self-signup flag on (task 065), the ops service's sweep turns rows
-whose address domain is in `organisation_domain` into accounts within about a
+With self-signup on, the ops service's sweep turns rows
+whose address domain is in `organisation_domain` (and on there) into accounts within about a
 minute, and stamps `account_user_id` and `account_created_at` on the row. The
 public route and its response are unchanged, and the honeypot stays. The
 sweep skips a row an operator has rejected (`rejected_at` set). The abuse
@@ -214,6 +219,12 @@ addresses in a listed domain or in one of the domains of a valid invite link (at
 `max_uses` accounts for each link), and a one-hour resend cooldown. A request whose last
 sweep attempt failed waits 15 minutes before the next try. Production turns the flag on only
 after the WAF (web application firewall) rate rule from task 064b is live.
+
+Self-signup is on when the operator's switch says so (`self_signup_setting`, one row, set on
+the ops "Self-signup" page); until an operator has used the switch, the configured value
+(`self_signup.enabled`) applies. The same page (`/api/v1/ops/self-signup`) lists the
+domains: an operator adds one (it starts off), turns it on or off, or removes it. A domain
+that is off is not served. Each write leaves an `ops_action` row.
 
 ### Tasks
 

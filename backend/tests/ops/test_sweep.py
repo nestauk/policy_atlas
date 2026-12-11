@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.engine import Engine
 from structlog.testing import capture_logs
 
@@ -26,6 +26,7 @@ from policy_atlas.core.schema import (
     ops_action,
     organisation,
     organisation_domain,
+    self_signup_setting,
     waitlist_entry,
 )
 from policy_atlas.ops import commands
@@ -55,8 +56,12 @@ _LINK_LABEL = "Sweep link"
 
 def _settings() -> Settings:
     """Return the minimal settings shape consumed by the pure sweep."""
-    return Settings(
-        "http://dev-issuer.local", "sweep-test", None, None, "http://app.example.test", "unused"
+    return replace(
+        Settings(
+            "http://dev-issuer.local", "sweep-test", None, None, "http://app.example.test",
+            "unused",
+        ),
+        self_signup_enabled=True,
     )
 
 
@@ -81,6 +86,11 @@ def _clean_sweep_rows(engine: Engine) -> None:
         # Other modules list nesta.org.uk and leave rows under it; unlist
         # everything but this module's domain so the sweep sees only its rows.
         conn.execute(delete(organisation_domain).where(organisation_domain.c.domain != _DOMAIN))
+        conn.execute(
+            update(organisation_domain).where(organisation_domain.c.domain == _DOMAIN)
+            .values(enabled=True)
+        )
+        conn.execute(delete(self_signup_setting))
 
 
 def _entry(
@@ -950,3 +960,57 @@ def test_the_invite_code_is_in_no_sweep_log_line_or_audit_row(
     assert logs and rows
     for written in (str(logs), str(rows)):
         assert link.code not in written and invite_code.display(link.code) not in written
+
+
+@pytest.mark.parametrize(
+    ("configured", "stored", "runs"),
+    [(True, None, True), (False, None, False), (True, False, False), (False, True, True)],
+)
+def test_the_operators_switch_replaces_the_configured_value(
+    engine: Engine, configured: bool, stored: bool | None, runs: bool
+) -> None:
+    """With no stored choice the configuration decides; a stored choice wins."""
+    _domain(engine)
+    entry = _entry(engine, email=f"switch@{_DOMAIN}")
+    if stored is not None:
+        with engine.begin() as conn:
+            commands.set_self_signup(conn, enabled=stored)
+    settings = replace(_settings(), self_signup_enabled=configured)
+    try:
+        with cognito() as (client, stubber):
+            if runs:
+                expect_lookup(stubber, email=f"switch@{_DOMAIN}", sub=None)
+                expect_create(stubber, email=f"switch@{_DOMAIN}", sub=fresh_sub("switch"))
+            report = sweep_once(engine, _identity(client), settings, now=_NOW)
+        assert report == (SweepReport(invited=1) if runs else SweepReport())
+        with engine.connect() as conn:
+            stamped = conn.execute(
+                select(waitlist_entry.c.account_created_at).where(
+                    waitlist_entry.c.entry_id == entry
+                )
+            ).scalar_one()
+        assert (stamped is not None) is runs
+    finally:
+        with engine.begin() as conn:
+            conn.execute(delete(self_signup_setting))
+
+
+def test_a_listed_domain_that_is_off_is_not_served(engine: Engine) -> None:
+    """Its requests wait: no Cognito call and no audit row."""
+    _domain(engine)
+    with engine.begin() as conn:
+        commands.set_domain_enabled(conn, domain=_DOMAIN, enabled=False)
+    _entry(engine, email=f"off@{_DOMAIN}")
+    try:
+        with cognito() as (client, _stubber):
+            assert sweep_once(engine, _identity(client), _settings(), now=_NOW) == SweepReport()
+        with engine.connect() as conn:
+            assert conn.execute(
+                select(func.count()).select_from(ops_action).where(
+                    ops_action.c.actor_user_id == "sweep"
+                )
+            ).scalar_one() == 0
+    finally:
+        # A domain left off would make every later migration downgrade refuse.
+        with engine.begin() as conn:
+            commands.set_domain_enabled(conn, domain=_DOMAIN, enabled=True)

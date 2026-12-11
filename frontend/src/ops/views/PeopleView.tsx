@@ -328,6 +328,9 @@ export function PeopleView() {
         title="People"
         actions={
           <>
+            <Link to="/self-signup" className={buttonVariants({ variant: "outline", size: "entry" })}>
+              Self-signup
+            </Link>
             <Link to="/invite-links" className={buttonVariants({ variant: "outline", size: "entry" })}>
               Invite links
             </Link>

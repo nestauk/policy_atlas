@@ -225,17 +225,15 @@ function AccountMenu({ signOut }: { signOut: () => void }) {
           className="border-t border-line py-1"
           onKeyDown={(event) => moveMenuFocus(event, menuRef.current)}
         >
-          {/* In-app feedback, element F: the onboarding answers stay editable. */}
-          {feedbackEnabled("onboarding") && (
-            <Link
-              to="/profile"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className={MENU_ITEM_CLASS}
-            >
-              Your profile
-            </Link>
-          )}
+          {/* The reader's name and, where onboarding is on, its answers. */}
+          <Link
+            to="/profile"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className={MENU_ITEM_CLASS}
+          >
+            Your profile
+          </Link>
           <button
             type="button"
             role="menuitem"

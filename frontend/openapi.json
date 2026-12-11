@@ -5310,6 +5310,23 @@
         "title": "MeOut",
         "type": "object"
       },
+      "MeUpdate": {
+        "additionalProperties": false,
+        "description": "Body of ``PATCH /api/v1/me``: the one thing a person can change about themselves.\n\nArgs:\n    display_name: The new name, without leading or trailing spaces.",
+        "properties": {
+          "display_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "title": "MeUpdate",
+        "type": "object"
+      },
       "MeasureEventIO": {
         "additionalProperties": false,
         "description": "One dated event in a measure's life.\n\nArgs:\n    date: ``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD``.\n    marks: What it marks: announced, consulted on, due to start, started, ended.\n    confirmed: Whether a document written after the date says it happened.",
@@ -18201,6 +18218,51 @@
           }
         ],
         "summary": "Get Me",
+        "tags": [
+          "me"
+        ]
+      },
+      "patch": {
+        "description": "Change the caller's own name.\n\nThe name is the only field a person can change here. The email, the\norganisation and the administrator flag stay with the operations team.\n\nArgs:\n    payload: The new name.\n    user: The authenticated caller.\n    conn: Open database connection.\n    settings: Application settings.\n\nReturns:\n    The caller's identity with the new name.",
+        "operationId": "rename_me_api_v1_me_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rename Me",
         "tags": [
           "me"
         ]

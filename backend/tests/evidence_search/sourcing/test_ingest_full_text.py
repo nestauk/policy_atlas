@@ -1305,7 +1305,7 @@ def test_migration_roundtrip_and_checks(conn: Connection) -> None:
     # then the two invite-link tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 74
+    assert len(metadata.tables) == 75
     task_id, _ = seed_task_and_run(conn)
     snap_id, tss_id = seed_source(conn, task_id)
 

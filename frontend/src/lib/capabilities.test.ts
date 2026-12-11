@@ -74,6 +74,7 @@ describe("capabilityRows", () => {
     expect(rows.at(-1)).toEqual({
       key: "map_stakeholders",
       name: "Mapping stakeholders",
+      status: "Prototyping",
       available: false,
     });
   });

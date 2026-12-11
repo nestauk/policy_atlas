@@ -219,18 +219,15 @@ def test_api_mode_builds_a_sending_mailer_and_starts_no_announcement_sender(
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_ops_self_signup_task_is_optional_and_cancelled(tmp_path: Path, enabled: bool) -> None:
-    """The optional sweep task is created only when enabled and stops before disposal."""
+def test_ops_sweep_task_always_runs_and_is_cancelled(tmp_path: Path, enabled: bool) -> None:
+    """The sweep task runs whatever the configured value, and stops before disposal."""
     settings = _settings(tmp_path, service_role="ops", ops_ui_dir=_ui_bundle(tmp_path))
     settings = replace(settings, self_signup_enabled=enabled)
     app = create_app(settings=settings)
     with TestClient(app):
-        task = getattr(app.state, "sweep_task", None)
-        assert (task is not None) is enabled
-    if enabled:
-        assert task is not None
-        assert task.cancelled()
-        assert task.done()
+        task = app.state.sweep_task
+    assert task.cancelled()
+    assert task.done()
 
 
 def test_require_ops_refuses_missing_non_ops_and_unknown_users(
