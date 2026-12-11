@@ -77,7 +77,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.lines import load_documents, quote_lines
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.theory_of_change.check.grade import (
     VERDICT_LABELS,
     DocAppraisal,
@@ -334,7 +334,6 @@ def verdict_of(placements: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {**asdict(result), "label": VERDICT_LABELS[result.verdict]}
 
 
-@short_transactions
 def option_claims_scope(
     target: Connection | StepIO,
     *,

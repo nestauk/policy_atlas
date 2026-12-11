@@ -37,7 +37,6 @@ from sqlalchemy.exc import IntegrityError
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import liveness, tracing
 from policy_atlas.core.done_callbacks import add_done_callback_in_context
-from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.openai_client import CallBudget
 from policy_atlas.core.prompt_fields import parse_guidance_channel
@@ -144,7 +143,7 @@ from policy_atlas.evidence_search.extract.relevance_annotator import (
 from policy_atlas.evidence_search.extract.relevance_prompt import (
     FINDING_RELEVANCE_PROMPT_VERSION,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -1332,7 +1331,7 @@ def _write_icf_finding(
 
 
 def _write_docs(
-    connect: ConnectFactory,
+    write_item: ItemWrite,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1345,7 +1344,7 @@ def _write_docs(
     """Write each non-reused document's record + findings in selected-set order.
 
     Args:
-        connect: Opens one short write transaction (the step's ``io.write``).
+        write_item: Runs one write in a short transaction (the step's ``io.write_item``).
         task_id: Owning task.
         run_id: Run writing the records.
         fingerprint: Base (non-refresh) extraction fingerprint.
@@ -1374,25 +1373,47 @@ def _write_docs(
         if doc.reused:
             continue
         doc_fingerprint = _doc_fingerprint(doc, fingerprint, refresh_fingerprint)
-        with connect() as conn:
-            _lock_memo_keys(
-                conn, [_memo_lock_key(task_id, doc.record_snapshot_id, doc_fingerprint)]
+
+        write_item(
+            functools.partial(
+                _write_doc_once,
+                task_id=task_id,
+                run_id=run_id,
+                fingerprint=doc_fingerprint,
+                doc=doc,
+                created_at=created_at,
+                profile=profile,
             )
-            try:
-                with conn.begin_nested():
-                    _write_doc(
-                        conn,
-                        task_id=task_id,
-                        run_id=run_id,
-                        fingerprint=doc_fingerprint,
-                        doc=doc,
-                        created_at=created_at,
-                        profile=profile,
-                    )
-            except IntegrityError as exc:
-                if not _is_memo_conflict(exc):
-                    raise
-                _reuse_sibling_row(conn, task_id=task_id, fingerprint=doc_fingerprint, doc=doc)
+        )
+
+
+def _write_doc_once(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    fingerprint: str,
+    doc: _Doc,
+    created_at: datetime,
+    profile: ExtractionProfileBundle,
+) -> None:
+    """Write one document under its memo lock, or reuse a sibling walk's row for it."""
+    _lock_memo_keys(conn, [_memo_lock_key(task_id, doc.record_snapshot_id, fingerprint)])
+    try:
+        with conn.begin_nested():
+            _write_doc(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                fingerprint=fingerprint,
+                doc=doc,
+                created_at=created_at,
+                profile=profile,
+            )
+    except IntegrityError as exc:
+        if not _is_memo_conflict(exc):
+            raise
+        _reuse_sibling_row(conn, task_id=task_id, fingerprint=fingerprint, doc=doc)
 
 
 def _doc_fingerprint(doc: _Doc, fingerprint: str, refresh_fingerprint: str | None) -> str:
@@ -2069,7 +2090,7 @@ def _run_profile(
 
     _assert_invariants(docs, selected_count=selected_count)
     _write_docs(
-        io.write,
+        io.write_item,
         task_id=task_id,
         run_id=run_id,
         fingerprint=fingerprint,
@@ -2245,7 +2266,6 @@ def _run_relevance_annotator(
 # --- Public entry point -----------------------------------------------------
 
 
-@short_transactions
 def extract_scope(
     target: Connection | StepIO,
     *,

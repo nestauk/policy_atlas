@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -43,7 +44,7 @@ from policy_atlas.evidence_search.assess.screening_backend import (
     ScreeningBackend,
     StubScreeningBackend,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -423,7 +424,8 @@ def _pinned_generation(io: StepIO, *, scope_id: uuid.UUID) -> int:
         with io.read() as conn:
             return _next_screen_generation(conn, scope_id=scope_id)
     key = f"{io.capability_run_id}:{io.component}:{io.slot}"
-    with io.write() as conn:
+
+    def pin(conn: Connection) -> int:
         stored = conn.execute(
             sa_select(evidence_scope.c.context)
             .where(evidence_scope.c.evidence_scope_id == scope_id)
@@ -439,6 +441,8 @@ def _pinned_generation(io: StepIO, *, scope_id: uuid.UUID) -> int:
                 .values(context={**scope_context, _GENERATION_PINS_KEY: pins})
             )
         return int(pins[key])
+
+    return io.write_item(pin)
 
 
 def _insert_screen_row(
@@ -468,6 +472,56 @@ def _insert_screen_row(
             screen_generation=generation,
             screened_at=datetime.now(UTC),
         )
+    )
+
+
+def _save_screened(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    scope_id: uuid.UUID,
+    source_snapshot_id: uuid.UUID,
+    tss_id: uuid.UUID,
+    status: ScreenStatus,
+    basis: ScreenBasis | None,
+    confidence: float | None,
+    stage: Literal[1, 2],
+    reps: list[dict[str, Any]],
+    agreement: dict[str, int],
+    flags: list[str],
+    generation: int,
+) -> None:
+    """Save one document's screening: its row and its event (stage 2 checks stage 1 first)."""
+    if stage == 2:
+        _assert_stage1_relevant(conn, scope_id=scope_id, tss_id=tss_id, generation=generation)
+    _insert_screen_row(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        scope_id=scope_id,
+        tss_id=tss_id,
+        status=status,
+        basis=basis,
+        confidence=confidence,
+        stage=stage,
+        generation=generation,
+    )
+    _append_screened_event(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        scope_id=scope_id,
+        source_snapshot_id=source_snapshot_id,
+        tss_id=tss_id,
+        status=status,
+        basis=basis,
+        confidence=confidence,
+        stage=stage,
+        reps=reps,
+        agreement=agreement,
+        flags=flags,
+        generation=generation,
     )
 
 
@@ -790,7 +844,7 @@ def _run_stage1(
         )
     # Retracted documents are excluded in a short transaction of their own,
     # before any call, with their events.
-    with io.write() as conn:
+    def exclude_retracted(conn: Connection) -> tuple[list[_Stage1Doc], list[_Stage1Doc]]:
         docs, retracted_docs = _exclude_retracted_docs(
             conn,
             task_id=task_id,
@@ -799,6 +853,9 @@ def _run_stage1(
             all_docs=all_docs,
             generation=generation,
         )
+        return docs, retracted_docs
+
+    docs, retracted_docs = io.write_item(exclude_retracted)
     # The calls hold no connection; each verdict is then saved on its own.
     outcomes_by_doc, retries, usage_totals = _run_stage1_calls(
         docs, screening_backend=screening_backend
@@ -843,21 +900,9 @@ def _run_stage1(
         for flag in flags:
             counts[flag] += 1
 
-        with io.write() as conn:
-            _insert_screen_row(
-                conn,
-                task_id=task_id,
-                run_id=run_id,
-                scope_id=context.scope_id,
-                tss_id=doc.tss_id,
-                status=status,
-                basis=basis,
-                confidence=confidence,
-                stage=1,
-                generation=generation,
-            )
-            _append_screened_event(
-                conn,
+        io.write_item(
+            functools.partial(
+                _save_screened,
                 task_id=task_id,
                 run_id=run_id,
                 scope_id=context.scope_id,
@@ -872,6 +917,7 @@ def _run_stage1(
                 flags=flags,
                 generation=generation,
             )
+        )
 
         counts[status] += 1
         if basis is not None:
@@ -1413,27 +1459,9 @@ def _run_stage2(
         # Stage-2 ALWAYS writes at the effective stage-1 generation (ADR 0022):
         # it confirms/demotes that generation's stage-1 verdict, never mints a
         # new generation of its own.
-        with io.write() as conn:
-            _assert_stage1_relevant(
-                conn,
-                scope_id=context.scope_id,
-                tss_id=doc.tss_id,
-                generation=doc.stage1_generation,
-            )
-            _insert_screen_row(
-                conn,
-                task_id=task_id,
-                run_id=run_id,
-                scope_id=context.scope_id,
-                tss_id=doc.tss_id,
-                status=status,
-                basis=basis,
-                confidence=confidence,
-                stage=2,
-                generation=doc.stage1_generation,
-            )
-            _append_screened_event(
-                conn,
+        io.write_item(
+            functools.partial(
+                _save_screened,
                 task_id=task_id,
                 run_id=run_id,
                 scope_id=context.scope_id,
@@ -1448,11 +1476,11 @@ def _run_stage2(
                 flags=flags,
                 generation=doc.stage1_generation,
             )
+        )
 
     return {**counts, "usage_totals": usage_totals, "rescreen": rescreen}
 
 
-@short_transactions
 def screen_sources(
     target: Connection | StepIO,
     *,

@@ -66,7 +66,7 @@ from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import RISK_APPETITE_LABELS, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -275,7 +275,6 @@ def _input_chars(messages: Sequence[EasyInputMessageParam]) -> int:
     return sum(len(str(message.get("content") or "")) for message in messages)
 
 
-@short_transactions
 def shortlist_scope(
     target: Connection | StepIO,
     *,
@@ -327,9 +326,12 @@ def shortlist_scope(
         if saved_by_this_slot(conn, io, result_row.shortlist, "provenance"):
             return _saved_summary(conn, task_id, result_row.shortlist)
 
-    with io.write() as conn:
+    def settle(conn: Connection) -> int:
         cleared = _clear_lost_picks(conn, task_id)
         _settle_named_places(conn, task_id)
+        return cleared
+
+    cleared = io.write_item(settle)
 
     suggest = bool(context.context.get("suggest"))
     with io.read() as conn:
@@ -521,7 +523,8 @@ def shortlist_scope(
         "attempts": attempts,
         "usage": usage,
     }
-    with io.write() as conn:
+
+    def propose(conn: Connection) -> list[Any]:
         _check_unchanged(
             conn,
             task_id=task_id,
@@ -579,6 +582,9 @@ def shortlist_scope(
                 "run_id": str(run_id),
             },
         )
+        return current
+
+    current = io.write_item(propose)
     # The runner writes ``component`` into the ``component.completed`` payload
     # itself (and logs it as a keyword), so the summary must not carry it.
     summary = {

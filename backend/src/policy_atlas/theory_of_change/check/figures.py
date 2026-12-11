@@ -29,7 +29,7 @@ from policy_atlas.core.schema import (
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.extract.quote_verify import _apply_bounds, _parse_numeric
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.figures_prompt import (
@@ -197,7 +197,6 @@ class _Job:
     document: Document
 
 
-@short_transactions
 def toc_figures_scope(
     target: Connection | StepIO,
     *,

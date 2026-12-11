@@ -53,7 +53,7 @@ from policy_atlas.evidence_search.sourcing.search_live import crossref_abstracts
 from policy_atlas.evidence_search.sourcing.search_loop import RCT_CLAUSE, SR_CLAUSE
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
     TOC_FIND_MORE_PER_LINK,
@@ -312,7 +312,8 @@ def _fill_abstracts(
         out[link_id] = filled
     if not stored:
         return out
-    with io.write() as conn:
+
+    def save_abstracts(conn: Connection) -> None:
         for snapshot_id, text in stored.items():
             conn.execute(
                 source_snapshot.update()
@@ -323,10 +324,11 @@ def _fill_abstracts(
                     )
                 )
             )
+
+    io.write_item(save_abstracts)
     return out
 
 
-@short_transactions
 def toc_select_scope(
     target: Connection | StepIO,
     *,
@@ -549,7 +551,7 @@ def toc_select_scope(
         scope_id=context.scope_id, intent=context.intent, context=context.context
     )
     # The picks and the screen rows they decide are saved together.
-    with io.write() as conn:
+    def save_picks(conn: Connection) -> tuple[dict[str, Any], dict[str, Any]]:
         if only is None or per_link:
             earlier = (
                 _walk_picks(conn, task_id=task_id, walk_id=walk_id) if only is not None else {}
@@ -583,6 +585,9 @@ def toc_select_scope(
             status="not_relevant",
             reason=NOT_SELECTED_REASON,
         )
+        return kept, dropped
+
+    kept, dropped = io.write_item(save_picks)
     return {
         "screened": kept["screened"] + dropped["screened"],
         "relevant": kept["relevant"],
@@ -803,7 +808,6 @@ def links_without_search(conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.
     return [key for key in keys if key not in searched]
 
 
-@short_transactions
 def toc_search_new_scope(
     target: Connection | StepIO,
     *,

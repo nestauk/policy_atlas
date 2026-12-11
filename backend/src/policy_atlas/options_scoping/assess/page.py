@@ -80,7 +80,7 @@ from policy_atlas.options_scoping.reads.write import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -311,7 +311,6 @@ def _set_page(
     )
 
 
-@short_transactions
 def page_write_scope(
     target: Connection | StepIO,
     *,

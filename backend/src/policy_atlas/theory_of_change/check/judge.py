@@ -37,7 +37,12 @@ from policy_atlas.evidence_search.corpus.ranking import (
 )
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import (
+    ItemWrite,
+    StepIO,
+    as_step_io,
+    item_writes,
+)
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
     TOC_LINKS_KEY,
@@ -142,7 +147,6 @@ def neighbour_lines(graph: Graph, key: str) -> str:
     )
 
 
-@short_transactions
 def toc_judge_scope(
     target: Connection | StepIO,
     *,
@@ -285,7 +289,7 @@ def toc_judge_scope(
         study_links=set(context.context.get(TOC_STUDIES_KEY) or {}),
         carried=carried,
         usage=usage,
-        connect=connect if connect is not None else io.write,
+        write_item=item_writes(connect) if connect is not None else io.write_item,
     )
     # A link's rows go in once its last call is back.
     waiting = Counter(job.link_key for job in jobs if job.link_key != PROGRAMME_KEY)
@@ -469,7 +473,7 @@ class _LinkWriter:
     study_links: set[str]
     carried: dict[tuple[str, uuid.UUID], dict[str, Any]]
     usage: UsageAccumulator
-    connect: ConnectFactory
+    write_item: ItemWrite
     #: The step's change log: the links' before-states, recorded once at the end.
     log: store.ChangeLog = field(default_factory=store.ChangeLog)
     written: set[str] = field(default_factory=set)
@@ -494,19 +498,26 @@ class _LinkWriter:
             row = self._row(job, response)
             values.append(row)
             self.test_them += int(row["support"] != "not_about")
-        with self.connect() as conn:
+        def save(conn: Connection) -> store.ChangeLog:
+            # A log of this try's own: a second try does not record the link twice.
+            link_log = store.ChangeLog()
             for row in values:
                 store.insert(conn, store.ChangeLog(), toc_item_evidence, row)
             if not self.find_more:
                 link_row = self.rows.links[key]
                 store.update(
                     conn,
-                    self.log,
+                    link_log,
                     toc_link,
                     link_row.link_id,
                     observed_revision=link_row.revision,
                     values={"counted_hash": self.hashes[key], "kept_hash": None, "kept_by": None},
                 )
+            return link_log
+
+        link_log = self.write_item(save)
+        self.log.before.extend(link_log.before)
+        self.log.skipped.extend(link_log.skipped)
         self.stored += len(values)
         self.written.add(key)
 
@@ -637,7 +648,6 @@ def _written_by_this_step(
     return out
 
 
-@short_transactions
 def toc_search_again_scope(
     target: Connection | StepIO,
     *,

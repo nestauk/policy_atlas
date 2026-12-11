@@ -9,7 +9,8 @@ since, the check finds no row, the transaction rolls back and
 
 The worker sets the fence for the thread that runs the walk
 (:func:`holding`); code that writes for a walk opens its transaction with
-:func:`fenced_begin` or :func:`fenced_write`. With no fence set (a test, the
+:func:`fenced_write` (or, for a write it may lose, :func:`fenced_begin`).
+With no fence set (a test, the
 command line, a walk not run by a worker) they behave like ``engine.begin()``.
 """
 
@@ -22,18 +23,16 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 import structlog
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError, OperationalError
 
-from policy_atlas.core import events
-
 log = structlog.get_logger()
 
-#: How long a write the run cannot do without (a step's end, the run's end)
-#: keeps trying while the database cannot be reached. Set from
+#: How long a walk's write keeps trying while the database cannot be reached. Set from
 #: ``STEP_END_WRITE_WAIT_SECONDS`` when the process starts.
 _write_wait_s = 900.0
 #: The longest pause between two tries while the database cannot be reached.
@@ -130,8 +129,9 @@ def check(conn: Connection, fence: Fence | None = None) -> None:
 def fenced_begin(engine: Engine) -> Iterator[Connection]:
     """Open a write transaction for a walk whose last statement is the fence check.
 
-    The one way a walk opens a transaction that writes its own rows or appends
-    its events. A lost fence rolls the whole transaction back.
+    Tried once: for a write the walk can do without (a timing or progress
+    event). A write the walk needs goes through :func:`fenced_write`. A lost
+    fence rolls the whole transaction back.
 
     Args:
         engine: The database engine.
@@ -147,20 +147,73 @@ def fenced_begin(engine: Engine) -> Iterator[Connection]:
         check(conn)
 
 
-def connection_lost(exc: BaseException) -> bool:
-    """Whether a database error means the database could not be reached."""
-    return isinstance(exc, OperationalError) or (
-        isinstance(exc, DBAPIError) and exc.connection_invalidated
-    )
+#: SQLSTATEs of a transaction the database ended to break a conflict between
+#: two writers: a deadlock (40P01) or a serialisation failure (40001).
+_CONFLICT_STATES = frozenset({"40P01", "40001"})
+#: SQLSTATE of a statement that waited for a lock longer than ``lock_timeout``.
+_LOCK_TIMEOUT_STATE = "55P03"
+#: SQLSTATEs that say the server is out of reach for now: shutting down
+#: (57P01, 57P02), starting or in recovery (57P03), out of connections
+#: (53300), or it closed a session left idle in a transaction (25P03).
+#: Every connection error (class 08) counts too.
+_UNREACHABLE_STATES = frozenset({"57P01", "57P02", "57P03", "53300", "25P03"})
+
+#: Tries of a write that loses a conflict (it runs again almost at once).
+CONFLICT_TRIES = 5
+#: Tries of a write whose statement waited ``lock_timeout`` (60 s for a walk) for a lock.
+LOCK_TIMEOUT_TRIES = 3
+#: The longest random pause, in seconds, before the second try after a
+#: conflict or a lock time-out; each later try may wait this much longer again.
+CONFLICT_RETRY_WAIT_S = 0.2
+
+#: What a database error means for a write that can be run again:
+#: ``conflict`` (another writer won: try again at once), ``lock_timeout`` (a
+#: lock was held too long: try again a few times), ``unreachable`` (wait for
+#: the database, then try again) or ``other`` (a fault: raise).
+ErrorKind = Literal["conflict", "lock_timeout", "unreachable", "other"]
+_TRIES: dict[ErrorKind, int] = {"conflict": CONFLICT_TRIES, "lock_timeout": LOCK_TIMEOUT_TRIES}
+
+
+def classify(exc: BaseException) -> ErrorKind:
+    """Sort a database error into what a write that can be run again should do about it.
+
+    Postgres names most errors with a five-character code (SQLSTATE); this
+    reads that code first. The psycopg driver files a deadlock, a
+    serialisation failure and a lock time-out under the same class as a lost
+    connection (``OperationalError``), so the class alone cannot tell them
+    apart. Only an error with no code (the connection broke before the server
+    could answer) is judged by its class.
+
+    Args:
+        exc: The error a write raised.
+
+    Returns:
+        The error's kind (see :data:`ErrorKind`).
+    """
+    if not isinstance(exc, DBAPIError):
+        return "other"
+    state = getattr(exc.orig, "sqlstate", None)
+    if state in _CONFLICT_STATES:
+        return "conflict"
+    if state == _LOCK_TIMEOUT_STATE:
+        return "lock_timeout"
+    if exc.connection_invalidated or state in _UNREACHABLE_STATES:
+        return "unreachable"
+    if state is None:
+        return "unreachable" if isinstance(exc, OperationalError) else "other"
+    return "unreachable" if state.startswith("08") else "other"
 
 
 def fenced_write[T](engine: Engine, write: Callable[[Connection], T], *, name: str) -> T:
-    """Run one fenced write transaction that must not be lost to a passing failure.
+    """Run one fenced write transaction, tried again after a passing database failure.
 
-    While the database cannot be reached the write waits and tries again,
-    for up to ``STEP_END_WRITE_WAIT_SECONDS``; then it raises and the step
-    fails in the normal way. Other database errors are tried as
-    :func:`policy_atlas.core.events.retry_transaction` tries them.
+    ``write`` must be safe to run more than once: every value it writes is
+    worked out before it, and it changes no Python state a second run would
+    change again. What happens after an error depends on its kind
+    (:func:`classify`): a conflict is tried again at once, a lock time-out a
+    few times, and while the database cannot be reached the write waits and
+    tries again for up to ``STEP_END_WRITE_WAIT_SECONDS``. Any other error is
+    raised at once.
 
     Args:
         engine: The database engine.
@@ -172,23 +225,21 @@ def fenced_write[T](engine: Engine, write: Callable[[Connection], T], *, name: s
 
     Raises:
         FenceLost: Another worker holds the run.
-        DBAPIError: The database still failed after the wait or the tries.
+        DBAPIError: Another kind of error, or the tries or the wait ran out.
     """
 
     def attempt() -> T:
         with fenced_begin(engine) as conn:
             return write(conn)
 
-    return wait_while_unreachable(attempt, name=name)
+    return retry_write(attempt, name=name)
 
 
-def wait_while_unreachable[T](write: Callable[[], T], *, name: str) -> T:
-    """Run a whole write transaction; wait and try again while the database is out of reach.
+def retry_write[T](write: Callable[[], T], *, name: str) -> T:
+    """Run a whole write transaction, tried again as :func:`fenced_write` tries it.
 
-    ``write`` opens and commits its own transaction. While the database cannot
-    be reached it is tried again for up to ``STEP_END_WRITE_WAIT_SECONDS``;
-    other database errors are tried as
-    :func:`policy_atlas.core.events.retry_transaction` tries them.
+    For a write whose transaction is opened by ``write`` itself (it opens,
+    writes and commits one transaction each time it is called).
 
     Args:
         write: Opens, writes and commits one transaction.
@@ -198,19 +249,23 @@ def wait_while_unreachable[T](write: Callable[[], T], *, name: str) -> T:
         What ``write`` returned.
 
     Raises:
-        DBAPIError: The database still failed after the wait or the tries.
+        DBAPIError: Another kind of error, or the tries or the wait ran out.
     """
     started = _clock()
+    tries: dict[ErrorKind, int] = {}
     while True:
         try:
-            return events.retry_transaction(write, name=name, retry=_not_unreachable)
+            return write()
         except DBAPIError as exc:
-            if not connection_lost(exc) or _clock() - started >= _write_wait_s:
+            kind = classify(exc)
+            tries[kind] = tries.get(kind, 0) + 1
+            if kind == "unreachable":
+                if _clock() - started >= _write_wait_s:
+                    raise
+                log.warning("run.write_waiting", write=name, error=type(exc).__name__)
+                _sleep(random.uniform(0.5, CONNECTION_RETRY_WAIT_S))
+                continue
+            if kind == "other" or tries[kind] >= _TRIES[kind]:
                 raise
-            log.warning("run.write_waiting", write=name, error=type(exc).__name__)
-            _sleep(random.uniform(0.5, CONNECTION_RETRY_WAIT_S))
-
-
-def _not_unreachable(exc: DBAPIError) -> bool:
-    """Leave a lost connection to :func:`fenced_write`'s own wait."""
-    return not connection_lost(exc)
+            log.warning("run.write_retried", write=name, kind=kind, attempt=tries[kind])
+            _sleep(random.uniform(0.0, CONFLICT_RETRY_WAIT_S * tries[kind]))

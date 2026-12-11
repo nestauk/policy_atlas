@@ -25,8 +25,9 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api import assessment_start
 from policy_atlas.api.assessment_start import follow_on_assessment
-from policy_atlas.api.continuation import mark_interrupted_best_effort
+from policy_atlas.api.continuation import end_walk_tree
 from policy_atlas.api.deps import get_runner_backends
+from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events, limits
 from policy_atlas.core.schema import (
     artefact,
@@ -194,16 +195,17 @@ def _failing_for(engine: Engine, failing: uuid.UUID) -> Callable[..., dict[str, 
     """An ``option_map`` that fails for one option and runs as built for the rest."""
     original, _ = harness._SCOPING_STEPS["option_map"]
 
-    def step(conn: Any, **kwargs: Any) -> dict[str, Any]:
-        row = conn.execute(
-            select(option_assessment.c.option_id).where(
-                option_assessment.c.option_assessment_id
-                == uuid.UUID(kwargs["context"].context[OPTION_ASSESSMENT_KEY])
-            )
-        ).scalar_one()
+    def step(io: Any, **kwargs: Any) -> dict[str, Any]:
+        with io.read() as conn:
+            row = conn.execute(
+                select(option_assessment.c.option_id).where(
+                    option_assessment.c.option_assessment_id
+                    == uuid.UUID(kwargs["context"].context[OPTION_ASSESSMENT_KEY])
+                )
+            ).scalar_one()
         if row == failing:
             raise RuntimeError("the map could not be drawn")
-        return original(conn, **kwargs)
+        return original(io, **kwargs)
 
     return step
 
@@ -899,7 +901,15 @@ def test_an_interrupted_option_walk_fails_its_own_row_only(
         sibling = _seed_assessment(engine, built, mentoring, state="reading")
         walk = _seed_option_walk(engine, built, own, parent_status="running")
 
-        mark_interrupted_best_effort(engine, task_id=built.task_id, capability_run_id=walk)
+        with engine.begin() as conn:
+            task_lock(conn, built.task_id)
+            end_walk_tree(
+                conn,
+                task_id=built.task_id,
+                root_id=walk,
+                status="interrupted",
+                children=False,
+            )
 
         states = {row.option_assessment_id: row.state for row in _rows(engine, built.task_id)}
         assert states == {own: "failed", sibling: "reading"}

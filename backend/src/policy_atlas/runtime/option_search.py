@@ -58,6 +58,7 @@ from sqlalchemy import Integer, cast, func, select, update
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
+from policy_atlas.api import run_end
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import events, limits, tracing
 from policy_atlas.core.liveness import tick_hub
@@ -508,29 +509,16 @@ def _end_child(
     """
 
     def end(conn: Connection) -> bool:
-        changed = conn.execute(
-            update(capability_run)
-            .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.capability_run_id == child_id)
-            .where(capability_run.c.status.in_(("queued", "running", "paused")))
-            .values(
-                status=status,
-                ended_at=datetime.now(UTC),
-                **({"stop_reason": stops.CANCEL} if stop else {}),
-            )
-        ).rowcount
-        if changed:
-            event_type = "run.interrupted" if status == "interrupted" else "run.finished"
-            payload: dict[str, Any] = {"capability_run_id": str(child_id)}
-            if event_type == "run.finished":
-                payload["status"] = status
-            events.append(
-                conn, task_id=task_id, run_id=None, event_type=event_type, payload=payload
-            )
-        return bool(changed)
+        # A parent that cuts a child off fails its assessment with its own reason.
+        return run_end.end_run(
+            conn,
+            task_id=task_id,
+            walk_id=child_id,
+            status=status,
+            stop=stop,
+            assessment_reason=None,
+        )
 
-    # Tried again after a deadlock: this write takes the child's row, then an
-    # event number; the child's own step end takes them in the other order.
     return fencing.fenced_write(engine, end, name="child.ended")
 
 
@@ -1046,6 +1034,8 @@ def join_option_searches(
             soon as they are marked ``interrupted``.
         on_end: Called inside the transaction that writes the stage's
             completion, with the counts (the parent stores its state there).
+            That transaction runs again after a passing database failure, so
+            ``on_end`` must be safe to run twice.
 
     Returns:
         The counts.
@@ -1104,7 +1094,8 @@ def join_option_searches(
         failed=len(child_ids) - finished,
         interrupted=tuple(interrupted),
     )
-    with fencing.fenced_begin(engine) as conn:
+
+    def end(conn: Connection) -> None:
         events.append(
             conn,
             task_id=task_id,
@@ -1123,6 +1114,8 @@ def join_option_searches(
         )
         if on_end is not None:
             on_end(conn, outcome)
+
+    fencing.fenced_write(engine, end, name="join.ended")
     log.info(
         "option_search.joined",
         task_id=str(task_id),

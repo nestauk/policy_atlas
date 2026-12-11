@@ -21,7 +21,7 @@ from typing import Any
 import structlog
 from sqlalchemy import Text, cast, event, func, select
 from sqlalchemy.engine import Connection, Engine
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api import analytics
 from policy_atlas.core import metrics
@@ -41,11 +41,6 @@ APPEND_ATTEMPTS = 32
 #: again after a collision. Random, so writers that collided do not read and
 #: collide again in step.
 APPEND_RETRY_WAIT_S = 0.05
-#: Times a whole write transaction is tried by :func:`retry_transaction`.
-TRANSACTION_ATTEMPTS = 5
-#: The longest random wait, in seconds, before the second try of a whole
-#: transaction; each later try may wait up to this much longer again.
-TRANSACTION_RETRY_WAIT_S = 0.5
 
 #: The Postgres channel every event notice is sent on.
 NOTIFY_CHANNEL = "policy_atlas_events"
@@ -276,49 +271,6 @@ def _with_notice(insert: Any, event_type: str) -> Any:
         fields += ["user_id", owner]
     notice = cast(func.json_build_object(*fields), Text)
     return select(func.pg_notify(NOTIFY_CHANNEL, notice)).select_from(appended)
-
-
-def retry_transaction[T](
-    write: Callable[[], T],
-    *,
-    name: str,
-    retry: Callable[[DBAPIError], bool] | None = None,
-) -> T:
-    """Run a whole write transaction, trying it again after a database error.
-
-    For a write that must not be lost to a passing failure, such as the end of
-    a run: an event number that stayed taken through every append retry, or a
-    dropped connection. ``write`` opens and commits its own transaction, so a
-    failed try leaves nothing behind. Each try after the first waits a random
-    time that grows with the try number.
-
-    Args:
-        write: Opens, writes and commits one transaction.
-        name: What is written, for the log line.
-        retry: Which database errors are worth another try; ``None`` tries
-            every one. An error it refuses is raised at once.
-
-    Returns:
-        What ``write`` returned.
-
-    Raises:
-        DBAPIError: The last try's database error, after
-            :data:`TRANSACTION_ATTEMPTS` tries.
-    """
-    for attempt in range(1, TRANSACTION_ATTEMPTS + 1):
-        try:
-            return write()
-        except DBAPIError as exc:
-            if attempt == TRANSACTION_ATTEMPTS or (retry is not None and not retry(exc)):
-                raise
-            log.warning(
-                "event_log.transaction_retried",
-                write=name,
-                attempt=attempt,
-                error=type(exc).__name__,
-            )
-            _sleep(random.uniform(0.0, TRANSACTION_RETRY_WAIT_S * attempt))
-    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def read(

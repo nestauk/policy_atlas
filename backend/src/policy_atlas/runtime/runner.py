@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextvars
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from policy_atlas.api import run_end
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.core import events, metrics, otel, tracing
@@ -105,7 +106,6 @@ from policy_atlas.runtime.capability_registry import (
     spec_for,
 )
 from policy_atlas.runtime.continuation_state import ContinuationState, ResumeDecision
-from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
 from policy_atlas.runtime.harness import HarnessResult, run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
@@ -113,7 +113,6 @@ from policy_atlas.runtime.scoping_plan import (
     ASSESSMENT_PURPOSE,
     BASELINE_GATE_STEP,
     LONGLIST_PURPOSE,
-    TARGETED_PURPOSE,
     ScopingPlan,
 )
 from policy_atlas.runtime.steering import (
@@ -1179,7 +1178,11 @@ def _run_plan_impl(
     def join_ended(
         join: str, conn: Connection, *, stage: str | None = None, reason: str | None = None
     ) -> None:
-        """Inside a join's end transaction: count its failed children in, store the state."""
+        """Inside a join's end transaction: count its failed children in, store the state.
+
+        The transaction runs again after a passing database failure, so each
+        change here can be made twice and still counts once.
+        """
         nonlocal option_searches_joined, options_assessed, toc_joined, toc_new_joined
         nonlocal toc_retry_joined
         if join == "option_searches":
@@ -1193,17 +1196,17 @@ def _run_plan_impl(
         else:
             toc_retry_joined = True
         if stage is not None and reason is not None:
-            step_outcomes.append(
-                RunStepOutcome(
-                    component=stage,
-                    run_id=None,
-                    status="skipped",
-                    wall_clock_s=None,
-                    skipped=True,
-                    reason=reason,
-                )
+            skipped = RunStepOutcome(
+                component=stage,
+                run_id=None,
+                status="skipped",
+                wall_clock_s=None,
+                skipped=True,
+                reason=reason,
             )
-            flagged_events.append({"component": stage, "status": "skipped", "reason": reason})
+            if not step_outcomes or step_outcomes[-1] != skipped:
+                step_outcomes.append(skipped)
+                flagged_events.append({"component": stage, "status": "skipped", "reason": reason})
         step_io.store_walk_state(conn, capability_run_id=capability_run_id, walk=walk_state())
 
     def toc_plan_row() -> dict[str, Any]:
@@ -1929,21 +1932,34 @@ def _run_plan_impl(
         if finished is not None:
             return finished
 
-    summary_status: RunPlanStatus = (
-        "degraded"
-        if any(outcome.status in {"failed", "skipped"} for outcome in step_outcomes)
-        or any(flag.get("status") == "degraded" for flag in flagged_events)
-        else "succeeded"
-    )
     return _finish_run(
         engine,
         step_outcomes,
         flagged_events,
-        status=summary_status,
+        status=walk_end_status(step_outcomes, flagged_events),
         capability_run_id=capability_run_id,
         task_id=task_id,
         follow_on=steering_state.follow_on,
     )
+
+
+def walk_end_status(
+    outcomes: Sequence[RunStepOutcome], flagged_events: Sequence[Mapping[str, Any]]
+) -> RunPlanStatus:
+    """The status of a walk that ran out of steps.
+
+    Args:
+        outcomes: Its step outcomes.
+        flagged_events: Its flags.
+
+    Returns:
+        ``degraded`` when a step failed or was skipped, or a flag says so; else ``succeeded``.
+    """
+    if any(outcome.status in {"failed", "skipped"} for outcome in outcomes) or any(
+        flag.get("status") == "degraded" for flag in flagged_events
+    ):
+        return "degraded"
+    return "succeeded"
 
 
 def run_plan(
@@ -6169,121 +6185,54 @@ def _finish_run(
         # for, before the walk itself. After a join, a no-op.
         # A theory-of-change check walk's item searches end the same way.
         option_search.abandon_children(engine, task_id=task_id, parent_id=capability_run_id)
-    def write_end() -> None:
-        with fencing.fenced_begin(engine) as conn:
-            # A run's end is work on the task. First in the
-            # transaction, before the walk row is locked: the API takes the task
-            # row before run rows, and one order means no deadlock. Only a walk
-            # the user started: an option search ends inside its parent's run.
-            if walk_scope is not None and walk_scope.parent_capability_run_id is None:
-                touch_task(conn, task_id)
-            ended_at = datetime.now(UTC)
-            walk = conn.execute(
-                select(
-                    capability_run.c.parent_capability_run_id,
-                    capability_run.c.status,
-                    evidence_scope.c.purpose,
-                )
-                .select_from(
-                    capability_run.outerjoin(
-                        evidence_scope,
-                        (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
-                        & (evidence_scope.c.task_id == capability_run.c.task_id),
-                    )
-                )
-                .where(capability_run.c.capability_run_id == capability_run_id)
-                .where(capability_run.c.task_id == task_id)
-                # Locked: the join's ``_end_child`` updates only an active row, so
-                # the two can never both write a terminal status.
-                .with_for_update(of=capability_run)
-            ).one_or_none()
-            is_child = walk is not None and walk.parent_capability_run_id is not None
-            # The verb *add*'s option search has no parent by design
-            # but is still an option search: the thread the user is watching
-            # is the longlist's, and its end must not close it either (P3).
-            is_option_search = walk is not None and walk.purpose == TARGETED_PURPOSE
-            cut_off = (
-                (is_child or is_option_search)
-                and walk is not None
-                and walk.status not in ("queued", "running", "paused")
+    is_child = walk_scope is not None and walk_scope.parent_capability_run_id is not None
+    hook = _walk_end_hook.get()
+
+    def follow(conn: Connection) -> None:
+        # What follows the walk commits with its end, or neither does.
+        if hook is not None:
+            hook(
+                conn,
+                WalkEnd(
+                    task_id=task_id,
+                    capability_run_id=capability_run_id,
+                    status=status,
+                    follow_on=follow_on,
+                ),
             )
-            if cut_off:
-                # The parent's join (or its end) cut this option search off and
-                # counted it failed; its late finish keeps that
-                # record and appends no second terminal event.
-                log.info(
-                    "runner.child_finished_after_interrupt",
-                    capability_run_id=str(capability_run_id),
-                    status=status,
-                )
-            else:
-                conn.execute(
-                    capability_run.update()
-                    .where(capability_run.c.capability_run_id == capability_run_id)
-                    .where(capability_run.c.task_id == task_id)
-                    .values(status=status, ended_at=ended_at)
-                )
-                finished: dict[str, Any] = {
-                    "capability_run_id": str(capability_run_id),
-                    "status": status,
-                }
-                if purpose == TOC_PURPOSE and not is_child:
-                    # The run-level cost line: tokens per step, US dollars.
-                    finished["cost"] = walk_cost(conn, task_id=task_id, walk_id=capability_run_id)
-                    log.info(
-                        "toc_check.cost",
-                        capability_run_id=str(capability_run_id),
-                        **finished["cost"],
-                    )
-                events.append(
-                    conn,
-                    task_id=task_id,
-                    run_id=None,
-                    event_type="run.finished",
-                    payload=finished,
-                )
-            # A completed run closes its task_agent conversation atomically with the
-            # terminal status + run.finished event (029 strand 2): a crash can
-            # never leave a succeeded run with an active task_agent conversation.
-            # A child walk never does (P3): the thread the user is
-            # watching belongs to its parent. Nor does any option search.
-            # Nor does a theory-of-change walk: the thread stays open
-            # through the check and after it.
-            if purpose == ASSESSMENT_PURPOSE and walk_scope is not None and not cut_off:
-                # An assessment the walk leaves on its way ends ``failed``, with why.
-                # A walk cut off by its parent leaves that to the parent, which
-                # gives the reason it was cut.
-                assessment.end_assessment_walk(
-                    conn,
-                    task_id=task_id,
-                    scope_context=walk_scope.context,
-                    status=status,
-                    outcomes=outcomes,
-                )
-            if (
-                status in ("succeeded", "degraded")
-                and not is_child
-                and not is_option_search
-                and purpose != TOC_PURPOSE
-            ):
-                close_task_agent_conversation(conn, task_id=task_id, closed_at=ended_at)
-            hook = _walk_end_hook.get()
-            if hook is not None and walk is not None and not is_child and not cut_off:
-                # What follows the walk commits with its end, or neither does.
-                hook(
-                    conn,
-                    WalkEnd(
-                        task_id=task_id,
-                        capability_run_id=capability_run_id,
-                        status=status,
-                        follow_on=follow_on,
-                    ),
-                )
+
+    def write_end(conn: Connection) -> None:
+        cost: dict[str, Any] = {}
+        if purpose == TOC_PURPOSE and not is_child:
+            # The run-level cost line: tokens per step, US dollars.
+            cost["cost"] = walk_cost(conn, task_id=task_id, walk_id=capability_run_id)
+        ended = run_end.end_run(
+            conn,
+            task_id=task_id,
+            walk_id=capability_run_id,
+            status=status,
+            payload=cost,
+            assessment_reason=(
+                assessment.end_reason(walk_scope.context or {}, status=status, outcomes=outcomes)
+                if walk_scope is not None
+                else None
+            ),
+            follow_on=follow if hook is not None and not is_child else None,
+        )
+        if ended and cost:
+            log.info("toc_check.cost", capability_run_id=str(capability_run_id), **cost["cost"])
+        if not ended:
+            # The parent's join (or its end) cut this walk off and counted it
+            # failed; its late finish keeps that record.
+            log.info(
+                "runner.child_finished_after_interrupt",
+                capability_run_id=str(capability_run_id),
+                status=status,
+            )
 
     # The run's end must not be lost to a passing database error: the walk
     # would stay ``running`` with nothing left to finish it.
-    fencing.wait_while_unreachable(write_end, name="run.finished")
-    tick_hub.end_run(task_id, capability_run_id)
+    fencing.fenced_write(engine, write_end, name="run.finished")
     collation = render_collation(flagged_events)
     log.info("runner.collation", render=collation)
     _log_run_summary(outcomes, status=status)
@@ -6797,53 +6746,49 @@ def _step_attempt(
                     **reference_kwargs,
                 )
             )
-            try:
-                harness_outcome = run_harness(
-                    io,
-                    config=config,
-                    task_id=task_id,
-                    run_id=run_id,
-                    provider=StubEchoProvider(),
-                    embedding_backend=backends.embedding,
-                    theme_grouping_backend=backends.theme_grouping,
-                    screening_backend=backends.screening,
-                    classification_backend=backends.classification,
-                    ranking_backend=backends.ranking,
-                    extraction_backend=backends.extraction,
-                    finding_vetter_backend=backends.finding_vetter,
-                    icf_extraction_backend=backends.icf_extraction,
-                    icf_finding_vetter_backend=backends.icf_finding_vetter,
-                    interventions_backend=backends.interventions,
-                    group_clustering_backend=backends.group_clustering,
-                    synthesis_backend=backends.synthesis,
-                    grounding_judge_backend=backends.grounding_judge,
-                    suggest_backend=backends.suggest,
-                    longlist_backend=backends.longlist,
-                    reads_backend=backends.reads,
-                    toc_backend=backends.toc,
-                    search_backends=backends.search_backends,
-                    search_generation_backend=backends.search_generation,
-                    document_fetcher=ingest_backends.document_fetcher,
-                    ingest_queue=ingest_backends.queue,
-                    # Each item a step saves on a transaction of its own is
-                    # fenced: a worker that lost the run saves nothing more.
-                    ingest_connect=step_io.fenced_connect(
-                        ingest_backends.connect
-                        if ingest_backends.connect is not None
-                        else engine.begin
-                    ),
-                    progress_emitter=(
-                        ProgressEmitter(engine, task_id=task_id, run_id=run_id)
-                        # The ToC report streams to the page too.
-                        if registry_component in ("synthesise", "toc_report")
-                        else None
-                    ),
-                    stage=stamped,
-                    step_end=step_end,
-                )
-            except BaseException:
-                io.abandon()  # a stand-in harness may leave the long transaction open
-                raise
+            harness_outcome = run_harness(
+                io,
+                config=config,
+                task_id=task_id,
+                run_id=run_id,
+                provider=StubEchoProvider(),
+                embedding_backend=backends.embedding,
+                theme_grouping_backend=backends.theme_grouping,
+                screening_backend=backends.screening,
+                classification_backend=backends.classification,
+                ranking_backend=backends.ranking,
+                extraction_backend=backends.extraction,
+                finding_vetter_backend=backends.finding_vetter,
+                icf_extraction_backend=backends.icf_extraction,
+                icf_finding_vetter_backend=backends.icf_finding_vetter,
+                interventions_backend=backends.interventions,
+                group_clustering_backend=backends.group_clustering,
+                synthesis_backend=backends.synthesis,
+                grounding_judge_backend=backends.grounding_judge,
+                suggest_backend=backends.suggest,
+                longlist_backend=backends.longlist,
+                reads_backend=backends.reads,
+                toc_backend=backends.toc,
+                search_backends=backends.search_backends,
+                search_generation_backend=backends.search_generation,
+                document_fetcher=ingest_backends.document_fetcher,
+                ingest_queue=ingest_backends.queue,
+                # Each item a step saves on a transaction of its own is
+                # fenced: a worker that lost the run saves nothing more.
+                ingest_connect=step_io.fenced_connect(
+                    ingest_backends.connect
+                    if ingest_backends.connect is not None
+                    else engine.begin
+                ),
+                progress_emitter=(
+                    ProgressEmitter(engine, task_id=task_id, run_id=run_id)
+                    # The ToC report streams to the page too.
+                    if registry_component in ("synthesise", "toc_report")
+                    else None
+                ),
+                stage=stamped,
+                step_end=step_end,
+            )
             summary = harness_outcome.get("summary")
             component_summary = summary if isinstance(summary, dict) else None
             if component_summary is not None and not harness_outcome.get("error"):
@@ -7117,9 +7062,10 @@ def _record_failure_backstop(
     the walk handles it as any other failed step.
     """
     try:
-        fencing.wait_while_unreachable(
-            lambda: _write_failure_backstop(
-                engine,
+        fencing.fenced_write(
+            engine,
+            lambda conn: _write_failure_backstop(
+                conn,
                 task_id=task_id,
                 run_id=run_id,
                 registry_component=registry_component,
@@ -7140,7 +7086,7 @@ def _record_failure_backstop(
 
 
 def _write_failure_backstop(
-    engine: Engine,
+    conn: Connection,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -7155,110 +7101,109 @@ def _write_failure_backstop(
     wall_clock_s: float = 0.0,
     throttled: bool = False,
 ) -> None:
-    with fencing.fenced_begin(engine) as conn:
-        run_row = conn.execute(
-            select(runs.c.status, runs.c.ended_at)
-            .where(runs.c.task_id == task_id)
-            .where(runs.c.run_id == run_id)
-        ).one_or_none()
-        if run_row is None:
-            # The step failed before its attempt row was written: write it
-            # now, so the failure events have an attempt to belong to.
-            now = datetime.now(UTC)
-            conn.execute(
-                runs.insert().values(
-                    run_id=run_id,
-                    task_id=task_id,
-                    status="failed",
-                    started_at=now,
-                    ended_at=now,
-                    capability_run_id=capability_run_id,
-                    component=component,
-                    slot=slot,
-                )
-            )
-            run_row = conn.execute(
-                select(runs.c.status, runs.c.ended_at).where(runs.c.run_id == run_id)
-            ).one()
-        component_failed_exists = (
-            conn.execute(
-                select(event_log.c.event_id)
-                .where(event_log.c.task_id == task_id)
-                .where(event_log.c.run_id == run_id)
-                .where(event_log.c.event_type == "component.failed")
-                .limit(1)
-            ).first()
-            is not None
-        )
-        if not component_failed_exists:
-            events.append(
-                conn,
-                task_id=task_id,
+    run_row = conn.execute(
+        select(runs.c.status, runs.c.ended_at)
+        .where(runs.c.task_id == task_id)
+        .where(runs.c.run_id == run_id)
+    ).one_or_none()
+    if run_row is None:
+        # The step failed before its attempt row was written: write it
+        # now, so the failure events have an attempt to belong to.
+        now = datetime.now(UTC)
+        conn.execute(
+            runs.insert().values(
                 run_id=run_id,
-                event_type="component.failed",
-                payload={"component": registry_component, "error": error, **(stamp or {})},
-            )
-
-        run_failed_exists = (
-            conn.execute(
-                select(event_log.c.event_id)
-                .where(event_log.c.task_id == task_id)
-                .where(event_log.c.run_id == run_id)
-                .where(event_log.c.event_type == "run.failed")
-                .limit(1)
-            ).first()
-            is not None
-        )
-        if not run_failed_exists and run_row.status != "succeeded":
-            events.append(
-                conn,
                 task_id=task_id,
-                run_id=run_id,
-                event_type="run.failed",
-                payload={"error": error},
-            )
-
-        if run_row.status not in TERMINAL_RUN_STATUSES:
-            now = datetime.now(UTC)
-            conn.execute(
-                runs.update()
-                .where(runs.c.task_id == task_id)
-                .where(runs.c.run_id == run_id)
-                .values(status="failed", ended_at=now)
-            )
-        elif run_row.status == "failed" and run_row.ended_at is None:
-            now = datetime.now(UTC)
-            conn.execute(
-                runs.update()
-                .where(runs.c.task_id == task_id)
-                .where(runs.c.run_id == run_id)
-                .values(ended_at=now)
-            )
-        if component is not None and run_row.status != "succeeded":
-            walk = None
-            if end_state is not None:
-                entries = events.read_for_run(conn, task_id, run_id)
-                walk = end_state(
-                    _AttemptOutcome(
-                        run_id=run_id,
-                        status="failed",
-                        wall_clock_s=wall_clock_s,
-                        headline_counts=_headline_counts(
-                            entries, registry_component, run_id=run_id
-                        ),
-                        error=error,
-                        throttled=throttled,
-                    ),
-                    closes_slot,
-                )
-            step_io.store_step_end(
-                conn,
+                status="failed",
+                started_at=now,
+                ended_at=now,
                 capability_run_id=capability_run_id,
                 component=component,
                 slot=slot,
-                closes_slot=closes_slot,
-                walk=walk,
             )
+        )
+        run_row = conn.execute(
+            select(runs.c.status, runs.c.ended_at).where(runs.c.run_id == run_id)
+        ).one()
+    component_failed_exists = (
+        conn.execute(
+            select(event_log.c.event_id)
+            .where(event_log.c.task_id == task_id)
+            .where(event_log.c.run_id == run_id)
+            .where(event_log.c.event_type == "component.failed")
+            .limit(1)
+        ).first()
+        is not None
+    )
+    if not component_failed_exists:
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            event_type="component.failed",
+            payload={"component": registry_component, "error": error, **(stamp or {})},
+        )
+
+    run_failed_exists = (
+        conn.execute(
+            select(event_log.c.event_id)
+            .where(event_log.c.task_id == task_id)
+            .where(event_log.c.run_id == run_id)
+            .where(event_log.c.event_type == "run.failed")
+            .limit(1)
+        ).first()
+        is not None
+    )
+    if not run_failed_exists and run_row.status != "succeeded":
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            event_type="run.failed",
+            payload={"error": error},
+        )
+
+    if run_row.status not in TERMINAL_RUN_STATUSES:
+        now = datetime.now(UTC)
+        conn.execute(
+            runs.update()
+            .where(runs.c.task_id == task_id)
+            .where(runs.c.run_id == run_id)
+            .values(status="failed", ended_at=now)
+        )
+    elif run_row.status == "failed" and run_row.ended_at is None:
+        now = datetime.now(UTC)
+        conn.execute(
+            runs.update()
+            .where(runs.c.task_id == task_id)
+            .where(runs.c.run_id == run_id)
+            .values(ended_at=now)
+        )
+    if component is not None and run_row.status != "succeeded":
+        walk = None
+        if end_state is not None:
+            entries = events.read_for_run(conn, task_id, run_id)
+            walk = end_state(
+                _AttemptOutcome(
+                    run_id=run_id,
+                    status="failed",
+                    wall_clock_s=wall_clock_s,
+                    headline_counts=_headline_counts(
+                        entries, registry_component, run_id=run_id
+                    ),
+                    error=error,
+                    throttled=throttled,
+                ),
+                closes_slot,
+            )
+        step_io.store_step_end(
+            conn,
+            capability_run_id=capability_run_id,
+            component=component,
+            slot=slot,
+            closes_slot=closes_slot,
+            walk=walk,
+        )
 
 
 def _plan_compiled_payload(

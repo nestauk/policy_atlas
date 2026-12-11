@@ -166,7 +166,7 @@ from policy_atlas.options_scoping.scoping_backend import (
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import clean_text, fold_text
 from policy_atlas.runtime.scoping_plan import PROFILE_LINE_KEYS
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -962,7 +962,6 @@ def _folding_calls(
     ]
 
 
-@short_transactions
 def option_profile_scope(
     target: Connection | StepIO,
     *,

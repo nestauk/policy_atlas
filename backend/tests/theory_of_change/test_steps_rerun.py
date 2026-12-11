@@ -230,28 +230,27 @@ def _writes_apart(sample: Callable[[], None]) -> Iterator[Callable[[], None]]:
     """
     lock = threading.Lock()
     link_write = judge_module._LinkWriter.write
-    item_write = step_io.StepIO.write
+    item_write = step_io.StepIO.write_item
 
     def locked_link_write(self: Any, *args: Any, **kwargs: Any) -> None:
         with lock:
             link_write(self, *args, **kwargs)
 
-    @contextlib.contextmanager
-    def locked_item_write(self: Any) -> Iterator[Any]:
-        with lock, item_write(self) as conn:
-            yield conn
+    def locked_item_write(self: Any, write: Any) -> Any:
+        with lock:
+            return item_write(self, write)
 
     def locked_sample() -> None:
         with lock:
             sample()
 
     judge_module._LinkWriter.write = locked_link_write  # type: ignore[method-assign]
-    step_io.StepIO.write = locked_item_write  # type: ignore[method-assign]
+    step_io.StepIO.write_item = locked_item_write  # type: ignore[method-assign]
     try:
         yield locked_sample
     finally:
         judge_module._LinkWriter.write = link_write  # type: ignore[method-assign]
-        step_io.StepIO.write = item_write  # type: ignore[method-assign]
+        step_io.StepIO.write_item = item_write  # type: ignore[method-assign]
 
 
 # --- no connection held while slow ---------------------------------------------
@@ -537,7 +536,7 @@ def test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
     clean_calls, calls, _clean, other = _cut_and_run_again(
-        engine, walks, "toc_figures", _at(step_io.StepIO, "write", after=1), clean_runs
+        engine, walks, "toc_figures", _at(step_io.StepIO, "write_item", after=1), clean_runs
     )
     assert clean_calls.counts["figures"] > 1
     # The judgement saved before the cut is not asked about again, and is counted as done.

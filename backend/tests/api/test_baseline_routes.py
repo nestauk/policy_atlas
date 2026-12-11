@@ -133,7 +133,7 @@ def test_a_correction_is_stored_as_the_users_with_its_old_value_and_reaches_the_
             one = StepIO.over_connection(conn, task_id=task_id, run_id=uuid.uuid4())
             mark_status(
                 one.read,
-                one.write,
+                one.write_item,
                 task_id=task_id,
                 plan=scoping_plan(),
                 backend=backend,

@@ -70,7 +70,7 @@ from policy_atlas.options_scoping.reads.analyst import (
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -139,7 +139,6 @@ def core_notes(tools: DocumentTools, option_map: Mapping[str, Any] | None) -> st
     )
 
 
-@short_transactions
 def option_analysts_scope(
     target: Connection | StepIO,
     *,

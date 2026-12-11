@@ -359,7 +359,6 @@ def cancel_run(
         engine, conn, task_id=task_id, capability_run_id=run_id, actor=actor
     ):
         continuation.end_walk_tree(conn, task_id=task_id, root_id=run_id, status="aborted")
-        _write_waiting_checks(conn, task_id=task_id, ended_run_id=run_id)
     elif row.status != "running":
         end_cancelled(conn, task_id=task_id, run_id=run_id)
     log.info(
@@ -388,7 +387,6 @@ def end_cancelled(conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID) ->
     task_lock(conn, task_id)
     _abandon_plan_of_cancelled(conn, task_id=task_id, run_id=run_id)
     continuation.end_walk_tree(conn, task_id=task_id, root_id=run_id, status="aborted")
-    _write_waiting_checks(conn, task_id=task_id, ended_run_id=run_id)
 
 
 def _abandon_plan_of_cancelled(conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID) -> None:
@@ -425,12 +423,6 @@ def _abandon_plan_of_cancelled(conn: Connection, *, task_id: uuid.UUID, run_id: 
         .where(task_plan.c.version >= run.plan_version)
         .values(status="abandoned")
     )
-
-
-def _write_waiting_checks(conn: Connection, *, task_id: uuid.UUID, ended_run_id: uuid.UUID) -> None:
-    from policy_atlas.api.toc_start import write_waiting_checks
-
-    write_waiting_checks(conn, task_id=task_id, ended_run_id=ended_run_id)
 
 
 # --- the worker's side -------------------------------------------------------
@@ -566,7 +558,6 @@ def _interrupt_tree(
             children=children,
             reason=reason,
         )
-        _write_waiting_checks(conn, task_id=claim.task_id, ended_run_id=claim.capability_run_id)
 
     try:
         fencing.fenced_write(engine, end, name="run.interrupted")
@@ -862,8 +853,8 @@ def _after_walk(conn: Connection, end: WalkEnd, *, claim: Claim) -> None:
 
     Each a ``queued`` row: the unattended longlist after a baseline, the
     Theory of change check after its draft, the unattended assessment after a
-    longlist or shortlist, and the Theory of change checks that waited behind
-    the walk. A refusal of one follow-on (a rule of its start) is logged and
+    longlist or shortlist (the walk's end then queues the Theory of change
+    checks that waited behind it). A refusal of one follow-on (a rule of its start) is logged and
     stores nothing; any other error rolls back the walk's end with it. A
     cancelled run starts no follow-on (the checks that waited behind it are
     still queued) and its plan goes to the state a check-in's abort gives it.
@@ -904,4 +895,3 @@ def _after_walk(conn: Connection, end: WalkEnd, *, claim: Claim) -> None:
             queue_follow_on_assessment(
                 conn, task_id=end.task_id, walk_id=end.capability_run_id, status=end.status
             )
-    _write_waiting_checks(conn, task_id=end.task_id, ended_run_id=end.capability_run_id)

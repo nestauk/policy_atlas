@@ -84,7 +84,7 @@ from policy_atlas.options_scoping.reads.write import (
     write_sections,
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -264,7 +264,6 @@ def _rows_check(short_ids: list[str]) -> Callable[[ScopingReportWire], bool]:
     return check
 
 
-@short_transactions
 def scoping_report_scope(
     target: Connection | StepIO,
     *,

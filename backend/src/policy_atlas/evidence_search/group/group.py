@@ -72,7 +72,7 @@ from policy_atlas.evidence_search.group.group_clustering import (
 from policy_atlas.evidence_search.group.group_clustering import (
     GROUP_RESIDUAL_LABEL as _GROUP_RESIDUAL_LABEL,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -417,7 +417,6 @@ class FacetAssembly:
     expected_finding_ids: list[str]
 
 
-@short_transactions
 def group_findings(
     target: Connection | StepIO,
     *,

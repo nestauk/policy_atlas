@@ -431,14 +431,12 @@ def test_a_worker_whose_run_was_taken_over_cannot_append_its_events(
 def test_a_worker_whose_run_was_taken_over_cannot_end_the_run(
     engine: Engine, quiet_queue: list[uuid.UUID]
 ) -> None:
-    from policy_atlas.api.continuation import mark_interrupted_best_effort
+    from policy_atlas.api.run_queue import _interrupt_tree
 
     stale, old, new = _taken_over(engine, quiet_queue)
     try:
         with fencing.holding(stale.held), pytest.raises(fencing.FenceLost):
-            mark_interrupted_best_effort(
-                engine, task_id=stale.task_id, capability_run_id=stale.capability_run_id
-            )
+            _interrupt_tree(engine, stale, children=False)
         row = _row(engine, stale.capability_run_id)
         assert (row["status"], row["claimed_by"]) == ("running", new.worker_id)
     finally:

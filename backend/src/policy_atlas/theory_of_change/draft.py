@@ -32,7 +32,7 @@ from policy_atlas.runtime.capability_registry import (
     expect_toc_plan,
     validate_plan,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.runtime.toc_plan import TocPlan, as_drawn
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
@@ -541,7 +541,6 @@ def suggest_the_rest(
     )
 
 
-@short_transactions
 def toc_draft_scope(
     target: Connection | StepIO,
     *,

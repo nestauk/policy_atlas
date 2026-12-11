@@ -21,7 +21,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import TocBackend
 from policy_atlas.theory_of_change.check.grade import (
@@ -91,7 +91,6 @@ def critical_link(graph: Graph, verdicts: Mapping[str, LinkVerdict]) -> str | No
 CRITICAL_ABOVE = "leaning_supports"
 
 
-@short_transactions
 def toc_choose_scope(
     target: Connection | StepIO,
     *,
@@ -205,7 +204,14 @@ def toc_choose_scope(
             if a.link in recorded_links and a.condition.strip()
         ]
 
-    with io.write() as conn:
+    # The write changes the graph in memory as it goes; a second try starts
+    # again from the graph as it was before the first.
+    statuses_before = {p.key: p.status for p in kept_paths}
+    conditions_before = {key: graph.links[key].conditions for key, _ in added}
+
+    def save_choices(conn: Connection) -> dict[str, Any]:
+        for p in kept_paths:
+            p.status = statuses_before[p.key]
         log_ = store.ChangeLog()
         changes: list[store.Change] = []
         set_aside = 0
@@ -238,6 +244,8 @@ def toc_choose_scope(
                         }
                     )
 
+        for key, conditions in conditions_before.items():
+            graph.links[key].conditions = conditions
         conditions_added = conditions_skipped = 0
         # The conditions rule: at most two per link, none on two links.
         taken = {_norm(c) for other in graph.links.values() for c in other.conditions}
@@ -279,17 +287,19 @@ def toc_choose_scope(
         store.record(
             conn, task_id=task_id, run_id=run_id, step="toc_choose", log=log_, changes=changes
         )
-    summary = {
-        "called_model": called,
-        # The done row's "kept": the pathways still kept after this step.
-        "kept": len(kept_paths) - set_aside,
-        "set_aside": set_aside,
-        "conditions_added": conditions_added,
-        "conditions_skipped": conditions_skipped,
-        "critical_changed": critical_changed,
-        "backend_mode": backend.mode,
-        "usage_totals": usage.payload(),
-    }
+        return {
+            "called_model": called,
+            # The done row's "kept": the pathways still kept after this step.
+            "kept": len(kept_paths) - set_aside,
+            "set_aside": set_aside,
+            "conditions_added": conditions_added,
+            "conditions_skipped": conditions_skipped,
+            "critical_changed": critical_changed,
+            "backend_mode": backend.mode,
+            "usage_totals": usage.payload(),
+        }
+
+    summary = io.write_item(save_choices)
     log.info("toc_choose.done", **{k: v for k, v in summary.items() if k != "usage_totals"})
     return summary
 

@@ -157,7 +157,7 @@ from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -1663,7 +1663,6 @@ def _unclustered(placement: tuple[str, _Answer | None]) -> bool:
 _SUMMARY_KEYS = ("options", "unclustered", "not_an_option", "units")
 
 
-@short_transactions
 def longlist_scope(
     target: Connection | StepIO,
     *,
@@ -1974,7 +1973,25 @@ def longlist_scope(
         },
         "usage_totals": usage.payload(),
     }
-    with io.write() as conn:
+    membership_rows = [
+        {
+            "membership_id": uuid.uuid4(),
+            "option_id": o.option_id,
+            "task_id": task_id,
+            "unit_kind": u.kind,
+            "unit_id": u.record_id,
+            "unit_task_id": u.unit_task_id,
+            "task_source_snapshot_id": u.member_tss_id,
+            "assignment_reason": _reason(answers, u, o.label),
+            "design_feature_not_stated": _flagged(answers, u, o.label),
+            "assigned_by_run_id": run_id,
+        }
+        for o in options
+        for u in o.members
+    ]
+    result_id = uuid.uuid4()
+
+    def save_longlist(conn: Connection) -> None:
         if option_rows:
             conn.execute(option.insert(), option_rows)
         for seed_id, into in fold_rows:
@@ -1989,22 +2006,6 @@ def longlist_scope(
                 .values(merged_into_option_id=into, updated_at=now)
             )
         conn.execute(option_membership.delete().where(option_membership.c.task_id == task_id))
-        membership_rows = [
-            {
-                "membership_id": uuid.uuid4(),
-                "option_id": o.option_id,
-                "task_id": task_id,
-                "unit_kind": u.kind,
-                "unit_id": u.record_id,
-                "unit_task_id": u.unit_task_id,
-                "task_source_snapshot_id": u.member_tss_id,
-                "assignment_reason": _reason(answers, u, o.label),
-                "design_feature_not_stated": _flagged(answers, u, o.label),
-                "assigned_by_run_id": run_id,
-            }
-            for o in options
-            for u in o.members
-        ]
         if membership_rows:
             conn.execute(option_membership.insert(), membership_rows)
 
@@ -2036,7 +2037,7 @@ def longlist_scope(
         }
         conn.execute(
             longlist_result.insert().values(
-                longlist_result_id=uuid.uuid4(),
+                longlist_result_id=result_id,
                 task_id=task_id,
                 evidence_scope_id=context.scope_id,
                 run_id=run_id,
@@ -2051,6 +2052,8 @@ def longlist_scope(
                 created_at=now,
             )
         )
+
+    io.write_item(save_longlist)
     log.info(
         "longlist.built",
         units=len(units),

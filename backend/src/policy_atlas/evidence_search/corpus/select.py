@@ -40,7 +40,7 @@ from policy_atlas.evidence_search.corpus.ranking import (
     validate_ranked,
 )
 from policy_atlas.evidence_search.corpus.theme_grouping import UNCLUSTERED, GroupingDoc
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -1690,7 +1690,6 @@ def _empty_summary(
     }
 
 
-@short_transactions
 def select_scope(
     target: Connection | StepIO,
     *,

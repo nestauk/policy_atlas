@@ -18,6 +18,7 @@ from typing import Any, cast
 import pytest
 
 from policy_atlas.evidence_search.extract import extract as extract_module
+from policy_atlas.runtime.step_io import item_writes
 
 
 class _Conn:
@@ -67,7 +68,7 @@ def test_each_document_is_written_in_its_own_transaction_under_its_memo_lock(
     task_id = uuid.uuid4()
     docs = [_doc(uuid.uuid4(), reused=(i == 2)) for i in range(5)]
     extract_module._write_docs(
-        cast(Any, connect),
+        item_writes(cast(Any, connect)),
         task_id=task_id,
         run_id=uuid.uuid4(),
         fingerprint="fp",

@@ -18,10 +18,9 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core.schema import option_assessment
 from policy_atlas.options_scoping.assess.store import listed_assessment_ids
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 
-@short_transactions
 def assess_options_scope(
     target: Connection | StepIO,
     *,

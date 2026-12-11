@@ -8,14 +8,11 @@ one transaction in which those results, the attempt's status, the
 ``component.completed`` event, the walk's stored state and the fence check
 commit together. That commit is the step's checkpoint.
 
-A step opts in by taking a :class:`StepIO` as its first argument and wearing
-:func:`short_transactions`. A step that has not been converted yet still takes
-a ``Connection``: the harness opens one fenced transaction for it, held to the
-step's end, exactly as before.
+Every step takes a :class:`StepIO` as its first argument. Each write the
+database may end to break a deadlock, or lose to a dropped connection, runs
+again (:meth:`StepIO.write_item`), so a write is a function of a connection
+that is safe to run twice. A step, in short::
 
-A converted step, in short::
-
-    @short_transactions
     def my_step(io: StepIO, *, task_id, run_id, context, backend) -> dict:
         with io.read() as conn:
             if io.saved(conn, my_result.c.run_id):     # this slot already finished
@@ -23,8 +20,9 @@ A converted step, in short::
             todo = load_todo(conn, context.scope_id)   # leaves out items already saved
         for item in todo:
             answer = backend.call(item)                 # slow: no connection held
-            with io.write() as conn:                    # one whole item, fenced
-                save_item(conn, item, answer, run_id=run_id)
+            io.write_item(                              # one whole item, fenced
+                lambda conn: save_item(conn, item, answer, run_id=run_id)
+            )
         io.at_end(lambda conn: save_result(conn, run_id=run_id))
         return {"items": len(todo)}
 """
@@ -32,19 +30,13 @@ A converted step, in short::
 from __future__ import annotations
 
 import contextlib
-import functools
-import random
-import sys
-import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
-import structlog
 from sqlalchemy import Column, Select, exists, false, select
 from sqlalchemy.engine import Connection, Engine
-from sqlalchemy.exc import DBAPIError
 
 from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, event_log, runs
@@ -56,41 +48,6 @@ from policy_atlas.runtime import fencing
 #: outcomes, flags, finished steps, follow-on, watch agent and unattended
 #: switches, current plan, joins, and the step whose boundary is still to run.
 RUN_STATE_VERSION = 1
-
-#: Tries of an item write that loses a deadlock or a serialisation conflict.
-ITEM_WRITE_TRIES = 3
-#: The longest random wait before the second try, in seconds (the third waits up to twice it).
-ITEM_WRITE_RETRY_WAIT_S = 0.2
-#: SQLSTATEs of a transaction the database ended to break a conflict: deadlock, serialisation.
-_CONFLICT_STATES = frozenset({"40P01", "40001"})
-_sleep = time.sleep
-
-log = structlog.get_logger()
-
-
-def lost_a_conflict(exc: BaseException) -> bool:
-    """Whether a database error is a deadlock or a serialisation failure (worth another try)."""
-    return isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) in _CONFLICT_STATES
-
-
-def short_transactions[F: Callable[..., Any]](step: F) -> F:
-    """Mark a step as taking a :class:`StepIO` instead of one long transaction.
-
-    Args:
-        step: The step function, ``step(io, *, task_id, run_id, context, ...)``.
-
-    Returns:
-        The same function, marked.
-    """
-    step.uses_step_io = True  # type: ignore[attr-defined]
-    return step
-
-
-def takes_step_io(step: Callable[..., Any]) -> bool:
-    """Whether a step (or a ``functools.partial`` of one) wears :func:`short_transactions`."""
-    while isinstance(step, functools.partial):
-        step = step.func
-    return bool(getattr(step, "uses_step_io", False))
 
 
 def fenced_connect(
@@ -110,6 +67,40 @@ def fenced_connect(
             fencing.check(conn)
 
     return opened
+
+
+class ItemWrite(Protocol):
+    """Runs one item write (a function of a connection) in a short transaction of its own."""
+
+    def __call__[T](self, write: Callable[[Connection], T], /) -> T: ...
+
+
+def item_writes(
+    connect: Callable[[], contextlib.AbstractContextManager[Connection]],
+) -> ItemWrite:
+    """Item writes on the transactions ``connect`` opens, tried again as a walk's writes are.
+
+    For a step handed a connection factory of its own (the runner's
+    ``ingest_connect``, already fenced): each write runs in one transaction
+    from ``connect`` and, after a passing database failure, runs again as
+    :func:`~policy_atlas.runtime.fencing.fenced_write` runs it. So each write
+    must be safe to run twice (see :meth:`StepIO.write_item`).
+
+    Args:
+        connect: Opens one short transaction, committed when it closes.
+
+    Returns:
+        A function that runs one item write and returns what it returned.
+    """
+
+    def write_item[T](write: Callable[[Connection], T]) -> T:
+        def attempt() -> T:
+            with connect() as conn:
+                return write(conn)
+
+        return fencing.retry_write(attempt, name="step.item_write")
+
+    return write_item
 
 
 def as_step_io(
@@ -395,8 +386,6 @@ class StepIO:
         self.component = component
         self.slot = slot
         self._end_writes: list[Callable[[Connection], None]] = []
-        self._held: contextlib.ExitStack | None = None
-        self._held_conn: Connection | None = None
 
     @classmethod
     def over_connection(cls, conn: Connection, **kwargs: Any) -> StepIO:
@@ -422,12 +411,15 @@ class StepIO:
             yield conn
 
     @contextlib.contextmanager
-    def write(self) -> Iterator[Connection]:
-        """A short write of one whole item, committed when the block ends.
+    def ingest_connect(self) -> Iterator[Connection]:
+        """One fenced transaction, for shared code that takes a connection factory.
 
-        Its last statement is the fence check on the run's row: a worker that
-        lost the run has the write refused (:class:`~policy_atlas.runtime.fencing.FenceLost`).
-        An error inside the block writes nothing.
+        For the embedding of acquired documents and the analysts' document
+        tools only: that code opens its own transactions with
+        ``with connect() as conn``, which cannot be run again, so they are not
+        tried again after a passing failure. The embedding adds rows that are
+        missing (a chunk left unembedded is embedded later); a tool's write
+        failing fails its tool call. A step's own writes use :meth:`write_item`.
         """
         if self._conn is not None:
             with self._conn.begin_nested():
@@ -438,13 +430,15 @@ class StepIO:
             yield conn
 
     def write_item[T](self, write: Callable[[Connection], T]) -> T:
-        """:meth:`write` as a callable, tried again when it loses a deadlock.
+        """A short write of one whole item, committed when ``write`` returns.
 
-        For an item save whose body is safe to run twice (it only writes
-        values worked out before it): when the database ends the transaction
-        to break a deadlock or a serialisation conflict, the whole write runs
-        again after a short random wait, up to :data:`ITEM_WRITE_TRIES` times.
-        Any other error is raised at once.
+        Its last statement is the fence check on the run's row: a worker that
+        lost the run has the write refused
+        (:class:`~policy_atlas.runtime.fencing.FenceLost`). An error inside
+        ``write`` writes nothing. A passing database failure runs the whole
+        write again (:func:`~policy_atlas.runtime.fencing.fenced_write`), so
+        ``write`` only writes values worked out before it and changes no Python
+        state: return what the caller needs and apply it after.
 
         Args:
             write: The item's writes, given the connection.
@@ -452,21 +446,11 @@ class StepIO:
         Returns:
             What ``write`` returned.
         """
-        for attempt in range(1, ITEM_WRITE_TRIES + 1):
-            try:
-                with self.write() as conn:
-                    return write(conn)
-            except DBAPIError as exc:
-                if attempt == ITEM_WRITE_TRIES or not lost_a_conflict(exc):
-                    raise
-                log.warning(
-                    "step.item_write_retried",
-                    run_id=str(self.run_id),
-                    component=self.component,
-                    attempt=attempt,
-                )
-                _sleep(random.uniform(0.0, ITEM_WRITE_RETRY_WAIT_S * attempt))
-        raise AssertionError("unreachable")  # pragma: no cover
+        if self._conn is not None:
+            with self._conn.begin_nested():
+                return write(self._conn)
+        assert self._engine is not None
+        return fencing.fenced_write(self._engine, write, name="step.item_write")
 
     def at_end(self, write: Callable[[Connection], None]) -> None:
         """Hand a write to the step's end transaction.
@@ -499,28 +483,11 @@ class StepIO:
 
     # -- the frame's side: not for steps -------------------------------------------------
 
-    @property
-    def connection(self) -> Connection:
-        """The one long transaction of a step not yet converted.
-
-        Opened on first use and held to the step's end, where the end writes
-        commit on it.
-        """
-        if self._conn is not None:
-            return self._conn
-        if self._held_conn is None:
-            assert self._engine is not None
-            stack = contextlib.ExitStack()
-            self._held_conn = stack.enter_context(fencing.fenced_begin(self._engine))
-            self._held = stack
-        return self._held_conn
-
     def end(self, write: Callable[[Connection], None], *, succeeded: bool) -> None:
         """Commit the step's end: its handed-over writes (on success), then ``write``.
 
-        A step that held the long transaction ends on it; a converted step ends
-        in one fenced transaction of its own that waits while the database
-        cannot be reached.
+        One fenced transaction, tried again after a passing database failure
+        (:func:`~policy_atlas.runtime.fencing.fenced_write`).
         """
 
         def everything(conn: Connection) -> None:
@@ -532,24 +499,5 @@ class StepIO:
         if self._conn is not None:
             write(self._conn)
             return
-        if self._held_conn is not None:
-            stack, conn = self._held, self._held_conn
-            self._held, self._held_conn = None, None
-            assert stack is not None
-            try:
-                everything(conn)
-            except BaseException:
-                stack.__exit__(*sys.exc_info())
-                raise
-            stack.close()
-            return
         assert self._engine is not None
         fencing.fenced_write(self._engine, everything, name="step.end")
-
-    def abandon(self) -> None:
-        """Roll back a long transaction still open (the step raised past the harness)."""
-        if self._held is not None:
-            stack = self._held
-            self._held, self._held_conn = None, None
-            error = RuntimeError("step abandoned")
-            stack.__exit__(RuntimeError, error, None)

@@ -146,7 +146,7 @@ from policy_atlas.options_scoping.scoping_backend import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, ScopingPlan
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -799,7 +799,6 @@ def _saved_summary(counts: Any) -> dict[str, Any]:
     }
 
 
-@short_transactions
 def constrain_scope(
     target: Connection | StepIO,
     *,
@@ -962,7 +961,7 @@ def constrain_scope(
         final_state[row.option_id] = state
         decided.append((row, verdicts, state, values))
 
-    with io.write() as conn:
+    def save_judgements(conn: Connection) -> tuple[Counter[str], int, int, int, Counter[str]]:
         # 3. The merges' writes: memberships to the kept option, its coverage
         # recomputed; then the deterministic in-scope check (no model call) over
         # the options on the list, reading the moved memberships.
@@ -1097,6 +1096,9 @@ def constrain_scope(
                 coverage={**coverage, **coverage_updates},
             )
         )
+        return states, cannot_check, guess_count, no_in_scope, labelled
+
+    states, cannot_check, guess_count, no_in_scope, labelled = io.write_item(save_judgements)
     summary = {
         "options": len(rows),
         "excluded": states["excluded"],

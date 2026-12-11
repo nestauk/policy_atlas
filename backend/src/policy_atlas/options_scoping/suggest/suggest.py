@@ -68,7 +68,7 @@ from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.inherit import linked_reports
 from policy_atlas.runtime.scoping_plan import ScopingPlan, YourOption
-from policy_atlas.runtime.step_io import StepIO, as_step_io, short_transactions
+from policy_atlas.runtime.step_io import StepIO, as_step_io
 
 log = structlog.get_logger()
 
@@ -301,7 +301,6 @@ def _mint(
     )
 
 
-@short_transactions
 def suggest_options(
     target: Connection | StepIO,
     *,
@@ -401,8 +400,7 @@ def suggest_options(
     if fallback_designs:
         log.warning("suggest.own_option_without_design", count=fallback_designs)
     if own_rows:
-        with io.write() as conn:
-            _save(own_rows)(conn)
+        io.write_item(_save(own_rows))
 
     response = backend.suggest_options(
         plan=suggest_plan_context(plan, existing_options),
