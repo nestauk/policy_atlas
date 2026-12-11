@@ -20,17 +20,19 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run
+from policy_atlas.api.run_queue import cancel_run, execute_claim, queue_run
+from policy_atlas.api.toc_start import start_scope
 from policy_atlas.core import events
 from policy_atlas.core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingBackend
 from policy_atlas.core.schema import capability_run, event_log, toc_item_evidence
 from policy_atlas.evidence_search.sourcing import acquire as acquire_module
 from policy_atlas.runtime import harness, step_io
 from policy_atlas.runtime.runner import RunnerBackends
+from policy_atlas.runtime.worker import Worker, WorkerConfig
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.check import judge as judge_module
-from tests.helpers import delete_task_data, now
+from tests.helpers import delete_task_data, now, run_queued
 from tests.runtime.step_checks import (
     Cut,
     HeldConnections,
@@ -39,9 +41,14 @@ from tests.runtime.step_checks import (
     run_slot,
     task_rows,
 )
-from tests.theory_of_change.test_check_steps import _Conditions, _Discovers, _Unverifiable
+from tests.theory_of_change.test_check_steps import (
+    _Conditions,
+    _Discovers,
+    _summary,
+    _Unverifiable,
+)
 from tests.theory_of_change.test_seminal import _Citing
-from tests.theory_of_change.test_walks import Records, _start, seed_toc, toc_plan
+from tests.theory_of_change.test_walks import Records, seed_toc, toc_plan
 
 __all__ = ["held_connections"]
 
@@ -59,39 +66,65 @@ def hooked(base: type[StubTocBackend], hook: Callable[[str], None]) -> Any:
     return Hooked()
 
 
-@pytest.fixture
-def walks(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Walk]]:
-    """Walks stopped just before one step; each task is removed after the test.
+def _stopped_walks(
+    engine: Engine, made: list[uuid.UUID], step: str, *backends: RunnerBackends
+) -> list[Walk]:
+    """Walks run side by side by one worker, each stopped just before ``step``.
 
-    The walk's worker thread has ended once ``_start`` returns (the cut ends
-    it), so its rows are marked ended and deleted with no walk still live.
+    One walk per ``backends``, each on its own: a stub that counts its calls
+    counts only its own walk's. Each task is started as the Start button does
+    (its draft, then the check that follows it) and added to ``made`` as it is
+    seeded. A walk's thread has ended once this returns (the cut ends it).
     """
-    made: list[uuid.UUID] = []
+    seeded = [seed_toc(engine) for _ in backends]
+    made.extend(task_id for task_id, _ in seeded)
+    with engine.begin() as conn:
+        for task_id, plan_row in seeded:
+            queue_run(
+                conn,
+                task_id=task_id,
+                evidence_scope_id=start_scope(conn, task_id=task_id, plan_row=plan_row),
+                plan_row=plan_row,
+                started_by="test-user",
+                start_surface="start",
+            )
+    original = harness._TOC_STEPS[step]
 
-    def make(step: str, backends: RunnerBackends) -> Walk:
-        task_id, plan_row = seed_toc(engine)
-        made.append(task_id)
-        original = harness._TOC_STEPS[step]
+    def stopped(*args: Any, **kwargs: Any) -> Any:
+        raise Cut(f"stopped before {step}")
 
-        def stopped(*args: Any, **kwargs: Any) -> Any:
-            raise Cut(f"stopped before {step}")
-
-        monkeypatch.setitem(harness._TOC_STEPS, step, stopped)
-        try:
-            _start(engine, task_id, plan_row, backends)
-        finally:
-            monkeypatch.setitem(harness._TOC_STEPS, step, original)
-        with engine.connect() as conn:
+    harness._TOC_STEPS[step] = stopped
+    by_task = {task_id: own for (task_id, _), own in zip(seeded, backends, strict=True)}
+    worker = Worker(
+        engine,
+        WorkerConfig(cap=len(backends), ceiling=100),
+        execute=lambda w, claim: execute_claim(
+            w, claim, backends=by_task[claim.task_id], run_resume=False
+        ),
+        heartbeat_engine=engine,
+    )
+    worker.register()
+    try:
+        run_queued(worker, *by_task)
+    finally:
+        worker.stop()
+        harness._TOC_STEPS[step] = original
+    walks: list[Walk] = []
+    with engine.connect() as conn:
+        for task_id, _ in seeded:
             walk = conn.execute(
                 select(capability_run.c.capability_run_id, capability_run.c.evidence_scope_id)
                 .where(capability_run.c.task_id == task_id)
                 .where(capability_run.c.parent_capability_run_id.is_(None))
                 .where(capability_run.c.status == "running")
             ).one()
-        return task_id, walk.evidence_scope_id, walk.capability_run_id
+            walks.append((task_id, walk.evidence_scope_id, walk.capability_run_id))
+    return walks
 
-    yield make
-    for task_id in made:
+
+def _remove(engine: Engine, task_ids: list[uuid.UUID]) -> None:
+    """Mark the tasks' walks ended and delete the tasks."""
+    for task_id in task_ids:
         with engine.begin() as conn:
             conn.execute(
                 update(capability_run)
@@ -100,6 +133,45 @@ def walks(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[
                 .values(status="interrupted", ended_at=now())
             )
             delete_task_data(conn, task_id)
+
+
+class Walks:
+    """``walks(step, *backends)``: walks stopped before one step, removed with the owner.
+
+    Attributes:
+        made: The tasks made, removed when the fixture that owns them ends.
+    """
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self.made: list[uuid.UUID] = []
+
+    def __call__(self, step: str, *backends: RunnerBackends) -> list[Walk]:
+        return _stopped_walks(self.engine, self.made, step, *backends)
+
+
+@pytest.fixture
+def walks(engine: Engine) -> Iterator[Walks]:
+    """Walks stopped just before one step; each task is removed after the test."""
+    made = Walks(engine)
+    yield made
+    _remove(engine, made.made)
+
+
+#: A step's clean run: its model calls and its walk, after the step ran once uncut.
+CleanRun = tuple["_Calls", Walk]
+
+
+@pytest.fixture(scope="module")
+def clean_runs(engine: Engine) -> Iterator[dict[str, CleanRun]]:
+    """Each step's clean run, made once and shared by the cuts of that step.
+
+    A clean run is only read after its step ran: the cut runs compare
+    their rows and model calls with it.
+    """
+    runs: dict[str, CleanRun] = {}
+    yield runs
+    _remove(engine, [walk[0] for _, walk in runs.values()])
 
 
 class _OneVector(StubEmbeddingBackend):
@@ -188,11 +260,11 @@ def _writes_apart(sample: Callable[[], None]) -> Iterator[Callable[[], None]]:
 def test_a_step_holds_no_connection_during_its_slow_calls(
     engine: Engine,
     held_connections: HeldConnections,
-    walks: Callable[..., Walk],
+    walks: Walks,
     step: str,
 ) -> None:
     base, search = _STEPS[step]
-    walk = walks(step, _backends(base(), search()))
+    [walk] = walks(step, _backends(base(), search()))
     seen: list[str] = []
     with _writes_apart(held_connections.sample) as sample:
 
@@ -220,10 +292,11 @@ def test_a_step_holds_no_connection_during_its_slow_calls(
 
 @pytest.mark.parametrize("step", ["toc_select", "toc_judge", "toc_report"])
 def test_a_stop_during_a_slow_step_is_not_held_up_by_it(
-    engine: Engine, walks: Callable[..., Walk], step: str
+    engine: Engine, walks: Walks, step: str
 ) -> None:
     base, search = _STEPS[step]
-    task_id, scope_id, walk_id = walk = walks(step, _backends(base(), search()))
+    [walk] = walks(step, _backends(base(), search()))
+    task_id, _scope_id, walk_id = walk
     started, release = threading.Event(), threading.Event()
 
     def hold(_name: str) -> None:
@@ -277,18 +350,26 @@ def _frames_left_out(rows: dict[str, int]) -> dict[str, int]:
 
 def _cut_and_run_again(
     engine: Engine,
-    walks: Callable[..., Walk],
+    walks: Walks,
     step: str,
     cut: Callable[[_Calls], contextlib.AbstractContextManager[Any]],
+    clean_runs: dict[str, CleanRun] | None = None,
 ) -> tuple[_Calls, _Calls, Walk, Walk]:
-    """Run ``step`` on a clean walk, and on a second walk cut by ``cut`` then run again."""
+    """Run ``step`` on a clean walk, and on a second walk cut by ``cut`` then run again.
+
+    With ``clean_runs``, the step's clean run is made once and shared.
+    """
     base, search = _STEPS[step]
-    clean, other = (
-        walks(step, _backends(base(), search())),
-        walks(step, _backends(base(), search())),
-    )
-    clean_calls = _Calls()
-    assert _slot(engine, clean, step, hooked(base, clean_calls), search()).status == "succeeded"
+    if clean_runs is not None and step in clean_runs:
+        clean_calls, clean = clean_runs[step]
+        [other] = walks(step, _backends(base(), search()))
+    else:
+        clean, other = walks(step, _backends(base(), search()), _backends(base(), search()))
+        clean_calls = _Calls()
+        assert _slot(engine, clean, step, hooked(base, clean_calls), search()).status == "succeeded"
+        if clean_runs is not None:
+            walks.made.remove(clean[0])  # the module's now, not the test's
+            clean_runs[step] = (clean_calls, clean)
     calls = _Calls()
     backend = hooked(base, calls)
     with cut(calls), pytest.raises(Cut):
@@ -346,13 +427,13 @@ _BEFORE_THE_END = _at(step_io.StepIO, "end")
     ids=lambda value: value if isinstance(value, str) else "",
 )
 def test_a_step_cut_and_run_again_matches_a_step_never_cut(
-    engine: Engine, walks: Callable[..., Walk], step: str, cut: Any
+    engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun], step: str, cut: Any
 ) -> None:
-    _cut_and_run_again(engine, walks, step, cut)
+    _cut_and_run_again(engine, walks, step, cut, clean_runs)
 
 
 def test_select_cut_after_the_seminal_works_were_stored_does_not_look_them_up_again(
-    engine: Engine, walks: Callable[..., Walk], monkeypatch: pytest.MonkeyPatch
+    engine: Engine, walks: Walks, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     searches: list[_Citing] = []
 
@@ -397,10 +478,10 @@ def _judged(engine: Engine, task_id: uuid.UUID) -> list[tuple[Any, Any]]:
 
 
 def test_judge_cut_after_a_link_was_saved_judges_only_the_others_again(
-    engine: Engine, walks: Callable[..., Walk]
+    engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
     clean_calls, calls, clean, other = _cut_and_run_again(
-        engine, walks, "toc_judge", _at(judge_module._LinkWriter, "write", after=1)
+        engine, walks, "toc_judge", _at(judge_module._LinkWriter, "write", after=1), clean_runs
     )
     # No link verdict twice, and one change record, as in the run never cut.
     judged = _judged(engine, other[0])
@@ -411,10 +492,10 @@ def test_judge_cut_after_a_link_was_saved_judges_only_the_others_again(
 
 
 def test_search_again_cut_after_its_picks_were_saved_does_not_pick_again(
-    engine: Engine, walks: Callable[..., Walk]
+    engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
     clean_calls, calls, _clean, other = _cut_and_run_again(
-        engine, walks, "toc_search_again", _at(judge_module._LinkWriter, "write")
+        engine, walks, "toc_search_again", _at(judge_module._LinkWriter, "write"), clean_runs
     )
     assert clean_calls.counts.get("pick", 0) > 0
     assert calls.counts.get("pick", 0) == clean_calls.counts["pick"]
@@ -423,10 +504,14 @@ def test_search_again_cut_after_its_picks_were_saved_does_not_pick_again(
 
 
 def test_search_again_cut_after_a_link_was_saved_judges_only_the_others_again(
-    engine: Engine, walks: Callable[..., Walk]
+    engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
     clean_calls, calls, _clean, other = _cut_and_run_again(
-        engine, walks, "toc_search_again", _at(judge_module._LinkWriter, "write", after=1)
+        engine,
+        walks,
+        "toc_search_again",
+        _at(judge_module._LinkWriter, "write", after=1),
+        clean_runs,
     )
     judged = _judged(engine, other[0])
     assert len(judged) == len(set(judged))
@@ -434,23 +519,24 @@ def test_search_again_cut_after_a_link_was_saved_judges_only_the_others_again(
 
 
 def test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again(
-    engine: Engine, walks: Callable[..., Walk]
+    engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
-    clean_calls, calls, _clean, _other = _cut_and_run_again(
-        engine, walks, "toc_figures", _at(step_io.StepIO, "write", after=1)
+    clean_calls, calls, _clean, other = _cut_and_run_again(
+        engine, walks, "toc_figures", _at(step_io.StepIO, "write", after=1), clean_runs
     )
     assert clean_calls.counts["figures"] > 1
-    # The judgement saved before the cut is not asked about again.
+    # The judgement saved before the cut is not asked about again, and is counted as done.
     assert calls.counts["figures"] < 2 * clean_calls.counts["figures"]
+    assert _summary(engine, other[0], "toc_figures")["already_done"] > 0
 
 
 # --- a caught failure -----------------------------------------------------------
 
 
 def test_a_step_failing_after_its_call_leaves_no_partial_work(
-    engine: Engine, walks: Callable[..., Walk], monkeypatch: pytest.MonkeyPatch
+    engine: Engine, walks: Walks, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    failing = walks("toc_merge", _backends(StubTocBackend()))
+    [failing] = walks("toc_merge", _backends(StubTocBackend()))
     before = task_rows(engine, failing[0])
     original = store.record
 
