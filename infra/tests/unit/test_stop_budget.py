@@ -22,12 +22,14 @@ def _number(path: Path, pattern: str) -> float:
 
 
 def test_the_step_end_wait_and_the_flush_fit_inside_the_graceful_time_inside_the_stop_time() -> None:
-    backend = REPO_ROOT / "backend"
     step_end_wait = _number(
-        backend / "src/policy_atlas/runtime/worker.py", r"STOP_SIGNAL_STEP_END_S = ([\d.]+)"
+        REPO_ROOT / "backend/src/policy_atlas/runtime/worker.py",
+        r"STOP_SIGNAL_STEP_END_S = ([\d.]+)",
     )
-    flush = _number(backend / "src/policy_atlas/core/otel.py", r"SHUTDOWN_FLUSH_S = ([\d.]+)")
-    graceful = _number(backend / "Dockerfile", r'"--timeout-graceful-shutdown", "(\d+)"')
+    flush = _number(
+        REPO_ROOT / "backend/src/policy_atlas/core/otel.py", r"SHUTDOWN_FLUSH_S = ([\d.]+)"
+    )
+    graceful = _number(REPO_ROOT / "backend/Dockerfile", r'"--timeout-graceful-shutdown", "(\d+)"')
     stop = _number(
         REPO_ROOT / "infra/infra/policy_atlas_stack.py",
         r"STOP_TIMEOUT = Duration\.seconds\((\d+)\)",
