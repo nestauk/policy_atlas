@@ -16,7 +16,6 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 #: Upper bounds keep a POST from accepting arbitrarily large strings.
 FEEDBACK_NOTE_MAX = 2000
 FEEDBACK_DESCRIPTION_MAX = 5000
