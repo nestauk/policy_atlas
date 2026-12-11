@@ -54,6 +54,7 @@ which is worse than no trace at all: the line must be evidence.
 
 from __future__ import annotations
 
+import re
 import secrets
 import string
 import uuid
@@ -80,6 +81,7 @@ from policy_atlas.core.schema import (
     organisation_domain,
     project,
     project_membership,
+    self_signup_setting,
     task,
     waitlist_entry,
 )
@@ -1871,34 +1873,121 @@ def set_quota(
     )
 
 
+#: A domain as an address carries it: labels of letters, digits and hyphens,
+#: with at least one dot. It refuses a lone word ("com") and a path ("a/b").
+_DOMAIN_SHAPE = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
+
+
+#: Email providers where anyone can get an address. Listing one would give an
+#: account to everyone who asks, so ``add_domain`` refuses them.
+PUBLIC_EMAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com",
+    "live.co.uk", "msn.com", "yahoo.com", "yahoo.co.uk", "icloud.com", "me.com", "mac.com",
+    "proton.me", "protonmail.com", "aol.com", "gmx.com", "gmx.co.uk", "mail.com", "zoho.com",
+})
+
+
 def _normalise_domain(domain: str) -> str:
     """Validate and lower-case a domain token."""
     value = domain.lower()
-    if not value or any(character.isspace() for character in value) or "@" in value:
-        raise OpsError("domain must be non-empty, contain no whitespace, and omit @")
+    if _DOMAIN_SHAPE.fullmatch(value) is None:
+        raise OpsError("domain must be a name such as nesta.org.uk, with no spaces and no @")
     return value
 
 
-def add_domain(conn: Connection, *, domain: str, org: Organisation) -> DomainChange:
-    """Map a lower-case email domain to an organisation."""
+def add_domain(
+    conn: Connection, *, domain: str, org: Organisation, enabled: bool = True
+) -> DomainChange:
+    """Map a lower-case email domain to an organisation.
+
+    Args:
+        conn: Open database connection.
+        domain: The email domain as typed.
+        org: The organisation its addresses join.
+        enabled: Whether the sweep serves the domain from now. The ops page
+            adds a domain off, so an operator sees who is waiting first.
+
+    Returns:
+        The change made.
+
+    Raises:
+        OpsError: On a value that is not a domain, or a domain already listed.
+    """
     value = _normalise_domain(domain)
-    existing = conn.execute(
-        select(organisation_domain.c.domain).where(organisation_domain.c.domain == value)
-    ).scalar_one_or_none()
-    if existing is not None:
+    if value in PUBLIC_EMAIL_DOMAINS:
+        raise OpsError(
+            f"{value} is a public email provider: anyone can have an address there. "
+            "Use an invite link for single people."
+        )
+    # One statement, so two operators adding the same domain both get an answer.
+    added = conn.execute(
+        pg_insert(organisation_domain)
+        .values(domain=value, org_id=org.org_id, created_at=_now(), enabled=enabled)
+        .on_conflict_do_nothing(index_elements=["domain"])
+        .returning(organisation_domain.c.domain)
+    ).first()
+    if added is None:
         raise OpsError(f"domain {value} already belongs to an organisation")
-    conn.execute(
-        insert(organisation_domain).values(domain=value, org_id=org.org_id, created_at=_now())
-    )
     return DomainChange(domain=value, org=org, added=True)
+
+
+def set_domain_enabled(conn: Connection, *, domain: str, enabled: bool) -> None:
+    """Turn one listed domain on or off for the self-signup sweep.
+
+    Args:
+        conn: Open database connection.
+        domain: The listed domain.
+        enabled: The new state.
+
+    Raises:
+        NotFound: When the domain is not listed.
+    """
+    changed = conn.execute(
+        update(organisation_domain)
+        .where(organisation_domain.c.domain == domain.lower())
+        .values(enabled=enabled)
+    )
+    if changed.rowcount == 0:
+        raise NotFound(f"no organisation domain {domain.lower()}")
+
+
+def self_signup_enabled(conn: Connection, *, default: bool) -> bool:
+    """Whether the self-signup sweep is on.
+
+    Args:
+        conn: Open database connection.
+        default: The configured value, used until an operator sets the switch.
+
+    Returns:
+        The operator's choice when there is one, otherwise ``default``.
+    """
+    stored = conn.execute(select(self_signup_setting.c.enabled)).scalar_one_or_none()
+    return default if stored is None else bool(stored)
+
+
+def set_self_signup(conn: Connection, *, enabled: bool) -> None:
+    """Store the operator's on or off for the whole self-signup sweep.
+
+    Args:
+        conn: Open database connection.
+        enabled: The new state. It replaces the configured value from now on.
+    """
+    conn.execute(
+        pg_insert(self_signup_setting)
+        .values(only_row=True, enabled=enabled, updated_at=_now())
+        .on_conflict_do_update(
+            index_elements=["only_row"], set_={"enabled": enabled, "updated_at": _now()}
+        )
+    )
 
 
 def remove_domain(conn: Connection, *, domain: str) -> DomainChange:
     """Remove an organisation-domain mapping."""
-    value = _normalise_domain(domain)
+    # Lower-case only: a domain listed before the shape was checked must still go.
+    value = domain.strip().lower()
     removed = conn.execute(delete(organisation_domain).where(organisation_domain.c.domain == value))
     if removed.rowcount == 0:
-        raise OpsError(f"no organisation domain {value}")
+        raise NotFound(f"no organisation domain {value}")
     return DomainChange(domain=value, org=None, added=False)
 
 

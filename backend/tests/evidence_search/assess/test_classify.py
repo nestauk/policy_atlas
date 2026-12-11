@@ -70,7 +70,7 @@ def test_table_count(conn: Connection) -> None:
     # then the two invite-link tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 74
+    assert len(metadata.tables) == 75
 
 
 # --- Stub logic (pure Python, no DB) ---

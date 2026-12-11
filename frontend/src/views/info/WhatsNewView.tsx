@@ -1,3 +1,4 @@
+import { STATUS_MEANING } from "../../lib/capabilities";
 import { Chip } from "../../ui/brand/Chip";
 import { PROSE_LINK_CLASS } from "../../ui/brand/inlineActions";
 import { Tooltip, TooltipProvider } from "../../ui/radix/Tooltip";
@@ -12,11 +13,6 @@ const FEEDBACK_HREF = "mailto:policyatlas@nesta.org.uk?subject=Policy%20Atlas%20
  * each status means; the page shows it when the reader points at the status
  * or moves the keyboard focus to it.
  */
-const STATUS_MEANING = {
-  Testing: "We are testing a near-final version with users and making final changes.",
-  Prototyping: "We are developing and testing an early version with a small group of users.",
-  Planned: "We have decided to build this and will start soon.",
-};
 
 const COMING_SOON: { title: string; status: keyof typeof STATUS_MEANING; body: string }[] = [
   {

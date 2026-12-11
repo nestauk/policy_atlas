@@ -22,6 +22,20 @@ function raise(error: unknown, status?: number): never {
   throw Object.assign(new Error(message), { code, status });
 }
 
+/** `PATCH /api/v1/me`: change the reader's own name; the account menu shows it at once. */
+export function useRenameMe() {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (displayName: string) => {
+      const { data, error, response } = await client.PATCH("/api/v1/me", { body: { display_name: displayName } });
+      if (error) raise(error, response.status);
+      return data;
+    },
+    onSuccess: (me) => queryClient.setQueryData(queryKeys.me(), me),
+  });
+}
+
 /**
  * Start a task from a question.
  *

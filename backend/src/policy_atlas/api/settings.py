@@ -103,8 +103,9 @@ class Settings:
         posthog_host: PostHog ingestion host, optional with the project token.
         service_role: Whether this process serves the public API or the isolated
             operations service (``POLICY_ATLAS_SERVICE_ROLE``; ``api`` by default).
-        self_signup_enabled: Whether the operations service runs its waitlist
-            sweep (``POLICY_ATLAS_SELF_SIGNUP=1``; off by default).
+        self_signup_enabled: Whether the waitlist sweep is on until an operator
+            sets the switch on the ops pages (``POLICY_ATLAS_SELF_SIGNUP=1``; off
+            by default). The operator's choice then replaces this value.
         self_signup_max_per_hour: Maximum accounts the waitlist sweep may create
             each hour (``POLICY_ATLAS_SELF_SIGNUP_MAX_PER_HOUR``).
         ops_ui_dir: Directory holding the operations single-page application

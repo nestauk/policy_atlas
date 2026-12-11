@@ -7,6 +7,7 @@ import { useCreateTask } from "../api/mutations";
 import {
   type CapabilityRow,
   type SelectableCapabilityKey,
+  STATUS_MEANING,
   capabilityRows,
   isSelectableCapability,
 } from "../lib/capabilities";
@@ -15,12 +16,14 @@ import { useDocumentTitle } from "../lib/title";
 import { COPY, PROJECT, TASK } from "../lib/vocabulary";
 import { Button, buttonVariants } from "../ui/brand/Button";
 import { Card } from "../ui/brand/Card";
+import { Chip } from "../ui/brand/Chip";
 import { CloseButton } from "../ui/brand/CloseButton";
 import { PaperclipIcon } from "../ui/brand/icons";
 import { MultiSelect } from "../ui/brand/MultiSelect";
 import { cn } from "../ui/brand/cn";
 import { LINK_CLASS } from "../ui/brand/inlineActions";
 import { CAPTION_LABEL_CLASS } from "../ui/brand/label";
+import { Tooltip, TooltipProvider } from "../ui/radix/Tooltip";
 import { useMakeProject } from "./projectActions";
 import { ProjectPicker } from "./ProjectPicker";
 import { AttachFileButton } from "./toc/uploads";
@@ -34,21 +37,36 @@ function CapabilityList({
   rows: readonly CapabilityRow[];
   onPick: (key: SelectableCapabilityKey) => void;
 }) {
+  const row = (capability: CapabilityRow) => (
+    <button
+      type="button"
+      onClick={() => onPick(capability.key as SelectableCapabilityKey)}
+      className="flex w-full cursor-pointer items-center justify-between gap-4 border-b border-line px-0.5 py-3.5 text-left text-lead font-normal leading-[25px] text-navy max-md:text-body max-md:leading-snug hover:text-blue"
+    >
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {capability.name}
+        {capability.status !== undefined && <Chip tone="soft">{capability.status}</Chip>}
+      </span>
+      <span aria-hidden="true" className="shrink-0 text-blue">
+        →
+      </span>
+    </button>
+  );
   return (
+    <TooltipProvider delayDuration={500}>
     <ul role="list" className="mt-10 flex flex-col">
       {rows.map((capability) =>
         capability.available ? (
           <li key={capability.key}>
-            <button
-              type="button"
-              onClick={() => onPick(capability.key as SelectableCapabilityKey)}
-              className="flex w-full cursor-pointer items-center justify-between gap-4 border-b border-line px-0.5 py-3.5 text-left text-lead font-normal leading-[25px] text-navy max-md:text-body max-md:leading-snug hover:text-blue"
-            >
-              <span>{capability.name}</span>
-              <span aria-hidden="true" className="shrink-0 text-blue">
-                →
-              </span>
-            </button>
+            {capability.status === undefined ? (
+              row(capability)
+            ) : (
+              // The row is the button, so the tooltip is on the whole row: a
+              // keyboard reader gets the words when focus reaches it.
+              <Tooltip content={STATUS_MEANING[capability.status]} side="bottom" align="start">
+                {row(capability)}
+              </Tooltip>
+            )}
           </li>
         ) : (
           <li key={capability.key}>
@@ -58,7 +76,16 @@ function CapabilityList({
               aria-disabled="true"
               className="flex items-center justify-between gap-4 border-b border-line px-0.5 py-3.5 select-none"
             >
-              <span className="text-lead font-normal leading-[25px] text-grey max-md:text-body max-md:leading-snug">{capability.name}</span>
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-lead font-normal leading-[25px] text-grey max-md:text-body max-md:leading-snug">
+                {capability.name}
+                {capability.status !== undefined && (
+                  <Tooltip content={STATUS_MEANING[capability.status]} side="bottom" align="start">
+                    <span>
+                      <Chip tone="soft">{capability.status}</Chip>
+                    </span>
+                  </Tooltip>
+                )}
+              </span>
               <span className={cn(CAPTION_LABEL_CLASS, "shrink-0")}>
                 {COPY.comingSoon}
               </span>
@@ -67,6 +94,7 @@ function CapabilityList({
         ),
       )}
     </ul>
+    </TooltipProvider>
   );
 }
 
