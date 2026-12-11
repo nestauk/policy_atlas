@@ -10,7 +10,6 @@ import {
   currentRow,
   endedLine,
   formatElapsed,
-  isFinished,
   rowCounts,
   rowDetail,
   rowLink,
@@ -474,8 +473,6 @@ describe("walk kinds and finished words (tasks 045, 055, 058)", () => {
   });
 
   it("folds an ended run to its finish words, with the Result tab as its one link", () => {
-    expect(isFinished("degraded")).toBe(true);
-    expect(isFinished("failed")).toBe(false);
     expect(endedLine("succeeded", "evidence_search")).toEqual({ words: "Report ready", tone: "complete", link: true });
     expect(endedLine("degraded", "longlist")).toEqual({ words: "The longlist is ready", tone: "complete", link: true });
   });

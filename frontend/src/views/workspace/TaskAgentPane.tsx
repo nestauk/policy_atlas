@@ -51,7 +51,7 @@ import { GrowBox } from "./GrowBox";
 import { PlanCard } from "./PlanCard";
 import type { PlanOverlay } from "./planOverlay";
 import { PastRunLine, RunTrace } from "./RunTrace";
-import { isFinished, runRead, threadRunStages } from "./runProgress";
+import { runRead, threadRunStages } from "./runProgress";
 import { usePacedText, PacedReply } from "./PacedReply";
 import { joinTocWalks, pendingLead, waitsForCheck } from "./tocWalks";
 import { useNow } from "../../lib/freshness";
@@ -59,7 +59,7 @@ import { TocCodeText } from "../toc/codeLinks";
 import { CitationMarker } from "../toc/Documents";
 import { AttachFileButton, UploadPreview } from "../toc/uploads";
 import { ExternalLink } from "../../ui/brand/ExternalLink";
-import { runInProgress } from "../../ui/brand/taskStatus";
+import { endedWithoutResult, hasResult, runInProgress } from "../../ui/brand/taskStatus";
 
 /** The server page-size cap; one task_agent conversation fits comfortably. */
 const TRANSCRIPT_PAGE_SIZE = 200;
@@ -226,10 +226,10 @@ export function taskAgentComposerPlaceholder(
   if (hasLonglist) {
     return "Ask about the longlist, or add, exclude or include an option.";
   }
-  if (runStatus === "succeeded" || runStatus === "degraded") {
+  if (hasResult(runStatus)) {
     return "Describe a change to the plan to run again.";
   }
-  if (runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted") {
+  if (endedWithoutResult(runStatus)) {
     return "Describe what to change, then start again.";
   }
   if (planReady) {
@@ -1029,7 +1029,7 @@ export function TaskAgentPane({
       ? (tocChain.leadOf.get(liveRunId) ?? pendingLead(threadRuns, stream.run, tocChain))
       : null
     : null;
-  const nowMs = useNow(isToc && stream.run !== null && isFinished(stream.run.status));
+  const nowMs = useNow(isToc && stream.run !== null && hasResult(stream.run.status));
   const holding =
     isToc &&
     waitsForCheck(stream.run, stream.stages, liveRead?.toc_walk, liveRunId !== undefined && tocChain.joined.has(liveRunId), nowMs);

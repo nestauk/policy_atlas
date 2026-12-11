@@ -15,7 +15,7 @@ import {
   taskAgentConversationId,
   useActiveConversation,
 } from "./workspace/chat/conversationState";
-import { runInProgress } from "../ui/brand/taskStatus";
+import { hasResult, runInProgress } from "../ui/brand/taskStatus";
 import {
   STOPPING_LINE,
   WAITING_LINE_AFTER_MS,
@@ -24,7 +24,6 @@ import {
   elapsedSeconds,
   endedLine,
   formatElapsed,
-  isFinished,
   rowLink,
   runRead,
   waitingLine,
@@ -137,7 +136,7 @@ export function RunStatusBar() {
   // runs from the draft's start. Read from the stream alone: the bar has no
   // runs read.
   const tocTask = live?.capability === "theory_of_change";
-  const clock = useNow(tocTask && run !== null && isFinished(run.status));
+  const clock = useNow(tocTask && run !== null && hasResult(run.status));
   const holding = tocTask && waitsForCheck(run, stream.stages, null, false, clock);
   const chainStart = useChainStart(tocTask ? run : null, stream.stages);
   // A run that waits to start shows once it has waited a moment, with no

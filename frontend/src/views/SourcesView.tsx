@@ -68,14 +68,13 @@ import { MissingPaperPrompt, ScreeningOverrideButton } from "./feedback/MissingP
 import { StrengthFlag } from "./feedback/StrengthFlag";
 import { usePublicView } from "./publicView";
 import { isScoping } from "./scopingActivity";
-import { isFinished } from "./workspace/runProgress";
 import { normaliseGeographies } from "../ui/charts/EvidenceDistributionChart";
 import "./sources.css";
 import { formatCount } from "../lib/format";
 import { LIST_CONTROL_CLASS, ListEmpty, ListError } from "../ui/brand/list/ListStates";
 import { ListFootRow, Pagination } from "../ui/brand/list/ListFoot";
 import { ExternalLink } from "../ui/brand/ExternalLink";
-import { runInProgress } from "../ui/brand/taskStatus";
+import { hasResult, runInProgress } from "../ui/brand/taskStatus";
 
 const STATUS_FILTERS = [
   { key: "all", label: "All" },
@@ -121,7 +120,7 @@ export function SourcesView() {
   // once screening has finished. Before that the screened-in set is empty or
   // partial, so the default is All.
   const screened = stream.run !== null
-    ? isFinished(stream.run.status) ||
+    ? hasResult(stream.run.status) ||
       stream.stages.some((entry) => entry.stage === "screen" && entry.status === "completed")
     : !runInProgress(task.data?.latest_run?.status);
   const statusFilter =

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  endedWithoutResult,
+  hasResult,
   isActiveStatus,
   isEnded,
   isStale,
@@ -138,6 +140,13 @@ describe("whether a run is in progress", () => {
       expect([runInProgress(status), isEnded(status), isActiveStatus(status)]).toEqual([false, true, false]);
     }
     expect([runInProgress(null), isEnded(null), isActiveStatus(undefined)]).toEqual([false, false, false]);
+  });
+
+  it("has a result once succeeded or degraded, and none once failed or stopped", () => {
+    const read = (status: string | null) => [hasResult(status), endedWithoutResult(status)];
+    expect(["succeeded", "degraded"].map(read)).toEqual([[true, false], [true, false]]);
+    expect(["failed", "aborted", "interrupted"].map(read)).toEqual([[false, true], [false, true], [false, true]]);
+    expect(["queued", "running", "paused", null, "a_newer_status"].map(read)).toEqual(Array(5).fill([false, false]));
   });
 
   it("counts a status this build does not know as in progress, but not as one the server calls active", () => {

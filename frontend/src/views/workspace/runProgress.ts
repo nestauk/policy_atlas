@@ -2,6 +2,8 @@ import type { PlanDraft, RunStatus, StageEntry, StageLiveness, TaskAgentThreadRu
 import { isScoping } from "../scopingActivity";
 import { formatCount } from "../../lib/format";
 import {
+  endedWithoutResult,
+  hasResult,
   READY_WORDS,
   runInProgress,
   SHORTLIST_REVIEW_GUIDANCE,
@@ -96,12 +98,6 @@ export function resultHref(taskId: string, kind: WalkKind): string {
   if (kind === "baseline") return `/tasks/${taskId}/result?view=baseline`;
   if (kind === "assessment") return `/tasks/${taskId}/result?view=report`;
   return `/tasks/${taskId}/result`;
-}
-
-/** Whether a run has finished with something to read (`degraded` opens the
- *  report like `succeeded`). */
-export function isFinished(status: RunStatus | undefined): boolean {
-  return status === "succeeded" || status === "degraded";
 }
 
 /**
@@ -530,7 +526,7 @@ export function endedLine(
   review: StatusContext | null = null,
 ): { words: string; tone: "complete" | "failed" | "paused" | "idle"; link: boolean; guidance?: string } | null {
   if (kind === "shortlist" && status === "degraded") return { words: NO_SHORTLIST, tone: "failed", link: false };
-  if (isFinished(status) && review !== null && (kind === "longlist" || kind === "shortlist")) {
+  if (hasResult(status) && review !== null && (kind === "longlist" || kind === "shortlist")) {
     return {
       words: taskStatusWord("paused", review),
       tone: "paused",
@@ -538,8 +534,8 @@ export function endedLine(
       guidance: SHORTLIST_REVIEW_GUIDANCE,
     };
   }
-  if (isFinished(status)) return { words: READY_WORDS[kind], tone: "complete", link: true };
-  if (status === "failed" || status === "aborted" || status === "interrupted") {
+  if (hasResult(status)) return { words: READY_WORDS[kind], tone: "complete", link: true };
+  if (endedWithoutResult(status)) {
     // A stopped run takes the idle tone, as the task list shows it.
     return { words: taskStatusWord(status), tone: status === "aborted" ? "idle" : "failed", link: false };
   }

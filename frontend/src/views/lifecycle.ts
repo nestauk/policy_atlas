@@ -1,7 +1,7 @@
 import { LIFECYCLE_LABELS } from "../lib/vocabulary";
 import type { components } from "../api/gen/types";
 import { rememberedChoice } from "../lib/remembered";
-import { isEnded, runInProgress } from "../ui/brand/taskStatus";
+import { endedWithoutResult, hasResult, runInProgress } from "../ui/brand/taskStatus";
 
 /** The generated contract inlines the run-status union rather than naming it. */
 type RunStatus = components["schemas"]["LatestRun"]["status"];
@@ -64,14 +64,7 @@ export interface TabOptions {
 function baseTabs(status: RunStatus | null | undefined): readonly LifecycleTab[] {
   if (status === null || status === undefined) return ["agent", "share"];
   // A run that ended with no report has no Result tab; any other has every tab.
-  return isEnded(status) && !hasResult(status) ? ["agent", "sources", "share", "history"] : LIFECYCLE_TABS;
-}
-
-/** Whether the task has a result to ask about: the run finished with a
- *  report (chats are offered only then; a run still writing is not
- *  a result yet, even though the Result tab already opens for it). */
-export function hasResult(status: RunStatus | null | undefined): boolean {
-  return status === "succeeded" || status === "degraded";
+  return endedWithoutResult(status) ? ["agent", "sources", "share", "history"] : LIFECYCLE_TABS;
 }
 
 /** Whether one lifecycle tab can be opened at this run state. */

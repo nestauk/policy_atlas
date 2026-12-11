@@ -6,7 +6,7 @@ import { actionFailedNotice, PLAN_CHANGE_LOST } from "../../lib/errors";
 import { countOf } from "../../lib/vocabulary";
 import { activeRun, hasLonglist } from "../scopingActivity";
 import { overlayIsDirty, overlayToPlanPatch, type PlanOverlay } from "./planOverlay";
-import { runInProgress } from "../../ui/brand/taskStatus";
+import { hasResult, runInProgress } from "../../ui/brand/taskStatus";
 
 const APPLY_FAILED_FALLBACK = "The plan edits couldn't be applied. Try again.";
 
@@ -200,11 +200,6 @@ export const SCOPING_RUNS_PAGE_SIZE = 200;
 /** The start area's words when the longlist exists but could not be read. */
 const LONGLIST_UNREAD_NOTICE = "The longlist couldn't be loaded.";
 
-/** A walk that produced a baseline worth confirming or rebuilding from. */
-function baselineProduced(status: string): boolean {
-  return status === "succeeded" || status === "degraded";
-}
-
 /** One scoping walk, in the fields every state rule below reads. */
 interface ScopingWalk {
   status: string;
@@ -259,7 +254,7 @@ export function scopingWalkStatus({
   const baselineRunConfirmed =
     baselineRun !== null &&
     currentVersion !== null &&
-    baselineProduced(baselineRun.status) &&
+    hasResult(baselineRun.status) &&
     currentVersion === baselineRun.plan_version;
   return {
     latestRun,

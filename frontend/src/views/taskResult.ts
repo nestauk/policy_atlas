@@ -1,6 +1,7 @@
 import { useArtefact, useTask, useToc } from "../api/queries";
 import { useRunStream } from "../store";
-import { hasResult, type TabOptions } from "./lifecycle";
+import { hasResult } from "../ui/brand/taskStatus";
+import { type TabOptions } from "./lifecycle";
 import { hasLonglist, hasTaskResult, isBaselineArtefact, isScoping, isToc } from "./scopingActivity";
 
 /**

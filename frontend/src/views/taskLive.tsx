@@ -4,8 +4,8 @@ import { useLocation } from "react-router";
 import { TitleMarkerProvider } from "../lib/title";
 import { useRunStream, type RunStreamState } from "../store";
 import { tabOfPath, type LifecycleTab } from "./lifecycle";
-import { READY_WORDS } from "../ui/brand/taskStatus";
-import { isFinished, walkKind } from "./workspace/runProgress";
+import { hasResult, READY_WORDS } from "../ui/brand/taskStatus";
+import { walkKind } from "./workspace/runProgress";
 
 /** A connection's replay arrives in a burst after it opens; nothing that lands
  *  in this window marks a tab, so an old run never reads as new. */
@@ -36,7 +36,7 @@ export function landingOf(stream: Pick<RunStreamState, "run" | "stages" | "liveS
   return {
     runId: stream.run?.id ?? null,
     sections: Object.values(stream.liveSections).filter((section) => section.state === "filled").length,
-    finished: isFinished(stream.run?.status),
+    finished: hasResult(stream.run?.status),
   };
 }
 

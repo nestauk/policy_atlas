@@ -32,7 +32,7 @@ import { BaselineMeasures } from "./baseline/BaselineMeasures";
 import { OutputRating } from "./feedback/OutputRating";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
-import { isEnded } from "../ui/brand/taskStatus";
+import { hasResult, isEnded } from "../ui/brand/taskStatus";
 import { SearchPlan } from "./SearchPlan";
 import { track } from "../lib/analytics";
 import { formatDate } from "../lib/dates";
@@ -41,7 +41,7 @@ import { useNow } from "../lib/freshness";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { COPY } from "../lib/vocabulary";
-import { hasResult, RESULT_VIEWS, resultView } from "./lifecycle";
+import { RESULT_VIEWS, resultView } from "./lifecycle";
 import { ReportView } from "./longlist/ReportView";
 import { hasLonglist, isBaselineArtefact, isToc, statusRun } from "./scopingActivity";
 import { useChatsEnabled } from "./taskResult";
@@ -1806,7 +1806,7 @@ export function showLiveArtefact(
     latestRun?.ended_at != null &&
     latestRun.ended_at !== "" &&
     stream.run?.id === latestRun.capability_run_id &&
-    (latestRun.status === "succeeded" || latestRun.status === "degraded");
+    hasResult(latestRun.status);
   if (replayingFinished) return false;
   return (
     stream.run?.status === "running" ||
@@ -3076,7 +3076,7 @@ function useLiveReport(
   const reduceMotion = usePrefersReducedMotion();
   const { sections, intro } = orderedLiveSections(stream);
   const terminalPartial = hasTerminalPartialLiveArtefact(stream);
-  const finished = stream.run?.status === "succeeded" || stream.run?.status === "degraded";
+  const finished = hasResult(stream.run?.status);
   const terminal = terminalPartial || finished;
   const writer = stream.liveness["synthesise"];
   const active = terminal
@@ -3846,7 +3846,7 @@ function ArtefactReport() {
   const finishedHere =
     liveRunId !== null &&
     liveRunId === watchedRunId &&
-    (stream.run?.status === "succeeded" || stream.run?.status === "degraded") &&
+    hasResult(stream.run?.status) &&
     Object.keys(stream.liveSections).length > 0;
   // The read models have caught up with the finished run: the task names
   // its end and the report read is not still in flight.

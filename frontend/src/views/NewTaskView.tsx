@@ -20,6 +20,7 @@ import { PaperclipIcon } from "../ui/brand/icons";
 import { MultiSelect } from "../ui/brand/MultiSelect";
 import { cn } from "../ui/brand/cn";
 import { LINK_CLASS } from "../ui/brand/inlineActions";
+import { hasResult } from "../ui/brand/taskStatus";
 import { CAPTION_LABEL_CLASS } from "../ui/brand/label";
 import { useMakeProject } from "./projectActions";
 import { ProjectPicker } from "./ProjectPicker";
@@ -99,7 +100,7 @@ function linkableSearches(
       (task) =>
         task.capability === "evidence_search" &&
         task.is_owner !== false &&
-        (task.latest_run?.status === "succeeded" || task.latest_run?.status === "degraded"),
+        hasResult(task.latest_run?.status),
     )
     .map((task) => ({ task_id: task.task_id, name: task.name, project_ids: task.project_ids ?? [] }));
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 
 import { useApiClient, useTasks } from "../api/queries";
+import { hasResult } from "../ui/brand/taskStatus";
 import { activeRun } from "./scopingActivity";
 import type { CheckStatus } from "./toc/types";
 
@@ -69,7 +70,7 @@ export function useFinishAlerts(): void {
         continue;
       }
       const status = task.latest_run?.status;
-      show(status === "succeeded" || status === "degraded" ? "Your results are ready." : "The run stopped before finishing.");
+      show(hasResult(status) ? "Your results are ready." : "The run stopped before finishing.");
     }
   }, [tasks.data, client, navigate]);
 }

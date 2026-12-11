@@ -131,6 +131,46 @@ export function isEnded(status: RunStatusLike): boolean {
   return status != null && Object.hasOwn(ENDED, status) && ENDED[status as RunStatus];
 }
 
+/** Whether each status the contract names ended with something to read: a new status is a type error here. */
+const HAS_RESULT: Record<RunStatus, boolean> = {
+  queued: false,
+  running: false,
+  paused: false,
+  succeeded: true,
+  degraded: true,
+  failed: false,
+  aborted: false,
+  interrupted: false,
+};
+
+/**
+ * Whether a run ended with something to read: succeeded, or degraded (which
+ * opens its result like succeeded). A status this build does not know has not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run has a result.
+ */
+export function hasResult(status: RunStatusLike): boolean {
+  return status != null && Object.hasOwn(HAS_RESULT, status) && HAS_RESULT[status as RunStatus];
+}
+
+/**
+ * Whether a run ended with nothing to read: failed, aborted or interrupted.
+ * A status this build does not know has not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run ended without a result.
+ */
+export function endedWithoutResult(status: RunStatusLike): boolean {
+  return isEnded(status) && !hasResult(status);
+}
+
 /**
  * Whether a run is in progress: it waits to start, runs or waits on a
  * person. A status this build does not know counts as in progress.

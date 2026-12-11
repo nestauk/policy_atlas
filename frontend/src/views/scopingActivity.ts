@@ -1,6 +1,6 @@
 import type { components } from "../api/gen/types";
 import { runInProgress } from "../ui/brand/taskStatus";
-import { hasResult } from "./lifecycle";
+import { hasResult } from "../ui/brand/taskStatus";
 
 /**
  * What exists and what is active (ADR 0039 decision 5).

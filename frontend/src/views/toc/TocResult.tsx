@@ -12,14 +12,13 @@ import type { LiveSection, LiveSketch } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
-import { runInProgress } from "../../ui/brand/taskStatus";
+import { endedWithoutResult, hasResult, runInProgress } from "../../ui/brand/taskStatus";
 import { useToast } from "../../ui/radix/Toast";
 import { theoryVerdictColour, VERDICT_RULE_BLOCK_CLASS, VerdictRule } from "../../ui/brand/verdictTones";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
 import { ReportExpandScope, seedReportExpanded } from "../ArtefactOutline";
 import { LiveDraft, SeePlanLink, SourceDossier, usePrefersReducedMotion } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
-import { hasResult } from "../lifecycle";
 import { OutputQuestion } from "../feedback/OutputQuestion";
 import { TOC_QUESTIONS } from "../feedback/questions";
 import type { UseIntentHandle } from "../feedback/UseIntentPrompt";
@@ -244,7 +243,7 @@ function TocPage({ taskId }: { taskId: string }) {
     setSwap({ from: key, waiting: true, arriving: false });
   } else if (swap.waiting && !showLive && !updating) {
     if (report !== null && key !== swap.from) setSwap({ from: null, waiting: false, arriving: !reduceMotion });
-    else if (runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted") setSwap({ from: null, waiting: false, arriving: false });
+    else if (endedWithoutResult(runStatus)) setSwap({ from: null, waiting: false, arriving: false });
   }
   const arriving = swap.arriving ? "anim-swap-in" : "";
 
@@ -291,7 +290,7 @@ function TocPage({ taskId }: { taskId: string }) {
   // drops it.
   const streamSketch = stream?.liveSketch ?? null;
   const draftStage = stages.findLast((entry) => entry.stage === "toc_draft");
-  const draftFailed = draftStage?.status === "failed" || runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted";
+  const draftFailed = draftStage?.status === "failed" || endedWithoutResult(runStatus);
   const stored = graph != null && graph.boxes.length > 0;
   const [held, setHeld] = useState<{ sketch: LiveSketch | null; retired: LiveSketch | null }>({ sketch: null, retired: null });
   const reset = streamSketch === null && draftStage?.status === "started";
