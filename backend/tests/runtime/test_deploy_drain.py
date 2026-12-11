@@ -4,7 +4,8 @@ Worker A runs a task's run. At a step boundary it gets the stop signal
 (``Worker.shutdown``): it takes no new run, its runs stop at their step end
 and go back to the queue whole, children included. Worker B then claims the
 run and goes on from its last finished step. The task's rows at the end equal
-those of a run never stopped.
+those of a run never stopped. A child walk still inside a step when another
+worker takes its run over is refused its next write.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import run_io
@@ -422,3 +423,96 @@ def test_a_stop_while_a_walk_waits_in_its_join_hands_the_run_back_before_the_chi
 
     assert walk_statuses(engine, task_id) == expected_walks
     assert _rows(engine, task_id) == expected_rows
+
+
+@pytest.mark.usefixtures("quiet_queue")
+def test_a_running_child_walk_whose_run_was_taken_over_is_refused_its_next_write(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID]
+) -> None:
+    """An option search is held inside a step while the run's fence number is raised."""
+    task_id = _longlist(engine)
+    cleanup.append(task_id)
+    held_child: list[uuid.UUID] = []
+    ended: dict[str, BaseException | None] = {}
+    child_in_step, release_child, child_ended = (threading.Event() for _ in range(3))
+    harness, run_child = runner_module.run_harness, option_search._run_child
+
+    def run_harness(*args: Any, **kwargs: Any) -> Any:
+        walk_id = args[0].capability_run_id
+        if kwargs["config"].component == "acquire" and not held_child:
+            with engine.connect() as conn:
+                parent = conn.execute(
+                    select(capability_run.c.parent_capability_run_id).where(
+                        capability_run.c.capability_run_id == walk_id
+                    )
+                ).scalar_one()
+            if parent is not None:
+                held_child.append(walk_id)
+                child_in_step.set()
+                assert release_child.wait(timeout=120)
+        return harness(*args, **kwargs)
+
+    def child(*args: Any, **kwargs: Any) -> None:
+        try:
+            run_child(*args, **kwargs)
+        except BaseException as exc:
+            ended.setdefault(str(kwargs["capability_run_id"]), exc)
+            raise
+        finally:
+            ended.setdefault(str(kwargs["capability_run_id"]), None)
+            if held_child and kwargs["capability_run_id"] == held_child[0]:
+                child_ended.set()
+
+    def child_rows() -> tuple[str, list[tuple[Any, ...]], int]:
+        walk_id = held_child[0]
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(capability_run.c.status).where(
+                    capability_run.c.capability_run_id == walk_id
+                )
+            ).scalar_one()
+            attempts = [
+                tuple(row)
+                for row in conn.execute(
+                    select(runs.c.run_id, runs.c.status, runs.c.ended_at)
+                    .where(runs.c.capability_run_id == walk_id)
+                    .order_by(runs.c.run_id)
+                )
+            ]
+            written = conn.execute(
+                select(event_log.c.event_id).where(
+                    event_log.c.run_id.in_(
+                        select(runs.c.run_id).where(runs.c.capability_run_id == walk_id)
+                    )
+                )
+            ).all()
+        return str(status), attempts, len(written)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(run_io, "ParkIO", runner_module.NullIO)
+        patched.setattr(runner_module, "run_harness", run_harness)
+        patched.setattr(option_search, "_run_child", child)
+        first = _worker(engine)
+        try:
+            assert first.scan()
+            assert child_in_step.wait(timeout=120), "no option search reached its step"
+            # Another worker takes the run over: the root's fence number moves on.
+            with engine.begin() as conn:
+                conn.execute(
+                    update(capability_run)
+                    .where(
+                        capability_run.c.task_id == task_id,
+                        capability_run.c.parent_capability_run_id.is_(None),
+                    )
+                    .values(fence=capability_run.c.fence + 1)
+                )
+            before = child_rows()
+            assert before[0] == "running"
+            release_child.set()
+            assert child_ended.wait(timeout=120), "the held option search never stopped"
+            assert isinstance(ended[str(held_child[0])], fencing.FenceLost)
+            assert child_rows() == before
+        finally:
+            release_child.set()
+            first.wait_idle(timeout=120)
+            first.stop()

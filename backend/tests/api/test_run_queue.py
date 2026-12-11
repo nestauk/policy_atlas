@@ -575,17 +575,16 @@ def test_two_starts_by_one_person_one_place_below_their_limit_admit_exactly_one(
             outcome["second"] = "accepted"
 
     try:
-        with engine.connect() as first:
-            with first.begin():
-                check_user_capacity(first, owner_user_id=owner, cap=2)
-                seed_walk(first, first_task, capability="evidence_search", status="queued")
-                racer = threading.Thread(target=second_start, daemon=True)
-                racer.start()
-                deadline = time.monotonic() + 30
-                while not a_session_waits_on_a_lock(engine):
-                    assert time.monotonic() < deadline, "the second start never waited"
-                    time.sleep(0.02)
-                assert "second" not in outcome
+        with engine.connect() as first, first.begin():
+            check_user_capacity(first, owner_user_id=owner, cap=2)
+            seed_walk(first, first_task, capability="evidence_search", status="queued")
+            racer = threading.Thread(target=second_start, daemon=True)
+            racer.start()
+            deadline = time.monotonic() + 30
+            while not a_session_waits_on_a_lock(engine):
+                assert time.monotonic() < deadline, "the second start never waited"
+                time.sleep(0.02)
+            assert "second" not in outcome
         racer.join(timeout=30)
         assert outcome == {"second": "user_capacity"}
         with engine.connect() as conn:
