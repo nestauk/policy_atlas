@@ -440,6 +440,7 @@ _CUTS = [
     ("toc_draft", _BEFORE_THE_END),
     ("toc_select", _during("pick")),
     ("toc_select", _BEFORE_THE_END),
+    ("toc_search_new", _during("pick")),
     ("toc_search_new", _BEFORE_THE_END),
     ("toc_discover", _during("discover")),
     ("toc_discover", _BEFORE_THE_END),
