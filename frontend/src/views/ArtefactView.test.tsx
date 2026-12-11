@@ -1423,9 +1423,9 @@ describe("claimCopyText (in-app feedback: the Copy button of a claim)", () => {
   ];
   const reference = "Sampleton A (2022). Meals. BMJ Open. [https://doi.org/10.1000/x]";
 
-  it("gives the claim, then the quotes of the source over its full reference", () => {
+  it("gives the claim and its reference number, then the numbered quotes of the source over its full reference", () => {
     expect(claimCopyText(claim, references)).toBe(
-      `A claim.\n\nSource:\n“First.”\n“Second.”\n\n${reference}`,
+      `A claim. [2]\n\nSource:\n[2]\n“First.”\n“Second.”\n\n${reference}`,
     );
   });
 
@@ -1433,7 +1433,7 @@ describe("claimCopyText (in-app feedback: the Copy button of a claim)", () => {
     const other = { citation_id: "c3", n: 5, source_id: "s5", source_title: "Breakfast", quote: "Third." };
     expect(claimCopyText({ ...claim, citations: [citation, other] }, references)).toBe(
       // The second source has no reference in the list: its title is used.
-      `A claim.\n\nSources:\n“First.”\n\n${reference}\n\n“Third.”\n\nBreakfast`,
+      `A claim. [2, 5]\n\nSources:\n[2]\n“First.”\n\n${reference}\n\n[5]\n“Third.”\n\nBreakfast`,
     );
   });
 
@@ -1441,12 +1441,14 @@ describe("claimCopyText (in-app feedback: the Copy button of a claim)", () => {
     expect(claimCopyText({ ...claim, citations: [] }, references)).toBe("A claim.");
   });
 
-  it("gives a section as its prose, then each cited reference once", () => {
+  it("gives a section as its prose with the reference numbers, then each cited reference once", () => {
     const blocks = [
-      { block_id: "b1", prose: "One.", claims: [claim] },
-      { block_id: "b2", prose: "Two.", claims: [{ ...claim, claim_id: "claim-2" }] },
+      { block_id: "b1", prose: "One. More.", claims: [{ ...claim, span: [0, 4] }] },
+      { block_id: "b2", prose: "Two.", claims: [{ ...claim, claim_id: "claim-2", span: [0, 4] }] },
     ];
-    expect(sectionCopyText(blocks, references)).toBe(`One.\n\nTwo.\n\nSource:\n${reference}`);
+    expect(sectionCopyText(blocks, references)).toBe(
+      `One. [2] More.\n\nTwo. [2]\n\nSource:\n[2] ${reference}`,
+    );
     expect(sectionCopyText([{ block_id: "b1", prose: "One." }], references)).toBe("One.");
   });
 });

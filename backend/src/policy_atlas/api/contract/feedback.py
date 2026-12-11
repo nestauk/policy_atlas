@@ -303,7 +303,19 @@ class ClaimFlagIn(BaseModel):
 #: The outputs that take a rating. The route's table of rules by target type
 #: (``RATING_RULES``) names the flag, the surface and the reasons of each one.
 RatingTargetType = Literal[
-    "claim", "chat_answer", "section", "finding", "toc_link", "assessment", "source"
+    "claim", "chat_answer", "section", "finding", "toc_link", "assessment", "source", "toc_section"
+]
+#: The sections of a theory-of-change report that take a rating. The report
+#: is one stored document with no row for each section, so a key names the
+#: section.
+TocSectionKey = Literal[
+    "summary",
+    "pathways",
+    "how_it_could_fail",
+    "tests",
+    "found_routes",
+    "supporting_activities",
+    "assumptions",
 ]
 RatingSurface = Literal[
     "report_claim_sidebar",
@@ -350,8 +362,14 @@ class RatingIn(BaseModel):
     target_type: RatingTargetType
     target_id: uuid.UUID = Field(
         description="The output: a claim id, a chat turn id, the block id of a "
-        "section, a finding id, a link id, the id of an option assessment, or a "
-        "source id (``task_source_snapshot_id``)."
+        "section, a finding id, a link id, the id of an option assessment, a "
+        "source id (``task_source_snapshot_id``), or the task id for a section of "
+        "a theory-of-change report."
+    )
+    section_key: TocSectionKey | None = Field(
+        default=None,
+        description="Which section of the theory-of-change report. Required for "
+        "the target type ``toc_section``. Absent for each other output.",
     )
     rating: Literal["up", "down"]
     reasons: list[

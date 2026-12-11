@@ -247,6 +247,14 @@ export function answerBody(
 
 type RatingBody = Extract<FeedbackBody, { kind: "rating" }>;
 
+/** The reasons of a report section, which two outputs share. */
+const SECTION_REASONS = {
+  not_supported: "Not supported by sources",
+  missing_evidence: "Missing evidence",
+  wrong_emphasis: "Wrong emphasis",
+  other: "Other",
+} as const;
+
 /**
  * The reasons after a thumbs-down, for each type of output that has them.
  * The codes are the API's (`RATING_RULES` in the feedback router). A code that
@@ -266,12 +274,9 @@ export const RATING_REASONS = {
     wrong_fact: "Wrong fact or number",
     other: "Other",
   },
-  section: {
-    not_supported: "Not supported by sources",
-    missing_evidence: "Missing evidence",
-    wrong_emphasis: "Wrong emphasis",
-    other: "Other",
-  },
+  section: SECTION_REASONS,
+  // A section of a theory-of-change report has the reasons of a report section.
+  toc_section: SECTION_REASONS,
   finding: {
     wrong_direction: "Wrong direction of effect",
     wrong_number: "Wrong number",

@@ -68,6 +68,8 @@ const SPECIALIST_PROFESSIONS = {
 
 /** "Do you belong to a government profession?": the professions, in display order. */
 export const PROFESSION_LABELS: Readonly<Record<ProfileProfession, string>> = {
+  // An answer, not a missing answer: the API stores the code `none`.
+  none: "No profession",
   operational_delivery: "Operational delivery",
   policy: "Policy",
   ...FUNCTIONAL_PROFESSIONS,
@@ -82,7 +84,7 @@ export const PROFESSION_LABELS: Readonly<Record<ProfileProfession, string>> = {
  *
  * Returns:
  *   The type. Undefined for operational delivery and policy, which are types
- *   themselves.
+ *   themselves, and for "No profession".
  */
 export function professionType(profession: ProfileProfession): string | undefined {
   if (profession in FUNCTIONAL_PROFESSIONS) return "Functional profession";

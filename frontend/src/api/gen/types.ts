@@ -420,8 +420,8 @@ export interface paths {
          *     replaces the answers and leaves that time unchanged.
          *
          *     The profile is mirrored to PostHog person properties: ``jobs`` and
-         *     ``source``. Each holds codes. The workplace (``department``) and the
-         *     ``role`` hold typed text and are not sent.
+         *     ``source``. Each holds codes. The workplace (``department``), the ``role``
+         *     and the typed use (``jobs_other``) hold typed text and are not sent.
          *
          *     Args:
          *         payload: The validated answers.
@@ -7046,6 +7046,11 @@ export interface components {
              */
             reasons?: (("wrong_fact" | "overstated" | "not_supported" | "misses_nuance") | ("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other") | ("not_relevant" | "wrong_type" | "wrong_strength" | "other"))[];
             /**
+             * Section Key
+             * @description Which section of the theory-of-change report. Required for the target type ``toc_section``. Absent for each other output.
+             */
+            section_key?: ("summary" | "pathways" | "how_it_could_fail" | "tests" | "found_routes" | "supporting_activities" | "assumptions") | null;
+            /**
              * Surface
              * @enum {string}
              */
@@ -7053,14 +7058,14 @@ export interface components {
             /**
              * Target Id
              * Format: uuid
-             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, or a source id (``task_source_snapshot_id``).
+             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, a source id (``task_source_snapshot_id``), or the task id for a section of a theory-of-change report.
              */
             target_id: string;
             /**
              * Target Type
              * @enum {string}
              */
-            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment" | "source";
+            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment" | "source" | "toc_section";
             /**
              * Task Id
              * Format: uuid
@@ -10166,6 +10171,8 @@ export interface components {
             verdict?: components["schemas"]["TocTheoryVerdictOut"] | null;
             /** Verdict Reason */
             verdict_reason?: string | null;
+            /** Version */
+            version?: string | null;
             /** Whole Programme */
             whole_programme?: string | null;
         };
@@ -10581,7 +10588,7 @@ export interface components {
          * @description Inbound body for ``PUT /api/v1/me/profile``.
          *
          *     The first three questions (the workplace, the role and the uses) are
-         *     required. ``profession`` and ``panel_opt_in`` are optional.
+         *     required. ``jobs_other``, ``profession`` and ``panel_opt_in`` are optional.
          */
         UserProfileIn: {
             /**
@@ -10594,13 +10601,18 @@ export interface components {
              * @description The uses that the user picked. One or more.
              */
             jobs: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[];
+            /**
+             * Jobs Other
+             * @description What the user typed for the use ``other``. Free text. Optional.
+             */
+            jobs_other?: string | null;
             /** Panel Opt In */
             panel_opt_in?: boolean | null;
             /**
              * Profession
-             * @description The user's government profession, if any. Optional.
+             * @description The user's government profession. ``none`` is the answer "No profession". Null: no answer. Optional.
              */
-            profession?: ("operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
+            profession?: ("none" | "operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
             /**
              * Role
              * @description The user's role, as typed. Free text.
@@ -10618,10 +10630,12 @@ export interface components {
             department?: string | null;
             /** Jobs */
             jobs?: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[] | null;
+            /** Jobs Other */
+            jobs_other?: string | null;
             /** Panel Opt In */
             panel_opt_in?: boolean | null;
             /** Profession */
-            profession?: ("operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
+            profession?: ("none" | "operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
             /** Role */
             role?: string | null;
             /** Skipped Once At */

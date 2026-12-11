@@ -38,7 +38,11 @@ from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import IngestMode, Settings, load_settings
 from policy_atlas.core import tracing
 from policy_atlas.core.logging import configure_logging
-from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
+from policy_atlas.core.posthog_ai import (
+    configure_posthog_client,
+    flush_bedrock_observability,
+    posthog_environment,
+)
 from policy_atlas.core.posthog_logs import (
     configure_posthog_log_exporter,
     flush_posthog_logs,
@@ -331,6 +335,7 @@ def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
         # The privacy notice says no content of a person's work goes to PostHog:
         # model calls send their usage figures, not their prompts and answers.
         privacy_mode=True,
+        super_properties={"environment": posthog_environment()},
     )
     app.state.posthog = client
     configure_posthog_client(client)

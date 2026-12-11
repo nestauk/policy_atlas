@@ -60,6 +60,7 @@
             "backend_subdomain": "api",
             "cognito_domain_prefix": "policy-atlas-v3-prod",
             "csp_mode": "enforce",
+            "posthog_host": "https://eu.i.posthog.com",
             "email": {
                 "enabled": true,
                 "sender_domain": "policyatlas.uk",
@@ -83,11 +84,11 @@
                 "db_pool_size": 15,
                 "db_max_overflow": 10,
                 "upload_bucket_name": "policy-atlas-v3-prod-uploads",
-                "feedback": "",
+                "feedback": "citation_flag,missing_paper,use_intent,use_intent_toc,use_intent_scoping,use_follow_up,claim_flag,problem_report,onboarding,rating_chat,rating_section,rating_finding,rating_toc_link,rating_assessment,rating_source",
                 "correction_scores": false,
                 "follow_up_delay_days": 21,
                 "follow_up_window_days": 60,
-                "follow_up_release_date": "",
+                "follow_up_release_date": "2026-12-11",
                 "features_on": ["evidence_search"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
             },

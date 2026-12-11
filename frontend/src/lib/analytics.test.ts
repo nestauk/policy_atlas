@@ -70,9 +70,18 @@ it("cuts each address in an event down to its path before the event goes to Post
       $referrer: "https://atlas.example/tasks/t1/sources",
       $pathname: "/tasks/t1/sources",
       task_id: "t1",
+      environment: "local",
     },
     $set_once: { $initial_current_url: "https://atlas.example/tasks/t1/sources" },
   });
+});
+
+it("names the deployment in each event, so one PostHog project can tell them apart", async () => {
+  vi.stubEnv("VITE_ENVIRONMENT", "staging");
+  await startedAnalytics();
+  const beforeSend = posthog.init.mock.calls[0][1].before_send;
+
+  expect(beforeSend({ event: "$autocapture", properties: {} }).properties.environment).toBe("staging");
 });
 
 // The key stays the token `sub`, the one value the API also has, so browser

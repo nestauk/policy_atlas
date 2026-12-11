@@ -1,8 +1,8 @@
 /**
  * "Report a problem" (in-app feedback, element E).
  *
- * A link in the footer of every signed-in page, as on GOV.UK. It opens the
- * one modal of the feedback work. The report goes to the Policy Atlas team with the run,
+ * A warning-sign button in the header of every signed-in page, beside the
+ * account button. It opens the one modal of the feedback work. The report goes to the Policy Atlas team with the run,
  * the page and the browser attached.
  */
 import { useId, useState, type FormEvent } from "react";
@@ -13,6 +13,8 @@ import type { components } from "../../api/gen/types";
 import { useMe } from "../../api/queries";
 import { Button } from "../../ui/brand/Button";
 import { Checkbox } from "../../ui/brand/Checkbox";
+import { ICON_HEADER, WarningIcon } from "../../ui/brand/icons";
+import { NAV_ICON_BUTTON_CLASS, NAV_ICON_GLYPH_CLASS } from "../../ui/brand/Nav";
 import { Sheet, SheetContent } from "../../ui/radix/Sheet";
 
 type Task = components["schemas"]["TaskOut"];
@@ -49,19 +51,24 @@ export function attachedContext(task: Task | undefined, page: string, now: Date)
 }
 
 /**
- * The footer link and its modal.
+ * The header button and its modal.
  *
  * Args:
  *   task: The open task, or undefined on a page with no task (the report is
  *     then stored with no run).
- *   className: The look of the link: the footer gives its own link style.
  */
-export function ReportProblem({ task, className }: { task: Task | undefined; className?: string }) {
+export function ReportProblem({ task }: { task: Task | undefined }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={className}>
-        Report a problem
+      <button
+        type="button"
+        aria-label="Report a problem"
+        title="Report a problem"
+        onClick={() => setOpen(true)}
+        className={NAV_ICON_BUTTON_CLASS}
+      >
+        <WarningIcon size={ICON_HEADER} className={NAV_ICON_GLYPH_CLASS} />
       </button>
       {open && (
         <Sheet open onOpenChange={(next) => !next && setOpen(false)}>

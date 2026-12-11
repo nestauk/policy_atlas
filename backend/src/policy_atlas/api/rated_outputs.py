@@ -39,6 +39,7 @@ from policy_atlas.core.schema import (
     toc_link,
 )
 from policy_atlas.runtime.capability_registry import EVIDENCE_SEARCH, OPTIONS_SCOPING
+from policy_atlas.theory_of_change.review import latest_report_event, report_version
 from policy_atlas.theory_of_change.store import TOC_CHANGED_EVENT
 
 #: The keys of a section's entry in ``synthesis_result.blocks`` that the read
@@ -344,6 +345,47 @@ def rated_toc_link(conn: Connection, body: RatingIn, user_id: str) -> Rated:
             "evidence_version": version,
             "counted_hash": link.counted_hash,
             "revision": link.revision,
+        },
+        capability_run_id=wrote.capability_run_id if wrote else None,
+        trace_id=wrote.trace_id if wrote else None,
+    )
+
+
+def rated_toc_section(conn: Connection, body: RatingIn, user_id: str) -> Rated:
+    """Read the theory-of-change report section of a rating. The trace is the report step's.
+
+    The report is one stored document, so the target is the task and
+    ``section_key`` names the section. The stored target id is the task, the
+    section and the version of the report. So a rating of an old report is
+    not replaced by a rating after a new check, as for a link.
+
+    Args:
+        conn: Open database connection.
+        body: The rating. Its target is the task, with a section key.
+        user_id: The caller. Not used: the route has checked the task.
+
+    Returns:
+        The pin: the task, the section and the report version.
+
+    Raises:
+        HTTPException: 404 when the target is not the task, or when no check
+            has written a report.
+    """
+    event = latest_report_event(conn, body.task_id)
+    payload = event.payload if event is not None else None
+    report = payload.get("report") if isinstance(payload, dict) else None
+    if event is None or body.target_id != body.task_id or not isinstance(report, dict):
+        raise _not_found()
+    version = report_version(report)
+    wrote = conn.execute(
+        select(runs.c.capability_run_id, runs.c.trace_id).where(runs.c.run_id == event.run_id)
+    ).first()
+    return Rated(
+        target_id=f"{body.task_id}:{body.section_key}:{version}",
+        pin={
+            "task_id": str(body.task_id),
+            "section_key": body.section_key,
+            "report_version": version,
         },
         capability_run_id=wrote.capability_run_id if wrote else None,
         trace_id=wrote.trace_id if wrote else None,

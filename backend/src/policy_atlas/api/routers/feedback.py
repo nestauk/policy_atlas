@@ -93,6 +93,7 @@ from policy_atlas.api.rated_outputs import (
     rated_finding,
     rated_section,
     rated_toc_link,
+    rated_toc_section,
 )
 from policy_atlas.api.read_models.repository import _effective_screens
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, accessible_task
@@ -1004,6 +1005,14 @@ RATING_RULES: dict[str, _RatingRules] = {
         frozenset(get_args(TocLinkRatingReason)),
         rated_toc_link,
     ),
+    # A section of a theory-of-change report: the flag, the surface and the
+    # reasons of a report section.
+    "toc_section": _RatingRules(
+        "rating_section",
+        "report_section",
+        frozenset(get_args(SectionRatingReason)),
+        rated_toc_section,
+    ),
     "assessment": _RatingRules(
         "rating_assessment",
         "scoping_assessment",
@@ -1026,14 +1035,18 @@ def _rating(conn: Connection, body: RatingIn, user_id: str) -> _Prepared:
     """Prepare a rating of one output. The trace is the trace of the step that wrote it.
 
     Raises:
-        HTTPException: 422 when the surface or a reason does not belong to the
-            target type, or when a reason comes with a thumbs-up. See also
+        HTTPException: 422 when the surface, the section key or a reason does
+            not belong to the target type, or when a reason comes with a thumbs-up. See also
             the ``read`` function of the target type in :data:`RATING_RULES`.
     """
     accessible_task(conn, task_id=body.task_id, user_id=user_id)
     rules = RATING_RULES[body.target_type]
     if body.surface != rules.surface:
         raise HTTPException(status_code=422, detail="this surface is for another output")
+    if (body.section_key is not None) != (body.target_type == "toc_section"):
+        raise HTTPException(
+            status_code=422, detail="a section key is for a theory-of-change section"
+        )
     if body.reasons and body.rating != "down":
         raise HTTPException(status_code=422, detail="a reason is for a thumbs-down")
     if not set(body.reasons) <= rules.reasons:

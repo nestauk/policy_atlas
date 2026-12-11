@@ -809,9 +809,10 @@ function claimJudgement(claim: ClaimLike): CitationJudgement | null {
 }
 
 /**
- * A claim as Copy puts it on the clipboard: the claim, then "Source:" (or
- * "Sources:") over each cited source, which is its quotes and then its full
- * reference with the address in square brackets.
+ * A claim as Copy puts it on the clipboard: the claim with its reference
+ * numbers ("[1, 15]"), then "Source:" (or "Sources:") over each cited source,
+ * which is its number, its quotes and then its full reference with the
+ * address in square brackets.
  *
  * Args:
  *   claim: The claim.
@@ -828,12 +829,18 @@ export function claimCopyText(claim: ClaimLike, references: readonly ReferenceRo
     const reference = references.find((candidate) => candidate.n === group[0].n);
     const parts = reference !== undefined ? referenceParts(reference) : null;
     return [
-      group.map((citation) => `“${citation.quote}”`).join("\n"),
+      [`[${group[0].n}]`, ...group.map((citation) => `“${citation.quote}”`)].join("\n"),
       parts === null ? group[0].source_title : referenceLine(parts),
     ];
   });
   const label = groups.length === 1 ? "Source:" : "Sources:";
-  return scrub(`${claim.text}\n\n${label}\n${sources.join("\n\n")}`);
+  return scrub(`${claim.text}${copyMarker(claim)}\n\n${label}\n${sources.join("\n\n")}`);
+}
+
+/** A claim's reference numbers as copied text, " [1, 15]". Empty for a claim that shows no marker. */
+function copyMarker(claim: ClaimLike): string {
+  const numbers = sortedNumbers(claim.citations);
+  return numbers.length === 0 || UNMARKED_TYPES.has(claim.claim_type) ? "" : ` [${numbers.join(", ")}]`;
 }
 
 /** One reference as a line of copied text: the names, the title, the venue, the address. */
@@ -849,7 +856,8 @@ function referenceLine(parts: NonNullable<ReturnType<typeof referenceParts>>): s
 
 /**
  * The text that Copy puts on the clipboard for one report section: its
- * prose, then the references that its claims cite, in the claim's format.
+ * prose with each claim's reference numbers after it, then the numbered
+ * references that its claims cite, in the claim's format.
  *
  * Args:
  *   blocks: The blocks of the section.
@@ -862,15 +870,23 @@ export function sectionCopyText(
   blocks: readonly BlockLike[],
   references: readonly ReferenceRow[],
 ): string {
-  const prose = blocks.map((block) => block.prose).join("\n\n");
-  const cited = new Set(
-    blocks.flatMap((block) =>
-      (block.claims ?? []).flatMap((claim) => (claim.citations ?? []).map((citation) => citation.n)),
-    ),
-  );
+  // The list has the sources of the claims that the prose marks, and no others.
+  const cited = new Set<number>();
+  const prose = blocks
+    .map((block) =>
+      spanSegments(block.prose, block.claims ?? [])
+        .map((segment) => {
+          if (segment.kind === "plain") return segment.text;
+          const marker = copyMarker(segment.claim);
+          if (marker !== "") for (const citation of segment.claim.citations ?? []) cited.add(citation.n);
+          return segment.text + marker;
+        })
+        .join(""),
+    )
+    .join("\n\n");
   const sources = references
     .filter((reference) => cited.has(reference.n))
-    .map((reference) => referenceLine(referenceParts(reference)));
+    .map((reference) => `[${reference.n}] ${referenceLine(referenceParts(reference))}`);
   if (sources.length === 0) return scrub(prose);
   const label = sources.length === 1 ? "Source:" : "Sources:";
   return scrub(`${prose}\n\n${label}\n${sources.join("\n")}`);
