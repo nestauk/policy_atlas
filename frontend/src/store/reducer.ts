@@ -274,6 +274,8 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
           ...(frame.status === "queued"
             ? { queuedAt: sameRun && current.status === "queued" && current.queuedAt !== undefined ? current.queuedAt : frame.occurred_at }
             : {}),
+          // Where the run continued from stays in its trace through a pause and its end.
+          ...(sameRun && current.resumes !== undefined ? { resumes: current.resumes } : {}),
         },
         runs: { ...base.runs, [frame.capability_run_id]: frame.status },
         stages: isNewRun ? [] : base.stages,

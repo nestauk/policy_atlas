@@ -63,6 +63,8 @@ type Shown = {
   rest: string;
   /** What joins `head` and `rest`: the separator, or a space between two sentences. */
   sep: string;
+  /** The line is whole sentences (waiting, stopping): it wraps rather than cut its reason off. */
+  sentences: boolean;
   /** The square holds still: the run waits, nothing runs yet. */
   still: boolean;
   words: string;
@@ -234,6 +236,7 @@ export function RunStatusBar() {
           head,
           rest: restParts.join(lineWords !== null ? " " : " · "),
           sep: lineWords !== null ? " " : SEP,
+          sentences: lineWords !== null,
           still: waiting,
           words: barWords,
           paused,
@@ -313,7 +316,7 @@ export function RunStatusBar() {
                   <LiveMark still={stream.connectionStatus !== "connected"} />
                 )}
               </span>
-              <span key={shown.key} className="anim-rise min-w-0 flex-1 truncate">
+              <span key={shown.key} className={cn("anim-rise min-w-0 flex-1", !shown.sentences && "truncate")}>
                 <span className="font-semibold text-navy">
                   <Figures text={shown.head} />
                 </span>

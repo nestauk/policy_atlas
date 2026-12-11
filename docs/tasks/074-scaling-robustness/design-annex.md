@@ -196,3 +196,8 @@ Round 2 (frontend-designer, after the read-driven stop and end states; mock mode
 Round 3 (frontend-designer, the lead's ruling on state 7; mock mode, 1280 and 400 wide):
 
 - A run interrupted too often to continue says so in its trace, under "Stopped" in the stopped line's slot and style, to every reader; the mark keeps the failed tone, and the report's banner keeps the same sentence for a reader already on the Result tab.
+
+Round 4 (frontend-designer, the full set of states again; mock mode, 1280 and 400 wide):
+
+- The resume line stays in the trace once the run pauses or ends (state 6): the run's next status frame had dropped where it continued from, so the line went at the first check-in.
+- The run strip's waiting and stopping lines wrap instead of being cut with an ellipsis, so at 400 the day's limit line (state 13) still says when the run starts; the live step line keeps one line.

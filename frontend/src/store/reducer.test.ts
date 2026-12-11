@@ -1639,6 +1639,16 @@ describe("reduceRunStreamFrame — a run that lost its worker", () => {
     expect(after.run?.resumes).toEqual([{ stage: "screen", label: "Screening" }]);
   });
 
+  it("keeps where a resumed run continued from when the run then pauses and ends", () => {
+    const after = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "run.resumed", capability_run_id: RUN, stage: "screen", label: "Screening", occurred_at: "2026-07-28T10:00:09Z", sequence: 2 },
+      { type: "run.status", capability_run_id: RUN, status: "paused", occurred_at: "2026-07-28T10:00:20Z", sequence: 3 },
+      { type: "run.status", capability_run_id: RUN, status: "succeeded", occurred_at: "2026-07-28T10:01:00Z", sequence: 4 },
+    ]);
+    expect(after.run?.resumes).toEqual([{ stage: "screen", label: "Screening" }]);
+  });
+
   it("a restarted stage drops its live progress and shows once, fresh, when it starts again", () => {
     const cut = fold(createInitialRunStreamState(), [
       { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
