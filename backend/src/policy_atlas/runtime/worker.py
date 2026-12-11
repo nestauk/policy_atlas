@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
-from policy_atlas.core import db, metrics, token_day, tracing
+from policy_atlas.core import claims, db, metrics, token_day, tracing
 from policy_atlas.core.schema import worker as worker_table
 from policy_atlas.runtime import fencing, step_io, stops
 from policy_atlas.runtime.task_protection import TaskProtection
@@ -52,7 +52,7 @@ RUN_STATE_VERSION = step_io.RUN_STATE_VERSION
 #: deploy gave it up. ``FOR NO KEY UPDATE``: a child row being
 #: written holds a key lock on the run that ``FOR UPDATE`` would wait for.
 _CLAIM = text(
-    """
+    f"""
     WITH picked AS (
         SELECT r.capability_run_id, r.status AS was, r.first_claimed_at IS NULL AS first_claim
         FROM capability_run r
@@ -64,8 +64,7 @@ _CLAIM = text(
               AND r.status = 'running'
               AND NOT EXISTS (
                 SELECT 1 FROM worker w
-                WHERE w.worker_id = r.claimed_by
-                  AND w.heartbeat_at > now() - make_interval(secs => :lease)
+                WHERE w.worker_id = r.claimed_by AND {claims.LIVE_WORKER}
               )
             )
           )
@@ -117,19 +116,6 @@ STOP_SIGNAL_STEP_END_S = 90.0
 #: to its end it is asked for again (seconds): every 5 minutes.
 PROTECT_MINUTES = 15
 PROTECT_RENEW_BEFORE_S = 600.0
-
-#: Parentless runs that are running under a live lease: what the ceiling counts.
-_LIVE_RUNS = text(
-    """
-    SELECT count(*) FROM capability_run r
-    WHERE r.parent_capability_run_id IS NULL AND r.status = 'running'
-      AND EXISTS (
-        SELECT 1 FROM worker w
-        WHERE w.worker_id = r.claimed_by
-          AND w.heartbeat_at > now() - make_interval(secs => :lease)
-      )
-    """
-)
 
 
 #: ``queue_payload`` key: the run was handed back by a deploy and goes on from
@@ -444,13 +430,10 @@ class Worker:
             transaction = conn.begin()
             try:
                 conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CLAIM_LOCK_KEY})
-                no_claims = conn.execute(
-                    text("SELECT no_claims FROM deploy_state WHERE id = 1")
-                ).scalar_one_or_none()
-                if no_claims:
+                if claims.claims_held(conn):
                     transaction.rollback()
                     return None
-                live = conn.execute(_LIVE_RUNS, {"lease": self.config.lease_s}).scalar_one()
+                live = claims.live_runs(conn, lease_s=self.config.lease_s)
                 if live >= self.config.ceiling:
                     transaction.rollback()
                     log.info("worker.ceiling_reached", live=int(live), ceiling=self.config.ceiling)

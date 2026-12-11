@@ -14,9 +14,9 @@ import argparse
 from collections.abc import Sequence
 
 import structlog
-from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from policy_atlas.core import claims
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.ops.deploy_stop import engine_from_environment
 
@@ -30,12 +30,7 @@ def resume_claims(engine: Engine) -> None:
         engine: Database engine.
     """
     with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO deploy_state (id, no_claims) VALUES (1, false) "
-                "ON CONFLICT (id) DO UPDATE SET no_claims = false, updated_at = now()"
-            )
-        )
+        claims.hold_claims(conn, held=False)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

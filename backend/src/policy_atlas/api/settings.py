@@ -379,7 +379,7 @@ def worker_settings_from_env(run_executor_max: int) -> dict[str, Any]:
     mode = _optional("WORKER_MODE")
     if mode not in (None, "in_process", "service"):
         raise RuntimeError("WORKER_MODE must be in_process or service")
-    lease = _positive_float("LEASE_SECONDS", default=60.0)
+    lease = lease_seconds()
     heartbeat = _positive_float("HEARTBEAT_SECONDS", default=10.0)
     # A missed heartbeat is allowed up to half an interval late; that gap
     # must stay under lease minus interval, or another worker could take a
@@ -721,6 +721,15 @@ def _flag(name: str) -> bool:
     if value == "1":
         return True
     raise RuntimeError(f"{name} must be 1 (on) or 0 (off)")
+
+
+def lease_seconds() -> float:
+    """How long a run stays its worker's after the worker's last heartbeat (``LEASE_SECONDS``).
+
+    Returns:
+        The seconds; 60 when the variable is not set.
+    """
+    return _positive_float("LEASE_SECONDS", default=60.0)
 
 
 def _positive_float(name: str, *, default: float) -> float:

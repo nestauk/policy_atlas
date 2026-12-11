@@ -10,8 +10,9 @@ current step and stops there. The command then waits until no run is held
 by a live worker, or until ``--wait`` seconds have passed, and exits 0 either
 way: the deploy script stops the processes next.
 
-It needs only ``DATABASE_URL``. It runs from the new image against the
-database of the release before, so it touches nothing but
+It needs only ``DATABASE_URL`` (and reads ``LEASE_SECONDS`` when it is set).
+It runs from the new image against the database of the release before, so it
+touches nothing but
 ``deploy_state`` and the ``status`` and ``stop_reason`` columns of
 ``capability_run`` (and reads the workers' heartbeats).
 """
@@ -27,28 +28,14 @@ import structlog
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
-from policy_atlas.core import run_status
+from policy_atlas.api.settings import lease_seconds
+from policy_atlas.core import claims, run_status
 from policy_atlas.core.logging import configure_logging
 
 log = structlog.get_logger()
 
-#: How long a run stays its worker's after the worker's last heartbeat (the
-#: default of the ``LEASE_SECONDS`` setting).
-LEASE_S = 60.0
 #: Seconds between two looks while waiting.
 POLL_S = 5.0
-
-_HELD = text(
-    """
-    SELECT count(*) FROM capability_run r
-    WHERE r.parent_capability_run_id IS NULL AND r.status = 'running'
-      AND EXISTS (
-        SELECT 1 FROM worker w
-        WHERE w.worker_id = r.claimed_by
-          AND w.heartbeat_at > now() - make_interval(secs => :lease)
-      )
-    """
-)
 
 
 def engine_from_environment() -> Engine:
@@ -75,12 +62,7 @@ def stop_runs(engine: Engine) -> int:
         How many runs got the flag.
     """
     with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO deploy_state (id, no_claims) VALUES (1, true) "
-                "ON CONFLICT (id) DO UPDATE SET no_claims = true, updated_at = now()"
-            )
-        )
+        claims.hold_claims(conn, held=True)
         return conn.execute(
             text(
                 "UPDATE capability_run SET stop_reason = 'deploy' "
@@ -93,7 +75,7 @@ def stop_runs(engine: Engine) -> int:
 def held_runs(engine: Engine) -> int:
     """How many runs a live worker still holds."""
     with engine.connect() as conn:
-        return int(conn.execute(_HELD, {"lease": LEASE_S}).scalar_one())
+        return claims.live_runs(conn, lease_s=lease_seconds())
 
 
 def wait_for_runs(

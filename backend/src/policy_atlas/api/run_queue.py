@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
-from policy_atlas.core import events, metrics, otel, run_status, token_day, tracing
+from policy_atlas.core import claims, events, metrics, otel, run_status, token_day, tracing
 from policy_atlas.core.schema import capability_run, task, task_plan
 from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime.continuation_state import ContinuationState
@@ -282,25 +282,12 @@ def waiting_reason(
     """
     if status != "queued":
         return None
-    if stop_reason == "deploy" or conn.execute(
-        text("SELECT no_claims FROM deploy_state WHERE id = 1")
-    ).scalar_one_or_none():
+    if stop_reason == stops.DEPLOY or claims.claims_held(conn):
         return "deploy"
     if not token_day.guard_open(conn):
         return "token_limit"
     live = conn.execute(
-        text(
-            """
-            SELECT
-              (SELECT count(*) FROM capability_run r
-                WHERE r.parent_capability_run_id IS NULL AND r.status = 'running'
-                  AND EXISTS (SELECT 1 FROM worker w WHERE w.worker_id = r.claimed_by
-                              AND w.heartbeat_at > now() - make_interval(secs => :lease))),
-              EXISTS (SELECT 1 FROM worker w WHERE w.runs_walks
-                      AND w.heartbeat_at > now() - make_interval(secs => :lease))
-            """
-        ),
-        {"lease": _lease_s},
+        text(f"SELECT ({claims.LIVE_RUNS_SQL}), {claims.WALK_WORKER_SQL}"), {"lease": _lease_s}
     ).one()
     if live[0] >= _ceiling:
         return "ceiling"

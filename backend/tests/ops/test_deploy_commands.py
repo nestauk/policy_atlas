@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -130,6 +131,35 @@ def test_deploy_stop_waits_while_a_live_worker_holds_a_run_and_no_longer(engine:
         slept.clear()
         assert deploy_stop.wait_for_runs(engine, 600, clock=lambda: clock[0], sleep=sleep) == 0
         assert slept == []
+    finally:
+        _drop(engine, [task_id])
+
+
+def test_deploy_stop_counts_a_run_held_by_the_lease_setting(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (task_id,) = _tasks(engine, 1)
+    quiet = uuid.uuid4()
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                worker.insert().values(
+                    worker_id=quiet,
+                    kind="worker",
+                    runs_walks=True,
+                    release=0,
+                    heartbeat_at=now() - timedelta(seconds=30),
+                )
+            )
+            held = seed_walk(conn, task_id, status="running").walk_id
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == held)
+                .values(claimed_by=quiet, fence=1)
+            )
+        assert deploy_stop.held_runs(engine) == 1  # inside the default 60 s lease
+        monkeypatch.setenv("LEASE_SECONDS", "20")
+        assert deploy_stop.held_runs(engine) == 0
     finally:
         _drop(engine, [task_id])
 
