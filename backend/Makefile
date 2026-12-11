@@ -89,9 +89,20 @@ openapi:
 # ensurepip, which SIGABRTs under uv-managed CPython on macOS — environment mode
 # audits the same pinned set with no venv, identically local and CI.
 # Ignore-list policy: an accepted advisory is an explicit `--ignore-vuln <ID>`
-# argument here, each carrying an adjacent comment justifying it. Currently none.
+# argument here, each carrying an adjacent comment justifying it.
+#
+# Accepted: three memory-safety advisories against orjson (a fast JSON library).
+# No fixed release exists: the newest orjson is also affected, so an upgrade
+# does not help. Our own code does not call orjson; it comes in through
+# langgraph and langsmith. Remove each line when a fixed orjson is in uv.lock.
+#   PYSEC-2026-4403: two JSON keys with the same hash can swap values on read.
+#   PYSEC-2026-4405: a read from a memory buffer that was already released.
+#   PYSEC-2026-4406: nested arrays can write past the output buffer on write.
 audit:
-	uv run --with pip-audit pip-audit --skip-editable --progress-spinner=off
+	uv run --with pip-audit pip-audit --skip-editable --progress-spinner=off \
+	  --ignore-vuln PYSEC-2026-4403 \
+	  --ignore-vuln PYSEC-2026-4405 \
+	  --ignore-vuln PYSEC-2026-4406
 
 # DB pre-check: CWD is backend/ here, so `docker compose` must resolve the root
 # compose file from the parent dir. Compose v2 walks up looking for
