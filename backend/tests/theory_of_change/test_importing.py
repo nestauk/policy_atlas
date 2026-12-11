@@ -11,6 +11,7 @@ import pymupdf
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers.toc import check_status, toc_graph_out
+from policy_atlas.core import events
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.import_prompt import (
@@ -151,6 +152,7 @@ def test_save_stores_the_file_records_it_and_audits(
             data=b"\x89PNG\r\n\x1a\n" + b"\x00" * 32,
             user_id="u1",
         )
+        events.flush(conn)
         audit = conn.execute(
             select(event_log.c.payload).where(
                 event_log.c.task_id == task_id, event_log.c.event_type == uploads.UPLOAD_EVENT

@@ -154,6 +154,7 @@ def _event(conn: Any, task_id: uuid.UUID, event_type: str, payload: dict[str, An
     event_id = events.append(
         conn, task_id=task_id, run_id=None, event_type=event_type, payload=payload
     )
+    events.flush(conn)
     return conn.execute(
         select(event_log.c.sequence).where(event_log.c.event_id == event_id)
     ).scalar_one(), event_id

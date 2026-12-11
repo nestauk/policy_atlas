@@ -465,13 +465,19 @@ def test_grouping_flag_not_fired_when_all_succeeded(conn: Connection) -> None:
     assert st.grouping_flag_triggers(conn, task_id=task_id, group_run_id=group_run_id) == []
 
 
+def _stored_event(conn: Connection, **event: Any) -> None:
+    """An event a step stored earlier: appended and written, as the readers find it in a walk."""
+    events.append(conn, **event)
+    events.flush(conn)
+
+
 # --- Class 5: screen quality-collapse ---------------------------------------
 
 
 def _seed_component_completed(
     conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID, counts: dict[str, Any]
 ) -> None:
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=run_id,
@@ -587,14 +593,14 @@ def test_extraction_spike_no_row_returns_empty(conn: Connection) -> None:
 def test_downstream_capability_reduced_fires_on_skip_and_fail(conn: Connection) -> None:
     task_id, run_a = _seed_task_run(conn)
     run_b = seed_run(conn, task_id)
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=run_a,
         event_type="component.skipped",
         payload={"component": "characterise", "status": "skipped", "reason": "not_enabled"},
     )
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=run_b,
@@ -614,7 +620,7 @@ def test_downstream_capability_reduced_fires_on_skip_and_fail(conn: Connection) 
 
 def test_downstream_capability_reduced_not_fired_on_clean_completion(conn: Connection) -> None:
     task_id, run_id = _seed_task_run(conn)
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=run_id,
@@ -649,7 +655,7 @@ def test_floor_triggers_after_acquire_fires_class2_and_class9(conn: Connection) 
         stop_condition="completed",
     )
     skip_run_id = seed_run(conn, task_id)
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=skip_run_id,
@@ -680,7 +686,7 @@ def test_floor_triggers_pre_select_fires_classes_3_6_7(conn: Connection) -> None
     _seed_classification_rows(conn, task_id=task_id, scope_id=scope_id, types=types)
     scores = [1] * 8 + [5] * 2
     _seed_appraisal_rows(conn, task_id=task_id, scope_id=scope_id, scores=scores)
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=screen_run_id,
@@ -718,7 +724,7 @@ def test_floor_triggers_after_group_fires_class4_and_class9(conn: Connection) ->
     group_run_id = _seed_grouping_result(
         conn, task_id=task_id, scope_id=scope_id, flags=flags
     )
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=other_run_id,
@@ -745,7 +751,7 @@ def test_floor_triggers_every_boundary_includes_class9(
 ) -> None:
     task_id, tagged_run_id = _seed_task_run(conn)
     scope_id = seed_scope(conn, task_id)
-    events.append(
+    _stored_event(
         conn,
         task_id=task_id,
         run_id=tagged_run_id,

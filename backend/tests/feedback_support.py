@@ -66,7 +66,7 @@ def seed_component_run(
     trace_id: str | None,
     age_minutes: int = 0,
 ) -> uuid.UUID:
-    """Insert a component run with its ``component.started`` event and trace id.
+    """Insert a component run with its stored ``component.started`` event and trace id.
 
     Args:
         conn: Open database connection.
@@ -93,6 +93,8 @@ def seed_component_run(
         event_type="component.started",
         payload={"component": component},
     )
+    # Written now, as a run that ran earlier left it.
+    events.flush(conn)
     return run_id
 
 

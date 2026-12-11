@@ -382,8 +382,27 @@ def _keep_to_mark(conn: Connection, _name: Any, _context: Any) -> None:
         marks.pop()
 
 
-def _pending(conn: Connection, keep: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
-    return [dict(row) for row in conn.info.get(_PENDING, ()) if keep(row)]
+def unwritten(
+    conn: Connection, task_id: uuid.UUID, event_types: Sequence[str] | None = None
+) -> list[dict[str, Any]]:
+    """The connection's buffered events of a task, not yet written, in append order.
+
+    For a reader that queries ``event_log`` itself and must also count what its
+    own transaction appended (:func:`read` already includes them).
+
+    Args:
+        conn: A connection inside the transaction.
+        task_id: The task.
+        event_types: When given, only these ``event_type`` values.
+
+    Returns:
+        Event rows as dicts, ``sequence`` ``None``.
+    """
+    return [
+        dict(row)
+        for row in conn.info.get(_PENDING, ())
+        if row["task_id"] == task_id and (event_types is None or row["event_type"] in event_types)
+    ]
 
 
 def read(
@@ -410,11 +429,7 @@ def read(
     if event_types is not None:
         query = query.where(event_log.c.event_type.in_(event_types))
     rows = conn.execute(query.order_by(event_log.c.sequence))
-    return [dict(row._mapping) for row in rows] + _pending(
-        conn,
-        lambda r: r["task_id"] == task_id
-        and (event_types is None or r["event_type"] in event_types),
-    )
+    return [dict(row._mapping) for row in rows] + unwritten(conn, task_id, event_types)
 
 
 def read_for_run(
@@ -437,6 +452,6 @@ def read_for_run(
         .where(event_log.c.run_id == run_id)
         .order_by(event_log.c.sequence)
     )
-    return [dict(row._mapping) for row in rows] + _pending(
-        conn, lambda r: r["task_id"] == task_id and r["run_id"] == run_id
-    )
+    return [dict(row._mapping) for row in rows] + [
+        row for row in unwritten(conn, task_id) if row["run_id"] == run_id
+    ]

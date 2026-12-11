@@ -2022,6 +2022,7 @@ def test_an_option_from_the_evidence_search_names_its_report_section(
             "report_sections": {str(drawn): "What works for employers"},
         },
     )
+    events.flush(conn)
     walk.build(_Scripted())
     listed = repository.longlist_out(conn, walk.task_id)
     assert listed is not None

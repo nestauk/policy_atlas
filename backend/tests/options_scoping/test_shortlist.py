@@ -102,6 +102,8 @@ def _shortlist(
         context=ScopeContext(scope_id=scope_id, intent="shortlist", context=context),
         backend=backend,
     )
+    # Written, as the walk's commit writes it: the next shortlist reads it.
+    events.flush(walk.conn)
     return run_id, summary
 
 

@@ -142,17 +142,14 @@ def test_a_normal_run_streams_its_stages_with_each_completion_in_the_step_commit
 
 
 @pytest.fixture
-def first_step_start_always_collides(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[None]:
-    """The database refuses every ``component.started`` insert as a duplicate number."""
-    monkeypatch.setattr(events, "_sleep", lambda _seconds: None)
+def first_step_start_always_refused(engine: Engine) -> Iterator[None]:
+    """The database refuses every insert of a ``component.started`` event."""
 
     def refuse(cursor: Any, statement: str, parameters: Any, context: Any) -> None:
         if (
             statement.lstrip().upper().startswith("INSERT INTO EVENT_LOG")
             and isinstance(parameters, dict)
-            and parameters.get("event_type") == "component.started"
+            and "component.started" in parameters.values()
         ):
             raise psycopg.errors.UniqueViolation("duplicate key value (task_id, sequence)")
 
@@ -163,8 +160,8 @@ def first_step_start_always_collides(
         event.remove(engine, "do_execute", refuse)
 
 
-def test_an_append_that_uses_up_its_retries_fails_the_step_in_the_normal_way(
-    engine: Engine, first_step_start_always_collides: None
+def test_a_step_whose_opening_event_is_refused_fails_in_the_normal_way(
+    engine: Engine, first_step_start_always_refused: None
 ) -> None:
     task_id: uuid.UUID | None = None
     try:

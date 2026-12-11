@@ -924,8 +924,9 @@ def test_a_start_whose_commit_fails_leaves_the_task_free_to_start(
         _shortlist(engine, built, "Youth guarantee")
         failed_once: list[bool] = []
 
-        def fail_first_commit(_conn: Any) -> None:
-            if not failed_once:
+        def fail_first_commit(_cursor: Any, statement: str, *_args: Any) -> None:
+            # The events are written at commit: the first commit fails there.
+            if not failed_once and statement.lstrip().upper().startswith("INSERT INTO EVENT_LOG"):
                 failed_once.append(True)
                 raise RuntimeError("the database went away")
 
@@ -937,12 +938,12 @@ def test_a_start_whose_commit_fails_leaves_the_task_free_to_start(
                 user_cap=None,
             )
 
-        event.listen(engine, "commit", fail_first_commit)
+        event.listen(engine, "do_execute", fail_first_commit)
         try:
             with pytest.raises(RuntimeError):
                 open_walk()
         finally:
-            event.remove(engine, "commit", fail_first_commit)
+            event.remove(engine, "do_execute", fail_first_commit)
         opened = open_walk()
 
         assert len(opened.option_assessment_ids) == 1
