@@ -145,6 +145,14 @@ def test_a_run_s_outcome_and_queue_wait_are_read_from_its_own_walk() -> None:
     assert run_load._queue_wait(walks, "waiting") is None
 
 
+def test_an_interrupted_run_ends_the_wait_and_counts_as_failed() -> None:
+    walks = [
+        {"capability_run_id": "mine", "parent_capability_run_id": None, "status": "interrupted"}
+    ]
+    assert run_load._finished("evidence_search", walks, "mine") == "interrupted"
+    assert "interrupted" in run_load.FAILED_OUTCOMES
+
+
 # --- the steady check -----------------------------------------------------------
 
 

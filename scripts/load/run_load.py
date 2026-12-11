@@ -64,8 +64,8 @@ COLUMNS = (
     "capability", "user", "task_id", "run_id", "start_accepted_at", "queue_wait_s",
     "time_to_first_event_s", "wall_time_s", "outcome", "error", "resumes", "reconnects",
 )
-TERMINAL = {"succeeded", "degraded", "failed", "aborted"}
-FAILED_OUTCOMES = {"failed", "aborted", "timeout", "start_refused", "error"}
+TERMINAL = {"succeeded", "degraded", "failed", "aborted", "interrupted"}
+FAILED_OUTCOMES = {"failed", "aborted", "interrupted", "timeout", "start_refused", "error"}
 #: Frames that are about the queue or the plan, not progress the user sees.
 _NOT_PROGRESS = {"run.status", "plan.updated", "checkin.pending"}
 _API = "/api/v1"
@@ -355,11 +355,15 @@ def one_run(
         answered: set[str] = set()
         deadline = accepted + timeout_s
         next_poll = accepted + 30
+        # Each frame is looked at once: ``processed`` frames are behind us.
+        processed = 0
+        ended = False
         while True:
             changed.wait(timeout=1.0)
             changed.clear()
-            seen = list(frames)
-            for frame in seen:
+            fresh = frames[processed:]
+            processed += len(fresh)
+            for frame in fresh:
                 check_in = frame.data.get("check_in") or {}
                 if (
                     frame.event == "checkin.pending"
@@ -372,15 +376,15 @@ def one_run(
                         f"/tasks/{row.task_id}/check-ins/{check_in['check_in_id']}/response",
                         {"kind": "option", "option_id": "confirm_plan"},
                     )
-            if row.time_to_first_event_s is None:
-                first = next(
-                    (f for f in seen if f.received >= accepted and _is_progress(f)), None
+                if (
+                    row.time_to_first_event_s is None
+                    and frame.received >= accepted
+                    and _is_progress(frame)
+                ):
+                    row.time_to_first_event_s = frame.received - accepted
+                ended = ended or (
+                    frame.event == "run.status" and frame.data.get("status") in TERMINAL
                 )
-                if first is not None:
-                    row.time_to_first_event_s = first.received - accepted
-            ended = any(
-                f.event == "run.status" and f.data.get("status") in TERMINAL for f in seen
-            )
             now = time.monotonic()
             if ended or now >= next_poll:
                 next_poll = now + 30
