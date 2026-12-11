@@ -27,7 +27,7 @@ from policy_atlas.api.routers import runs as runs_router
 from policy_atlas.api.run_queue import RunRefused, execute_claim, queue_run
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import capability_run, deploy_state, event_log, worker
-from policy_atlas.runtime import capability_registry, runner
+from policy_atlas.runtime import capability_registry, option_search, runner
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
 from tests.helpers import delete_task_data, now, run_queued, seed_run, seed_scope, seed_walk
@@ -69,7 +69,7 @@ def stub_walk(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
     monkeypatch.setattr(
         runs_router, "validate_plan", lambda *_a: SimpleNamespace(source_turn_index=None)
     )
-    monkeypatch.setattr(capability_registry, "validate_plan", lambda *_a: None)
+    monkeypatch.setattr(option_search, "walk_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(runner, "run_plan", walk)
     return walked
 
