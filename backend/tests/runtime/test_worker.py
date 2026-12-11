@@ -190,24 +190,29 @@ def test_a_run_whose_lease_ran_out_is_taken_only_after_the_takers_own_streak(
         taker.stop()
 
 
-def test_a_claim_after_a_pause_raises_the_fence_and_not_the_crash_count(
+def test_claims_after_four_pauses_raise_the_fence_and_never_the_crash_count(
     engine: Engine, quiet_queue: list[uuid.UUID]
 ) -> None:
+    """Past the resume limit in claims, the run still goes on: only a lost worker counts."""
     walk_id = _queue(engine, quiet_queue)
     made = _worker(engine)
     try:
         assert made.claim() is not None
-        with engine.begin() as conn:
-            # A check-in paused the run, and the answer queued it again.
-            conn.execute(
-                update(capability_run)
-                .where(capability_run.c.capability_run_id == walk_id)
-                .values(status="queued", queue_payload={"v": 1, "continuation": {}})
+        for pause in range(1, 5):
+            with engine.begin() as conn:
+                # A check-in paused the run, and the answer queued it again.
+                conn.execute(
+                    update(capability_run)
+                    .where(capability_run.c.capability_run_id == walk_id)
+                    .values(status="queued", queue_payload={"v": 1, "continuation": {}})
+                )
+            assert made.claim() is not None
+            row = _row(engine, walk_id)
+            assert (row["status"], row["fence"], row["crash_resumes"]) == (
+                "running",
+                pause + 1,
+                0,
             )
-        again = made.claim()
-        assert again is not None
-        row = _row(engine, walk_id)
-        assert (row["fence"], row["crash_resumes"]) == (2, 0)
     finally:
         made.stop()
 
