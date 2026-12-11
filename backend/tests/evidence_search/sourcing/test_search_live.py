@@ -453,7 +453,7 @@ _TRANSIENT_IDS = ["500", "502", "503", "504", "timeout", "connection"]
 
 def _ceilings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every random wait takes its ceiling, so the waits can be read exactly."""
-    monkeypatch.setattr(search_live, "_random", random.Random(7).random)
+    monkeypatch.setattr(search_live, "_random", lambda: 1.0)
 
 
 @pytest.mark.parametrize("make_exc", _TRANSIENT, ids=_TRANSIENT_IDS)
