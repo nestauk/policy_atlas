@@ -2097,7 +2097,7 @@ def _park_capability_run(
     ``run_state`` too, with no after-step boundary left to run: the answer to
     the pause decides what comes next.
     """
-    with fencing.fenced_begin(engine) as conn:
+    def park(conn: Connection) -> Any:
         pause_rows = conn.execute(
             select(event_log)
             .where(event_log.c.task_id == task_id)
@@ -2146,6 +2146,9 @@ def _park_capability_run(
                     "parked": True,
                 },
             )
+        return attachment_run_id
+
+    attachment_run_id = fencing.fenced_write(engine, park, name="run.parked")
     if not isinstance(attachment_run_id, uuid.UUID):
         raise AssertionError("parked pause attachment must be a UUID")
     return attachment_run_id
@@ -4030,7 +4033,8 @@ def _abort_and_record(
             payload=decision,
         )
         return
-    with fencing.fenced_begin(engine) as conn:
+
+    def abandon(conn: Connection) -> None:
         conn.execute(
             task_plan.update()
             .where(task_plan.c.plan_id == state.plan_row_id)
@@ -4044,6 +4048,8 @@ def _abort_and_record(
             event_type=steering_events.STEERING_DECISION,
             payload=decision,
         )
+
+    fencing.fenced_write(engine, abandon, name="plan.abandoned")
 
 
 def _apply_runner_adjustment(
@@ -4063,7 +4069,7 @@ def _apply_runner_adjustment(
 ) -> _SteeringState:
     if state.plan_row_id is None:
         raise SteeringAdjustmentError("plan_row_id is required to persist an adjustment")
-    with fencing.fenced_begin(engine) as conn:
+    def amend(conn: Connection) -> tuple[TaskPlan, uuid.UUID, int]:
         plan_row = conn.execute(
             select(task_plan).where(task_plan.c.plan_id == state.plan_row_id)
         ).one()
@@ -4102,6 +4108,11 @@ def _apply_runner_adjustment(
             event_type=steering_events.STEERING_DECISION,
             payload=decision,
         )
+        return amended_plan, amended_plan_id, amended_version
+
+    amended_plan, amended_plan_id, amended_version = fencing.fenced_write(
+        engine, amend, name="plan.adjusted"
+    )
     # Constant capability: this is the Evidence search steering router's own
     # amendment path, typed on ``TaskPlan``.
     amended_chain = compose_plan(EVIDENCE_SEARCH, amended_plan)
@@ -4166,7 +4177,7 @@ def _apply_replacement_rerun(
     if not isinstance(option_value, dict) or not isinstance(base_directive, dict):
         raise SteeringAdjustmentError(f"{component} re-run directive must contain a {key!r} object")
     merged_directive = {key: {**base_directive, **option_value}}
-    with fencing.fenced_begin(engine) as conn:
+    def rerun(conn: Connection) -> tuple[uuid.UUID, int]:
         plan_row = conn.execute(
             select(task_plan).where(task_plan.c.plan_id == state.plan_row_id)
         ).one()
@@ -4199,6 +4210,9 @@ def _apply_replacement_rerun(
             event_type=steering_events.STEERING_DECISION,
             payload=decision,
         )
+        return new_plan_id, new_version
+
+    new_plan_id, new_version = fencing.fenced_write(engine, rerun, name="plan.replacement_rerun")
     rerun_state = _SteeringState(
         plan=state.plan,
         capability=state.capability,
@@ -4400,7 +4414,7 @@ def _apply_segment_reentry(
                 f"segment re-entry amendment names component {component!r} outside the "
                 "re-walked segment"
             )
-    with fencing.fenced_begin(engine) as conn:
+    def reenter(conn: Connection) -> tuple[uuid.UUID, int]:
         plan_row = conn.execute(
             select(task_plan).where(task_plan.c.plan_id == state.plan_row_id)
         ).one()
@@ -4431,6 +4445,9 @@ def _apply_segment_reentry(
             event_type=steering_events.STEERING_DECISION,
             payload=decision,
         )
+        return new_plan_id, new_version
+
+    new_plan_id, new_version = fencing.fenced_write(engine, reenter, name="plan.segment_reentry")
     return _SteeringState(
         plan=state.plan,
         capability=state.capability,
@@ -5991,14 +6008,17 @@ def _reopen_child(
     Returns:
         Whether it moved (``False``: it runs no step).
     """
-    with fencing.fenced_begin(engine) as conn:
-        opened = conn.execute(
+    opened = fencing.fenced_write(
+        engine,
+        lambda conn: conn.execute(
             capability_run.update()
             .where(capability_run.c.capability_run_id == capability_run_id)
             .where(capability_run.c.status == "queued")
             .where(capability_run.c.stop_reason.is_(None))
             .values(status="running", started_at=datetime.now(UTC))
-        ).rowcount
+        ).rowcount,
+        name="run.reopened",
+    )
     if opened:
         tick_hub.begin_run(task_id, capability_run_id, parent_run_id=parent_capability_run_id)
     return bool(opened)
@@ -6030,7 +6050,7 @@ def _open_capability_run(
         context (it marks an acquire-only option search). Last, whether the
         walk opened: ``False`` for a child walk its parent stopped first.
     """
-    with fencing.fenced_begin(engine) as conn:
+    def open_walk(conn: Connection) -> tuple[str, str | None, dict[str, Any], bool]:
         # A run's start is work on the task; first in the
         # transaction, as in ``_finish_run``.
         if parent_capability_run_id is None:
@@ -6096,6 +6116,13 @@ def _open_capability_run(
                 "plan_version": plan_version,
             },
         )
+        return capability, purpose, scope_context, True
+
+    capability, purpose, scope_context, opened = fencing.fenced_write(
+        engine, open_walk, name="run.opened"
+    )
+    if not opened:
+        return capability, purpose, scope_context, False
     tick_hub.begin_run(
         task_id,
         capability_run_id,
@@ -6596,10 +6623,11 @@ def _step_attempt(
     component_summary: dict[str, Any] | None = None
     try:
         # The step's opening writes sit inside its error handling: a write
-        # that fails here (an event number that could not be taken, a lost
-        # connection) fails the step through the backstop below, as any
-        # other failure does.
-        with fencing.fenced_begin(engine) as conn:
+        # that still fails after its tries (as a step end's write is tried:
+        # after a deadlock, and while the database is out of reach) fails the
+        # step through the backstop below, as any other failure does. Each
+        # opening transaction is safe to run again: its ids are made before it.
+        def open_attempt(conn: Connection) -> StageKey | None:
             stamped = _stamped_stage(
                 conn,
                 task_id=task_id,
@@ -6650,6 +6678,10 @@ def _step_attempt(
                 event_type="plan.compiled",
                 payload=plan_payload,
             )
+            return stamped
+
+        stamped = fencing.fenced_write(engine, open_attempt, name="run.started")
+        stamp = {"stage": stamped} if stamped is not None else {}
         # The step's opening (its ``run.started``) is what the person sees first.
         metrics.first_event()
 
@@ -6657,14 +6689,17 @@ def _step_attempt(
         # component transaction. This makes stage.started visible to the live SSE
         # tail while work is in flight and leaves started->failed coherent if the
         # component transaction is rolled back before its node can record failure.
-        with fencing.fenced_begin(engine) as conn:
-            events.append(
+        fencing.fenced_write(
+            engine,
+            lambda conn: events.append(
                 conn,
                 task_id=task_id,
                 run_id=run_id,
                 event_type="component.started",
                 payload={"component": registry_component, **stamp},
-            )
+            ),
+            name="component.started",
+        )
         log.info(
             "component.started",
             component=step.component,

@@ -230,11 +230,14 @@ def emit_standalone(
     """
     if run_id is None:
         raise ValueError(_NO_RUN_ID_INVARIANT.format(event_type=event_type))
-    with fencing.fenced_begin(engine) as conn:
-        return emit(
+    return fencing.fenced_write(
+        engine,
+        lambda conn: emit(
             conn,
             task_id=task_id,
             run_id=run_id,
             event_type=event_type,
             payload=payload,
-        )
+        ),
+        name=event_type,
+    )

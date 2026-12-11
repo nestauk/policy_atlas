@@ -43,6 +43,7 @@ from policy_atlas.options_scoping.assess.store import (
     fail_unfinished,
     listed_assessment_ids,
 )
+from policy_atlas.runtime import fencing
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING
 from policy_atlas.runtime.option_search import (
     OPTION_ASSESSMENTS_STAGE,
@@ -66,19 +67,23 @@ def _fail_rows_of_walks(
     engine: Engine, *, task_id: uuid.UUID, walk_ids: Sequence[uuid.UUID], reason: str
 ) -> None:
     """Fail the unfinished assessment rows the given option walks were running."""
-    with engine.begin() as conn:
-        fail_unfinished(
+
+    def fail_rows() -> None:
+        with engine.begin() as conn:
+            fail_unfinished(
             conn,
             task_id=task_id,
-            ids=list(
-                conn.execute(
-                    select(option_assessment.c.option_assessment_id)
-                    .where(option_assessment.c.task_id == task_id)
-                    .where(option_assessment.c.capability_run_id.in_(list(walk_ids)))
-                ).scalars()
-            ),
-            reason=reason,
-        )
+                ids=list(
+                    conn.execute(
+                        select(option_assessment.c.option_assessment_id)
+                        .where(option_assessment.c.task_id == task_id)
+                        .where(option_assessment.c.capability_run_id.in_(list(walk_ids)))
+                    ).scalars()
+                ),
+                reason=reason,
+            )
+
+    fencing.wait_while_unreachable(fail_rows, name="assessment.rows_failed")
 
 
 def _walk_request(row: Any, *, plan: Any, plan_row: Mapping[str, Any]) -> ChildSearchRequest:

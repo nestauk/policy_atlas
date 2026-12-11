@@ -26,7 +26,7 @@ from policy_atlas.evidence_search.assess.screen import ScreenContext, screen_sou
 from policy_atlas.evidence_search.corpus.characterise import CharacteriseFailure
 from policy_atlas.evidence_search.extract.extract import KNOWN_PROFILE_IDS
 from policy_atlas.evidence_search.sourcing.ingest_upload import ingest_upload
-from policy_atlas.runtime import harness
+from policy_atlas.runtime import fencing, harness
 from policy_atlas.runtime.runner import RunnerBackends, run_plan
 from policy_atlas.runtime.task_plan import ComponentStep, TaskPlan, compose
 from tests.helpers import delete_task_data, now
@@ -1079,6 +1079,66 @@ def test_a_component_reported_wall_clock_keeps_its_value_on_the_completed_event(
                 if entry["event_type"] == "component.completed"
             )
         assert completed["payload"]["wall_clock_s"] == 99.5
+    finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_step_opening_that_loses_a_deadlock_is_tried_again_and_the_walk_succeeds(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each of a step's two opening transactions loses one deadlock; the step still runs once."""
+    task_id: uuid.UUID | None = None
+    real_append = events.append
+    lost: list[str] = []
+
+    def append_losing_a_deadlock_once(conn: Connection, **kwargs: Any) -> uuid.UUID:
+        event_type = kwargs["event_type"]
+        if event_type in ("run.started", "component.started") and event_type not in lost:
+            lost.append(event_type)
+            # The database ends the transaction as it ends a deadlock's victim.
+            conn.exec_driver_sql(
+                "DO $$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END $$"
+            )
+        return real_append(conn, **kwargs)
+
+    monkeypatch.setattr(events, "append", append_losing_a_deadlock_once)
+    monkeypatch.setattr(fencing, "_sleep", lambda _seconds: None)
+    try:
+        task_id, scope_id = _seed_task(engine)
+        plan = _base_plan(
+            analysis_depth="landscape", components=["characterise"], grouping_facets=None
+        )
+        outcome = run_plan(
+            engine,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            plan=plan,
+            plan_id=uuid.uuid4(),
+            plan_version=1,
+            backends=_runner_backends(),
+            io=RecordingIO(),
+        )
+        assert lost == ["run.started", "component.started"]
+        assert outcome.status == "succeeded"
+        assert all(step.status == "succeeded" and not step.retried for step in outcome.steps)
+        with engine.connect() as conn:
+            attempts = conn.execute(
+                select(runs.c.run_id).where(runs.c.task_id == task_id)
+            ).scalars().all()
+            opened = [
+                (row["run_id"], row["event_type"])
+                for row in events.read(conn, task_id)
+                if row["event_type"] in ("run.started", "component.started")
+            ]
+        assert sorted(attempts) == sorted(
+            run_id for step in outcome.steps for run_id in step.attempt_run_ids
+        )
+        assert sorted(opened) == sorted(
+            (run_id, event_type)
+            for run_id in attempts
+            for event_type in ("run.started", "component.started")
+        )
     finally:
         _cleanup(engine, task_id)
 

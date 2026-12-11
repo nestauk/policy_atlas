@@ -364,14 +364,17 @@ def run_child_search(
     Returns:
         The child walk's ``capability_run_id``.
     """
-    with fencing.fenced_begin(engine) as conn:
-        child = _write_child(
+    child = fencing.fenced_write(
+        engine,
+        lambda conn: _write_child(
             conn,
             task_id=task_id,
             request=request,
             plan_row=plan_row,
             parent_capability_run_id=parent_capability_run_id,
-        )
+        ),
+        name="child.written",
+    )
     _submit_child(
         engine,
         child,
@@ -840,7 +843,7 @@ def _fan_out(
     Returns:
         The child walks' ids, in dispatch order.
     """
-    with fencing.fenced_begin(engine) as conn:
+    def write_children(conn: Connection) -> list[_Child]:
         children = [
             _write_child(
                 conn,
@@ -869,6 +872,10 @@ def _fan_out(
                 **(extra or {}),
             },
         )
+        return children
+
+    children = fencing.fenced_write(engine, write_children, name="children.written")
+    child_ids = [child.child_id for child in children]
     for index, child in enumerate(children):
         try:
             _submit_child(
@@ -1463,7 +1470,7 @@ def take_children_as_found(
         if row.stop_reason is not None:
             _end_child(engine, task_id=task_id, child_id=child, status="interrupted")
             continue
-        with fencing.fenced_begin(engine) as conn:
+        def requeue(conn: Connection, child: uuid.UUID = child) -> None:
             step_io.cut_open_attempts(conn, capability_run_id=child)
             conn.execute(
                 update(capability_run)
@@ -1479,6 +1486,8 @@ def take_children_as_found(
                 .where(option_assessment.c.state.in_(UNFINISHED_STATES))
                 .values(state="queued")
             )
+
+        fencing.fenced_write(engine, requeue, name="child.requeued")
         unattended = _STAGE_POOLS[stage] is not toc_item_pool
         plan = (
             unattended_plan(row.payload)
