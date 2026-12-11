@@ -192,11 +192,26 @@ UPDATE`), item 18 (every session has a lock time limit), item 6 (the load test d
 
 Ruled by the owner, 11 December: item 7, the `Team` tag is `policy-atlas` (set in `infra/pa_config.json`; no code reads the tag, it is a label for the organisation's cost reports); item 9, three developer Bedrock identities on staging (three developers work on the project).
 
-Still waiting for the owner: items 3, 4, 5, 8, 10, 11 (b), 14, 20, 27, 30; fairness between
-tasks on the three walk pools (contract C5); the task filter of item 2 (`child_acquired_total`, not
-yet built); the wait reason on the Agent tab; the unreachable Result-tab banner of state 7; the
-header of the access-ended view; the step signatures (`as_step_io`); the six spec sentences listed
-under "Known unverified items".
+Ruled by the owner, 11 December (second round):
+- Fairness between tasks on the three walk pools (contract C5): build it in this task.
+- Item 11 (b): rename the token counters to the Responses words (`input`, `output`): build it.
+- The Result-tab banner sentence of state 7 can never be reached: remove it there; the trace's
+  sentence stays.
+- The access-ended view keeps the task's name and tabs in the header: fix it to match what a
+  reload shows.
+- The step signatures that accept a plain connection only for tests (`as_step_io`): do it now.
+- Item 3 (the link-label join): investigate now for an obvious issue; if none is clear, defer to a
+  measurement on staging.
+- The six spec sentences the build made false (listed under "Known unverified items"): accepted;
+  apply them.
+- Item 20 (the evidence page is not paged in SQL) and item 30 (raise the two output caps where
+  answers were already cut: the baseline analyst and the first read): the owner's direction is
+  that both may fit task 075 (the synthesis refinement task, which rebuilds Evidence search
+  synthesis); offer them to that task's design, not to this one.
+
+Still waiting for the owner: items 4 (explained to the owner, answer awaited), 5, 8, 10, 14, 27;
+the wait reason on the Agent tab (wording shown to the owner, answer awaited); the task filter of
+item 2 (`child_acquired_total`).
 
 ## What the browser now needs from the server (Phase 8 builds it)
 
