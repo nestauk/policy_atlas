@@ -180,6 +180,7 @@ def rewritten(engine: Engine, tmp_path_factory: pytest.TempPathFactory) -> Itera
         started = _rewrite(client, built, owner)
         assert started.status_code == 202, started.text
         walk_id = uuid.UUID(started.json()["capability_run_id"])
+        shared.seen["stored"] = _stored_run(engine, walk_id)
         _run_on_worker(client, built.task_id)
         shared.seen["walk_id"] = walk_id
         shared.seen["status"] = _wait_for_walk(engine, walk_id)
@@ -521,6 +522,20 @@ def test_a_rewrite_is_refused_while_a_shortlisted_option_is_not_assessed(
     assert refused.status_code == 409, refused.text
     assert refused.json()["error"]["code"] == "options_not_assessed"
     assert len(_reports(engine, built.task_id)) == 1
+
+
+def _stored_run(engine: Engine, walk_id: uuid.UUID) -> tuple[str, str]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(capability_run.c.status, capability_run.c.start_surface).where(
+                capability_run.c.capability_run_id == walk_id
+            )
+        ).one()
+    return str(row.status), str(row.start_surface)
+
+
+def test_a_rewrite_stores_a_queued_run_started_from_the_report(rewritten: _Shared) -> None:
+    assert rewritten.seen["stored"] == ("queued", "report")
 
 
 def test_a_rewrite_writes_a_new_generation_with_no_search_screen_read_analyst_or_page_call(

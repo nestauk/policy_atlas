@@ -238,6 +238,14 @@ def test_a_start_assesses_the_shortlisted_options_with_no_finished_assessment(
             if str(row.option_assessment_id) in started.json()["option_assessment_ids"]
         }
         assert opened == {(mentoring, 2, 1, "queued"), (package, 1, 1, "queued")}
+        with engine.connect() as conn:
+            stored = conn.execute(
+                select(capability_run.c.status, capability_run.c.start_surface).where(
+                    capability_run.c.capability_run_id
+                    == uuid.UUID(started.json()["capability_run_id"])
+                )
+            ).one()
+        assert tuple(stored) == ("queued", "assess")
         card = client.get(f"/api/v1/tasks/{built.task_id}/options/{package}", headers=owner.headers)
         assert card.json()["assessment"]["capability_run_id"] == started.json()["capability_run_id"]
         end_walks(engine, built.task_id)
