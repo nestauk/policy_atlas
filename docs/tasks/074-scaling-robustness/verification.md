@@ -325,6 +325,27 @@ staging).
 | `make verify` at the join of the gap work, one run, alone, on d9148005 | exit 0 | Backend 6,390 passed; infra 237; frontend 2,511. Log: `research/logs/join-gaps.log` |
 | `make verify` before the gap work, one run, on 6e1bdac4 | exit 0 | Backend 6,322 passed; infra 233; frontend 2,508. Log: `research/logs/exit-gate.log` |
 
+### The end-to-end run on the local stack (11 December)
+
+One run driven through real, separate processes on a scratch database, in stub mode (no model call, no spend), by a `deep-reasoner` that changed no product file. The exact commands, copy-pasteable with every setting as an explicit variable, are in `research/e2e-local/RUN.md` (gitignored), with `vars.sh`, `drive.sh`, `q.sh` and the raw logs beside it. In short: the API started with `uv run --no-env-file uvicorn policy_atlas.api.app:create_app --factory --host 127.0.0.1 --port 8074 --timeout-graceful-shutdown 100` in worker mode `service` with resume and event notices on; each worker with `uv run --no-env-file python -m policy_atlas.worker`; the run started through the HTTP routes the browser uses; the stream read with `curl -N`. All timings are laptop figures.
+
+| Step | Result | Evidence |
+|---|---|---|
+| The API in service mode runs no walk; a worker registers | passed | `worker.registered kind=api runs_walks=False`; `worker.ready` |
+| A start answers at once with a `queued` run | passed | 201 in 0.6 to 0.9 s, `status: queued`, `first_claimed_at: null`; claimed 3.6 to 4.9 s later |
+| The worker is killed (`kill -9`) inside `screen_full` | passed | The run's row: `running`, fence 1 |
+| A second worker takes the run over and resumes it | passed | `run.claimed entry_point=resume fence=2 lease_ran_out=True`; frames `stage.restarted` then `run.resumed`; the cut attempt reads `cut` and wrote 0 rows; the run ends `succeeded` with its report. Kill to take-over: 99 s, of which 90 s is the new worker's own wait before it may judge another worker lost |
+| A reconnect with `?cursor=` replays with no gap and no duplicate | passed | Ids after 805 exactly once, then `replay.done` |
+| A stop signal as at a deploy hands the run back; a third worker finishes it | passed | `run.released_for_deploy`, `queued` with the deploy reason; the worker gone 21.6 s after the signal; the next worker claimed 0.03 s after it started and the run ended `succeeded` |
+| A cancel ends a run as stopped | passed | 202 with `stop_requested: true`; `aborted`, reason `cancel`, 5.3 s later |
+| The API exits cleanly on the stop signal | passed | Both open streams logged `api.sse_stopping`; `Application shutdown complete`; 0.57 s. Exit code 143: the server re-raises the signal after a complete shutdown |
+
+Read back from the database: no step attempt left `running`; the fence rose by one at each take-over; event numbers gapless and unique for every task (1 to 1,046, 1 to 1,043, 1 to 216); the cut run and a run of the same input that was not cut have the same row counts (screening 374, classification 187, appraisal 187, extraction 50, snapshot 187, synthesis 1, artefact 1).
+
+**One fault found, in the load-test script, not the product:** `scripts/load/run_load.py` reconnected its stream with a `Last-Event-ID` header, which the stream route does not read (it reads `?cursor=`, as the browser sends). After a reconnect the script got the whole history again, so its count of resumes would have counted twice. Fixed by the lead with a test (`tests/scripts/test_load_scripts.py::test_a_dropped_stream_is_reopened_from_the_last_frame_it_read`).
+
+Not driven: a stop signal that finds a run still inside its step after the worker's 90 s wait; a drain caused by a newer release beside an older one; the real frontend (the stream was read with `curl`). Seen and not a fault: two workers on one host share a worker id unless each gets its own container metadata address (on the container service each has its own; a local set-up with two workers must set it); a worker killed hard leaves its row with an old heartbeat.
+
 ## Diff summary
 
 Against `origin/dev` (b2a24007, fully merged into the branch), from a read-only second evidence pass (`deep-reasoner`, 11 December; command outputs kept in the gitignored `research/evidence-2/raw/`). Minor deviations are flagged under "Flagged deviations" in the review handoff and under the owner's rulings above.

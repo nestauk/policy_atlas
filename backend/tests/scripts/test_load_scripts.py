@@ -343,3 +343,29 @@ def test_a_ramp_goes_from_a_to_b_and_the_mix_keeps_its_shares() -> None:
 
     assert targets == [5, 10, 15, 15]
     assert sorted(first_ten) == ["evidence_search"] * 8 + ["options_scoping", "theory_of_change"]
+
+
+def test_a_dropped_stream_is_reopened_from_the_last_frame_it_read() -> None:
+    import httpx
+
+    asked: list[str | None] = []
+    done = threading.Event()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params.get("cursor"))
+        if len(asked) > 1:
+            done.set()
+        body = 'id: 7\nevent: run.status\ndata: {"status": "running"}\n\n'
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    class _User:
+        def token(self) -> str:
+            return "t"
+
+    with httpx.Client(transport=httpx.MockTransport(answer), base_url="http://load.test") as client:
+        stream = run_load.Stream(client, _User(), "task-1", lambda frame: None)
+        stream.start()
+        assert done.wait(10)
+        stream.stop.set()
+        stream.join(10)
+    assert asked[:2] == [None, "7"]

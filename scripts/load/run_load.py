@@ -207,11 +207,11 @@ class Stream(threading.Thread):
         """Read frames until told to stop."""
         while not self.stop.is_set():
             headers = {"Authorization": f"Bearer {self._user.token()}"}
-            if self._last_id is not None:
-                headers["Last-Event-ID"] = self._last_id
+            # The stream route takes its place from `cursor`, as the browser sends it.
+            params = {} if self._last_id is None else {"cursor": self._last_id}
             try:
                 with self._client.stream(
-                    "GET", f"{_API}/tasks/{self._task_id}/events", headers=headers,
+                    "GET", f"{_API}/tasks/{self._task_id}/events", headers=headers, params=params,
                     timeout=httpx.Timeout(10.0, read=120.0),
                 ) as response:
                     response.raise_for_status()
