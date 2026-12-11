@@ -1,6 +1,6 @@
 import { retryAfterMs } from "../lib/errors";
 import { narrowSseFrame, type SseFrame } from "./sseFrame";
-import { noteResponse } from "./networkBlocked";
+import { noteRefusal, noteResponse } from "./networkBlocked";
 
 /** Default API base: same-origin — the events path below already carries
  * the full /api/v1 prefix (matches the REST client convention). */
@@ -198,11 +198,7 @@ export function connectEventStream(options: ConnectEventStreamOptions): EventStr
 
       if (!response.ok || !response.body) {
         if (response.status === 429) {
-          const code = await response
-            .json()
-            .then((body: { error?: { code?: unknown } } | null) => body?.error?.code)
-            .catch(() => undefined);
-          noteResponse(429, typeof code === "string" ? code : undefined);
+          const code = await noteRefusal(response);
           if (code === "stream_limit") onStreamLimit?.();
           else onBlocked?.();
         }

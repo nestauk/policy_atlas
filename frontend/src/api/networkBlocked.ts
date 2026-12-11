@@ -31,6 +31,27 @@ export function noteResponse(status: number, code: string | undefined): void {
   else if (status >= 200 && status < 300) set(false);
 }
 
+/**
+ * Record a 429 answer: its body's error code says whether it is the API's
+ * own refusal or the firewall's block. The body is read, so pass a clone
+ * when another reader needs it.
+ *
+ * Args:
+ *   response: The 429 answer.
+ *
+ * Returns:
+ *   The body's error code, when it had one.
+ */
+export async function noteRefusal(response: Response): Promise<string | undefined> {
+  const code: unknown = await response
+    .json()
+    .then((body: { error?: { code?: unknown } } | null) => body?.error?.code)
+    .catch(() => undefined);
+  const known = typeof code === "string" ? code : undefined;
+  noteResponse(429, known);
+  return known;
+}
+
 /** Whether the firewall blocks this browser now. */
 export function useNetworkBlocked(): boolean {
   return useSyncExternalStore(
