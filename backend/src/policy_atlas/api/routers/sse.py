@@ -65,6 +65,8 @@ from policy_atlas.api.contract.sse import (
     OptionDesignFailedFrame,
     PlanPatchFailedFrame,
     RunResumedFrame,
+    ShortlistNoteFailedFrame,
+    ShortlistNoteWrittenFrame,
     StageRestartedFrame,
     TocReviewChangedFrame,
     TocUploadFailedFrame,
@@ -619,6 +621,8 @@ _JOB_FRAMES: dict[str, type[BaseModel]] = {
     "toc.upload_failed": TocUploadFailedFrame,
     "feedback.paper_resolved": FeedbackPaperResolvedFrame,
     "feedback.paper_failed": FeedbackPaperFailedFrame,
+    "shortlist.note_written": ShortlistNoteWrittenFrame,
+    "shortlist.note_failed": ShortlistNoteFailedFrame,
 }
 
 #: A run status event and the status it sets; ``run.finished`` carries its own.

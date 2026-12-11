@@ -605,6 +605,42 @@ def test_add_option_write_grade_colleague_403_outsider_404(
                 delete_task_data(conn, task_id)
 
 
+def test_shortlist_note_write_grade_colleague_403_outsider_404(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Rewriting the shortlist note is refused before any job is stored."""
+    with tenancy_client(tmp_path, count=3) as (client, (owner, colleague, outsider)):
+        with seeded(engine) as conn:
+            org_id = make_org(conn)
+            ops_enrol(conn, user_id=owner.user_id, org_id=org_id, display_name="Owner")
+            ops_enrol(conn, user_id=colleague.user_id, org_id=org_id, display_name="Colleague")
+            task_id = make_task(
+                conn,
+                owner_user_id=owner.user_id,
+                org_id=org_id,
+                visibility="org",
+                capability="options_scoping",
+            )
+
+        url = f"/api/v1/tasks/{task_id}/shortlist/note"
+        try:
+            forbidden = client.post(url, headers=colleague.headers)
+            missing = client.post(url, headers=outsider.headers)
+
+            assert forbidden.status_code == 403
+            assert missing.status_code == 404
+            with engine.connect() as conn:
+                jobs = conn.execute(
+                    select(model_job).where(model_job.c.task_id == task_id)
+                ).all()
+            assert jobs == []
+        finally:
+            # An options_scoping task left behind makes a migration round trip refuse
+            # to downgrade.
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
+
+
 def test_upload_toc_theory_write_grade_colleague_403_outsider_404(
     engine: Engine, tmp_path: Path
 ) -> None:

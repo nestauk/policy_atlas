@@ -37,7 +37,6 @@ from policy_atlas.api.contract import (
     OptionOut,
     OptionsOut,
     ReportRewriteOut,
-    ShortlistOut,
     TaskReportOut,
 )
 from policy_atlas.api.correction_scores import Correction, Corrections
@@ -491,28 +490,31 @@ def post_report_rewrite(
     return ReportRewriteOut(capability_run_id=opened.capability_run_id)
 
 
-@router.post("/{task_id}/shortlist/note", response_model=ShortlistOut)
+@router.post("/{task_id}/shortlist/note", response_model=JobAcceptedOut, status_code=202)
 def post_shortlist_note(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
-) -> ShortlistOut:
-    """Rewrite the shortlist's not-covered note for the places as they stand (round 14).
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> JobAcceptedOut:
+    """Rewrite the shortlist's not-covered note for the places as they stand.
 
-    Owner only. Only when the note is stale (written against other places,
-    or missing beside a proposal); otherwise the shortlist comes back as it
-    is. The note is written from the plan's outcomes, the option list and
-    the places, never a document line, with no changes. The model call runs
-    between two short transactions and holds no lock or connection: the
-    first reads what the call is sent, the second writes the note only if
-    the places are still the ones it was written for (else the shortlist
-    comes back with its note still stale). History says "Policy Atlas
-    updated the shortlist note".
+    Owner only. Answers 202 with a job id once the rewrite is allowed; the
+    model call runs after the answer. The note is rewritten only when it is
+    stale (written against other places, or missing beside a proposal). It
+    is written from the plan's outcomes, the option list and the places,
+    never a document line, with no changes. The call runs between two short
+    transactions and holds no lock or connection: the first reads what the
+    call is sent, the second writes the note only if the places are still
+    the ones it was written for. History says "Policy Atlas updated the
+    shortlist note". The result arrives on the task's stream as
+    ``shortlist.note_written`` (``written`` says whether a note was stored)
+    or ``shortlist.note_failed``.
 
     Raises:
-        HTTPException: 404 with no longlist, 409 while a walk runs, 503 when
-            the call fails (nothing is written).
+        HTTPException: 404 with no longlist, 409 while a walk runs.
     """
 
     def admitted(conn: Connection) -> Any:
@@ -527,39 +529,42 @@ def post_shortlist_note(
         return result
 
     with engine.begin() as conn:
-        result = admitted(conn)
-        plan = repository._scoping_plan_version(conn, task_id, None)
-        current_plan = plan[1] if plan is not None else None
-        stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
-        places = current_places(conn, task_id)
-        if not note_stale(stored, places):
-            return repository._shortlist_out(stored, current_plan, places)
-        options, short_places, changes = note_request(conn, task_id, places=places)
-    # As the harness does: the stub when the bundle names none.
-    writer = backends.longlist if backends.longlist is not None else StubLonglistBackend()
-    try:
-        with tracing.trace_scope(user_id=user.user_id, session_id=task_id):
-            note = call_note(
-                writer,
-                task_id,
-                outcomes=repository._plan_outcomes(current_plan),
-                options=options,
-                places=short_places,
-                changes=changes,
-            )
-    except Exception as exc:
-        log.warning("shortlist.note_failed", task_id=str(task_id), error=type(exc).__name__)
-        raise HTTPException(status_code=503, detail=_NOTE_UNAVAILABLE) from None
-    with engine.begin() as conn:
-        result = admitted(conn)
-        stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
-        now_places = current_places(conn, task_id)
-        if now_places == places:
-            stored = {**stored, **note_fields(note, places)}
+        admitted(conn)
+
+    def write_note() -> dict[str, Any]:
+        with engine.begin() as conn:
+            result = admitted(conn)
+            plan = repository._scoping_plan_version(conn, task_id, None)
+            current_plan = plan[1] if plan is not None else None
+            stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
+            places = current_places(conn, task_id)
+            if not note_stale(stored, places):
+                return {"written": False}
+            options, short_places, changes = note_request(conn, task_id, places=places)
+        # As the harness does: the stub when the bundle names none.
+        writer = backends.longlist if backends.longlist is not None else StubLonglistBackend()
+        try:
+            with tracing.trace_scope(user_id=user.user_id, session_id=task_id):
+                note = call_note(
+                    writer,
+                    task_id,
+                    outcomes=repository._plan_outcomes(current_plan),
+                    options=options,
+                    places=short_places,
+                    changes=changes,
+                )
+        except Exception as exc:
+            log.warning("shortlist.note_failed", task_id=str(task_id), error=type(exc).__name__)
+            raise HTTPException(status_code=503, detail=_NOTE_UNAVAILABLE) from None
+        with engine.begin() as conn:
+            result = admitted(conn)
+            if current_places(conn, task_id) != places:
+                return {"written": False}
+            stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
             conn.execute(
                 longlist_result.update()
                 .where(longlist_result.c.longlist_result_id == result.longlist_result_id)
-                .values(shortlist=stored)
+                .values(shortlist={**stored, **note_fields(note, places)})
             )
             events.append(
                 conn,
@@ -573,7 +578,18 @@ def post_shortlist_note(
                     "prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
                 },
             )
-        return repository._shortlist_out(stored, current_plan, now_places)
+        return {"written": True}
+
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="shortlist_note",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=write_note,
+    )
+    return JobAcceptedOut(job_id=job_id)
 
 
 _NOTE_UNAVAILABLE = "The note could not be updated. Try again."

@@ -1987,7 +1987,8 @@ model_job = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("finished_at", DateTime(timezone=True), nullable=True),
     CheckConstraint(
-        "kind IN ('compile', 'plan_patch', 'review', 'option_design', 'upload', 'paper_lookup')",
+        "kind IN ('compile', 'plan_patch', 'review', 'option_design', 'upload',"
+        " 'paper_lookup', 'shortlist_note')",
         name="ck_model_job_kind",
     ),
     CheckConstraint(

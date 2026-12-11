@@ -415,6 +415,35 @@ class FeedbackPaperFailedFrame(_FailedFrameBase):
     feedback_event_id: uuid.UUID
 
 
+class ShortlistNoteWrittenFrame(_PersistedFrameBase):
+    """The rewrite of the shortlist's not-covered note has ended.
+
+    The note itself is read from ``GET …/longlist`` (its ``shortlist``).
+
+    Args:
+        job_id: The job the note route answered with.
+        written: Whether a new note was stored. False when the note was
+            already current, or when the shortlist's places changed while the
+            note was written (the note stays stale and nothing is stored).
+    """
+
+    type: Literal["shortlist.note_written"]
+    job_id: uuid.UUID
+    written: bool
+
+
+class ShortlistNoteFailedFrame(_FailedFrameBase):
+    """The rewrite of the shortlist's note failed; nothing was stored.
+
+    ``model_failed`` when the call failed, a refusal's code (such as
+    ``run_active``) when the shortlist would not take it, ``lost`` when the
+    server that ran it stopped.
+    """
+
+    type: Literal["shortlist.note_failed"]
+    job_id: uuid.UUID
+
+
 class TocUploadReadFrame(_PersistedFrameBase):
     """An uploaded theory diagram was read.
 
@@ -786,6 +815,8 @@ SseFrame = Annotated[
     | TocUploadFailedFrame
     | FeedbackPaperResolvedFrame
     | FeedbackPaperFailedFrame
+    | ShortlistNoteWrittenFrame
+    | ShortlistNoteFailedFrame
     | TocReviewChangedFrame
     | AgentTurnDeltaFrame
     | TickFrame

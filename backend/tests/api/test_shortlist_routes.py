@@ -12,6 +12,7 @@ option's name; ``shortlist.proposed`` reads as Policy Atlas's.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -29,6 +30,7 @@ from policy_atlas.core.schema import (
     capability_run,
     evidence_scope,
     longlist_result,
+    model_job,
     option,
     task_plan,
 )
@@ -49,6 +51,29 @@ from tests.runtime.test_runner import _runner_backends
 
 def _overrides() -> dict[Callable[..., object], Callable[..., object]]:
     return {get_runner_backends: _runner_backends}
+
+
+def _refresh_note(
+    client: TestClient, engine: Engine, task_id: uuid.UUID, headers: Any
+) -> dict[str, Any]:
+    """Ask for the note, wait for its job to end well, and return the job's result."""
+    response = client.post(f"/api/v1/tasks/{task_id}/shortlist/note", headers=headers)
+    assert response.status_code == 202, response.text
+    job_id = uuid.UUID(response.json()["job_id"])
+    deadline = time.monotonic() + 30
+    while True:
+        with engine.connect() as conn:
+            job = conn.execute(
+                select(model_job.c.status, model_job.c.result, model_job.c.error_code).where(
+                    model_job.c.job_id == job_id
+                )
+            ).one()
+        if job.status != "pending":
+            break
+        assert time.monotonic() < deadline, "the note job did not end"
+        time.sleep(0.05)
+    assert job.status == "completed", job.error_code
+    return dict(job.result)
 
 
 def _set(engine: Engine, option_id: uuid.UUID, **values: Any) -> None:
@@ -576,9 +601,9 @@ def test_the_note_is_rewritten_only_when_the_places_have_moved(
         url = f"/api/v1/tasks/{built.task_id}/shortlist/note"
         # Fresh: no places then, none now. The refresh changes nothing.
         assert shortlist()["note_stale"] is False
-        fresh = client.post(url, headers=owner.headers)
-        assert fresh.status_code == 200, fresh.text
-        assert fresh.json()["note"] == "Old note." and note_lines() == []
+        fresh = _refresh_note(client, engine, built.task_id, owner.headers)
+        assert fresh == {"written": False}
+        assert shortlist()["note"] == "Old note." and note_lines() == []
 
         # The reader adds a place by hand: the note is stale.
         assert _post(client, built, guarantee, "shortlist", owner.headers).status_code == 200
@@ -586,10 +611,9 @@ def test_the_note_is_rewritten_only_when_the_places_have_moved(
         # A colleague cannot rewrite it.
         assert client.post(url, headers=colleague.headers).status_code in (403, 404)
 
-        written = client.post(url, headers=owner.headers)
-        assert written.status_code == 200, written.text
-        assert written.json()["note"] == "stub note"
-        assert written.json()["note_stale"] is False
+        assert _refresh_note(client, engine, built.task_id, owner.headers) == {"written": True}
+        assert shortlist()["note"] == "stub note"
+        assert shortlist()["note_stale"] is False
         assert note_lines() == ["Policy Atlas updated the shortlist note."]
         with engine.connect() as conn:
             stored = conn.execute(
@@ -600,7 +624,8 @@ def test_the_note_is_rewritten_only_when_the_places_have_moved(
         assert stored["places_at"] == [str(guarantee)]
         assert stored["provenance"] == {"appetite": "mostly_tried"}
         # Fresh again: a second press writes nothing.
-        assert client.post(url, headers=owner.headers).json()["note"] == "stub note"
+        assert _refresh_note(client, engine, built.task_id, owner.headers) == {"written": False}
+        assert shortlist()["note"] == "stub note"
         assert note_lines() == ["Policy Atlas updated the shortlist note."]
 
 
@@ -641,11 +666,9 @@ def test_a_note_refresh_carries_the_tasks_session(
         _stale_note(engine, built)
         assert _post(client, built, guarantee, "shortlist", owner.headers).status_code == 200
         monkeypatch.setattr(tracing, "propagate_attributes", fake_propagate_attributes)
-        refreshed = client.post(
-            f"/api/v1/tasks/{built.task_id}/shortlist/note", headers=owner.headers
-        )
+        refreshed = _refresh_note(client, engine, built.task_id, owner.headers)
 
-    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed == {"written": True}
     assert {"session_id": str(built.task_id), "user_id": owner.user_id} in scopes
 
 
@@ -677,11 +700,9 @@ def test_a_note_with_a_link_has_the_link_taken_out(
         app.dependency_overrides[get_runner_backends] = lambda: SimpleNamespace(
             longlist=writer
         )
-        refreshed = client.post(
-            f"/api/v1/tasks/{built.task_id}/shortlist/note", headers=owner.headers
-        )
+        refreshed = _refresh_note(client, engine, built.task_id, owner.headers)
 
-    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed == {"written": True}
     assert writer.calls["shortlist_note"] == 1
     with engine.connect() as conn:
         stored = conn.execute(
@@ -695,9 +716,10 @@ def test_a_note_with_a_link_has_the_link_taken_out(
 def test_a_note_refresh_opens_no_run_and_writes_only_its_history_line(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Round 15 (owner): the refresh runs inline under the request: no
+    """Round 15 (owner): the refresh runs as a job of the API process: no
     capability or component run, no ``run.*`` or stage event, so the Task
-    Agent thread gets no new progress card; only its one History line."""
+    Agent thread gets no new progress card; only its one History line and
+    the job's end."""
     with tenancy_client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee = built.options["Youth guarantee"]
@@ -745,11 +767,7 @@ def test_a_note_refresh_opens_no_run_and_writes_only_its_history_line(
                     capability_run.c.task_id == built.task_id
                 )
             ).all()
-        refreshed = client.post(
-            f"/api/v1/tasks/{built.task_id}/shortlist/note", headers=owner.headers
-        )
-        assert refreshed.status_code == 200, refreshed.text
-        assert refreshed.json()["note_stale"] is False
+        assert _refresh_note(client, engine, built.task_id, owner.headers) == {"written": True}
         assert runs() == runs_before
         with engine.connect() as conn:
             capability_runs_after = conn.execute(
@@ -758,12 +776,15 @@ def test_a_note_refresh_opens_no_run_and_writes_only_its_history_line(
                 )
             ).all()
         assert capability_runs_after == capability_runs_before
-        assert event_types()[len(events_before) :] == ["shortlist.note_updated"]
+        assert event_types()[len(events_before) :] == [
+            "shortlist.note_updated",
+            "shortlist.note_written",
+        ]
         assert hub_ticks == []
-        # The persisted half: the stream maps the new event to no frame at all.
+        # The persisted half: the stream maps the History line to no frame; only
+        # the job's end reaches it.
         with engine.connect() as conn:
             rows = sse._event_rows(conn, task_id=built.task_id, after=0, through=None)
             new_rows = rows[len(events_before) :]
-            assert [row["event_type"] for row in new_rows] == ["shortlist.note_updated"]
             frames = sse._map_rows(conn, task_id=built.task_id, rows=new_rows, through=None)
-        assert frames == []
+        assert [frame["type"] for frame in frames] == ["shortlist.note_written"]

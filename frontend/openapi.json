@@ -11564,6 +11564,92 @@
         "title": "SectionSpan",
         "type": "object"
       },
+      "ShortlistNoteFailedFrame": {
+        "description": "The rewrite of the shortlist's note failed; nothing was stored.\n\n``model_failed`` when the call failed, a refusal's code (such as\n``run_active``) when the shortlist would not take it, ``lost`` when the\nserver that ran it stopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "shortlist.note_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "job_id"
+        ],
+        "title": "ShortlistNoteFailedFrame",
+        "type": "object"
+      },
+      "ShortlistNoteWrittenFrame": {
+        "description": "The rewrite of the shortlist's not-covered note has ended.\n\nThe note itself is read from ``GET \u2026/longlist`` (its ``shortlist``).\n\nArgs:\n    job_id: The job the note route answered with.\n    written: Whether a new note was stored. False when the note was\n        already current, or when the shortlist's places changed while the\n        note was written (the note stays stale and nothing is stored).",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "shortlist.note_written",
+            "title": "Type",
+            "type": "string"
+          },
+          "written": {
+            "title": "Written",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "written"
+        ],
+        "title": "ShortlistNoteWrittenFrame",
+        "type": "object"
+      },
       "ShortlistOut": {
         "description": "The latest shortlist proposal on a longlist (task 055).\n\nArgs:\n    note: The proposal's short \"what this leaves out\" note; `null` before\n        the first proposal.\n    provenance: How the proposal was made (prompt version, model,\n        appetite, plan version, \u2026); empty before the first proposal.\n    places_target: How many places a proposal fills to.\n    stale: The proposal does not match the plan's current risk appetite,\n        or a built longlist has no proposal yet. The view then asks the\n        user to press Suggest more to re-propose.\n    note_stale: The note was written against other places than the\n        shortlist now holds (task 058, round 14): `POST\n        /tasks/{id}/shortlist/note` rewrites it. `false` with no note.",
         "properties": {
@@ -12105,6 +12191,8 @@
             "run.resumed": "#/components/schemas/RunResumedFrame",
             "run.status": "#/components/schemas/RunStatusFrame",
             "search.query": "#/components/schemas/SearchQueryFrame",
+            "shortlist.note_failed": "#/components/schemas/ShortlistNoteFailedFrame",
+            "shortlist.note_written": "#/components/schemas/ShortlistNoteWrittenFrame",
             "stage.completed": "#/components/schemas/StageCompletedFrame",
             "stage.failed": "#/components/schemas/StageFailedFrame",
             "stage.restarted": "#/components/schemas/StageRestartedFrame",
@@ -12190,6 +12278,12 @@
           },
           {
             "$ref": "#/components/schemas/FeedbackPaperFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ShortlistNoteWrittenFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ShortlistNoteFailedFrame"
           },
           {
             "$ref": "#/components/schemas/TocReviewChangedFrame"
@@ -22717,7 +22811,7 @@
     },
     "/api/v1/tasks/{task_id}/shortlist/note": {
       "post": {
-        "description": "Rewrite the shortlist's not-covered note for the places as they stand (round 14).\n\nOwner only. Only when the note is stale (written against other places,\nor missing beside a proposal); otherwise the shortlist comes back as it\nis. The note is written from the plan's outcomes, the option list and\nthe places, never a document line, with no changes. The model call runs\nbetween two short transactions and holds no lock or connection: the\nfirst reads what the call is sent, the second writes the note only if\nthe places are still the ones it was written for (else the shortlist\ncomes back with its note still stale). History says \"Policy Atlas\nupdated the shortlist note\".\n\nRaises:\n    HTTPException: 404 with no longlist, 409 while a walk runs, 503 when\n        the call fails (nothing is written).",
+        "description": "Rewrite the shortlist's not-covered note for the places as they stand.\n\nOwner only. Answers 202 with a job id once the rewrite is allowed; the\nmodel call runs after the answer. The note is rewritten only when it is\nstale (written against other places, or missing beside a proposal). It\nis written from the plan's outcomes, the option list and the places,\nnever a document line, with no changes. The call runs between two short\ntransactions and holds no lock or connection: the first reads what the\ncall is sent, the second writes the note only if the places are still\nthe ones it was written for. History says \"Policy Atlas updated the\nshortlist note\". The result arrives on the task's stream as\n``shortlist.note_written`` (``written`` says whether a note was stored)\nor ``shortlist.note_failed``.\n\nRaises:\n    HTTPException: 404 with no longlist, 409 while a walk runs.",
         "operationId": "post_shortlist_note_api_v1_tasks__task_id__shortlist_note_post",
         "parameters": [
           {
@@ -22732,11 +22826,11 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ShortlistOut"
+                  "$ref": "#/components/schemas/JobAcceptedOut"
                 }
               }
             },
