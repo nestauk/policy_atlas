@@ -211,6 +211,8 @@ Ruled by the owner, 11 December (second round):
 
 Ruled by the owner, 11 December (third round): item 4, staging calls Bedrock by its task role with a short-term key the app makes itself, no stored key: build it (staging only). The wait reason shows on the Agent tab, in the trace slot that "Stopping after this step." uses, with the run strip's own three sentences: build it.
 
+Item 3 closed after the investigation the owner asked for (a `deep-reasoner`, read-only, laptop plans): nothing obvious, and the query is fine at this size. On the current schema the link-label join reads about 700 buffers for 50 documents and 2,800 for 400, in 0.5 to 2 ms, once for each request (12 call sites, none in a loop). The 8,275 of the Phase 0 note came from a plan the planner no longer picks with this task's indexes; forced, that plan costs about 32 ms for 400 documents. The one flaw is a row estimate (1 where there are 50), which no cheap change fixes. No change made; watch the statement's time on staging. Notes: `research/link-label-join.md`.
+
 Still waiting for the owner: items 5, 8, 10, 14, 27; the task filter of item 2
 (`child_acquired_total`).
 
