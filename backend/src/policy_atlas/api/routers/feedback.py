@@ -30,7 +30,7 @@ import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from langfuse import Langfuse
 from sqlalchemy import or_, select, true
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api import model_jobs
@@ -97,6 +97,7 @@ from policy_atlas.api.rated_outputs import (
 )
 from policy_atlas.api.read_models.repository import _effective_screens
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, accessible_task
+from policy_atlas.api.run_queue import run_end_facts
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import tracing
 from policy_atlas.core.feedback import (
@@ -405,14 +406,31 @@ def _require_use_intent(
     _require_element(settings, USE_INTENT_RULES[capability].element)
 
 
+def _latest_run(conn: Connection, task_id: uuid.UUID) -> RowMapping | None:
+    """Return the newest user-facing run row of a task, or ``None`` when it has none."""
+    return (
+        conn.execute(
+            select(
+                capability_run.c.capability_run_id,
+                capability_run.c.status,
+                capability_run.c.stop_reason,
+                capability_run.c.crash_resumes,
+            )
+            .where(capability_run.c.task_id == task_id)
+            .order_by(
+                capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc()
+            )
+            .limit(1)
+        )
+        .mappings()
+        .one_or_none()
+    )
+
+
 def _latest_run_id(conn: Connection, task_id: uuid.UUID) -> uuid.UUID | None:
     """Return the newest user-facing run of a task, or ``None`` when it has none."""
-    return conn.execute(
-        select(capability_run.c.capability_run_id)
-        .where(capability_run.c.task_id == task_id)
-        .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
-        .limit(1)
-    ).scalar_one_or_none()
+    run = _latest_run(conn, task_id)
+    return run["capability_run_id"] if run is not None else None
 
 
 def _run_of_report(
@@ -508,22 +526,21 @@ def _citation_flag(conn: Connection, body: CitationFlagIn, user_id: str) -> _Pre
 
 
 def _problem_report(conn: Connection, body: ProblemReportIn, user_id: str) -> _Prepared:
-    """Prepare a problem report (element E). The trace is the newest component run's."""
+    """Prepare a problem report (element E). The trace is the newest component run's.
+
+    Why the run ended and whether a stop was asked for are read from the run's
+    row, as the run read gives them, and stored only when set.
+    """
     run_id = None
+    where = body.model_dump(
+        include={"problem_kind", "page", "step_reached", "step_status"}, exclude_defaults=True
+    )
     if body.task_id is not None:
         accessible_task(conn, task_id=body.task_id, user_id=user_id, include_archived=True)
-        run_id = _latest_run_id(conn, body.task_id)
-    where = body.model_dump(
-        include={
-            "problem_kind",
-            "page",
-            "step_reached",
-            "step_status",
-            "end_reason",
-            "stop_requested",
-        },
-        exclude_defaults=True,
-    )
+        run = _latest_run(conn, body.task_id)
+        if run is not None:
+            run_id = run["capability_run_id"]
+            where |= {k: v for k, v in run_end_facts(run).items() if v}
     payload = {
         **where,
         "description": body.description,
@@ -551,6 +568,8 @@ def email_problem_report(
     *,
     feedback_event_id: uuid.UUID,
     run_id: uuid.UUID | None,
+    end_reason: str | None,
+    stop_requested: bool,
     pa_version: str | None,
     team_address: str,
     user_address: str | None,
@@ -567,6 +586,8 @@ def email_problem_report(
         body: The report as the user sent it.
         feedback_event_id: The stored ``feedback_event`` row of the report.
         run_id: The run the report is about, if there is one.
+        end_reason: Why that run ended, when the run read names it.
+        stop_requested: Whether a person asked that run to stop.
         pa_version: The version of the running application, if known.
         team_address: The team inbox, which gets every report.
         user_address: The address on the user's account, or ``None``. The user
@@ -585,8 +606,8 @@ def email_problem_report(
                 (
                     body.step_reached,
                     body.step_status,
-                    body.end_reason,
-                    "stop requested" if body.stop_requested else None,
+                    end_reason,
+                    "stop requested" if stop_requested else None,
                 ),
             )
         )
@@ -1313,6 +1334,8 @@ def submit_feedback(
                 body,
                 feedback_event_id=recorded.feedback_event_id,
                 run_id=prepared.capability_run_id,
+                end_reason=prepared.score_metadata.get("end_reason"),
+                stop_requested=bool(prepared.score_metadata.get("stop_requested")),
                 pa_version=settings.pa_version,
                 team_address=mail_settings.reply_to,
                 user_address=user_email,

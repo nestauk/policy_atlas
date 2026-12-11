@@ -7253,11 +7253,6 @@ export interface components {
              */
             email_copy: boolean;
             /**
-             * End Reason
-             * @description Why the run ended, as the run read names it.
-             */
-            end_reason?: ("cancelled" | "resumes_exhausted") | null;
-            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -7281,12 +7276,6 @@ export interface components {
             step_reached?: string | null;
             /** Step Status */
             step_status?: string | null;
-            /**
-             * Stop Requested
-             * @description Whether a person asked the run to stop.
-             * @default false
-             */
-            stop_requested: boolean;
             /**
              * Surface
              * @constant

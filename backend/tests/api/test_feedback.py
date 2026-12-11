@@ -18,7 +18,8 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import get_langfuse_client
 from policy_atlas.core.feedback import route_problem_report
-from policy_atlas.core.schema import app_user, artefact, feedback_event
+from policy_atlas.api.run_queue import CRASH_RESUME_LIMIT
+from policy_atlas.core.schema import app_user, artefact, capability_run, feedback_event
 from policy_atlas.evidence_search.assess.appraise import appraisal_label
 from policy_atlas.ops.mail import MailSettings, MemoryMailer
 from tests.api.resource_support import api_client, create_task
@@ -310,7 +311,7 @@ def test_a_problem_report_is_stored_and_mirrored(tmp_path: Path, engine: Engine)
 
 
 def test_a_problem_report_carries_why_the_run_ended(tmp_path: Path, engine: Engine) -> None:
-    """The end reason and the stop request are stored and in the team's email."""
+    """The end reason is read from the run, stored and in the team's email."""
     mail = MailSettings(
         from_address="Policy Atlas <updates@example.test>",
         reply_to="team@example.test",
@@ -321,23 +322,49 @@ def test_a_problem_report_carries_why_the_run_ended(tmp_path: Path, engine: Engi
     with feedback_client(tmp_path, "problem_report") as (client, owner, _other, _langfuse):
         client.app.state.mailer = mailer  # type: ignore[attr-defined]
         client.app.state.mail_settings = mail  # type: ignore[attr-defined]
-        body = _problem(
-            step_reached="Search",
-            step_status="interrupted",
-            end_reason="resumes_exhausted",
-            stop_requested=True,
-        )
+        seeded = _seed_report(engine, create_task(client, owner))
+        with engine.begin() as conn:
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == uuid.UUID(seeded["run_id"]))
+                .values(status="interrupted", crash_resumes=CRASH_RESUME_LIMIT + 1)
+            )
+        body = _problem(task_id=seeded["task_id"], step_reached="Search", step_status="interrupted")
 
         response = client.post(URL, headers=owner, json=body)
 
         assert response.status_code == 201, response.text
         payload = _row(engine, response.json()["feedback_event_id"])["payload"]
-        assert (payload["end_reason"], payload["stop_requested"]) == ("resumes_exhausted", True)
+        assert payload["end_reason"] == "resumes_exhausted"
+        assert "stop_requested" not in payload
         (team_copy,) = mailer.sent
-        assert (
-            "Step reached: Search · interrupted · resumes_exhausted · stop requested"
-            in team_copy.text
-        )
+        assert "Step reached: Search · interrupted · resumes_exhausted\n" in team_copy.text
+
+
+def test_a_problem_report_on_a_run_asked_to_stop_says_so(tmp_path: Path, engine: Engine) -> None:
+    """A stop asked for on a running run is read from the run and stored."""
+    with feedback_client(tmp_path, "problem_report") as (client, owner, _other, _langfuse):
+        seeded = _seed_report(engine, create_task(client, owner))
+        with engine.begin() as conn:
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == uuid.UUID(seeded["run_id"]))
+                .values(status="running", stop_reason="cancel")
+            )
+
+        response = client.post(URL, headers=owner, json=_problem(task_id=seeded["task_id"]))
+
+        assert response.status_code == 201, response.text
+        payload = _row(engine, response.json()["feedback_event_id"])["payload"]
+        assert payload["stop_requested"] is True
+        assert "end_reason" not in payload
+
+
+def test_a_problem_report_refuses_the_end_reason_from_the_browser(tmp_path: Path) -> None:
+    with feedback_client(tmp_path, "problem_report") as (client, owner, _other, _langfuse):
+        response = client.post(URL, headers=owner, json=_problem(end_reason="cancelled"))
+
+        assert response.status_code == 422
 
 
 def test_a_problem_report_before_any_run_has_no_run_and_no_score(
