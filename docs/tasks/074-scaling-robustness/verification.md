@@ -225,6 +225,18 @@ Ruled by the owner (11 December), two changes to production's configuration: (1)
 
 Still waiting for the owner: item 10 (read the change set for the database writer on the first staging deploy: an action at Phase 14, not a ruling now).
 
+### The gap work after the rubric evidence check (11 December)
+
+A read-only `deep-reasoner` checked every rubric box against the committed tests (draft: `research/rubric-evidence.md`): 38 met, 27 need staging, 43 partly, 13 not met. Four `deep-reasoner` lanes then closed the build-phase gaps, each with own-area gates; the lead ran one full gate at the join.
+
+- **Queue, resume and deploy tests** (`task/074-x1`, 20 commits): the 16 missing tests. Two found product faults, both fixed: the stage list a run's read serves raised on a `stage.restarted` frame, so the runs read failed after a resume (`api/routers/sse.py::walk_stages`); and the embedding tier's widest call site was a literal 8 where the Bedrock pool runs 12 (it now reads the route's pool width). `CONFLICT_TRIES` is 3, the contract's number.
+- **Step tests** (`task/074-x2`, 12 commits): 22 new cut-and-run-again cases, all in the slow lane (about 93 s of test time): a cut test for each step that had none, and a cut after the first saved item for each item-by-item step (`longlist_status` and `constrain` write once, so they have no such point). No step fault found. Six of the seven weakened tests are back at full strength; one of them (the Task Agent stream test) had compared against an empty string and could not fail. Not restored: the `run_state` check of the "nothing updates a run's row" test, which waits to be written to ruling A4. The hub's coalescing was shown dead by a test and deleted.
+- **Routes** (`task/074-x3`, 4 commits): the shortlist note refresh answers 202 with a job (kind `shortlist_note`, revision `601c880dc411`, compatible; frames `shortlist.note_written {job_id, written}` and `shortlist.note_failed`); `toc.review_changed` carries `code` and `message` on an end that did not finish, and the page shows "The review did not finish. Run it again."; a route test for `plan.patch_failed`.
+- **The Bedrock key from the task role** (`task/074-key`, 3 commits; staging and production, on the owner's ruling): `core/bedrock_key.py`, the setting `POLICY_ATLAS_BEDROCK_KEY_SOURCE` (`stored` by default, `role` in both environments' config). Not provable here: that Bedrock accepts a key made by these roles, that embeddings and Converse sign with the role alone, that the key ends with the role credentials on ECS, and that no account-wide rule blocks short-term keys. The first staging deploy must show a second `bedrock_key.renewed` line before production is deployed.
+- **Join gate** (lead, one run, alone, `NODE_OPTIONS=--no-experimental-webstorage`, on d9148005): backend 6,390 passed, 0 failed (13 min 52 s); mypy clean on 799 files; infra 237 passed; drift-check OK; frontend 2,511 passed in 188 files; exit 0. Log: `research/logs/join-gaps.log`.
+- **A safety flag on one lane**: the queue lane ran `rm -rf /tmp` by mistake (the system refused it; nothing was lost) and deleted one empty file it had created by error in the main worktree. The lead read that lane's 158 commands and scanned the other three lanes' commands: no AWS command, no push, no stash, no secret file.
+- **For the review**: with one stored draft, the last streamed text of a report section is not shown live when the next section's card arrives in the same tick-writer pass (the finished section still arrives through events).
+
 ## What the browser now needs from the server (Phase 8 builds it)
 
 1. The SSE comment `: replay.done` once after each connection's backlog (without it the client waits 2 s).
