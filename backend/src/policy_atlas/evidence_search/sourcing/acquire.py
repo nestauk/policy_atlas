@@ -19,11 +19,11 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple, Protocol
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import events, liveness
+from policy_atlas.core import advisory_locks, events, liveness
 from policy_atlas.core.embeddings import (
     ConnectFactory,
     EmbeddingBackend,
@@ -722,9 +722,7 @@ def acquire_sources(
 
     # One acquire at a time on a task: the identity preload below and the
     # writes after it happen under this lock, held to the transaction's end.
-    conn.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(f"acquire:{task_id}", 0)))
-    )
+    advisory_locks.take(conn, advisory_locks.acquire(task_id))
 
     # Preload the task's existing identity keys — dedup is then in-memory,
     # and also catches duplicates within this call's own result stream.

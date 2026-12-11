@@ -15,6 +15,8 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
+from policy_atlas.core import advisory_locks
+
 _engines: dict[str, Engine] = {}
 _engines_lock = threading.Lock()
 
@@ -57,8 +59,11 @@ def try_hold(engine: Engine, task_id: uuid.UUID) -> TurnLock | None:
     """
     conn = _lock_engine(engine).connect().execution_options(isolation_level="AUTOCOMMIT")
     try:
-        key = func.hashtextextended(f"task_agent_turn:{task_id}", 0)
-        held = bool(conn.execute(select(func.pg_try_advisory_lock(key))).scalar_one())
+        held = bool(
+            conn.execute(
+                select(func.pg_try_advisory_lock(advisory_locks.turn(task_id)))
+            ).scalar_one()
+        )
     except BaseException:
         conn.close()
         raise

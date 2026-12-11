@@ -68,6 +68,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.exc import IntegrityError
 
+from policy_atlas.api.locks import task_for_update
 from policy_atlas.core import invite_code
 from policy_atlas.core.schema import (
     app_user,
@@ -2596,9 +2597,7 @@ def assign_rows(
 
     followed = False
     if task_id is not None:
-        row = conn.execute(
-            select(task.c.task_id, task.c.org_id).where(task.c.task_id == task_id).with_for_update()
-        ).one_or_none()
+        row = task_for_update(conn, task_id)
         if row is None:
             raise OpsError(f"no task {task_id}")
         member_of = [
@@ -2610,7 +2609,7 @@ def assign_rows(
             ).all()
         ]
         if not member_of:
-            privatised = row.org_id != org.org_id
+            privatised = row["org_id"] != org.org_id
             moving = update(task).where(task.c.task_id == task_id)
             # Two literal `.values()` calls rather than a built dict: the API
             # bars the blind splat on its patch, and the same discipline

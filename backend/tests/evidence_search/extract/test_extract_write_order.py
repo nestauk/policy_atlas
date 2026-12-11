@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import pytest
 
+from policy_atlas.core import advisory_locks
 from policy_atlas.evidence_search.extract import extract as extract_module
 from policy_atlas.runtime.step_io import item_writes
 
@@ -83,7 +84,7 @@ def test_each_document_is_written_in_its_own_transaction_under_its_memo_lock(
         for doc in written
         for entry in (
             ("begin", None),
-            ("lock", extract_module._memo_lock_key(task_id, doc.record_snapshot_id, "fp")),
+            ("lock", advisory_locks.memo(task_id, doc.record_snapshot_id, "fp")),
             ("write", doc.record_snapshot_id),
             ("commit", None),
         )

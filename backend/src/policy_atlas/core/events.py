@@ -48,7 +48,7 @@ from sqlalchemy import event, func, select, text
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api import analytics
-from policy_atlas.core import metrics, run_status
+from policy_atlas.core import advisory_locks, metrics, run_status
 from policy_atlas.core.schema import capability_run, event_log, evidence_scope, task
 
 log = structlog.get_logger()
@@ -73,10 +73,6 @@ RUN_STATUS_EVENTS = frozenset(
 WAKE_EVENTS = frozenset({"run.queued", "run.interrupted", "run.finished"})
 
 #: The statuses a run can end with: the values of the ``RunsFinished`` metric's outcome.
-#: The first half of the two-number advisory lock that guards a task's event
-#: numbers (the second half is :func:`event_lock_key`). The two-number form
-#: never meets the one-number advisory locks used elsewhere.
-EVENT_LOCK_CLASS = 0x6576
 #: Keys in a connection's ``info``: the buffered events, the callbacks to run
 #: after commit, and one (events, callbacks) length pair per open savepoint.
 _PENDING = "policy_atlas_events_pending"
@@ -103,20 +99,6 @@ def configure(*, notify: bool) -> None:
 def notify_on() -> bool:
     """Whether this process sends notices (see :func:`configure`)."""
     return _notify
-
-
-def event_lock_key(task_id: uuid.UUID) -> int:
-    """The second half of a task's event-number advisory lock.
-
-    Two tasks can share a key: their flushes then take turns, which is safe.
-
-    Args:
-        task_id: The task.
-
-    Returns:
-        A 32-bit signed integer taken from the task id.
-    """
-    return int.from_bytes(task_id.bytes[:4], "big", signed=True)
 
 
 def append(
@@ -313,9 +295,10 @@ def _write(conn: Connection, pending: list[dict[str, Any]]) -> None:
             ).scalars()
         )
     # 2. The numbers: one advisory lock per task, in key order, last.
-    for key in sorted({event_lock_key(task_id) for task_id in tasks}):
+    for key in sorted({advisory_locks.event_lock(task_id) for task_id in tasks}):
         conn.execute(
-            text("SELECT pg_advisory_xact_lock(:c, :k)"), {"c": EVENT_LOCK_CLASS, "k": key}
+            text("SELECT pg_advisory_xact_lock(:c, :k)"),
+            {"c": advisory_locks.EVENT_CLASS, "k": key},
         )
     # 3. Number, stamp and insert; the notices go out when Postgres commits.
     occurred_at = datetime.now(UTC)

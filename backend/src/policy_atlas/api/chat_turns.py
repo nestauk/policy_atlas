@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from policy_atlas.api.answer_core import (
@@ -20,7 +20,7 @@ from policy_atlas.api.answer_core import (
 from policy_atlas.api.app import ApiCapacity, ApiConflict
 from policy_atlas.api.chat_scope import resolve_terminal_run_components
 from policy_atlas.api.routers.access import own_chat_leg
-from policy_atlas.core import run_status
+from policy_atlas.core import advisory_locks, run_status
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.schema import capability_run, chat_turn, conversation, task
 from policy_atlas.runtime.chat_backend import ChatBackend
@@ -229,9 +229,7 @@ def _phase_one_turn(
     # so two concurrent reservations by one user could otherwise deadlock on
     # chat_turn rows swept in opposite orders. Full rationale at the cap
     # check below.
-    conn.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:user_id))"), {"user_id": user_id}
-    )
+    advisory_locks.take(conn, advisory_locks.chat_user(user_id))
     _expire_stale_pending_turns(conn, user_id=user_id)
     existing = (
         conn.execute(
@@ -347,9 +345,7 @@ def _phase_one_turn(
     # is always taken after the user's lock, so the order is the same for
     # every reservation. A pending turn older than its time to live counts
     # for nobody: only its own author's next reservation sweeps it.
-    conn.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"chat:{task_id}"}
-    )
+    advisory_locks.take(conn, advisory_locks.chat_task(task_id))
     task_pending = conn.execute(
         select(func.count())
         .select_from(

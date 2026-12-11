@@ -20,7 +20,16 @@ from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
-from policy_atlas.core import claims, events, metrics, otel, run_status, token_day, tracing
+from policy_atlas.core import (
+    advisory_locks,
+    claims,
+    events,
+    metrics,
+    otel,
+    run_status,
+    token_day,
+    tracing,
+)
 from policy_atlas.core.schema import capability_run, task, task_plan
 from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime.continuation_state import ContinuationState
@@ -93,9 +102,7 @@ def check_user_capacity(conn: Connection, *, owner_user_id: str | None, cap: int
     """
     if owner_user_id is None or cap is None:
         return
-    conn.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"runs:{owner_user_id}"}
-    )
+    advisory_locks.take(conn, advisory_locks.runs_of(owner_user_id))
     held = conn.execute(
         select(func.count())
         .select_from(capability_run.join(task, task.c.task_id == capability_run.c.task_id))

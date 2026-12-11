@@ -29,13 +29,12 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple, cast
 
 import structlog
-from sqlalchemy import func
 from sqlalchemy import select as sa_select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import liveness, tracing
+from policy_atlas.core import advisory_locks, liveness, tracing
 from policy_atlas.core.done_callbacks import add_done_callback_in_context
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.openai_client import CallBudget
@@ -1398,7 +1397,7 @@ def _write_doc_once(
     profile: ExtractionProfileBundle,
 ) -> None:
     """Write one document under its memo lock, or reuse a sibling walk's row for it."""
-    _lock_memo_keys(conn, [_memo_lock_key(task_id, doc.record_snapshot_id, fingerprint)])
+    _lock_memo_keys(conn, [advisory_locks.memo(task_id, doc.record_snapshot_id, fingerprint)])
     try:
         with conn.begin_nested():
             _write_doc(
@@ -1423,16 +1422,10 @@ def _doc_fingerprint(doc: _Doc, fingerprint: str, refresh_fingerprint: str | Non
     return fingerprint
 
 
-def _memo_lock_key(task_id: uuid.UUID, snapshot_id: uuid.UUID | None, fingerprint: str) -> int:
-    """A signed 64-bit advisory-lock key for one ``uq_ser_memo`` key."""
-    digest = hashlib.sha256(f"ser_memo:{task_id}:{snapshot_id}:{fingerprint}".encode()).digest()
-    return int.from_bytes(digest[:8], "big", signed=True)
-
-
 def _lock_memo_keys(conn: Connection, keys: list[int]) -> None:
     """Take each key's transaction-scoped advisory lock, in sorted order."""
     for key in sorted(set(keys)):
-        conn.execute(sa_select(func.pg_advisory_xact_lock(key)))
+        advisory_locks.take(conn, key)
 
 
 def _is_memo_conflict(exc: IntegrityError) -> bool:

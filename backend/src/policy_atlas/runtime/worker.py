@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
-from policy_atlas.core import claims, db, metrics, token_day, tracing
+from policy_atlas.core import advisory_locks, claims, db, metrics, token_day, tracing
 from policy_atlas.core.schema import worker as worker_table
 from policy_atlas.runtime import fencing, step_io, stops
 from policy_atlas.runtime.task_protection import TaskProtection
@@ -37,7 +37,6 @@ log = structlog.get_logger()
 
 #: The one advisory lock every claim takes first, so two claims never count the
 #: ceiling at the same moment.
-CLAIM_LOCK_KEY = 74_001
 #: The newest ``queue_payload`` layout this code reads (key ``v``).
 QUEUE_PAYLOAD_VERSION = 1
 #: The newest ``run_state`` layout this code reads (0 is "none stored").
@@ -429,7 +428,7 @@ class Worker:
         with self.engine.connect() as conn:
             transaction = conn.begin()
             try:
-                conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CLAIM_LOCK_KEY})
+                advisory_locks.take(conn, advisory_locks.CLAIM)
                 if claims.claims_held(conn):
                     transaction.rollback()
                     return None
