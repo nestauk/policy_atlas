@@ -108,7 +108,7 @@ describe("OutputQuestion", () => {
     expect(screen.getByRole("dialog", { name: OUTCOME })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: INTENT })).not.toBeInTheDocument();
     // The API stores the first show of a follow-up. The browser's store is for the other question.
-    expect(state.shown).toHaveBeenCalledWith([{ target_type: "report", target_id: "report-1" }]);
+    expect(state.shown).toHaveBeenCalledWith("task-1");
     expect(firstShownAt("ada", "report-1")).toBeNull();
     for (const answer of ["Yes, as it was", "Yes, with edits", "No", "Not yet", "Not now"]) {
       expect(screen.getByRole("button", { name: answer })).toBeInTheDocument();
@@ -263,7 +263,7 @@ describe("OutputQuestion", () => {
     expect(
       screen.getByRole("dialog", { name: "Did you use this theory of change in your work?" }),
     ).toBeInTheDocument();
-    expect(state.shown).toHaveBeenCalledWith([{ target_type: "task", target_id: "task-1" }]);
+    expect(state.shown).toHaveBeenCalledWith("task-1");
     await user.click(screen.getByRole("button", { name: "No" }));
     const sent = state.submit.mock.calls[0][0];
     expect(sent).toMatchObject({ kind: "use_outcome", task_id: "task-1", use_outcome: "no" });

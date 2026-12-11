@@ -224,21 +224,20 @@ export interface paths {
         };
         /**
          * List Follow Ups
-         * @description List the follow-up questions that are due for the caller.
+         * @description List the follow-up question of one task that is due for the caller.
          *
-         *     The tasks list reads it with no ``task_id``. An output page reads it with
-         *     its ``task_id``.
+         *     The output page reads it. The follow-up is returned while it is due,
+         *     answered or not, with the id of the stored answer.
          *
          *     Args:
          *         user: The authenticated caller.
          *         engine: The process engine.
          *         settings: The application settings (the flag, and when a follow-up is due).
-         *         task_id: Read one task only. Its follow-up is then returned while it
-         *             is due, answered or not, with the id of the stored answer.
+         *         task_id: The task of the output page.
          *
          *     Returns:
-         *         The due follow-ups of tasks that the caller owns, newest output first.
-         *         Empty for a task that the caller does not own.
+         *         The task's due follow-up, or an empty list. Empty for a task that the
+         *         caller does not own.
          *
          *     Raises:
          *         HTTPException: 404 when the follow-up is off.
@@ -263,14 +262,14 @@ export interface paths {
         put?: never;
         /**
          * Mark Follow Ups Shown
-         * @description Store that the browser showed follow-up questions to the caller.
+         * @description Store that the browser showed a task's follow-up question to the caller.
          *
-         *     Only the first show of each output is kept. A target that is not a due
-         *     follow-up of the caller is ignored, so the caller cannot mark an output of
-         *     another person.
+         *     Only the first show of each output is kept. A task with no due follow-up
+         *     of the caller is ignored, so the caller cannot mark an output of another
+         *     person.
          *
          *     Args:
-         *         body: The outputs whose question was shown.
+         *         body: The task whose question was shown.
          *         user: The authenticated caller.
          *         engine: The process engine.
          *         settings: The application settings (the flag, and when a follow-up is due).
@@ -4793,7 +4792,7 @@ export interface components {
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
         /**
          * FollowUpListOut
-         * @description The caller's due follow-ups, newest output first.
+         * @description The caller's due follow-up on one task: one row, or none.
          */
         FollowUpListOut: {
             /** Data */
@@ -4814,7 +4813,7 @@ export interface components {
             completed_at: string;
             /**
              * Outcome Event Id
-             * @description The caller's stored answer. Always null in the list of every task, which leaves out an answered follow-up.
+             * @description The caller's stored answer.
              */
             outcome_event_id?: string | null;
             /**
@@ -4837,28 +4836,14 @@ export interface components {
         };
         /**
          * FollowUpShownIn
-         * @description The follow-ups that the browser has just shown to the caller.
+         * @description The task whose follow-up question the browser has just shown to the caller.
          */
         FollowUpShownIn: {
-            /** Targets */
-            targets: components["schemas"]["FollowUpTarget"][];
-        };
-        /**
-         * FollowUpTarget
-         * @description The output that a follow-up is about.
-         */
-        FollowUpTarget: {
             /**
-             * Target Id
+             * Task Id
              * Format: uuid
-             * @description The report's ``artefact_id``, or the ``task_id`` of a theory of change.
              */
-            target_id: string;
-            /**
-             * Target Type
-             * @enum {string}
-             */
-            target_type: "report" | "task";
+            task_id: string;
         };
         /**
          * FreeTextCompileOut
@@ -11681,8 +11666,8 @@ export interface operations {
     };
     list_follow_ups_api_v1_feedback_follow_ups_get: {
         parameters: {
-            query?: {
-                task_id?: string | null;
+            query: {
+                task_id: string;
             };
             header?: never;
             path?: never;

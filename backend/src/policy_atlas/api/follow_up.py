@@ -3,7 +3,7 @@
 Three weeks after an output is completed, the owner of the task is asked "Did
 you use this in your work?" (the feedback kind ``use_outcome``). There is no
 scheduler and no email: a follow-up is *due* when a read at this moment says
-so. The list of due follow-ups and the submit of an answer both use the
+so. The read of a task's due follow-up and the submit of an answer both use the
 functions here, so the two cannot disagree.
 
 The output of a task, and the time when it was completed:
@@ -261,44 +261,37 @@ def active_record_id(conn: Connection, user_id: str, kind: str, output: Output) 
     ).scalar_one_or_none()
 
 
-def follow_ups(
-    conn: Connection, settings: Settings, user_id: str, *, task_id: uuid.UUID | None = None
-) -> list[FollowUp]:
-    """List the follow-ups that are due for a user at this moment.
+def follow_up(
+    conn: Connection, settings: Settings, user_id: str, task_id: uuid.UUID
+) -> FollowUp | None:
+    """Return the follow-up of one task that is due for a user at this moment.
 
     A user has a follow-up only on a task that they own and that is not
-    archived, and only about the latest output of that task.
+    archived, and only about the latest output of that task. It is returned
+    while it is due, answered or not, so that the output page can let the
+    owner change the answer.
 
     Args:
         conn: Open database connection.
         settings: The application settings.
         user_id: The user.
-        task_id: Read one task only. The follow-up of that task is then
-            returned while it is due, answered or not, so that the output page
-            can let the owner change the answer.
+        task_id: The task.
 
     Returns:
-        The due follow-ups, newest output first. With no ``task_id``, an
-        answered or dismissed follow-up is left out.
+        The due follow-up, or ``None`` when none is due.
     """
-    owned = select(task.c.task_id, task.c.name, task.c.capability).where(
-        task.c.owner_user_id == user_id, task.c.status == "active"
-    )
-    if task_id is not None:
-        owned = owned.where(task.c.task_id == task_id)
-    at = datetime.now(UTC)
-    found = []
-    # ponytail: up to three small queries for each task that the user owns. The
-    # task quota is 50 a year. Make it one query for each capability if the
-    # tasks list gets slow.
-    for row in conn.execute(owned).all():
-        output = latest_output(conn, row.capability, row.task_id)
-        if output is None or not is_due(settings, output.completed_at, at):
-            continue
-        outcome_event_id = active_record_id(conn, user_id, "use_outcome", output)
-        if outcome_event_id is None or task_id is not None:
-            found.append(FollowUp(row.task_id, row.name, row.capability, output, outcome_event_id))
-    return sorted(found, key=lambda follow_up: follow_up.output.completed_at, reverse=True)
+    row = conn.execute(
+        select(task.c.task_id, task.c.name, task.c.capability).where(
+            task.c.task_id == task_id, task.c.owner_user_id == user_id, task.c.status == "active"
+        )
+    ).first()
+    if row is None:
+        return None
+    output = latest_output(conn, row.capability, row.task_id)
+    if output is None or not is_due(settings, output.completed_at, datetime.now(UTC)):
+        return None
+    outcome_event_id = active_record_id(conn, user_id, "use_outcome", output)
+    return FollowUp(row.task_id, row.name, row.capability, output, outcome_event_id)
 
 
 def mark_shown(conn: Connection, user_id: str, output: Output, at: datetime) -> datetime:

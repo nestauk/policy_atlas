@@ -1,6 +1,6 @@
 """In-app feedback routes: the three-week follow-up ("Did you use this in your work?").
 
-The read of the due follow-ups, the mark that one was shown, and the
+The read of a task's due follow-up, the mark that one was shown, and the
 ``use_outcome`` kind. A test moves an output into the past by its stored
 "completed" time; no test changes the clock.
 """
@@ -101,9 +101,9 @@ def _outcome(
     return body
 
 
-def _due(client: TestClient, headers: Headers, **params: str) -> list[dict[str, Any]]:
-    """Read the caller's due follow-ups."""
-    response = client.get(FOLLOW_UPS, headers=headers, params=params)
+def _due(client: TestClient, headers: Headers, task_id: str) -> list[dict[str, Any]]:
+    """Read the caller's due follow-up on one task."""
+    response = client.get(FOLLOW_UPS, headers=headers, params={"task_id": task_id})
     assert response.status_code == 200, response.text
     rows: list[dict[str, Any]] = response.json()["data"]
     return rows
@@ -125,7 +125,7 @@ def test_a_follow_up_is_due_from_21_days_until_60_days(
         task_id = create_task(client, owner, name="School meals")
         artefact_id = _seed_search(engine, task_id, age_days=age_days)
 
-        listed = _due(client, owner)
+        listed = _due(client, owner, task_id)
         answer = client.post(URL, headers=owner, json=_outcome(task_id, "as_is", artefact_id))
 
     assert [row["target_id"] for row in listed] == ([artefact_id] if due else [])
@@ -152,7 +152,7 @@ def test_an_output_from_before_the_release_date_is_never_due(
         task_id = create_task(client, owner)
         artefact_id = _seed_search(engine, task_id, age_days=30)
 
-        assert _due(client, owner) == []
+        assert _due(client, owner, task_id) == []
         answer = client.post(URL, headers=owner, json=_outcome(task_id, "no", artefact_id))
         assert answer.status_code == 404
 
@@ -164,7 +164,7 @@ def test_with_no_delay_a_new_output_is_due_at_once(tmp_path: Path, engine: Engin
         task_id = create_task(client, owner)
         artefact_id = _seed_search(engine, task_id, age_days=0)
 
-        assert [row["target_id"] for row in _due(client, owner)] == [artefact_id]
+        assert [row["target_id"] for row in _due(client, owner, task_id)] == [artefact_id]
 
 
 def test_only_the_owner_of_the_task_is_asked(tmp_path: Path, engine: Engine) -> None:
@@ -188,19 +188,17 @@ def test_only_the_owner_of_the_task_is_asked(tmp_path: Path, engine: Engine) -> 
             # The colleague can read the task, so only the owner rule refuses them.
             assert client.get(f"/api/v1/tasks/{task_id}", headers=other).status_code == 200
 
-            assert _due(client, other) == []
-            assert _due(client, other, task_id=task_id) == []
+            assert _due(client, other, task_id) == []
             answer = client.post(URL, headers=other, json=_outcome(task_id, "as_is", artefact_id))
             assert answer.status_code == 404
-            target = {"target_type": "report", "target_id": artefact_id}
-            assert client.post(SHOWN, headers=other, json={"targets": [target]}).status_code == 204
+            assert client.post(SHOWN, headers=other, json={"task_id": task_id}).status_code == 204
             with engine.connect() as conn:
                 assert conn.execute(
                     select(follow_up_shown).where(follow_up_shown.c.target_id == artefact_id)
                 ).all() == []
             assert lf.scores == []
 
-            assert [row["target_id"] for row in _due(client, owner)] == [artefact_id]
+            assert [row["target_id"] for row in _due(client, owner, task_id)] == [artefact_id]
         finally:
             with engine.begin() as conn:
                 conn.execute(
@@ -236,13 +234,12 @@ def test_an_answer_stores_the_first_show_and_the_paired_intent(
         )
         assert intent.status_code == 201, intent.text
         # The card showed the question. A second show does not change the stored time.
-        target = {"target_type": "report", "target_id": artefact_id}
-        assert client.post(SHOWN, headers=owner, json={"targets": [target]}).status_code == 204
+        assert client.post(SHOWN, headers=owner, json={"task_id": task_id}).status_code == 204
         with engine.connect() as conn:
             first_show = conn.execute(
                 select(follow_up_shown.c.shown_at).where(follow_up_shown.c.target_id == artefact_id)
             ).scalar_one()
-        assert client.post(SHOWN, headers=owner, json={"targets": [target]}).status_code == 204
+        assert client.post(SHOWN, headers=owner, json={"task_id": task_id}).status_code == 204
 
         body = _outcome(
             task_id, "as_is", artefact_id, how_used=["shared", "background"], note="In a briefing."
@@ -276,14 +273,14 @@ def test_an_answer_stores_the_first_show_and_the_paired_intent(
 @pytest.mark.parametrize(
     ("answer", "score"), [("no", 0.0), ("not_yet", "not_yet"), ("dismissed", "dismissed")]
 )
-def test_an_answered_or_dismissed_follow_up_is_not_listed_again(
+def test_an_answered_or_dismissed_follow_up_can_be_changed(
     tmp_path: Path, engine: Engine, answer: str, score: float | str
 ) -> None:
-    """The list leaves it out. The output page still reads it, and the owner can change it."""
+    """The output page still reads it with the stored answer, and the owner can change it."""
     with feedback_client(tmp_path, "use_follow_up", **RELEASED) as (client, owner, _other, lf):
         task_id = create_task(client, owner)
         artefact_id = _seed_search(engine, task_id, age_days=25)
-        assert len(_due(client, owner)) == 1
+        assert len(_due(client, owner, task_id)) == 1
 
         first = client.post(URL, headers=owner, json=_outcome(task_id, answer, artefact_id))
 
@@ -294,8 +291,7 @@ def test_an_answered_or_dismissed_follow_up_is_not_listed_again(
         payload = _row(engine, first_id)["payload"]
         assert payload["shown_at"] <= payload["answered_at"]
         assert payload["use_intent_event_id"] is None
-        assert _due(client, owner) == []
-        assert [row["outcome_event_id"] for row in _due(client, owner, task_id=task_id)] == [
+        assert [row["outcome_event_id"] for row in _due(client, owner, task_id)] == [
             first_id
         ]
 
@@ -323,9 +319,10 @@ def test_a_theory_and_an_options_report_have_a_follow_up(tmp_path: Path, engine:
         options = create_scoping_task(client, owner)
         seeded = _seed_scoping(engine, options, age_days=25)
 
-        # Newest output first.
         assert [
-            (row["capability"], row["target_type"], row["target_id"]) for row in _due(client, owner)
+            (row["capability"], row["target_type"], row["target_id"])
+            for task_id in (options, theory)
+            for row in _due(client, owner, task_id)
         ] == [
             ("options_scoping", "report", seeded["report"]),
             ("theory_of_change", "task", theory),
@@ -382,7 +379,7 @@ def test_a_field_that_does_not_fit_the_answer_or_the_task_is_refused(
                 response = client.post(URL, headers=owner, json=body)
                 assert response.status_code == status, (body, response.text)
         assert lf.scores == []
-        assert len(_due(client, owner)) == 2
+        assert [len(_due(client, owner, task)) for task in (task_id, theory)] == [1, 1]
 
 
 def test_only_the_latest_output_of_a_task_has_a_follow_up(tmp_path: Path, engine: Engine) -> None:
@@ -390,11 +387,11 @@ def test_only_the_latest_output_of_a_task_has_a_follow_up(tmp_path: Path, engine
     with feedback_client(tmp_path, "use_follow_up", **RELEASED) as (client, owner, _other, _lf):
         task_id = create_task(client, owner)
         old_report = _seed_search(engine, task_id, age_days=30)
-        assert [row["target_id"] for row in _due(client, owner)] == [old_report]
+        assert [row["target_id"] for row in _due(client, owner, task_id)] == [old_report]
 
         _seed_search(engine, task_id, age_days=5)
 
-        assert _due(client, owner) == []
+        assert _due(client, owner, task_id) == []
         answer = client.post(URL, headers=owner, json=_outcome(task_id, "as_is", old_report))
         assert answer.status_code == 404
 
@@ -404,12 +401,11 @@ def test_an_archived_task_has_no_follow_up(tmp_path: Path, engine: Engine) -> No
     with feedback_client(tmp_path, "use_follow_up", **RELEASED) as (client, owner, _other, _lf):
         task_id = create_task(client, owner)
         artefact_id = _seed_search(engine, task_id, age_days=30)
-        assert len(_due(client, owner)) == 1
+        assert len(_due(client, owner, task_id)) == 1
 
         assert client.post(f"/api/v1/tasks/{task_id}/archive", headers=owner).status_code == 200
 
-        assert _due(client, owner) == []
-        assert _due(client, owner, task_id=task_id) == []
+        assert _due(client, owner, task_id) == []
         answer = client.post(URL, headers=owner, json=_outcome(task_id, "as_is", artefact_id))
         assert answer.status_code == 404
 
@@ -419,14 +415,12 @@ def test_with_the_flag_off_the_follow_up_is_a_404(tmp_path: Path, engine: Engine
     with feedback_client(tmp_path, "use_intent", **RELEASED) as (client, owner, _other, _lf):
         task_id = create_task(client, owner)
         artefact_id = _seed_search(engine, task_id, age_days=30)
-        target = {"target_type": "report", "target_id": artefact_id}
 
         responses = [
-            client.get(FOLLOW_UPS, headers=owner),
             client.get(FOLLOW_UPS, headers=owner, params={"task_id": task_id}),
-            client.post(SHOWN, headers=owner, json={"targets": [target]}),
+            client.post(SHOWN, headers=owner, json={"task_id": task_id}),
             client.post(URL, headers=owner, json=_outcome(task_id, "as_is", artefact_id)),
             client.get(URL, headers=owner, params={"task_id": task_id, "kind": "use_outcome"}),
         ]
 
-        assert [response.status_code for response in responses] == [404] * 5
+        assert [response.status_code for response in responses] == [404] * 4

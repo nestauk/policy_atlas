@@ -9,7 +9,7 @@ is the system of record. The Langfuse score is written after the commit. A
 failure of the mirror is logged and does not fail the request.
 
 The three-week follow-up (``use_outcome``) has two more routes: the read of
-the caller's due follow-ups, and the mark that one was shown. The rule for
+the caller's due follow-up on one task, and the mark that one was shown. The rule for
 "due" is in :mod:`policy_atlas.api.follow_up`.
 
 A problem report is also emailed after the response: one copy to the team
@@ -78,7 +78,7 @@ from policy_atlas.api.deps import (
 )
 from policy_atlas.api.follow_up import (
     active_record_id,
-    follow_ups,
+    follow_up,
     is_due,
     latest_output,
     mark_shown,
@@ -1357,37 +1357,33 @@ def list_follow_ups(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     settings: Annotated[Settings, Depends(get_settings)],
-    task_id: uuid.UUID | None = None,
+    task_id: uuid.UUID,
 ) -> FollowUpListOut:
-    """List the follow-up questions that are due for the caller.
+    """List the follow-up question of one task that is due for the caller.
 
-    The tasks list reads it with no ``task_id``. An output page reads it with
-    its ``task_id``.
+    The output page reads it. The follow-up is returned while it is due,
+    answered or not, with the id of the stored answer.
 
     Args:
         user: The authenticated caller.
         engine: The process engine.
         settings: The application settings (the flag, and when a follow-up is due).
-        task_id: Read one task only. Its follow-up is then returned while it
-            is due, answered or not, with the id of the stored answer.
+        task_id: The task of the output page.
 
     Returns:
-        The due follow-ups of tasks that the caller owns, newest output first.
-        Empty for a task that the caller does not own.
+        The task's due follow-up, or an empty list. Empty for a task that the
+        caller does not own.
 
     Raises:
         HTTPException: 404 when the follow-up is off.
     """
     _require_element(settings, "use_follow_up")
     with engine.connect() as conn:
-        due = follow_ups(conn, settings, user.user_id, task_id=task_id)
+        due = follow_up(conn, settings, user.user_id, task_id)
+    if due is None:
+        return FollowUpListOut(data=[])
     return FollowUpListOut(
-        data=[
-            FollowUpOut.model_validate(
-                {**follow_up._asdict(), **follow_up.output._asdict()}
-            )
-            for follow_up in due
-        ]
+        data=[FollowUpOut.model_validate({**due._asdict(), **due.output._asdict()})]
     )
 
 
@@ -1398,14 +1394,14 @@ def mark_follow_ups_shown(
     engine: Annotated[Engine, Depends(get_engine)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
-    """Store that the browser showed follow-up questions to the caller.
+    """Store that the browser showed a task's follow-up question to the caller.
 
-    Only the first show of each output is kept. A target that is not a due
-    follow-up of the caller is ignored, so the caller cannot mark an output of
-    another person.
+    Only the first show of each output is kept. A task with no due follow-up
+    of the caller is ignored, so the caller cannot mark an output of another
+    person.
 
     Args:
-        body: The outputs whose question was shown.
+        body: The task whose question was shown.
         user: The authenticated caller.
         engine: The process engine.
         settings: The application settings (the flag, and when a follow-up is due).
@@ -1417,12 +1413,11 @@ def mark_follow_ups_shown(
         HTTPException: 404 when the follow-up is off.
     """
     _require_element(settings, "use_follow_up")
-    shown = {(target.target_type, str(target.target_id)) for target in body.targets}
     with engine.begin() as conn:
         provision_user(conn, user.user_id)
-        for follow_up in follow_ups(conn, settings, user.user_id):
-            if (follow_up.output.target_type, follow_up.output.target_id) in shown:
-                mark_shown(conn, user.user_id, follow_up.output, datetime.now(UTC))
+        due = follow_up(conn, settings, user.user_id, body.task_id)
+        if due is not None:
+            mark_shown(conn, user.user_id, due.output, datetime.now(UTC))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
