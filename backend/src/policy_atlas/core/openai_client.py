@@ -13,9 +13,9 @@ every request shares, and reads the Responses answer back into the small result
 types below. Every request says ``store=False``: the provider keeps no copy of
 the input or the answer.
 
-It also holds client construction from an explicit or environment API key, the
-request keyword arguments shared across call sites, and the stream decoders that
-read one field of a streamed JSON answer.
+It also holds client construction from an explicit, stored or role-made API key,
+the request keyword arguments shared across call sites, and the stream decoders
+that read one field of a streamed JSON answer.
 """
 
 from __future__ import annotations
@@ -33,7 +33,8 @@ from openai.lib._parsing._responses import type_to_text_format_param
 from posthog.ai.openai import OpenAI as PostHogOpenAI
 from pydantic import BaseModel
 
-from policy_atlas.core.model_routes import live_api_key, route
+from policy_atlas.core.bedrock_key import role_key_provider
+from policy_atlas.core.model_routes import key_from_role, live_api_key, route
 from policy_atlas.core.posthog_ai import call_kwargs, configured_client
 from policy_atlas.core.usage import (
     TokenUsage,
@@ -244,6 +245,11 @@ def resolve_openai_client(api_key: str | None, *, backend_name: str) -> OpenAI:
     is its own Langfuse generation; the SDK's own retries would be silent and
     untraced.
 
+    When the key comes from the role (``POLICY_ATLAS_BEDROCK_KEY_SOURCE=role``),
+    the client is given the key provider instead of a key: the SDK asks it for
+    the current key before every request, so a renewed key is used without
+    building the client again.
+
     Args:
         api_key: Explicit key, or ``None`` to read the variable the route names
             (``OPENAI_API_KEY`` on ``openai-direct``, ``AWS_BEARER_TOKEN_BEDROCK``
@@ -253,7 +259,11 @@ def resolve_openai_client(api_key: str | None, *, backend_name: str) -> OpenAI:
     Raises:
         RuntimeError: If no API key is provided or configured.
     """
-    resolved_key = api_key or live_api_key()
+    resolved_key: str | Callable[[], str] | None
+    if api_key is None and key_from_role():
+        resolved_key = role_key_provider()
+    else:
+        resolved_key = api_key or live_api_key()
     if not resolved_key:
         raise RuntimeError(f"{backend_name} requires {route().api_key_env} or an explicit api_key.")
     posthog_client = configured_client()
