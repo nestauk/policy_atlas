@@ -148,10 +148,10 @@
         "required": [
           "sequence",
           "occurred_at",
+          "code",
           "type",
           "client_turn_id",
-          "turn_index",
-          "code"
+          "turn_index"
         ],
         "title": "AgentTurnFailedFrame",
         "type": "object"
@@ -2005,10 +2005,10 @@
         "required": [
           "sequence",
           "occurred_at",
+          "code",
           "type",
           "check_in_id",
-          "job_id",
-          "code"
+          "job_id"
         ],
         "title": "CheckinCompileFailedFrame",
         "type": "object"
@@ -3956,10 +3956,10 @@
         "required": [
           "sequence",
           "occurred_at",
+          "code",
           "type",
           "job_id",
-          "feedback_event_id",
-          "code"
+          "feedback_event_id"
         ],
         "title": "FeedbackPaperFailedFrame",
         "type": "object"
@@ -6412,9 +6412,9 @@
         "required": [
           "sequence",
           "occurred_at",
+          "code",
           "type",
-          "job_id",
-          "code"
+          "job_id"
         ],
         "title": "OptionDesignFailedFrame",
         "type": "object"
@@ -8642,9 +8642,9 @@
         "required": [
           "sequence",
           "occurred_at",
+          "code",
           "type",
-          "job_id",
-          "code"
+          "job_id"
         ],
         "title": "PlanPatchFailedFrame",
         "type": "object"
@@ -17294,10 +17294,10 @@
         "required": [
           "sequence",
           "occurred_at",
+          "code",
           "type",
           "job_id",
-          "upload_id",
-          "code"
+          "upload_id"
         ],
         "title": "TocUploadFailedFrame",
         "type": "object"

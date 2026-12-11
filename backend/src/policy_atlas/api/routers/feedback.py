@@ -371,20 +371,19 @@ def _start_lookup(
     Returns:
         The job's id.
     """
-    job_id = model_jobs.create(
-        engine,
-        task_id=task_id,
-        kind="paper_lookup",
-        caller=user_id,
-        owner_process=process_id,
-        subject_id=feedback_event_id,
-    )
-
     def resolve() -> None:
         resolve_and_store(engine, langfuse, lookup, feedback_event_id=feedback_event_id)
 
-    model_jobs.submit(engine, executor, job_id, resolve)
-    return job_id
+    return model_jobs.start(
+        engine,
+        executor,
+        kind="paper_lookup",
+        task_id=task_id,
+        user_id=user_id,
+        process_id=process_id,
+        subject_id=feedback_event_id,
+        work=resolve,
+    )
 
 
 def _require_use_intent(

@@ -20,6 +20,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import structlog
@@ -27,7 +28,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, exists, func, insert, select, update
 from sqlalchemy.engine import Connection, Engine
 
-from policy_atlas.core import events
+from policy_atlas.core import events, tracing
 from policy_atlas.core.schema import model_job, task_agent_transcript, worker
 from policy_atlas.theory_of_change.review import REVIEW_FINISHED
 
@@ -42,34 +43,40 @@ WORKERS = 16
 #: The error code of a job whose process stopped before it ended.
 LOST = "lost"
 
-#: The event written when a job of each kind ends well (``None``: the work wrote its own).
-_DONE_EVENT: dict[str, str | None] = {
-    "compile": "checkin.compiled",
-    "plan_patch": None,
-    "review": REVIEW_FINISHED,
-    "option_design": "option.designed",
-    "upload": "toc.upload_read",
-    "paper_lookup": "feedback.paper_resolved",
+@dataclass(frozen=True)
+class _Kind:
+    """How a job of one kind ends on the task's log.
+
+    Attributes:
+        done: The event written when it ends well, or ``None`` when the work
+            writes its own.
+        failed: The event written when it fails.
+        subject: The payload field that names the job's ``subject_id``, for
+            the kinds that have one.
+        result_in_event: Whether its stored result goes in the success event:
+            only when every reader of the task may see it.
+        bare: Whether its events carry no payload (the review's do not).
+    """
+
+    done: str | None
+    failed: str
+    subject: str | None = None
+    result_in_event: bool = False
+    bare: bool = False
+
+
+_KINDS: dict[str, _Kind] = {
+    "compile": _Kind("checkin.compiled", "checkin.compile_failed", subject="check_in_id"),
+    "plan_patch": _Kind(None, "plan.patch_failed"),
+    "review": _Kind(REVIEW_FINISHED, REVIEW_FINISHED, bare=True),
+    "option_design": _Kind("option.designed", "option.design_failed", result_in_event=True),
+    "upload": _Kind(
+        "toc.upload_read", "toc.upload_failed", subject="upload_id", result_in_event=True
+    ),
+    "paper_lookup": _Kind(
+        "feedback.paper_resolved", "feedback.paper_failed", subject="feedback_event_id"
+    ),
 }
-#: The event written when a job of each kind fails.
-_FAILED_EVENT: dict[str, str] = {
-    "compile": "checkin.compile_failed",
-    "plan_patch": "plan.patch_failed",
-    "review": REVIEW_FINISHED,
-    "option_design": "option.design_failed",
-    "upload": "toc.upload_failed",
-    "paper_lookup": "feedback.paper_failed",
-}
-#: The payload field that names a job's ``subject_id``, for the kinds that have one.
-_SUBJECT_FIELD = {
-    "compile": "check_in_id",
-    "upload": "upload_id",
-    "paper_lookup": "feedback_event_id",
-}
-#: The kinds whose stored result is public to every reader of the task, so it
-#: goes in the success event (a compile's result, and where a reported paper was
-#: lost, are for their caller alone).
-_RESULT_IN_EVENT = frozenset({"option_design", "upload"})
 AGENT_TURN_COMPLETED = "agent_turn.completed"
 AGENT_TURN_FAILED = "agent_turn.failed"
 
@@ -100,10 +107,7 @@ def error_code(exc: BaseException) -> str:
 
 
 def error_message(exc: BaseException) -> str:
-    """The message a failure frame carries: what the API's error answer said for it.
-
-    These failures were error answers before their routes answered 202, so
-    the frame keeps the message that answer gave.
+    """The message a failure frame carries: what the API's error answer says for it.
 
     Args:
         exc: What the work raised.
@@ -126,13 +130,16 @@ def error_message(exc: BaseException) -> str:
 def _event_payload(
     row: Any, *, code: str | None, message: str | None, result: dict[str, Any] | None
 ) -> dict[str, Any]:
+    kind = _KINDS[row.kind]
+    if kind.bare:
+        return {}
     payload: dict[str, Any] = {"job_id": str(row.job_id)}
-    if row.subject_id is not None:
-        payload[_SUBJECT_FIELD[row.kind]] = str(row.subject_id)
+    if row.subject_id is not None and kind.subject is not None:
+        payload[kind.subject] = str(row.subject_id)
     if code is not None:
         payload["code"] = code
         payload["message"] = message
-    elif row.kind in _RESULT_IN_EVENT and result is not None:
+    elif kind.result_in_event and result is not None:
         payload.update(result)
     return payload
 
@@ -150,6 +157,7 @@ def create(
     caller: str,
     owner_process: uuid.UUID,
     subject_id: uuid.UUID | None = None,
+    job_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """Store a pending job and commit it, so it exists before the route answers.
 
@@ -162,11 +170,13 @@ def create(
         owner_process: The id of the process that will run it.
         subject_id: The check-in a compile is for, the upload a read is for, or
             the missing-paper record a lookup is for.
+        job_id: The job's id, when the work needs it before the job starts;
+            a new one by default.
 
     Returns:
         The new job's id.
     """
-    job_id = uuid.uuid4()
+    job_id = job_id or uuid.uuid4()
     with engine.begin() as conn:
         conn.execute(
             insert(model_job).values(
@@ -219,18 +229,15 @@ def finish(
     ).one_or_none()
     if row is None:
         return False
-    event_type = _FAILED_EVENT[row.kind] if code is not None else _DONE_EVENT[row.kind]
+    kind = _KINDS[row.kind]
+    event_type = kind.failed if code is not None else kind.done
     if event_type is not None:
         events.append(
             conn,
             task_id=row.task_id,
             run_id=None,
             event_type=event_type,
-            payload=(
-                _event_payload(row, code=code, message=message, result=result)
-                if event_type != REVIEW_FINISHED
-                else {}
-            ),
+            payload=_event_payload(row, code=code, message=message, result=result),
         )
     return True
 
@@ -255,21 +262,54 @@ def run(engine: Engine, job_id: uuid.UUID, work: Callable[[], dict[str, Any] | N
         finish(conn, job_id, result=result)
 
 
-def submit(
+def start(
     engine: Engine,
     executor: ThreadPoolExecutor,
-    job_id: uuid.UUID,
+    *,
+    kind: JobKind,
+    task_id: uuid.UUID,
+    user_id: str,
+    process_id: uuid.UUID,
     work: Callable[[], dict[str, Any] | None],
-) -> None:
-    """Hand a stored job to the process's thread pool.
+    subject_id: uuid.UUID | None = None,
+    job_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """Store a job, then run its work on the process's pool; the job ends with its result.
+
+    The work runs under the caller's trace user and in a copy of the request's
+    context (its analytics, log fields and trace), so what it records is
+    recorded as the request's.
 
     Args:
         engine: Database engine.
-        executor: The API process's pool for work off the request.
-        job_id: The stored job.
-        work: See :func:`run`.
+        executor: The API process's pool for jobs.
+        kind: The job's kind (see :func:`create`).
+        task_id: The task the job belongs to.
+        user_id: The user id that asked.
+        process_id: The id of this process (the job's owner).
+        work: The model call and whatever it writes; returns the result to store.
+        subject_id: See :func:`create`.
+        job_id: See :func:`create`.
+
+    Returns:
+        The new job's id.
     """
-    executor.submit(run, engine, job_id, work)
+    job_id = create(
+        engine,
+        task_id=task_id,
+        kind=kind,
+        caller=user_id,
+        owner_process=process_id,
+        subject_id=subject_id,
+        job_id=job_id,
+    )
+
+    def traced() -> dict[str, Any] | None:
+        with tracing.trace_scope(user_id=user_id):
+            return work()
+
+    tracing.submit_with_context(executor, run, engine, job_id, traced)
+    return job_id
 
 
 def _process_alive(owner: Any, lease_s: float) -> Any:

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import contextvars
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -104,7 +103,7 @@ from policy_atlas.api.routers.runs import start_toc_check
 from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.toc_start import post_agent_message, queued_link_ids
-from policy_atlas.core import events, run_status, tracing, uploads
+from policy_atlas.core import events, run_status, uploads
 from policy_atlas.core.schema import (
     capability_run,
     event_log,
@@ -1213,22 +1212,11 @@ def upload_toc_theory(
             )
         except uploads.UploadRefused as exc:
             raise ApiUnprocessable(exc.code, str(exc)) from exc
-    job_id = model_jobs.create(
-        engine,
-        task_id=task_id,
-        kind="upload",
-        caller=user.user_id,
-        owner_process=process_id,
-        subject_id=saved.upload_id,
-    )
     backend = _toc_backend(backends)
-    # The job runs on another thread: carry this request's context (analytics, logs) there.
-    context = contextvars.copy_context()
 
     def read_upload() -> dict[str, Any]:
         try:
-            with tracing.trace_scope(user_id=user.user_id):
-                response = importing.transcribe(data, body.content_type, backend)
+            response = importing.transcribe(data, body.content_type, backend)
         except importing.NotATheory as exc:
             # Nothing lists an unread upload: drop its row and file rather than orphan them.
             with engine.begin() as conn:
@@ -1254,15 +1242,19 @@ def upload_toc_theory(
             post_agent_message(
                 engine, task_id=task_id, text=reply, user_message=body.message or ""
             )
-        context.run(
-            capture_event,
-            request,
-            "toc_theory_uploaded",
-            properties={"answered": reply is not None},
-        )
+        capture_event(request, "toc_theory_uploaded", properties={"answered": reply is not None})
         return {"answered": reply is not None, "counts": stored["counts"]}
 
-    model_jobs.submit(engine, executor, job_id, read_upload)
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="upload",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        subject_id=saved.upload_id,
+        work=read_upload,
+    )
     return TocUploadAcceptedOut(job_id=job_id, upload_id=saved.upload_id)
 
 
@@ -1370,15 +1362,11 @@ def start_toc_review(
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
         events.append(conn, task_id=task_id, run_id=None, event_type=REVIEW_STARTED, payload={})
-    job_id = model_jobs.create(
-        engine, task_id=task_id, kind="review", caller=user.user_id, owner_process=process_id
-    )
     backend = _toc_backend(backends)
 
     def review() -> None:
         try:
-            with tracing.trace_scope(user_id=user.user_id):
-                run_review(engine, task_id=task_id, backend=backend)
+            run_review(engine, task_id=task_id, backend=backend)
         except Exception:
             log.exception("toc_review.failed", task_id=str(task_id))
             post_agent_message(
@@ -1386,7 +1374,15 @@ def start_toc_review(
             )
             raise
 
-    model_jobs.submit(engine, executor, job_id, review)
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="review",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=review,
+    )
     return JobAcceptedOut(job_id=job_id)
 
 

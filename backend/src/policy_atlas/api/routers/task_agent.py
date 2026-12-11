@@ -1806,9 +1806,7 @@ def patch_plan(
         propose = _patch_design_call(engine, task_id, user.user_id, payload.scoping, agent)
     if propose is None:
         return _apply_patch(engine, task_id, payload, user, {}, titles, settings)
-    job_id = model_jobs.create(
-        engine, task_id=task_id, kind="plan_patch", caller=user.user_id, owner_process=process_id
-    )
+    job_id = uuid.uuid4()
 
     def designed_patch() -> dict[str, Any]:
         # The model call stays outside the locked transaction of the edit.
@@ -1818,7 +1816,16 @@ def patch_plan(
         )
         return out.model_dump(mode="json")
 
-    model_jobs.submit(engine, executor, job_id, designed_patch)
+    model_jobs.start(
+        engine,
+        executor,
+        kind="plan_patch",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=designed_patch,
+        job_id=job_id,
+    )
     return JSONResponse(
         status_code=202, content=JobAcceptedOut(job_id=job_id).model_dump(mode="json")
     )

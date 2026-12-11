@@ -44,6 +44,19 @@ class _PersistedFrameBase(BaseModel):
     occurred_at: datetime
 
 
+class _FailedFrameBase(_PersistedFrameBase):
+    """Common fields of a frame that says work a route answered 202 for has failed.
+
+    Args:
+        code: Why it failed; ``lost`` when the server that ran it stopped.
+        message: What went wrong, in words for the person, as the route's
+            error answer words it; null for ``lost``.
+    """
+
+    code: str
+    message: str | None = None
+
+
 class RunStatusFrame(_PersistedFrameBase):
     """Walk open/park/finish/interrupt."""
 
@@ -313,7 +326,7 @@ class AgentTurnCompletedFrame(_PersistedFrameBase):
     turn: TaskAgentTurnOut
 
 
-class AgentTurnFailedFrame(_PersistedFrameBase):
+class AgentTurnFailedFrame(_FailedFrameBase):
     """A Task Agent turn the route accepted failed; ``code`` says why.
 
     ``lost`` means the server that ran it stopped.
@@ -322,19 +335,13 @@ class AgentTurnFailedFrame(_PersistedFrameBase):
     type: Literal["agent_turn.failed"]
     client_turn_id: uuid.UUID
     turn_index: int
-    code: str
-    #: What the error answer said before this answered 202; null for ``lost``.
-    message: str | None = None
 
 
-class PlanPatchFailedFrame(_PersistedFrameBase):
+class PlanPatchFailedFrame(_FailedFrameBase):
     """A plan edit the route accepted failed; a success arrives as ``plan.updated``."""
 
     type: Literal["plan.patch_failed"]
     job_id: uuid.UUID
-    code: str
-    #: What the error answer said before this answered 202; null for ``lost``.
-    message: str | None = None
 
 
 class CheckinCompiledFrame(_PersistedFrameBase):
@@ -349,15 +356,12 @@ class CheckinCompiledFrame(_PersistedFrameBase):
     job_id: uuid.UUID
 
 
-class CheckinCompileFailedFrame(_PersistedFrameBase):
+class CheckinCompileFailedFrame(_FailedFrameBase):
     """A free-text check-in compile failed."""
 
     type: Literal["checkin.compile_failed"]
     check_in_id: uuid.UUID
     job_id: uuid.UUID
-    code: str
-    #: What the error answer said before this answered 202; null for ``lost``.
-    message: str | None = None
 
 
 class OptionDesignedFrame(_PersistedFrameBase):
@@ -373,7 +377,7 @@ class OptionDesignedFrame(_PersistedFrameBase):
     option_id: uuid.UUID
 
 
-class OptionDesignFailedFrame(_PersistedFrameBase):
+class OptionDesignFailedFrame(_FailedFrameBase):
     """An option added by hand was not added; ``code`` says why.
 
     ``model_failed`` when no design came back, a refusal's code (such as
@@ -383,9 +387,6 @@ class OptionDesignFailedFrame(_PersistedFrameBase):
 
     type: Literal["option.design_failed"]
     job_id: uuid.UUID
-    code: str
-    #: What the error answer said before this answered 202; null for ``lost``.
-    message: str | None = None
 
 
 class FeedbackPaperResolvedFrame(_PersistedFrameBase):
@@ -401,7 +402,7 @@ class FeedbackPaperResolvedFrame(_PersistedFrameBase):
     feedback_event_id: uuid.UUID
 
 
-class FeedbackPaperFailedFrame(_PersistedFrameBase):
+class FeedbackPaperFailedFrame(_FailedFrameBase):
     """The lookup of a reported missing paper failed; the report stays pending.
 
     ``lookup_failed`` when the paper could not be looked up just now (the same
@@ -412,9 +413,6 @@ class FeedbackPaperFailedFrame(_PersistedFrameBase):
     type: Literal["feedback.paper_failed"]
     job_id: uuid.UUID
     feedback_event_id: uuid.UUID
-    code: str
-    #: What went wrong, in words for the person; null for ``lost``.
-    message: str | None = None
 
 
 class TocUploadReadFrame(_PersistedFrameBase):
@@ -436,7 +434,7 @@ class TocUploadReadFrame(_PersistedFrameBase):
     counts: dict[str, int]
 
 
-class TocUploadFailedFrame(_PersistedFrameBase):
+class TocUploadFailedFrame(_FailedFrameBase):
     """An uploaded theory diagram could not be read; ``code`` says why.
 
     ``upload_not_theory`` when it is not a theory of change (the upload is
@@ -447,9 +445,6 @@ class TocUploadFailedFrame(_PersistedFrameBase):
     type: Literal["toc.upload_failed"]
     job_id: uuid.UUID
     upload_id: uuid.UUID
-    code: str
-    #: What the error answer said before this answered 202; null for ``lost``.
-    message: str | None = None
 
 
 class TocReviewChangedFrame(_PersistedFrameBase):

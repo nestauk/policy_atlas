@@ -11,7 +11,6 @@ alone.
 
 from __future__ import annotations
 
-import contextvars
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Any
@@ -190,22 +189,11 @@ def post_option(
             plan_row = current_plan_row(conn, task_id=task_id)
         except LonglistRefused as exc:
             raise http_error(exc) from None
-    job_id = model_jobs.create(
-        engine,
-        task_id=task_id,
-        kind="option_design",
-        caller=user.user_id,
-        owner_process=process_id,
-    )
-    # The job runs on another thread: carry this request's context (analytics, logs) there.
-    context = contextvars.copy_context()
-
     def design_and_add() -> dict[str, Any]:
         try:
-            with tracing.trace_scope(user_id=user.user_id):
-                design = propose_design(
-                    agent, plan_payload=plan_row["payload"], words=words, session_id=task_id
-                )
+            design = propose_design(
+                agent, plan_payload=plan_row["payload"], words=words, session_id=task_id
+            )
         except (RuntimeError, ValueError) as exc:
             log.warning("option.design_failed", error_type=type(exc).__name__)
             raise HTTPException(status_code=503, detail=_DESIGN_UNAVAILABLE) from None
@@ -221,10 +209,18 @@ def post_option(
             )
         except LonglistRefused as exc:
             raise http_error(exc) from None
-        context.run(capture_event, request, "option_added", properties={"opened_search": True})
+        capture_event(request, "option_added", properties={"opened_search": True})
         return {"option_id": str(added.option_id)}
 
-    model_jobs.submit(engine, executor, job_id, design_and_add)
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="option_design",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=design_and_add,
+    )
     return JobAcceptedOut(job_id=job_id)
 
 

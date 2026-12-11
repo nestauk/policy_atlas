@@ -40,7 +40,7 @@ from policy_atlas.api.routers.access import accessible_task
 from policy_atlas.api.routers.common import effective_limits
 from policy_atlas.api.run_queue import wake
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events, tracing
+from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, model_job, task
 from policy_atlas.runtime.agent_backend import AgentBackend
 from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE
@@ -196,25 +196,24 @@ def respond_to_check_in(
             continuation.check_compilable(
                 engine, task_id=task_id, check_in_id=check_in_id, text=text
             )
-            job_id = model_jobs.create(
-                engine,
-                task_id=task_id,
-                kind="compile",
-                caller=user.user_id,
-                owner_process=process_id,
-                subject_id=check_in_id,
-            )
-
             def compile_answer() -> dict[str, Any]:
                 try:
-                    with tracing.trace_scope(user_id=user.user_id):
-                        return continuation.compile_free_text(
-                            engine, agent, task_id=task_id, check_in_id=check_in_id, text=text
-                        ).stored
+                    return continuation.compile_free_text(
+                        engine, agent, task_id=task_id, check_in_id=check_in_id, text=text
+                    ).stored
                 except _ANSWER_ERRORS as exc:
                     raise _api_error(exc) from None
 
-            model_jobs.submit(engine, executor, job_id, compile_answer)
+            job_id = model_jobs.start(
+                engine,
+                executor,
+                kind="compile",
+                task_id=task_id,
+                user_id=user.user_id,
+                process_id=process_id,
+                subject_id=check_in_id,
+                work=compile_answer,
+            )
             return JobAcceptedOut(job_id=job_id)
         if response.kind == "free_text_confirm":
             result = continuation.confirm_free_text(
