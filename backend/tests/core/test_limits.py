@@ -319,8 +319,13 @@ from policy_atlas.core import limits
 from policy_atlas.core.embeddings import AdaptivePool
 from policy_atlas.core.model_routes import route
 from policy_atlas.evidence_search.assess.classify import MAX_CONCURRENT_CLASSIFY
-from policy_atlas.evidence_search.assess.screen import MAX_CONCURRENT_STAGE1
+from policy_atlas.evidence_search.assess.screen import MAX_CONCURRENT_STAGE1, MAX_CONCURRENT_STAGE2
+from policy_atlas.options_scoping.assess.limits import SCOPING_EXTRACT_MAX_CONCURRENT
+from policy_atlas.options_scoping.baseline.ledger import LEDGER_WIDTH
+from policy_atlas.options_scoping.constrain.constrain import CONSTRAIN_MAX_CONCURRENT
+from policy_atlas.options_scoping.option_profile import option_profile
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
+from policy_atlas.options_scoping.reads.write import JUDGE_WIDTH
 from policy_atlas.theory_of_change.check.discover import DISCOVER_WORKERS
 from policy_atlas.theory_of_change.check.figures import FIGURES_WORKERS
 from policy_atlas.theory_of_change.check.judge import JUDGE_WORKERS
@@ -329,6 +334,13 @@ from policy_atlas.theory_of_change.check.selecting import PICK_WORKERS
 fan_outs = {
     "classify_document": MAX_CONCURRENT_CLASSIFY,
     "screen_abstract": MAX_CONCURRENT_STAGE1,
+    "screen_full": MAX_CONCURRENT_STAGE2,
+    "extract_interventions": SCOPING_EXTRACT_MAX_CONCURRENT,
+    "option_profile_place_sentences": option_profile.PLACE_SENTENCES_MAX_CONCURRENT,
+    "measures_ledger_part": LEDGER_WIDTH,
+    "longlist_constrain": CONSTRAIN_MAX_CONCURRENT,
+    "judge_grounding": JUDGE_WIDTH,
+    "synthesise_judge_summary": JUDGE_WIDTH,
     "first_read": FIRST_READ_WIDTH,
     "toc_discover": DISCOVER_WORKERS,
     "toc_figures": FIGURES_WORKERS,
@@ -344,10 +356,15 @@ print(json.dumps({
 
 
 @pytest.mark.parametrize("route_name", sorted(tomllib.loads(ROUTE_FILE.read_text())["routes"]))
-def test_each_tiers_widest_figure_covers_the_widest_pool_or_fan_out_it_runs(
+def test_each_tiers_widest_figure_equals_the_widest_pool_or_fan_out_it_runs(
     route_name: str,
 ) -> None:
-    """Run in a fresh process: the figures are read once, from the route chosen at start."""
+    """Run in a fresh process: the figures are read once, from the route chosen at start.
+
+    A figure too low narrows one run below its own fan-out; a figure too high
+    refuses a valid small limit at start and lets the shares pass the limit.
+    A tier with no fan-out sends one call at a time, so its figure is 1.
+    """
     read = subprocess.run(
         [sys.executable, "-c", _WIDTHS_ON_A_ROUTE],
         env={**os.environ, ROUTE_ENV: route_name},
@@ -357,10 +374,10 @@ def test_each_tiers_widest_figure_covers_the_widest_pool_or_fan_out_it_runs(
     )
     seen = json.loads(read.stdout.splitlines()[-1])
     widest = seen["widest"]
-    assert widest["embed"] >= seen["embed_pool"]
-    assert [
-        (step, tier, width) for step, tier, width in seen["fan_outs"] if widest[tier] < width
-    ] == []
+    assert widest["embed"] == seen["embed_pool"]
+    for tier in ("fast", "standard", "frontier"):
+        widths = [width for _, step_tier, width in seen["fan_outs"] if step_tier == tier]
+        assert widest[tier] == max(widths, default=1), tier
 
 
 def test_with_no_limit_set_a_call_takes_no_place() -> None:
