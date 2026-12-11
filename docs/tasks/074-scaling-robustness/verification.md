@@ -217,7 +217,9 @@ Item 2 ruled "build now" by the owner (11 December) and built by the lead: `chil
 
 Item 8 ruled by the owner (11 December): the monthly budget is 1,500 USD in both environments (`infra/network_config.json`).
 
-Still waiting for the owner: items 5, 10, 14, 27.
+Ruled by the owner (11 December): item 27, the day's token caps stay at 600 million (staging) and 310 million (production) for now; the owner expects the provider to raise the quotas as usage grows, and the caps follow then. Item 14, the alarm thresholds stay provisional until the load test.
+
+Still waiting for the owner: items 5 (the font licence: the owner's first view is that it is fine; the lead put one fact to the owner first), 10.
 
 ## What the browser now needs from the server (Phase 8 builds it)
 
