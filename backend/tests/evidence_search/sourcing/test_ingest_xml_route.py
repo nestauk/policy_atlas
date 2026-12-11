@@ -31,12 +31,17 @@ from policy_atlas.evidence_search.sourcing.parse_jats import (
     JATS_PARSE_PROFILE,
     JATS_SEGMENTATION_POLICY,
 )
+from tests.evidence_search.sourcing.light_corpus import (
+    light_corpus_dir,
+    light_corpus_fetcher,
+    light_document,
+)
 from tests.evidence_search.sourcing.test_ingest_full_text import _seed_relevant_acquired
 from tests.helpers import seed_scope, seed_task_and_run
 
 DATA_DIR = Path(__file__).parents[2] / "data"
 JATS_XML = (DATA_DIR / "jats" / "PMC5264339.xml").read_bytes()
-PDF_BYTES = (DATA_DIR / "fulltext" / "frontiers_getting_ready_2018.pdf").read_bytes()
+PDF_NAME = "frontiers_getting_ready_2018.pdf"
 # Fixture-manifest URLs that replay a real PDF and a real HTML page.
 FIXTURE_PDF_URL = "https://example.org/42ad8806fb1f"
 FIXTURE_HTML_URL = "https://doi.org/10.99999/cacf1b906a"
@@ -108,7 +113,7 @@ class _XmlFixtureFetcher(FixtureFetcher):
     """Fixture replay plus a scripted Europe PMC hook (zero egress)."""
 
     def __init__(self, xml_by_pmcid: dict[str, bytes | None]) -> None:
-        super().__init__()
+        super().__init__(root=light_corpus_dir())
         self.xml_by_pmcid = xml_by_pmcid
         self.xml_calls: list[str] = []
         self.url_calls: list[str] = []
@@ -144,7 +149,9 @@ def test_pmcid_document_is_served_from_europe_pmc_xml_through_live_fetcher(
             return httpx.Response(
                 200, headers={"content-type": "application/xml"}, content=JATS_XML
             )
-        return httpx.Response(200, headers={"content-type": "application/pdf"}, content=PDF_BYTES)
+        return httpx.Response(
+            200, headers={"content-type": "application/pdf"}, content=light_document(PDF_NAME)
+        )
 
     fetcher = LiveDocumentFetcher(
         resolver=lambda host, port: [
@@ -247,7 +254,7 @@ def test_fixture_replay_without_the_hook_never_tries_europe_pmc(conn: Connection
     task_id, run_id, scope_id, (tss_id,) = _setup(
         conn, _meta(pmcid="PMC5264339", pdf_url=FIXTURE_PDF_URL)
     )
-    summary = _run(conn, task_id, run_id, scope_id, FixtureFetcher())
+    summary = _run(conn, task_id, run_id, scope_id, light_corpus_fetcher())
 
     assert summary["by_route"] == {"pdf": 1}
     snap, _ = _full_text(conn, tss_id)

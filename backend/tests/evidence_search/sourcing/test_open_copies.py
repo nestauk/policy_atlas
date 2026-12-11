@@ -6,7 +6,6 @@ import socket
 import time
 import uuid
 from contextlib import nullcontext
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -21,12 +20,10 @@ from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     IngestFullTextContext,
     ingest_full_text_sources,
 )
+from tests.evidence_search.sourcing.light_corpus import light_document
 from tests.evidence_search.sourcing.test_ingest_full_text import _seed_relevant_acquired
 from tests.helpers import oa_record, seed_scope, seed_task_and_run
 
-PDF_BYTES = (
-    Path(__file__).parents[2] / "data" / "fulltext" / "frontiers_getting_ready_2018.pdf"
-).read_bytes()
 PUBLIC_IP = "93.184.216.34"
 PUBLISHER = "https://publisher.example/article"
 COPY = "https://repository.example/copy.pdf"
@@ -47,7 +44,10 @@ def _fetcher(requests: list[str], publisher_status: int = 403) -> LiveDocumentFe
         requests.append(str(request.url))
         if request.url.host == "publisher.example":
             return httpx.Response(publisher_status, content=b"No")
-        return httpx.Response(200, headers={"content-type": "application/pdf"}, content=PDF_BYTES)
+        return httpx.Response(
+            200, headers={"content-type": "application/pdf"},
+            content=light_document("frontiers_getting_ready_2018.pdf"),
+        )
 
     def resolver(host: str, port: int) -> list[Any]:
         ip = "10.0.0.7" if host == "intranet.example" else PUBLIC_IP

@@ -16,10 +16,10 @@ from policy_atlas.evidence_search.sourcing.acquire import (
     acquire_sources,
 )
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
-    FixtureFetcher,
     IngestFullTextContext,
     ingest_full_text_sources,
 )
+from tests.evidence_search.sourcing.light_corpus import light_corpus_fetcher
 from tests.evidence_search.sourcing.test_ingest_full_text import seed_small_corpus
 from tests.helpers import executed_calls_for, seed_scope, seed_task_and_run
 from tests.provider_fixtures import OpenAlexFixtureBackend, OvertonFixtureBackend
@@ -80,7 +80,7 @@ def test_full_text_ingest_writes_no_vector_when_the_scope_turns_embedding_off(
         task_id=task_id,
         run_id=run_id,
         context=IngestFullTextContext(scope_id=scope_id, intent="test", context=_SWITCH[switch]),
-        fetcher=FixtureFetcher(),
+        fetcher=light_corpus_fetcher(),
         embedder=StubEmbeddingBackend(),
         parse_timeout=300.0,
     )
