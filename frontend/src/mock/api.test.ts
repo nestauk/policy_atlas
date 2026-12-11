@@ -529,7 +529,18 @@ describe("mock API", () => {
     it("the shortlist note goes stale when places move by hand, and the refresh rewrites it once (round 14)", async () => {
       resetMockScenario();
       const shortlist = async () => ((await (await mockFetch(`http://localhost/api/v1/tasks/${MOCK_TASK_ID}/longlist`)).json()) as { shortlist: { note: string | null; note_stale: boolean } }).shortlist;
-      const refresh = async () => (await (await mockFetch(`http://localhost/api/v1/tasks/${MOCK_TASK_ID}/shortlist/note`, { method: "POST" })).json()) as { note: string | null; note_stale: boolean };
+      // As the page does: 202 with the job, then its frame, then the longlist read.
+      const refresh = async () => {
+        const frames: SseFrame[] = [];
+        const stop = new AbortController();
+        void consumeEventStream((await mockFetch(`http://localhost/api/v1/tasks/${MOCK_TASK_ID}/events`)).body!, 0, (frame) => frames.push(frame), stop.signal);
+        const answer = await mockFetch(`http://localhost/api/v1/tasks/${MOCK_TASK_ID}/shortlist/note`, { method: "POST" });
+        expect(answer.status).toBe(202);
+        const { job_id: jobId } = (await answer.json()) as { job_id: string };
+        await vi.waitFor(() => expect(frames.some((frame) => frame.type === "shortlist.note_written" && frame.job_id === jobId)).toBe(true), { timeout: 5000 });
+        stop.abort();
+        return await shortlist();
+      };
       const before = await shortlist();
       expect(before.note_stale).toBe(false);
       expect((await refresh()).note).toBe(before.note);

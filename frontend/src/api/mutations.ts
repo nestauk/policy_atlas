@@ -14,7 +14,7 @@ type CheckInResponseBody =
   | components["schemas"]["AbortResponse"];
 
 /** Throw the response's error envelope so callers can map `error.code`. */
-function raise(error: unknown, status?: number): never {
+export function raise(error: unknown, status?: number): never {
   const body = error as { error?: { code?: string; message?: string } } | undefined;
   const code = body?.error?.code ?? "internal";
   const message = body?.error?.message ?? "Something went wrong";

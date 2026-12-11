@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { awaitJob, useTaskFrames, watchFrames } from "../../api/frameBus";
+import { raise } from "../../api/mutations";
 import { queryKeys, useApiClient } from "../../api/queries";
 
 /** How long the shortlist page waits after the last change before it asks
@@ -10,21 +12,25 @@ export const NOTE_REFRESH_PAUSE_MS = 3000;
 /** The working line while the note is rewritten. */
 export const NOTE_REVIEWING_WORDS = "Reviewing the shortlist for gaps";
 
-type UntypedPost = (path: string, init: object) => Promise<{ error?: unknown; response: Response }>;
-
-/** `POST .../shortlist/note`: rewrites the not-covered note when it is
- *  stale; the longlist read then carries the new note. */
+/** `POST .../shortlist/note`: answers 202 with a job; the not-covered note
+ *  is rewritten when stale, and its job's end arrives on the task stream.
+ *  The longlist read then carries the new note. */
 export function useRefreshShortlistNote(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      // ponytail: untyped until the generated client carries the route.
-      const post = client.POST.bind(client) as unknown as UntypedPost;
-      const { error, response } = await post("/api/v1/tasks/{task_id}/shortlist/note", {
-        params: { path: { task_id: taskId } },
-      });
-      if (!response.ok) throw error ?? new Error("The note could not be rewritten.");
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/shortlist/note", {
+          params: { path: { task_id: taskId } },
+        });
+        if (data === undefined) raise(error, response.status);
+        await awaitJob(watch, data.job_id, "shortlist.note_written", "shortlist.note_failed");
+      } finally {
+        watch.stop();
+      }
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "longlist"] }),
   });

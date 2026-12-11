@@ -21,6 +21,7 @@ import {
   useUpdateTask,
 } from "./mutations";
 import type { SseFrame } from "./sseFrame";
+import { useRefreshShortlistNote } from "../views/longlist/shortlistNote";
 
 describe("taskNameFromQuestion", () => {
   it("drops a trailing question mark", () => {
@@ -544,6 +545,29 @@ describe("requests whose result arrives on the task stream", () => {
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
     act(() => send({ type: "option.design_failed", job_id: "j2", code: "run_active", message: null, ...stored }));
     await expect(added).rejects.toMatchObject({ code: "run_active" });
+  });
+
+  it("a shortlist note refresh ends with its own job's frame and refreshes the longlist, or fails with the job's code", async () => {
+    vi.stubGlobal("fetch", answers({ "/tasks/t1/shortlist/note": { status: 202, body: { job_id: "j7" } } }));
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useRefreshShortlistNote("t1"), { wrapper: streamWrapper(queryClient) });
+
+    const refreshed = result.current.mutateAsync();
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+    act(() => {
+      send({ type: "shortlist.note_written", job_id: "another-job", written: true, ...stored });
+      send({ type: "shortlist.note_written", job_id: "j7", written: false, ...stored });
+    });
+    await expect(refreshed).resolves.toBeUndefined();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tasks", "t1", "longlist"] });
+
+    const failed = result.current.mutateAsync();
+    await listening();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
+    act(() => send({ type: "shortlist.note_failed", job_id: "j7", code: "lost", message: null, ...stored }));
+    await expect(failed).rejects.toMatchObject({ code: "lost" });
   });
 
   describe("a theory of change upload", () => {
