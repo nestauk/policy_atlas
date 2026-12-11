@@ -24,6 +24,7 @@ from policy_atlas.api import run_io
 from policy_atlas.api.run_queue import execute_claim
 from policy_atlas.core.schema import capability_run, event_log, runs, worker
 from policy_atlas.runtime import fencing, option_search, stops
+from policy_atlas.runtime import harness as step_harness
 from policy_atlas.runtime import runner as runner_module
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.helpers import delete_task_data
@@ -356,7 +357,7 @@ def test_a_stop_while_a_walk_waits_in_its_join_hands_the_run_back_before_the_chi
     deadline = time.monotonic() + 300
     held_child: list[uuid.UUID] = []
     child_in_step, release_child, in_join = threading.Event(), threading.Event(), threading.Event()
-    harness, join_look = runner_module.run_harness, stops.join_look
+    harness, join_look = step_harness.run_harness, stops.join_look
 
     def run_harness(*args: Any, **kwargs: Any) -> Any:
         walk_id = args[0].capability_run_id
@@ -396,9 +397,12 @@ def test_a_stop_while_a_walk_waits_in_its_join_hands_the_run_back_before_the_chi
         assert first.scan()
         assert in_join.wait(timeout=120), "the walk never waited in its join"
         stopped = threading.Event()
-        threading.Thread(
-            target=lambda: (first.shutdown(step_end_s=120.0), stopped.set()), daemon=True
-        ).start()
+
+        def stop() -> None:
+            first.shutdown(step_end_s=120.0)
+            stopped.set()
+
+        threading.Thread(target=stop, daemon=True).start()
         try:
             _until(lambda: root().status == "queued", deadline, "the run was not handed back")
             # Handed back at the join's next look: the held child is still inside its step.
@@ -435,7 +439,7 @@ def test_a_running_child_walk_whose_run_was_taken_over_is_refused_its_next_write
     held_child: list[uuid.UUID] = []
     ended: dict[str, BaseException | None] = {}
     child_in_step, release_child, child_ended = (threading.Event() for _ in range(3))
-    harness, run_child = runner_module.run_harness, option_search._run_child
+    harness, run_child = step_harness.run_harness, option_search._run_child
 
     def run_harness(*args: Any, **kwargs: Any) -> Any:
         walk_id = args[0].capability_run_id

@@ -52,12 +52,13 @@ def test_the_sweep_fails_a_pending_turn_whose_process_lost_its_heartbeat(engine:
     try:
         assert model_jobs.sweep_lost(engine, lease_s=60) >= 1
         with engine.connect() as conn:
-            statuses = dict(
-                conn.execute(
+            statuses: dict[int, str] = {
+                row.turn_index: row.status
+                for row in conn.execute(
                     select(task_agent_transcript.c.turn_index, task_agent_transcript.c.status)
                     .where(task_agent_transcript.c.task_id == task_id)
-                ).all()
-            )
+                )
+            }
             failures = conn.execute(
                 select(event_log.c.payload)
                 .where(event_log.c.task_id == task_id)
