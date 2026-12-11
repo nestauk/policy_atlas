@@ -7,27 +7,26 @@ interrupted (resume off) by the claim, never by a process start.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Iterator
-from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from fastapi import Request
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 from structlog.testing import capture_logs
 
-from policy_atlas.api.deps import get_settings
 from policy_atlas.api.routers import runs as runs_router
 from policy_atlas.api.run_queue import RunRefused, execute_claim, queue_run
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import capability_run, deploy_state, event_log, worker
 from policy_atlas.runtime import capability_registry, option_search, runner
+from policy_atlas.runtime.process import WalkRuntime, build_worker
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
 from tests.helpers import delete_task_data, now, run_queued, seed_run, seed_scope, seed_walk
@@ -72,10 +71,6 @@ def stub_walk(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
     monkeypatch.setattr(option_search, "walk_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(runner, "run_plan", walk)
     return walked
-
-
-def _service_mode(request: Request) -> Settings:
-    return replace(cast(Settings, request.app.state.settings), worker_mode="service")
 
 
 def _task_with_plan(engine: Engine, owner: str) -> uuid.UUID:
@@ -226,33 +221,22 @@ def test_while_deploys_hold_claims_a_waiting_run_says_deploy(
 def test_in_service_mode_the_api_runs_no_walk_and_a_worker_does(
     engine: Engine, tmp_path: Path, stub_walk: list[uuid.UUID]
 ) -> None:
-    with tenancy_client(tmp_path, count=1, overrides={get_settings: _service_mode}) as (
-        client,
-        (a,),
-    ):
+    with tenancy_client(tmp_path, count=1, worker_mode="service") as (client, (a,)):
         task_id = _task_with_plan(engine, a.user_id)
-        # The lifespan read the app's own settings; build its service-mode twin.
-        api_worker = Worker(
-            engine,
-            WorkerConfig(cap=2, ceiling=2),
-            execute=lambda _w, _c: None,
-            kind="api",
-            runs_walks=False,
-            heartbeat_engine=engine,
-        )
-        _app_worker(client).stop()
-        api_worker.register()
+        settings = cast(Settings, cast(Any, client.app).state.settings)
         try:
             answer = _start(client, a.headers, task_id)
             walk_id = uuid.UUID(answer.json()["capability_run_id"])
             assert answer.json()["waiting_reason"] == "no_worker"
-            assert api_worker.scan() == []
-            assert _row(engine, walk_id)["status"] == "queued"
-            separate = Worker(
-                engine,
-                WorkerConfig(cap=2, ceiling=2),
-                execute=lambda w, c: execute_claim(w, c, backends=None, run_resume=False),
-                heartbeat_engine=engine,
+            # The worker the app's own start-up built takes nothing.
+            assert _app_worker(client).scan() == []
+            stored = _row(engine, walk_id)
+            assert (stored["status"], stored["claimed_by"]) == ("queued", None)
+            separate = build_worker(
+                WalkRuntime(engine, cast(Any, None), threading.Event()),
+                settings,
+                kind="worker",
+                runs_walks=True,
             )
             separate.register()
             try:
@@ -262,7 +246,6 @@ def test_in_service_mode_the_api_runs_no_walk_and_a_worker_does(
             assert stub_walk == [walk_id]
             assert _row(engine, walk_id)["claimed_by"] == separate.worker_id
         finally:
-            api_worker.stop()
             with engine.begin() as conn:
                 delete_task_data(conn, task_id)
 
