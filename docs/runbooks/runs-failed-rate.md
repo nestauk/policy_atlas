@@ -41,11 +41,17 @@ run inside the API, the web server (the setting `worker_mode: in_process`).
 2. **A provider fails or throttles us** (mostly `failed`). Errors name Bedrock, OpenAlex
    or Overton. Check `first-event-p95` and the provider's status page. Nothing to change
    on our side; tell users if it lasts.
-3. **The daily token cap was reached.** Check `token-day-share`. Runs in progress fail
+3. **The app could not make its Bedrock key** (every model call fails). Search the
+   logs for `bedrock_key.renew_failed` or `BedrockKeyError`. The app makes a
+   short-term key from its task role; the line names the error's type. Check that
+   the task role still has its Bedrock rights (`infra/DEPLOYMENT.md`, "The services'
+   Bedrock key"); a forced new deployment gets fresh credentials. To switch the
+   environment back to a stored key, follow the same section.
+4. **The daily token cap was reached.** Check `token-day-share`. Runs in progress fail
    when Amazon refuses model calls.
-4. **A bug in a new release**: one capability or one step fails each time. Fix forward and
+5. **A bug in a new release**: one capability or one step fails each time. Fix forward and
    deploy; the owner decides.
-5. **The database is overloaded**: errors name timeouts or deadlocks. See `db-cpu` and
+6. **The database is overloaded**: errors name timeouts or deadlocks. See `db-cpu` and
    `db-connections`.
 
 ## Who to ask

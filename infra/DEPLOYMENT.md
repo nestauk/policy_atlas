@@ -215,9 +215,12 @@ session. Once gate B passes, GitHub Actions owns steady-state `deploy-update` ru
    - `OPENALEX_API_KEY`
    - `OPENALEX_EMAIL`
    - `OVERTON_API_KEY`
-   - `AWS_BEARER_TOKEN_BEDROCK`: needed only once an environment's
-     `backend.model_route` in `pa_config.json` is a Bedrock route (§ 5, Switching
-     to Bedrock); ECS refuses to start a task that names a missing field.
+   - `AWS_BEARER_TOKEN_BEDROCK`: needed only where an environment's
+     `backend.model_route` in `pa_config.json` is a Bedrock route and it sets no
+     `backend.bedrock_key_source` (that is, `stored`; § 5, Switching to Bedrock);
+     ECS (AWS's container service) refuses to start a task that names a missing
+     field. Staging and production set `role` and do not read it; keep the field
+     for a switch back (§ 4, "The services' Bedrock key").
    - `POSTHOG_PROJECT_TOKEN`: needed only once an environment's `posthog_host` is
      set in `pa_config.json` (see `docs/posthog.md`, "On staging and production").
      The deploy reads the field before it changes anything, and stops if the field
@@ -1140,11 +1143,50 @@ aws iam create-service-specific-credential --user-name pa-bedrock-dev-1 \
 ```
 
 The output's `ServiceCredentialSecret` is the key: it is shown once. Never put it
-in a file in the repository. The deployment's key goes into the staging app
-secret's `AWS_BEARER_TOKEN_BEDROCK` field only when staging is moved to its own
-Bedrock account (a separate, planned step: until then staging keeps its current
-key). Before that move, make one test call for each model with the deployment
-key. To stop a key early: `aws iam delete-service-specific-credential`.
+in a file in the repository. To stop a key early: `aws iam delete-service-specific-credential`.
+
+The developer and evaluation users keep their 90-day keys made by hand. The
+deployment user is no longer used by the staging service (next section); it stays
+for now as an easy way back to a stored key.
+
+### The services' Bedrock key: made from the task role (staging and production)
+
+Both environments set `backend.bedrock_key_source` to `role` in `pa_config.json`.
+The API and worker containers then make a short-term Bedrock key themselves from
+the AWS credentials their ECS task role already has (the task role is the
+identity AWS gives a running container; ECS is AWS's container service). Nobody
+makes, stores or renews a key for the services.
+
+- **How long a key lasts.** At most 12 hours, and never longer than the role's own
+  credentials (AWS renews those every few hours). The app makes a new key about 5
+  minutes before the current one ends (`backend/src/policy_atlas/core/bedrock_key.py`).
+  If making a new key fails, the app keeps using the current one while it is still
+  valid and logs `bedrock_key.renew_failed` with the error's type (never the key).
+- **What the task roles may do.** Call the models the environment's model route
+  names in `backend/src/policy_atlas/model_routes.toml` (through their inference
+  profiles, the Bedrock addresses that route a call to a model), and
+  `bedrock:CallWithBearerToken`, the right to use a Bedrock API key. Nothing else
+  in Bedrock. Staging's deployment user has the same rights.
+- **What the containers no longer get.** `AWS_BEARER_TOKEN_BEDROCK`. The field
+  stays in the `policy_atlas_v3/app` secret in each account, unused, so a switch
+  back needs no new key if the old one has not ended.
+
+**Order of the first deploy (the owner deploys each environment by hand):**
+
+1. Deploy staging. In its logs (`/policy_atlas_v3/application`), check that model
+   calls answer and that `bedrock_key.renewed` appears at the first model call
+   (once in each process: the API, and each worker when workers run separately).
+2. Watch staging until at least one renewal has happened: a second
+   `bedrock_key.renewed` line, followed by model calls that still answer. This can
+   take up to 12 hours (usually less: the key ends with the role's credentials).
+3. Then deploy production, and check its first model calls the same way.
+
+**To switch one environment back to a stored key:** make sure the environment's
+`policy_atlas_v3/app` secret holds a valid key in `AWS_BEARER_TOKEN_BEDROCK` (make a
+new one if it has ended: for staging with the deployment user, as above), then
+remove `bedrock_key_source` from that environment's block in `pa_config.json` (no
+value means `stored`) and deploy that environment. The other environment is not
+affected.
 
 ### A second copy of the stacks in one account: the name prefix
 
@@ -1750,7 +1792,8 @@ fixture corpus are intentionally omitted from the deployed task.
 | `OIDC_JWKS_CACHE_TTL_SECONDS` | omitted (application default: 300) | `api/settings.py` |
 | `OIDC_JWKS_PATH` | omitted (development issuer only; mutually exclusive with JWKS URL) | `api/settings.py` |
 | `OIDC_JWKS_URL` | config value: Cognito JWKS URL | `api/settings.py` |
-| `AWS_BEARER_TOKEN_BEDROCK` | Secrets Manager field: `policy_atlas_v3/app` `AWS_BEARER_TOKEN_BEDROCK`, passed only on a Bedrock route | `core/model_routes.py` (via the route's key variable), `boto3` |
+| `AWS_BEARER_TOKEN_BEDROCK` | Secrets Manager field: `policy_atlas_v3/app` `AWS_BEARER_TOKEN_BEDROCK`, passed only on a Bedrock route whose key source is `stored` (neither staging nor production today) | `core/model_routes.py` (via the route's key variable), `boto3` |
+| `POLICY_ATLAS_BEDROCK_KEY_SOURCE` | config value: `backend.bedrock_key_source`, passed only when it is `role` (staging and production). Absent means `stored`: the key above | `core/bedrock_key.py`, `core/model_routes.py` |
 | `OPENAI_API_KEY` | Secrets Manager field: `policy_atlas_v3/app` `OPENAI_API_KEY` | `core/model_routes.py` (read on `openai-direct`), `core/openai_client.py` |
 | `OPENALEX_API_KEY` | Secrets Manager field: `policy_atlas_v3/app` `OPENALEX_API_KEY` | `api/deps.py`, `evidence_search/sourcing/search_live.py` |
 | `OPENALEX_EMAIL` | Secrets Manager field: `policy_atlas_v3/app` `OPENALEX_EMAIL` | `evidence_search/sourcing/search_live.py` |
@@ -1794,6 +1837,10 @@ ignored with a warning; models are chosen in the route file.
 To switch back, set the route to `openai-direct` and deploy; the Bedrock field can
 stay in the secret. Rotating the Bedrock key is a secret edit plus a forced new
 deployment, like any other secret.
+
+With `backend.bedrock_key_source` set to `role` (staging and production), step 1
+is not needed: the containers make their own short-term key from the task role
+(§ 4, "The services' Bedrock key", which also says how to switch back).
 
 **Capacity values** (sized together for a 10-concurrent-run ceiling):
 `RUN_EXECUTOR_MAX=10`, `DB_POOL_SIZE=15`, `DB_MAX_OVERFLOW=10`, task 2 vCPU /
