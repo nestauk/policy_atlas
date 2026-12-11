@@ -1578,6 +1578,7 @@ def test_a_batch_read_after_the_grade_check_discloses_nothing_once_access_is_gon
             events_after=0,
             ticks_since=None,
             ticks=True,
+            turns=True,
         )
 
     readable = read()

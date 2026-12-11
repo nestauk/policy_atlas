@@ -25,13 +25,20 @@ import pytest
 from fastapi import APIRouter
 from sqlalchemy import event, func, select, update
 from sqlalchemy.engine import Engine
+from structlog.testing import capture_logs
 
 from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.routers import access
 from policy_atlas.api.routers import sse as sse_module
 from policy_atlas.api.settings import Settings
-from policy_atlas.api.streams import ACCESS_CHANNEL, chain_stop_signal, conninfo
+from policy_atlas.api.streams import (
+    ACCESS_CHANNEL,
+    StreamRegistry,
+    chain_stop_signal,
+    conninfo,
+    dispatch,
+)
 from policy_atlas.core import events, tick_store
 from policy_atlas.core.liveness import tick_hub
 from policy_atlas.core.schema import capability_run, live_tick, task
@@ -47,6 +54,8 @@ class _Api:
     app: Any
     headers: dict[str, str]
     owner_id: str
+    #: Log lines from the moment the app starts.
+    logged: list[dict[str, Any]]
 
     async def open_stream(self, task_id: uuid.UUID) -> _SseStream:
         context = self.client.stream("GET", f"/api/v1/tasks/{task_id}/events", headers=self.headers)
@@ -87,13 +96,14 @@ async def _api(tmp_path: Path, **overrides: Any) -> AsyncIterator[_Api]:
     )
     app = create_app(settings=settings, routers=[_large])
     try:
-        async with (
-            app.router.lifespan_context(app),
-            httpx.AsyncClient(
-                transport=_StreamingAsgiTransport(app), base_url="http://testserver"
-            ) as client,
-        ):
-            yield _Api(client, app, {"Authorization": f"Bearer {token}"}, owner_id)
+        with capture_logs() as logged:
+            async with (
+                app.router.lifespan_context(app),
+                httpx.AsyncClient(
+                    transport=_StreamingAsgiTransport(app), base_url="http://testserver"
+                ) as client,
+            ):
+                yield _Api(client, app, {"Authorization": f"Bearer {token}"}, owner_id, logged)
     finally:
         events.configure(notify=False)
 
@@ -136,28 +146,58 @@ def test_a_new_event_reaches_a_stream_after_its_notice_and_nothing_is_read_betwe
 
     async def exercise() -> None:
         async with _api(tmp_path, events_notify=True, stream_slow_seconds=600.0) as api:
-            statements: list[str] = []
-            app_engine = api.app.state.engine
-
-            def count(*args: Any) -> None:
-                statements.append(args[2])
-
-            with _task(engine, api.owner_id) as task_id:
-                stream = await api.open_stream(task_id)
-                await _caught_up(stream)
-                await asyncio.sleep(0.2)  # the listener connects
-                event.listen(app_engine, "before_cursor_execute", count)
-                try:
-                    await asyncio.sleep(1.0)
-                    assert statements == []
-                    _rename(engine, task_id, "After a notice")
-                    await stream.collect_until(_renamed("After a notice"), timeout=5.0)
-                    assert statements
-                finally:
-                    event.remove(app_engine, "before_cursor_execute", count)
-                    await stream.aclose()
+            # Opened after the listener connects: its read of every stream on connecting is done.
+            await _listener_connected(api.logged)
+            await _new_event_read_on_its_notice_only(engine, api)
 
     asyncio.run(exercise())
+
+
+async def _listener_connected(logged: list[dict[str, Any]]) -> None:
+    async with asyncio.timeout(5.0):
+        while not any(entry["event"] == "api.listener_connected" for entry in logged):
+            await asyncio.sleep(0.01)
+
+
+async def _new_event_read_on_its_notice_only(engine: Engine, api: _Api) -> None:
+    statements: list[str] = []
+    app_engine = api.app.state.engine
+
+    def count(*args: Any) -> None:
+        statements.append(args[2])
+
+    with _task(engine, api.owner_id) as task_id:
+        stream = await api.open_stream(task_id)
+        await _caught_up(stream)
+        event.listen(app_engine, "before_cursor_execute", count)
+        try:
+            await asyncio.sleep(1.0)
+            assert statements == []
+            _rename(engine, task_id, "After a notice")
+            await stream.collect_until(_renamed("After a notice"), timeout=5.0)
+            assert statements
+        finally:
+            event.remove(app_engine, "before_cursor_execute", count)
+            await stream.aclose()
+
+
+def test_a_reply_notice_asks_for_the_reply_text_only_and_a_tick_notice_for_ticks_only() -> None:
+    async def exercise() -> tuple[tuple[bool, ...], tuple[bool, ...]]:
+        registry = StreamRegistry()
+        task_id = uuid.uuid4()
+        stream = registry.open(task_id=task_id, user_id="owner-1")
+        reply = {"task_id": str(task_id), "user_id": "owner-1", "turn": str(uuid.uuid4())}
+        dispatch(registry, events.NOTIFY_CHANNEL, json.dumps(reply))
+        after_reply = stream.take()
+        tick = {"tick": [[str(task_id), str(uuid.uuid4())]]}
+        dispatch(registry, events.NOTIFY_CHANNEL, json.dumps(tick))
+        return after_reply, stream.take()
+
+    # (events, ticks, turns, access)
+    assert asyncio.run(exercise()) == (
+        (False, False, True, False),
+        (False, True, False, False),
+    )
 
 
 def test_an_event_whose_notice_was_lost_arrives_within_the_slow_timer(

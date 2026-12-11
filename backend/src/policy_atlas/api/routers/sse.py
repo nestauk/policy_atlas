@@ -186,8 +186,9 @@ def _read(
     events_after: int | None,
     ticks_since: datetime | None,
     ticks: bool,
+    turns: bool,
 ) -> _Read | None:
-    """Re-authorise when asked, then read the next events and the changed ticks.
+    """Re-authorise when asked, then read the next events, the changed ticks and replies.
 
     Contract § 5: a stream must close when its caller loses access (de-enrolment,
     a visibility flip, a project cascade, an admin revoke). When ``access`` is
@@ -213,6 +214,7 @@ def _read(
         events_after: Read events with a number above this; ``None`` reads none.
         ticks_since: The stream's newest tick time (see :func:`tick_store.read_rows`).
         ticks: Read the tick store.
+        turns: Read the caller's Task Agent replies being written.
 
     Returns:
         What was read, or ``None`` when the caller's read grade has gone and
@@ -241,7 +243,7 @@ def _read(
         # The caller's own Task Agent replies while they are written.
         texts = (
             turn_text.texts_for(conn, task_id=task_id, user_id=user_id, guard=guard)
-            if ticks
+            if turns
             else {}
         )
         return _Read(last_sequence=last_sequence, frames=frames, ticks=stored, turn_texts=texts)
@@ -1093,6 +1095,7 @@ async def stream_events(
                     events_after=None,
                     ticks_since=None,
                     ticks=True,
+                    turns=True,
                 )
             )
             for line in _ephemeral_lines(ticks.messages(first.ticks if first else [])):
@@ -1114,12 +1117,12 @@ async def stream_events(
                 if waker.closing:
                     log.info("api.sse_stopping", task_id=str(task_id))
                     return
-                read_events, read_ticks, check_access = waker.take()
+                read_events, read_ticks, read_turns, check_access = waker.take()
                 now = loop.time()
                 if now - last_full_read >= timer:
-                    read_events = read_ticks = check_access = True
+                    read_events = read_ticks = read_turns = check_access = True
                     last_full_read = now
-                if read_events or read_ticks or check_access:
+                if read_events or read_ticks or read_turns or check_access:
                     batch = await anyio.to_thread.run_sync(
                         partial(
                             _read,
@@ -1130,6 +1133,7 @@ async def stream_events(
                             events_after=next_sequence - 1 if read_events else None,
                             ticks_since=ticks.since,
                             ticks=read_ticks,
+                            turns=read_turns,
                         )
                     )
                     # Access gone. Ending the generator completes the HTTP
@@ -1219,7 +1223,7 @@ async def stream_user_events(
                 )
                 if waker.closing:
                     return
-                read_events, _ticks, check_access = waker.take()
+                read_events, _ticks, _turns, check_access = waker.take()
                 now = loop.time()
                 if now - last_full_read >= timer:
                     read_events = check_access = True

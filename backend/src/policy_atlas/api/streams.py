@@ -67,6 +67,7 @@ class Waker:
         rung: Set when there is something to do.
         events_due: Read the event table.
         ticks_due: Read the tick store.
+        turns_due: Read the caller's Task Agent replies being written.
         access_due: Ask the database again whether the user may read.
         closing: The process is stopping; end the response.
     """
@@ -76,20 +77,29 @@ class Waker:
     rung: asyncio.Event = field(default_factory=asyncio.Event)
     events_due: bool = False
     ticks_due: bool = False
+    turns_due: bool = False
     access_due: bool = False
     closing: bool = False
 
-    def ring(self, *, events: bool = False, ticks: bool = False, access: bool = False) -> None:
+    def ring(
+        self,
+        *,
+        events: bool = False,
+        ticks: bool = False,
+        turns: bool = False,
+        access: bool = False,
+    ) -> None:
         """Mark what to read and wake the stream."""
         self.events_due |= events
         self.ticks_due |= ticks
+        self.turns_due |= turns
         self.access_due |= access
         self.rung.set()
 
-    def take(self) -> tuple[bool, bool, bool]:
-        """Return and clear what is due: ``(events, ticks, access)``."""
-        due = (self.events_due, self.ticks_due, self.access_due)
-        self.events_due = self.ticks_due = self.access_due = False
+    def take(self) -> tuple[bool, bool, bool, bool]:
+        """Return and clear what is due: ``(events, ticks, turns, access)``."""
+        due = (self.events_due, self.ticks_due, self.turns_due, self.access_due)
+        self.events_due = self.ticks_due = self.turns_due = self.access_due = False
         self.rung.clear()
         return due
 
@@ -170,7 +180,7 @@ class StreamRegistry:
     def wake_all(self) -> None:
         """Wake every stream to read everything once (after notices may have been lost)."""
         for waker in self._all:
-            waker.ring(events=True, ticks=True, access=True)
+            waker.ring(events=True, ticks=True, turns=True, access=True)
 
     def stop(self) -> None:
         """End every stream now and every stream opened from now on (the process stops)."""
@@ -213,7 +223,7 @@ def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
     if "turn" in data:
         # A Task Agent reply grew: only its caller's streams of that task read it.
         if task_id is not None and isinstance(user_id, str):
-            registry.wake_user_on_task(user_id, task_id, ticks=True)
+            registry.wake_user_on_task(user_id, task_id, turns=True)
         return False
     if isinstance(data.get("tick"), list):
         for pair in data["tick"]:
