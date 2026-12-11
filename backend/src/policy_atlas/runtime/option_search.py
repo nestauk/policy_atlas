@@ -503,7 +503,8 @@ def _end_child(
         Whether a row changed (``False`` when the child has no row yet or has
         already ended).
     """
-    with fencing.fenced_begin(engine) as conn:
+
+    def end(conn: Connection) -> bool:
         changed = conn.execute(
             update(capability_run)
             .where(capability_run.c.task_id == task_id)
@@ -523,7 +524,11 @@ def _end_child(
             events.append(
                 conn, task_id=task_id, run_id=None, event_type=event_type, payload=payload
             )
-    return bool(changed)
+        return bool(changed)
+
+    # Tried again after a deadlock: this write takes the child's row, then an
+    # event number; the child's own step end takes them in the other order.
+    return fencing.fenced_write(engine, end, name="child.ended")
 
 
 # --- the runner's two barriers ----------------------------------------------

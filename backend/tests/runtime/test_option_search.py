@@ -37,7 +37,7 @@ from policy_atlas.runtime.scoping_plan import (
     ScopingPlan,
     YourOption,
 )
-from tests.helpers import now, seed_scope, seed_walk
+from tests.helpers import an_event_insert_waits, now, seed_scope, seed_walk
 from tests.runtime.test_baseline_gate import (
     insert_scoping_plan_row,
     scoping_plan,
@@ -1347,6 +1347,67 @@ def test_interrupting_a_still_queued_child_ends_it_at_once(engine: Engine) -> No
             ).one()
         assert (row.status, row.stop_reason) == ("interrupted", "cancel")
     finally:
+        _cleanup(engine, task_id)
+
+
+def test_a_child_cut_off_while_its_step_end_commits_is_still_ended(engine: Engine) -> None:
+    """The parent cuts a child just as the child's step end writes: the cut is not lost.
+
+    The child's step end appends its event, then writes its own row; the cut
+    writes the child's row, then appends its event. The database breaks the
+    deadlock by failing the cut, which tries its write again.
+    """
+    task_id: uuid.UUID | None = None
+    appended, go = threading.Event(), threading.Event()
+    step_end_errors: list[BaseException] = []
+    cut: list[list[uuid.UUID]] = []
+    try:
+        plan = _longlist_plan()
+        task_id, scope_id, plan_id = _seed_longlist(engine, plan)
+        parent = _seed_walk(engine, task_id, scope_id, plan_id)
+        child = _seed_walk(engine, task_id, scope_id, plan_id, parent=parent)
+
+        def step_end() -> None:
+            try:
+                with engine.begin() as conn:
+                    events.append(conn, task_id=task_id, run_id=None,
+                                  event_type="component.completed", payload={})
+                    appended.set()
+                    assert go.wait(timeout=60)
+                    conn.execute(
+                        update(capability_run)
+                        .where(capability_run.c.capability_run_id == child)
+                        .values(run_state={"outcomes": []})
+                    )
+            except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+                step_end_errors.append(exc)
+
+        ending = threading.Thread(target=step_end)
+        ending.start()
+        assert appended.wait(timeout=60)
+        cutting = threading.Thread(
+            target=lambda: cut.append(
+                option_search._interrupt_children(engine, task_id=task_id, child_ids=[child])
+            )
+        )
+        cutting.start()
+        # The cut holds the child's row and waits for the event number.
+        deadline = time.monotonic() + 60
+        while cutting.is_alive() and not an_event_insert_waits(engine):
+            assert time.monotonic() < deadline, "the cut neither ended nor waited"
+            time.sleep(0.01)
+        go.set()
+        ending.join(timeout=60)
+        cutting.join(timeout=60)
+        assert step_end_errors == []
+        assert cut == [[child]]
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(capability_run.c.status).where(capability_run.c.capability_run_id == child)
+            ).scalar_one()
+        assert status == "interrupted"
+    finally:
+        go.set()
         _cleanup(engine, task_id)
 
 
