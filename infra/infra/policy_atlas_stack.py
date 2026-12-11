@@ -17,6 +17,8 @@
 # Frontend (Next.js, served from S3/CloudFront) and its DNS are added in Phase B
 # alongside PaV3CertStack — this stack no longer builds or serves the frontend.
 import json
+import tomllib
+from pathlib import Path
 
 from aws_cdk import (
     Stack,
@@ -40,6 +42,7 @@ from aws_cdk import (
     aws_cloudwatch_actions as cloudwatch_actions,
 )
 from aws_cdk import Fn
+from infra.bedrock_identities_stack import deployment_model_statements
 from infra.cognito_auth import CognitoAuth, sign_in_block
 from infra.components.alerts import import_alarm_topic
 from infra.components.email import Email
@@ -60,6 +63,9 @@ BACKEND_MODES = ("live", "stub")
 # service stays at zero), "service" in the separate worker service.
 WORKER_MODES = ("in_process", "service")
 WORKER_SERVICE_NAME = "policy-atlas-v3-worker-service"
+BEDROCK_KEY_SOURCES = ("stored", "role")
+# The backend's route file: which models each model route calls.
+ROUTE_FILE = Path(__file__).resolve().parents[2] / "backend" / "src" / "policy_atlas" / "model_routes.toml"
 # The longest Fargate allows: the app's shutdown (traces flushed, runs stopped
 # at a step end) needs most of it.
 STOP_TIMEOUT = Duration.seconds(120)
@@ -92,6 +98,33 @@ TRACING_AGENT_MEMORY_MIB = 256
 TRACING_AGENT_CONFIG = {"traces": {"traces_collected": {"otlp": {
     "grpc_endpoint": "127.0.0.1:4317", "http_endpoint": "127.0.0.1:4318",
 }}}}
+
+
+def route_models(route_name: str) -> list[str]:
+    """The Bedrock model ids a route in the backend's route file calls.
+
+    Read from backend/src/policy_atlas/model_routes.toml, the file the app
+    itself reads, so the task roles may call exactly the models the route names:
+    its tiers, its embedding model, its query-generation model and any model a
+    step names.
+
+    Args:
+        route_name: A route name, such as ``bedrock``.
+
+    Returns:
+        The model ids, without repeats, in the order the file gives them.
+    """
+    route = tomllib.loads(ROUTE_FILE.read_text())["routes"][route_name]
+    tiers = route.get("text", {})
+    models = [*tiers.values()]
+    for table in (route.get("embeddings", {}), route.get("search_queries", {})):
+        if table.get("model"):
+            models.append(table["model"])
+    for step in route.get("steps", {}).values():
+        named = step.get("model") if isinstance(step, dict) else step
+        if isinstance(named, str) and named not in tiers:
+            models.append(named)
+    return list(dict.fromkeys(models))
 
 
 class PolicyAtlasStack(Stack):
@@ -284,7 +317,20 @@ class PolicyAtlasStack(Stack):
             # verification.md) — adapting here beats patching a live secret.
             "LANGFUSE_HOST": ecs.Secret.from_secrets_manager(app_secret, field="LANGFUSE_HOST"),
         }
-        if model_route.startswith("bedrock"):
+        # Where the Bedrock key comes from (backend core/bedrock_key.py):
+        # "stored" passes the long-term key a person made from the app secret;
+        # "role" passes no key, and the app makes a short-term key itself from
+        # its task role, which then needs the deployment's Bedrock rights.
+        bedrock_key_source = be_config.get("bedrock_key_source", "stored")
+        if bedrock_key_source not in BEDROCK_KEY_SOURCES:
+            raise ValueError(
+                f"backend.bedrock_key_source must be one of {BEDROCK_KEY_SOURCES} in "
+                f"pa_config.json, got {bedrock_key_source!r}."
+            )
+        key_from_role = bedrock_key_source == "role"
+        if key_from_role and not model_route.startswith("bedrock"):
+            raise ValueError("backend.bedrock_key_source 'role' needs a Bedrock model_route.")
+        if model_route.startswith("bedrock") and not key_from_role:
             app_secrets["AWS_BEARER_TOKEN_BEDROCK"] = ecs.Secret.from_secrets_manager(
                 app_secret, field="AWS_BEARER_TOKEN_BEDROCK"
             )
@@ -405,6 +451,7 @@ class PolicyAtlasStack(Stack):
             "POLICY_ATLAS_INGEST_MODE": ingest_mode,
             "POLICY_ATLAS_INGEST_QUEUE_URL": ingest.queue.queue_url,
             **({"POSTHOG_HOST": posthog_host} if posthog_host else {}),
+            **({"POLICY_ATLAS_BEDROCK_KEY_SOURCE": "role"} if key_from_role else {}),
             "WORKER_MODE": worker_mode,
             # How long a process that holds runs keeps going after it is told
             # to stop, before it stops its runs at a step end.
@@ -520,6 +567,13 @@ class PolicyAtlasStack(Stack):
         for walker_task_def in (be_task_def, worker_task_def):
             uploads_bucket.grant_read_write(walker_task_def.task_role, "tasks/*")
             ingest.queue.grant_send_messages(walker_task_def.task_role)
+            # With the key made from the role, both call Bedrock as the role:
+            # the same rights as the deployment's Bedrock user, no more.
+            if key_from_role:
+                for statement in deployment_model_statements(
+                    self.region, self.account, route_models(model_route),
+                ):
+                    walker_task_def.task_role.add_to_principal_policy(statement)
 
         ops_db_secret = secretsmanager.Secret(
             self,

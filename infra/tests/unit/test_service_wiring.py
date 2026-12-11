@@ -5,6 +5,7 @@ import pytest
 import tomllib
 from pathlib import Path
 
+from infra.policy_atlas_stack import route_models
 from tests.unit.test_synth import (
     ANNOUNCEMENTS_APP_TEMPLATE, BEDROCK_APP_TEMPLATE, EMAIL_SWITCHES_OFF_APP_TEMPLATE,
     OPENAI_APP_TEMPLATE, PROD_APP_TEMPLATE, TEMPLATES, _resources,
@@ -490,6 +491,86 @@ def test_bedrock_route_adds_only_the_bedrock_key_from_the_app_secret():
     reference = json.dumps(secrets["AWS_BEARER_TOKEN_BEDROCK"])
     assert "AWS_BEARER_TOKEN_BEDROCK" in reference
     assert "policy_atlas_v3/app" in reference
+
+
+BEDROCK_ACTIONS = {
+    "bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:CallWithBearerToken",
+}
+
+
+def _role_statements(template: dict, family: str) -> list[dict]:
+    """Every policy statement on the task role of ``family``."""
+    role = _task_definition(family, template)["TaskRoleArn"]["Fn::GetAtt"][0]
+    return [
+        statement
+        for _, policy in _resources(template, "AWS::IAM::Policy")
+        if {"Ref": role} in policy["Properties"]["Roles"]
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+
+
+def _bedrock_statements(template: dict, family: str) -> list[dict]:
+    return [
+        statement
+        for statement in _role_statements(template, family)
+        if any(str(action).startswith("bedrock") for action in (
+            [statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"]
+        ))
+    ]
+
+
+def _assert_key_from_role(template: dict) -> None:
+    """The API and worker make their Bedrock key from the task role, with the route's rights only."""
+    models = route_models("bedrock")
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        container = _container(_task_definition(family, template))
+        environment = {item["Name"]: item["Value"] for item in container["Environment"]}
+        assert environment["POLICY_ATLAS_BEDROCK_KEY_SOURCE"] == "role"
+        assert "AWS_BEARER_TOKEN_BEDROCK" not in _secret_map(container)
+
+        statements = _bedrock_statements(template, family)
+        actions = {
+            action
+            for statement in statements
+            for action in ([statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"])
+        }
+        assert actions == BEDROCK_ACTIONS
+        rendered = json.dumps(statements)
+        for model in models:
+            assert f"inference-profile/{model}" in rendered
+        for statement in statements:
+            if statement["Action"] == "bedrock:CallWithBearerToken":
+                continue  # this action takes no resource but "*"
+            assert "*" not in json.dumps(statement["Resource"]).replace("arn:aws:bedrock:*::", "")
+        (through_profiles,) = [s for s in statements if "Condition" in s]
+        assert "bedrock:InferenceProfileArn" in through_profiles["Condition"]["StringEquals"]
+    ops = _container(_task_definition("policy-atlas-v3-ops", template))
+    assert "POLICY_ATLAS_BEDROCK_KEY_SOURCE" not in {item["Name"] for item in ops["Environment"]}
+    assert not _bedrock_statements(template, "policy-atlas-v3-ops")
+
+
+def test_staging_makes_its_bedrock_key_from_the_task_role():
+    _assert_key_from_role(TEMPLATES["app"])
+
+
+def test_production_makes_its_bedrock_key_from_the_task_role():
+    _assert_key_from_role(PROD_APP_TEMPLATE)
+
+
+def test_an_environment_that_names_no_key_source_keeps_the_stored_key():
+    """No bedrock_key_source: the stored key from the app secret, no setting, no Bedrock rights."""
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        container = _container(_task_definition(family, BEDROCK_APP_TEMPLATE))
+        assert "POLICY_ATLAS_BEDROCK_KEY_SOURCE" not in {item["Name"] for item in container["Environment"]}
+        reference = json.dumps(_secret_map(container)["AWS_BEARER_TOKEN_BEDROCK"])
+        assert "AWS_BEARER_TOKEN_BEDROCK" in reference and "policy_atlas_v3/app" in reference
+        assert not _bedrock_statements(BEDROCK_APP_TEMPLATE, family)
+
+
+def test_task_role_models_are_the_staging_deployment_users_models():
+    """The task roles and staging's deployment user may call the same models."""
+    staging = json.loads((REPO_ROOT / "infra/pa_config.json").read_text())["staging"]
+    assert sorted(route_models("bedrock")) == sorted(staging["bedrock_identities"]["deployment_models"])
 
 
 def test_posthog_reaches_the_api_only_where_the_config_names_its_host():

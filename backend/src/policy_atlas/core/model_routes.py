@@ -32,13 +32,16 @@ from typing import Any
 
 import structlog
 
+from policy_atlas.core import bedrock_key
+
 log = structlog.get_logger()
 
 ROUTE_FILE = Path(__file__).resolve().parent.parent / "model_routes.toml"
 DEFAULT_ROUTE = "openai-direct"
 EMBEDDING_BACKENDS = ("openai", "cohere")
 SEARCH_QUERIES_BACKENDS = ("openai", "claude")
-API_KEY_ENVS = ("OPENAI_API_KEY", "AWS_BEARER_TOKEN_BEDROCK")
+BEDROCK_KEY_ENV = "AWS_BEARER_TOKEN_BEDROCK"
+API_KEY_ENVS = ("OPENAI_API_KEY", BEDROCK_KEY_ENV)
 #: The ``reasoning_effort`` values the providers accept. ``none`` means the model
 #: answers without thinking first; Sol-class models refuse it.
 REASONING_EFFORTS = ("none", "low", "medium", "high", "xhigh")
@@ -525,10 +528,36 @@ def route() -> Route:
     )
 
 
+def key_from_role() -> bool:
+    """Whether this process makes its Bedrock key from its AWS role.
+
+    True when ``POLICY_ATLAS_BEDROCK_KEY_SOURCE=role``
+    (:mod:`policy_atlas.core.bedrock_key`); the stored key variable is then not read.
+
+    Raises:
+        RuntimeError: If the variable holds an unknown value, or says ``role``
+            on a route that does not call Bedrock.
+    """
+    if bedrock_key.key_source() != "role":
+        return False
+    if route().api_key_env != BEDROCK_KEY_ENV:
+        raise RuntimeError(
+            f"{bedrock_key.KEY_SOURCE_ENV}=role needs a Bedrock route, not {route().name!r}"
+        )
+    return True
+
+
 def live_api_key() -> str | None:
     """The API key for the selected route, or ``None`` when it is not set.
 
     Reads the variable the route names (``api_key_env``), so a Bedrock route
-    never picks up the OpenAI key by accident and the two can coexist.
+    never picks up the OpenAI key by accident and the two can coexist. When the
+    key comes from the role (:func:`key_from_role`), it is the current short-term key.
+
+    Raises:
+        policy_atlas.core.bedrock_key.BedrockKeyError: If the key comes from the
+            role and none could be made.
     """
+    if key_from_role():
+        return bedrock_key.role_key_provider().current()
     return os.environ.get(route().api_key_env)

@@ -24,6 +24,41 @@ def _foundation_model_id(inference_profile_id: str) -> str:
     return rest if prefix in ("global", "eu", "us", "apac") else inference_profile_id
 
 
+def deployment_model_statements(region: str, account: str, models: list[str]) -> list[iam.PolicyStatement]:
+    """The rights to call the deployment's route models through a Bedrock API key.
+
+    The deployment calls only its route's models, through their inference
+    profiles in this Region; the profiles may route the call to the model in
+    other Regions. Shared by the deployment user here and, where the app makes
+    its own short-term key, by the app's task roles (policy_atlas_stack.py).
+
+    Args:
+        region: The stack's Region.
+        account: The stack's account.
+        models: The inference profile ids of the deployment's model route.
+
+    Returns:
+        The policy statements: invoke through the profiles, invoke the foundation
+        models only through those profiles, and use a Bedrock API key.
+    """
+    profiles = [f"arn:aws:bedrock:{region}:{account}:inference-profile/{model}" for model in models]
+    foundation_models = sorted({_foundation_model_id(model) for model in models})
+    return [
+        iam.PolicyStatement(actions=INVOKE_ACTIONS, resources=profiles),
+        iam.PolicyStatement(
+            actions=INVOKE_ACTIONS,
+            resources=[
+                arn
+                for model in foundation_models
+                for arn in (f"arn:aws:bedrock:*::foundation-model/{model}",
+                            f"arn:aws:bedrock:::foundation-model/{model}")
+            ],
+            conditions={"StringEquals": {"bedrock:InferenceProfileArn": profiles}},
+        ),
+        iam.PolicyStatement(actions=[BEARER_TOKEN_ACTION], resources=["*"]),
+    ]
+
+
 class BedrockIdentitiesStack(Stack):
     """One deployment user, one user for each developer and one for evaluations."""
 
@@ -43,28 +78,9 @@ class BedrockIdentitiesStack(Stack):
         """
         super().__init__(scope, id, **kwargs)
 
-        # The deployment calls only its route's models, through their
-        # inference profiles in this Region; the profiles may route the
-        # call to the model in other Regions.
-        profiles = [
-            f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{model}"
-            for model in identities_config["deployment_models"]
-        ]
-        models = sorted({_foundation_model_id(model) for model in identities_config["deployment_models"]})
-        deployment_statements = [
-            iam.PolicyStatement(actions=INVOKE_ACTIONS, resources=profiles),
-            iam.PolicyStatement(
-                actions=INVOKE_ACTIONS,
-                resources=[
-                    arn
-                    for model in models
-                    for arn in (f"arn:aws:bedrock:*::foundation-model/{model}",
-                                f"arn:aws:bedrock:::foundation-model/{model}")
-                ],
-                conditions={"StringEquals": {"bedrock:InferenceProfileArn": profiles}},
-            ),
-            iam.PolicyStatement(actions=[BEARER_TOKEN_ACTION], resources=["*"]),
-        ]
+        deployment_statements = deployment_model_statements(
+            self.region, self.account, identities_config["deployment_models"]
+        )
         # Developers and evaluations may call any Bedrock model, and nothing else.
         any_model_statements = [
             iam.PolicyStatement(actions=INVOKE_ACTIONS, resources=["arn:aws:bedrock:*"]),
