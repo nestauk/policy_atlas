@@ -500,7 +500,15 @@ def _problem_report(conn: Connection, body: ProblemReportIn, user_id: str) -> _P
         accessible_task(conn, task_id=body.task_id, user_id=user_id, include_archived=True)
         run_id = _latest_run_id(conn, body.task_id)
     where = body.model_dump(
-        include={"problem_kind", "page", "step_reached", "step_status"}, exclude_none=True
+        include={
+            "problem_kind",
+            "page",
+            "step_reached",
+            "step_status",
+            "end_reason",
+            "stop_requested",
+        },
+        exclude_defaults=True,
     )
     payload = {
         **where,
@@ -557,7 +565,18 @@ def email_problem_report(
         "Report": str(feedback_event_id),
         "Reported by": reporter,
         "Page": body.page,
-        "Step reached": " · ".join(filter(None, (body.step_reached, body.step_status))) or "None",
+        "Step reached": " · ".join(
+            filter(
+                None,
+                (
+                    body.step_reached,
+                    body.step_status,
+                    body.end_reason,
+                    "stop requested" if body.stop_requested else None,
+                ),
+            )
+        )
+        or "None",
         "Run": str(run_id) if run_id is not None else "No run",
         "Version": pa_version or "unknown",
         "Browser": body.client.browser,

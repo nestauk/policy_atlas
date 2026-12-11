@@ -16,6 +16,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from policy_atlas.api.contract.runs import RunEndReason
+
 #: Upper bounds keep a POST from accepting arbitrarily large strings.
 FEEDBACK_NOTE_MAX = 2000
 FEEDBACK_DESCRIPTION_MAX = 5000
@@ -130,6 +132,12 @@ class ProblemReportIn(BaseModel):
     page: str = Field(max_length=FEEDBACK_SHORT_TEXT_MAX, description="The page path.")
     step_reached: str | None = Field(default=None, max_length=FEEDBACK_SHORT_TEXT_MAX)
     step_status: str | None = Field(default=None, max_length=FEEDBACK_SHORT_TEXT_MAX)
+    end_reason: RunEndReason | None = Field(
+        default=None, description="Why the run ended, as the run read names it."
+    )
+    stop_requested: bool = Field(
+        default=False, description="Whether a person asked the run to stop."
+    )
     query_text: str | None = Field(
         default=None,
         max_length=FEEDBACK_DESCRIPTION_MAX,

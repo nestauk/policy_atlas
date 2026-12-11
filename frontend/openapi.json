@@ -8931,6 +8931,22 @@
             "title": "Email Copy",
             "type": "boolean"
           },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cancelled",
+                  "resumes_exhausted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the run ended, as the run read names it.",
+            "title": "End Reason"
+          },
           "kind": {
             "const": "problem_report",
             "title": "Kind",
@@ -8988,6 +9004,12 @@
               }
             ],
             "title": "Step Status"
+          },
+          "stop_requested": {
+            "default": false,
+            "description": "Whether a person asked the run to stop.",
+            "title": "Stop Requested",
+            "type": "boolean"
           },
           "surface": {
             "const": "app_header",
