@@ -104,20 +104,6 @@ def item_writes(
     return write_item
 
 
-def as_step_io(
-    target: Connection | StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID
-) -> StepIO:
-    """A converted step's first argument as a :class:`StepIO`.
-
-    A caller that still hands a step one connection (a test, another
-    capability's step calling this one on its own transaction) gets a
-    ``StepIO`` over that connection: everything lands on it, as before.
-    """
-    if isinstance(target, StepIO):
-        return target
-    return StepIO.over_connection(target, task_id=task_id, run_id=run_id)
-
-
 def slot_runs(
     *, capability_run_id: uuid.UUID | None, component: str | None, slot: int | None
 ) -> Select[Any]:
