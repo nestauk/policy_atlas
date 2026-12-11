@@ -22,7 +22,7 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api import run_io
 from policy_atlas.api.run_queue import execute_claim
 from policy_atlas.core.schema import capability_run, event_log, runs, worker
-from policy_atlas.runtime import fencing, option_search
+from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime import runner as runner_module
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.helpers import delete_task_data
@@ -330,3 +330,95 @@ def test_a_worker_drains_when_a_newer_release_runs_and_takes_runs_again_after_a_
         old.stop()
         with engine.begin() as conn:
             conn.execute(worker.delete().where(worker.c.worker_id == newer))
+
+
+def _until(holds: Any, deadline: float, why: str) -> None:
+    while not holds():
+        assert time.monotonic() < deadline, why
+        time.sleep(0.02)
+
+
+@pytest.mark.usefixtures("quiet_queue")
+def test_a_stop_while_a_walk_waits_in_its_join_hands_the_run_back_before_the_children_end(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID]
+) -> None:
+    """The longlist waits in its join while one option search is held inside a step."""
+    clean_task = _longlist(engine)
+    cleanup.append(clean_task)
+    with monkeypatch.context() as patched:
+        drive(engine, clean_task, _runner_backends(), patched)
+    expected_rows = _rows(engine, clean_task)
+    expected_walks = walk_statuses(engine, clean_task)
+
+    task_id = _longlist(engine)
+    cleanup.append(task_id)
+    deadline = time.monotonic() + 300
+    held_child: list[uuid.UUID] = []
+    child_in_step, release_child, in_join = threading.Event(), threading.Event(), threading.Event()
+    harness, join_look = runner_module.run_harness, stops.join_look
+
+    def run_harness(*args: Any, **kwargs: Any) -> Any:
+        walk_id = args[0].capability_run_id
+        if kwargs["config"].component == "acquire" and not held_child:
+            with engine.connect() as conn:
+                parent = conn.execute(
+                    select(capability_run.c.parent_capability_run_id).where(
+                        capability_run.c.capability_run_id == walk_id
+                    )
+                ).scalar_one()
+            if parent is not None:
+                held_child.append(walk_id)
+                child_in_step.set()
+                assert release_child.wait(timeout=120)
+        return harness(*args, **kwargs)
+
+    def look(*args: Any, **kwargs: Any) -> Any:
+        if child_in_step.is_set():
+            in_join.set()
+        return join_look(*args, **kwargs)
+
+    def root() -> Any:
+        with engine.connect() as conn:
+            return conn.execute(
+                select(capability_run.c.status, capability_run.c.stop_reason).where(
+                    capability_run.c.task_id == task_id,
+                    capability_run.c.parent_capability_run_id.is_(None),
+                )
+            ).one()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(run_io, "ParkIO", runner_module.NullIO)
+        patched.setattr(runner_module, "run_harness", run_harness)
+        patched.setattr(stops, "join_look", look)
+        first = _worker(engine)
+        children = _children_of(first, patched)
+        assert first.scan()
+        assert in_join.wait(timeout=120), "the walk never waited in its join"
+        stopped = threading.Event()
+        threading.Thread(
+            target=lambda: (first.shutdown(step_end_s=120.0), stopped.set()), daemon=True
+        ).start()
+        try:
+            _until(lambda: root().status == "queued", deadline, "the run was not handed back")
+            # Handed back at the join's next look: the held child is still inside its step.
+            assert tuple(root()) == ("queued", "deploy")
+            with engine.connect() as conn:
+                child_status = conn.execute(
+                    select(capability_run.c.status).where(
+                        capability_run.c.capability_run_id == held_child[0]
+                    )
+                ).scalar_one()
+            assert child_status == "running" and not release_child.is_set()
+        finally:
+            release_child.set()
+        assert stopped.wait(timeout=120), "the stop did not end"
+        _until(lambda: not children["n"], deadline, "a child of the stopped worker still runs")
+
+        second = _worker(engine)
+        try:
+            _run_to_end(second, deadline)
+        finally:
+            second.stop()
+
+    assert walk_statuses(engine, task_id) == expected_walks
+    assert _rows(engine, task_id) == expected_rows
