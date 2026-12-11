@@ -72,6 +72,10 @@ Metric = Literal[
     "TimeToFirstEventSeconds",
 ]
 
+#: Every dimension a metric line may carry. A user, task, run or worker id is
+#: never one: each id value would make a metric of its own.
+DIMENSIONS = frozenset({"Environment", "Provider", "Step", "Tier", "Capability", "Outcome"})
+
 #: Who answered the call.
 Provider = Literal["model", "embedding", "overton", "openalex", "crossref"]
 #: How a call or attempt ended (``ok`` to ``timeout``), or a run's end status.
@@ -95,6 +99,8 @@ def enabled() -> bool:
 
 def _emit(name: Metric, value: float, unit: str, dimensions: dict[str, str | None]) -> None:
     """Print one EMF line for one value, when ``METRICS_NAMESPACE`` is set."""
+    if not dimensions.keys() <= DIMENSIONS:
+        raise ValueError(f"not a metric dimension: {sorted(dimensions.keys() - DIMENSIONS)}")
     if not enabled():
         return
     namespace = os.environ["METRICS_NAMESPACE"]

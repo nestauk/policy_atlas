@@ -88,10 +88,15 @@ def test_without_a_namespace_nothing_is_written(
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.usefixtures("emf_on")
-def test_a_queued_stub_run_publishes_every_run_metric(
+def _one_stub_run(
     engine: Engine, capsys: pytest.CaptureFixture[str]
-) -> None:
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Queue one stub run, let a worker run it, publish the load.
+
+    Returns:
+        The metric lines written, and the ids of the run, its task, scope, plan,
+        worker and starter.
+    """
     with engine.begin() as conn:
         conn.execute(
             update(capability_run)
@@ -122,24 +127,48 @@ def test_a_queued_stub_run_publishes_every_run_metric(
             )
         run_queued(walker, task_id)
         publish_load(engine, lease_s=60.0)
-
-        lines = _lines(capsys.readouterr().out)
-        published = {next(iter(_directive(line)["Metrics"]))["Name"]: line for line in lines}
-        assert published["RunsFinished"]["Outcome"] == "succeeded", run_id
-        assert published["QueueWaitSeconds"]["QueueWaitSeconds"] >= 0
-        assert (
-            published["TimeToFirstEventSeconds"]["TimeToFirstEventSeconds"]
-            >= published["QueueWaitSeconds"]["QueueWaitSeconds"]
-        )
-        assert published["RunsStarted"]["Capability"] == "evidence_search"
-        assert published["RunsWaiting"]["RunsWaiting"] == 0
-        assert published["RunsRunning"]["RunsRunning"] == 0
-        assert published["RunsPerLiveWorker"]["RunsPerLiveWorker"] == 0
-        assert [line["Outcome"] for line in lines if "RunsFinished" in line] == ["succeeded"]
+        ids = [str(x) for x in (run_id, task_id, scope_id, plan_id, walker.worker_id)]
+        return _lines(capsys.readouterr().out), [*ids, "user-1"]
     finally:
         walker.stop()
         with engine.begin() as conn:
             delete_task_data(conn, task_id)
+
+
+@pytest.mark.usefixtures("emf_on")
+def test_a_queued_stub_run_publishes_every_run_metric(
+    engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines, _ids = _one_stub_run(engine, capsys)
+    published = {next(iter(_directive(line)["Metrics"]))["Name"]: line for line in lines}
+    assert published["RunsFinished"]["Outcome"] == "succeeded"
+    assert published["QueueWaitSeconds"]["QueueWaitSeconds"] >= 0
+    assert (
+        published["TimeToFirstEventSeconds"]["TimeToFirstEventSeconds"]
+        >= published["QueueWaitSeconds"]["QueueWaitSeconds"]
+    )
+    assert published["RunsStarted"]["Capability"] == "evidence_search"
+    assert published["RunsWaiting"]["RunsWaiting"] == 0
+    assert published["RunsRunning"]["RunsRunning"] == 0
+    assert published["RunsPerLiveWorker"]["RunsPerLiveWorker"] == 0
+    assert [line["Outcome"] for line in lines if "RunsFinished" in line] == ["succeeded"]
+
+
+@pytest.mark.usefixtures("emf_on")
+def test_no_metric_of_a_stub_run_carries_an_id_as_a_dimension(
+    engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines, ids = _one_stub_run(engine, capsys)
+    assert lines
+    for line in lines:
+        names = set(_directive(line)["Dimensions"][0])
+        assert names <= metrics.DIMENSIONS, names
+        assert not {str(line[name]) for name in names} & set(ids), line
+
+
+def test_a_dimension_outside_the_declared_ones_is_refused() -> None:
+    with pytest.raises(ValueError, match="RunId"):
+        metrics._emit("RunsStarted", 1.0, "Count", {"RunId": "a-run"})
 
 
 @pytest.mark.usefixtures("emf_on")
