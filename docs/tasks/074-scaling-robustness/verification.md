@@ -213,8 +213,9 @@ Ruled by the owner, 11 December (third round): item 4, staging calls Bedrock by 
 
 Item 3 closed after the investigation the owner asked for (a `deep-reasoner`, read-only, laptop plans): nothing obvious, and the query is fine at this size. On the current schema the link-label join reads about 700 buffers for 50 documents and 2,800 for 400, in 0.5 to 2 ms, once for each request (12 call sites, none in a loop). The 8,275 of the Phase 0 note came from a plan the planner no longer picks with this task's indexes; forced, that plan costs about 32 ms for 400 documents. The one flaw is a row estimate (1 where there are 50), which no cheap change fixes. No change made; watch the statement's time on staging. Notes: `research/link-label-join.md`.
 
-Still waiting for the owner: items 5, 8, 10, 14, 27; the task filter of item 2
-(`child_acquired_total`).
+Item 2 ruled "build now" by the owner (11 December) and built by the lead: `child_acquired_total` takes the task's id and filters the event log by it (no schema change; the file's 31 tests, lint and the type check pass). Its plan was not measured again.
+
+Still waiting for the owner: items 5, 8, 10, 14, 27.
 
 ## What the browser now needs from the server (Phase 8 builds it)
 

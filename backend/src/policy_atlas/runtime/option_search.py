@@ -685,11 +685,15 @@ def child_walks(
     }
 
 
-def child_acquired_total(conn: Connection, *, child_ids: list[uuid.UUID]) -> int:
+def child_acquired_total(
+    conn: Connection, *, task_id: uuid.UUID, child_ids: list[uuid.UUID]
+) -> int:
     """Return sources acquired by a set of child capability runs.
 
     Args:
         conn: Open connection.
+        task_id: The task the children belong to. It narrows the read to that task's
+            events, so the database does not scan every task's event log.
         child_ids: Child capability-run ids.
 
     Returns:
@@ -705,6 +709,7 @@ def child_acquired_total(conn: Connection, *, child_ids: list[uuid.UUID]) -> int
             )
         )
         .select_from(event_log.join(runs, runs.c.run_id == event_log.c.run_id))
+        .where(event_log.c.task_id == task_id)
         .where(event_log.c.event_type == "component.completed")
         .where(event_log.c.payload["component"].astext == "acquire")
         .where(runs.c.capability_run_id.in_(child_ids))
@@ -1190,7 +1195,7 @@ def _publish_progress_on(
 ) -> tuple[dict[uuid.UUID, str], int]:
     """:func:`_publish_progress` on an open connection."""
     statuses = child_walks(conn, task_id=task_id, parent_id=parent_id)
-    sources = child_acquired_total(conn, child_ids=child_ids)
+    sources = child_acquired_total(conn, task_id=task_id, child_ids=child_ids)
     finished = sum(1 for child in child_ids if statuses.get(child) in run_status.WITH_RESULT)
     unit = "searches"
     if stage == OPTION_SEARCHES_STAGE:
