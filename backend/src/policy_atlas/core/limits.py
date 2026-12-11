@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from policy_atlas.core import metrics
+from policy_atlas.core.model_routes import route
 
 #: The model tiers a call is limited by: the route file's text tiers, and embeddings.
 Tier = Literal["fast", "standard", "frontier", "embed"]
@@ -32,9 +33,15 @@ TIERS: tuple[Tier, ...] = ("fast", "standard", "frontier", "embed")
 
 #: The widest single fan-out of each tier (the most calls one step sends at
 #: once). A process's share of a tier's limit is never below it, so one run
-#: alone runs as wide as its own code asks.
-# shortcut: kept by hand from the fan-out widths; upgrade to a registry if widths drift.
-WIDEST_CALL_SITE: dict[Tier, int] = {"fast": 48, "standard": 16, "frontier": 16, "embed": 8}
+#: alone runs as wide as its own code asks. The embedding figure is the route's
+#: embedding pool width; a test checks the text figures against the fan-outs.
+# shortcut: text figures kept by hand from the fan-out widths; upgrade to a registry if they drift.
+WIDEST_CALL_SITE: dict[Tier, int] = {
+    "fast": 48,
+    "standard": 16,
+    "frontier": 16,
+    "embed": route().embeddings.pool_cap,
+}
 
 
 def _default_ingest_slots() -> int:
