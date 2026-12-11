@@ -16,6 +16,7 @@ import type {
   Person,
   RecipientPreview,
   Requests,
+  SelfSignup,
 } from "../api";
 import { inheritedFeature, noFeatures } from "../api";
 import {
@@ -30,6 +31,7 @@ import {
   peopleFixtures,
   requestFixtures,
   RESUBSCRIBER,
+  selfSignupFixtures,
   SPRING,
   TOMAS,
   type ExamplePerson,
@@ -74,6 +76,8 @@ interface OpsMockState {
   /** The 404 trigger for a save: the next save finds the draft deleted by someone else. `?mock=draft-gone-on-save`. */
   draftGoneOnNextSave: boolean;
   inviteLinks: InviteLink[];
+  /** The Self-signup page: the switch and the listed domains. */
+  selfSignup: SelfSignup;
   /** Answer before the in-memory routes; return undefined to fall through. */
   override?: (method: string, path: string, body: unknown) => Response | undefined;
   /** Every write the pages sent, in order. */
@@ -94,6 +98,7 @@ export const opsMock: OpsMockState = {
   draftGoneOnNextSend: false,
   draftGoneOnNextSave: false,
   inviteLinks: [],
+  selfSignup: selfSignupFixtures(),
   writes: [],
 };
 
@@ -112,6 +117,7 @@ export function resetOpsMock() {
   opsMock.draftGoneOnNextSend = false;
   opsMock.draftGoneOnNextSave = false;
   opsMock.inviteLinks = inviteLinkFixtures();
+  opsMock.selfSignup = selfSignupFixtures();
   opsMock.override = undefined;
   opsMock.writes = [];
 }
@@ -849,6 +855,41 @@ function route(method: string, path: string, body: Record<string, unknown>, quer
     return json({ person: { ...created, feature_access: accessOf(created) }, invitation_sent: true }, 201);
   }
   if (method === "POST" && path === "/api/v1/ops/people/import-check") return json(checkPeopleFile(String(body.csv)));
+
+  if (path === "/api/v1/ops/self-signup") {
+    if (method === "POST") opsMock.selfSignup.enabled = Boolean(body.enabled);
+    return json(opsMock.selfSignup);
+  }
+  if (method === "POST" && path === "/api/v1/ops/self-signup/domains") {
+    const domain = String(body.domain).toLowerCase();
+    const org = orgRef(String(body.org_id));
+    if (org === undefined) return apiError(404, "not_found", "resource not found");
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) {
+      return apiError(409, "ops_refused", "domain must be a name such as nesta.org.uk, with no spaces and no @");
+    }
+    if (opsMock.selfSignup.domains.some((entry) => entry.domain === domain)) {
+      return apiError(409, "ops_refused", `domain ${domain} already belongs to an organisation`);
+    }
+    // As the server: a new domain starts off.
+    opsMock.selfSignup.domains.push({ domain, organisation: org, enabled: false, waiting: 0 });
+    opsMock.selfSignup.domains.sort((a, b) => a.domain.localeCompare(b.domain));
+    opsMock.organisations.find((entry) => entry.org_id === org.org_id)?.domains.push(domain);
+    return json(opsMock.selfSignup, 201);
+  }
+  const signupDomainPath = /^\/api\/v1\/ops\/self-signup\/domains\/([^/]+)$/.exec(path);
+  if (signupDomainPath !== null && (method === "POST" || method === "DELETE")) {
+    const name = decodeURIComponent(signupDomainPath[1]);
+    const listed = opsMock.selfSignup.domains.find((entry) => entry.domain === name);
+    if (listed === undefined) return apiError(404, "not_found", "resource not found");
+    if (method === "POST") {
+      listed.enabled = Boolean(body.enabled);
+    } else {
+      opsMock.selfSignup.domains = opsMock.selfSignup.domains.filter((entry) => entry !== listed);
+      const org = opsMock.organisations.find((entry) => entry.org_id === listed.organisation.org_id);
+      if (org !== undefined) org.domains = org.domains.filter((entry) => entry !== name);
+    }
+    return json(opsMock.selfSignup);
+  }
 
   if (method === "GET" && path === "/api/v1/ops/invite-links") {
     return json(opsMock.inviteLinks.map((link) => ({ ...link, state: linkState(link) })));

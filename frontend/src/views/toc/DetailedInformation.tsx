@@ -14,6 +14,7 @@ import { Tooltip } from "../../ui/radix/Tooltip";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
 import { CITATION_MARKER_CLASS, LiveDraft, LiveSubhead, PlaceholderLines, ReferencesSection } from "../ArtefactView";
 import { ReferencesMissingPaper } from "../feedback/MissingPaper";
+import { OutputRating, type TocSectionKey } from "../feedback/OutputRating";
 import { FullReportExpandAllButton, FullReportExpandProvider, SectionDisclosure, type OutlineSection } from "../ArtefactOutline";
 import type { SidebarEntry } from "../ArtefactOutline";
 import { ContentsBeside } from "../reportPage";
@@ -319,6 +320,28 @@ export function liveSections(parts: ReadonlyMap<TocPartKey, LiveSection>): Sideb
 }
 
 /**
+ * The text that Copy puts on the clipboard for one section of the report:
+ * its words with their "[n]" reference numbers, then each source that a
+ * number names.
+ *
+ * Args:
+ *   parts: The section's paragraphs, in order. An empty one is left out.
+ *   sources: The report's numbered sources.
+ *
+ * Returns:
+ *   The text. A section that cites nothing gives its words alone.
+ */
+export function tocSectionCopyText(parts: ReadonlyArray<string | null | undefined>, sources: Report["sources"]): string {
+  const text = parts.filter((part) => part != null && part !== "").join("\n\n");
+  const cited = new Set([...text.matchAll(/\[(\d+)\]/g)].map((match) => Number(match[1])));
+  const list = sources
+    .filter((source) => cited.has(source.n))
+    .map((source) => `[${source.n}] ${source.citation}${source.url != null ? ` [${source.url}]` : ""}`);
+  if (list.length === 0) return scrub(text);
+  return scrub(`${text}\n\n${list.length === 1 ? "Source:" : "Sources:"}\n${list.join("\n")}`);
+}
+
+/**
  * The committed report under the canvas, in the shared report page's
  * sections: each section a disclosure with its `h2`, folding
  * with the page's expand state; the content and its order as they were
@@ -362,9 +385,24 @@ export function ReportBody({
   const older = report.verdict_reason == null;
   const supporting = report.supporting_activities ?? [];
   const expansions = report.expansions ?? [];
-  const section = (id: string, title: string, children: ReactNode) => (
+  // In-app feedback: each section has the action row (Copy and the thumbs).
+  // `copy` is the section's words for Copy. A report with no version (none
+  // from the API) has no row.
+  const section = (id: string, title: string, children: ReactNode, key: TocSectionKey, copy: ReadonlyArray<string | null | undefined>) => (
     <SectionDisclosure key={id} id={id} section={outline(title)} collapsible defaultOpen={false} arrivingClass={arriving}>
-      <div className={arriving}>{children}</div>
+      {/* `group`: the action row shows on hover or focus of the section. */}
+      <div className={cn("group", arriving)}>
+        {children}
+        <OutputRating
+          taskId={taskId}
+          type="toc_section"
+          id={report.version != null ? taskId : undefined}
+          storedId={`${taskId}:${key}:${report.version}`}
+          sectionKey={key}
+          copyText={tocSectionCopyText(copy, report.sources)}
+          className="mt-2"
+        />
+      </div>
     </SectionDisclosure>
   );
   return (
@@ -409,6 +447,19 @@ export function ReportBody({
             </p>
           )}
         </>,
+        "summary",
+        [
+          summary.question != null && summary.question !== ""
+            ? [summary.context, summary.question].filter((part) => part !== "").join(" ")
+            : [summary.context, `Goal: ${summary.goal.replace(/\.?$/, ".")}`].filter((part) => part !== "").join("\n\n"),
+          summary.if_then_because,
+          report.verdict_reason != null && report.verdict_reason !== ""
+            ? `Verdict: ${report.verdict != null ? `${report.verdict.label.replace(/\.?$/, ".")} ` : ""}${report.verdict_reason}`
+            : null,
+          older && report.whole_programme != null && report.whole_programme !== ""
+            ? `Evaluations of the whole programme. ${report.whole_programme}`
+            : null,
+        ],
       )}
       {section(
         SECTION_ID.pathways,
@@ -441,8 +492,13 @@ export function ReportBody({
             </div>
           ))}
         </>,
+        "pathways",
+        report.pathways.map(
+          (pathway) =>
+            `${pathway.title.replace(/[.:]?$/, "")}${pathway.strength != null ? ` (${pathway.strength})` : ""}\n${pathway.paragraph}`,
+        ),
       )}
-      {fail !== "" && section(SECTION_ID.how_it_could_fail, "How it could fail", <p className={P}>{rich(fail)}</p>)}
+      {fail !== "" && section(SECTION_ID.how_it_could_fail, "How it could fail", <p className={P}>{rich(fail)}</p>, "how_it_could_fail", [fail])}
       {report.tests.length > 0 &&
         section(
           SECTION_ID.tests,
@@ -461,6 +517,15 @@ export function ReportBody({
               </li>
             ))}
           </ol>,
+          "tests",
+          [
+            report.tests
+              .map(
+                (test, index) =>
+                  `${index + 1}. ${test.link} ${test.sentence ?? `${test.question ?? ""} Measure ${(test.indicator ?? "").replace(/\.?$/, ";")} test ${test.test_and_learn ?? ""}`}`,
+              )
+              .join("\n"),
+          ],
         )}
       {expansions.length > 0 &&
         section(
@@ -486,12 +551,20 @@ export function ReportBody({
               })}
             />
           </>,
+          "found_routes",
+          [
+            expansions
+              .map((route) => `- ${route.label.replace(/\.?$/, ".")}${route.kind === "failure" ? " (a way it could go wrong)" : ""} ${route.sentence}`)
+              .join("\n"),
+          ],
         )}
       {supporting.length > 0 &&
         section(
           SECTION_ID.supporting_activities,
           "Supporting activities",
           <BulletList className={`mt-2 max-w-[44em] ${REPORT_BODY_CLASS}`} items={supporting.map((text) => rich(text))} />,
+          "supporting_activities",
+          [supporting.map((text) => `- ${text}`).join("\n")],
         )}
       </ContentsBeside>
       {section(
@@ -503,6 +576,15 @@ export function ReportBody({
           </p>
           <AssumptionsTable rows={report.assumptions} rich={rich} />
         </>,
+        "assumptions",
+        [
+          report.assumptions
+            .map(
+              (row) =>
+                `${row.code}: ${row.statement} Evidence: ${row.verdict}. ${row.why} ${row.sources.map((n) => `[${n}]`).join("")}`.trim(),
+            )
+            .join("\n"),
+        ],
       )}
       {report.sources.length > 0 && (
         <ReferencesSection

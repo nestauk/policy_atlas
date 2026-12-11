@@ -16,7 +16,7 @@
  * report section): it shows on hover or focus of its `group` ancestor, and it
  * is glyphs with no words until a thumb is pressed.
  */
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import {
   useFeedback,
@@ -146,7 +146,8 @@ export function ThumbButton({
  *   artefactId: The report that holds the output. A claim only.
  *   target: The output that a rating is about: its type and its id.
  *     `storedId` is the target id of a stored rating, when the server stores
- *     another id than the one it takes.
+ *     another id than the one it takes. `sectionKey` names the section of a
+ *     theory-of-change report, which has no id of its own.
  *   surface: Where the row is.
  *   noun: What the output is, for the names of the buttons ("claim").
  *   copyText: The text that Copy puts on the clipboard.
@@ -174,7 +175,12 @@ export function OutputActions({
 }: {
   taskId: string;
   artefactId?: string;
-  target: { type: RatingBody["target_type"]; id: string; storedId?: string };
+  target: {
+    type: RatingBody["target_type"];
+    id: string;
+    storedId?: string;
+    sectionKey?: NonNullable<RatingBody["section_key"]>;
+  };
   surface: RatingBody["surface"];
   noun: string;
   copyText: string;
@@ -196,6 +202,15 @@ export function OutputActions({
   const rating = record?.payload.rating as Rating | undefined;
 
   const [panelOpen, setPanelOpen] = useState(defaultPanelOpen);
+  // The panel opens under the thumbs, which can be below the fold: bring it
+  // into view when a press opens it. A row that starts with the panel open
+  // is shown by its caller.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (panelOpen && !defaultPanelOpen) {
+      panelRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  }, [panelOpen, defaultPanelOpen]);
   const [note, setNote] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
   // The quiet form has no words until the user has pressed a thumb.
@@ -224,6 +239,7 @@ export function OutputActions({
       ...(artefactId !== undefined && { artefact_id: artefactId }),
       target_type: target.type,
       target_id: target.id,
+      ...(target.sectionKey !== undefined && { section_key: target.sectionKey }),
       rating: value,
       ...(withReasons.length > 0 && { reasons: withReasons as RatingBody["reasons"] }),
       note: withNote,
@@ -294,7 +310,10 @@ export function OutputActions({
         </div>
       </div>
       {panelOpen && (
-        <div className="mt-2 flex flex-col gap-3 border border-line-2 bg-paper p-3">
+        <div
+          ref={panelRef}
+          className="mt-2 flex flex-col gap-3 border border-line-2 bg-paper p-3"
+        >
           {reasons !== undefined && (
             <div role="group" aria-label="What is wrong?" className="flex flex-wrap gap-2">
               {Object.entries(reasons).map(([code, label]) => (

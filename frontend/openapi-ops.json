@@ -2601,7 +2601,7 @@
         "type": "object"
       },
       "SelfSignupOut": {
-        "description": "The self-signup sweep's state, shown above the Requests list (contract C3, C4).\n\nArgs:\n    enabled: Whether the sweep runs on this service.\n    domains: The listed domains.\n    sent_this_hour: Invitations the sweep sent in the last hour.\n    max_per_hour: The hourly cap.",
+        "description": "The self-signup sweep's state, shown above the Requests list (contract C3, C4).\n\nArgs:\n    enabled: Whether the sweep is on.\n    domains: The listed domains that are on.\n    sent_this_hour: Invitations the sweep sent in the last hour.\n    max_per_hour: The hourly cap.",
         "properties": {
           "domains": {
             "items": {
@@ -2630,6 +2630,99 @@
           "max_per_hour"
         ],
         "title": "SelfSignupOut",
+        "type": "object"
+      },
+      "SelfSignupPageOut": {
+        "description": "Answer to ``GET /api/v1/ops/self-signup`` and to each write under it.\n\nArgs:\n    enabled: Whether the sweep is on (the operator's choice, or the\n        configured value until there is one).\n    max_per_hour: The hourly cap on accounts the sweep creates.\n    domains: The listed domains, by name.",
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/SignupDomainOut"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_per_hour": {
+            "title": "Max Per Hour",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "max_per_hour",
+          "domains"
+        ],
+        "title": "SelfSignupPageOut",
+        "type": "object"
+      },
+      "SignupDomainCreate": {
+        "additionalProperties": false,
+        "description": "Body of ``POST /api/v1/ops/self-signup/domains``. The domain starts off.",
+        "properties": {
+          "domain": {
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Domain",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "title": "Org Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "org_id"
+        ],
+        "title": "SignupDomainCreate",
+        "type": "object"
+      },
+      "SignupDomainOut": {
+        "description": "One listed email domain on the Self-signup page.\n\nArgs:\n    domain: The email domain, lower-case.\n    organisation: The organisation its addresses join.\n    enabled: Whether the sweep serves the domain.\n    waiting: Requests from the domain that have no account yet, that no\n        operator rejected and that the sweep did not refuse for good: the\n        people the sweep serves when the domain is on.",
+        "properties": {
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "organisation": {
+            "$ref": "#/components/schemas/OrganisationRef"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "domain",
+          "organisation",
+          "enabled",
+          "waiting"
+        ],
+        "title": "SignupDomainOut",
+        "type": "object"
+      },
+      "SwitchSet": {
+        "additionalProperties": false,
+        "description": "Body that turns the sweep, or one domain, on or off.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SwitchSet",
         "type": "object"
       },
       "ValidationError": {
@@ -4826,6 +4919,229 @@
           }
         ],
         "summary": "Reject Request",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/self-signup": {
+      "get": {
+        "description": "Return the self-signup switch and the listed domains.",
+        "operationId": "get_self_signup_api_v1_ops_self_signup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfSignupPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Self Signup",
+        "tags": [
+          "ops"
+        ]
+      },
+      "post": {
+        "description": "Turn the whole sweep on or off; the choice replaces the configured value.",
+        "operationId": "set_self_signup_api_v1_ops_self_signup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfSignupPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Self Signup",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/self-signup/domains": {
+      "post": {
+        "description": "List a domain for an organisation. It starts off, so no one gets an account yet.",
+        "operationId": "add_signup_domain_api_v1_ops_self_signup_domains_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupDomainCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfSignupPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Signup Domain",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/api/v1/ops/self-signup/domains/{domain}": {
+      "delete": {
+        "description": "Take a domain off the list; the accounts it already made stay.",
+        "operationId": "remove_signup_domain_api_v1_ops_self_signup_domains__domain__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "domain",
+            "required": true,
+            "schema": {
+              "title": "Domain",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfSignupPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Signup Domain",
+        "tags": [
+          "ops"
+        ]
+      },
+      "post": {
+        "description": "Turn one listed domain on or off.",
+        "operationId": "set_signup_domain_api_v1_ops_self_signup_domains__domain__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "domain",
+            "required": true,
+            "schema": {
+              "title": "Domain",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfSignupPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Signup Domain",
         "tags": [
           "ops"
         ]

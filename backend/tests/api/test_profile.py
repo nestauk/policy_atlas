@@ -150,6 +150,32 @@ def test_the_profession_is_optional_and_an_edit_can_remove_it(
         assert client.put(URL, headers=owner, json=ANSWERS).json()["profession"] is None
 
 
+def test_no_profession_is_a_stored_answer(tmp_path: Path, engine: Engine) -> None:
+    """ "No profession" is stored as its own code, not as a missing answer."""
+    del engine
+    with api_client(tmp_path, feedback_elements=ONBOARDING) as (client, owner, _other):
+        saved = client.put(URL, headers=owner, json={**ANSWERS, "profession": "none"})
+
+        assert saved.status_code == 200, saved.text
+        assert client.get(URL, headers=owner).json()["profession"] == "none"
+
+
+def test_the_typed_use_is_stored_only_with_something_else(tmp_path: Path, engine: Engine) -> None:
+    """The typed use belongs to the use ``other``; without that use, or blank, it is null."""
+    del engine
+    with api_client(tmp_path, feedback_elements=ONBOARDING) as (client, owner, _other):
+        typed = {"jobs": ["j3", "other"], "jobs_other": "  Teach a course "}
+        assert client.put(URL, headers=owner, json={**ANSWERS, **typed}).json()[
+            "jobs_other"
+        ] == "Teach a course"
+        assert client.put(
+            URL, headers=owner, json={**ANSWERS, "jobs": ["other"], "jobs_other": " "}
+        ).json()["jobs_other"] is None
+        assert client.put(
+            URL, headers=owner, json={**ANSWERS, "jobs_other": "Teach a course"}
+        ).json()["jobs_other"] is None
+
+
 def test_the_api_and_the_database_accept_the_same_codes() -> None:
     """The contract lists and the CHECK lists are two copies; they must agree."""
     assert get_args(ProfileProfession) == PROFILE_PROFESSIONS

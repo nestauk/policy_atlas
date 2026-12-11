@@ -190,7 +190,7 @@ def test_acquire_table_count(conn: Connection) -> None:
     # token-day and deploy-state tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 79
+    assert len(metadata.tables) == 80
 
 
 def seed_coverage_row(

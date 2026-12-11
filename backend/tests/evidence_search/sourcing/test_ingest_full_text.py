@@ -1353,7 +1353,7 @@ def test_migration_roundtrip_and_checks(conn: Connection) -> None:
     # token-day and deploy-state tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 79
+    assert len(metadata.tables) == 80
     task_id, _ = seed_task_and_run(conn)
     snap_id, tss_id = seed_source(conn, task_id)
 

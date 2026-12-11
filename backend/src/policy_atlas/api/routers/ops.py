@@ -13,7 +13,7 @@ from typing import Annotated, Any
 import structlog
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, or_, select, true
+from sqlalchemy import Text, cast, exists, func, or_, select, true
 from sqlalchemy.engine import Connection, RowMapping
 
 from policy_atlas.api.app import ApiCapacity, ApiConflict
@@ -52,6 +52,10 @@ from policy_atlas.api.contract.ops import (
     RequestOut,
     RequestsOut,
     SelfSignupOut,
+    SelfSignupPageOut,
+    SignupDomainCreate,
+    SignupDomainOut,
+    SwitchSet,
     validate_person_fields,
 )
 from policy_atlas.api.contract.tenancy import OrganisationRef
@@ -902,7 +906,8 @@ def list_requests(
         )
     ).scalars()) if ids else set()
     domains = list(conn.execute(
-        select(organisation_domain.c.domain).order_by(organisation_domain.c.domain)
+        select(organisation_domain.c.domain).where(organisation_domain.c.enabled)
+        .order_by(organisation_domain.c.domain)
     ).scalars())
     sent = int(conn.execute(select(func.count()).select_from(ops_action).where(
         ops_action.c.actor_user_id == "sweep", ops_action.c.action == "invite",
@@ -934,7 +939,7 @@ def list_requests(
         ))
     return RequestsOut(
         items=items,
-        self_signup=SelfSignupOut(enabled=settings.self_signup_enabled, domains=domains,
+        self_signup=SelfSignupOut(enabled=_sweep_on(conn, settings), domains=domains,
                                  sent_this_hour=sent,
                                  max_per_hour=settings.self_signup_max_per_hour),
     )
@@ -1175,3 +1180,129 @@ def revoke_invite_link(
     audit(request, conn, actor=actor.user_id, action="invite_link.revoke",
            target=str(invite_link_id))
     return _invite_links(conn, settings, invite_link_id)[0]
+
+
+def _sweep_on(conn: Connection, settings: Settings) -> bool:
+    """Whether the self-signup sweep is on: the operator's choice, else the configured value."""
+    return commands.self_signup_enabled(conn, default=settings.self_signup_enabled)
+
+
+def _self_signup(conn: Connection, settings: Settings) -> SelfSignupPageOut:
+    """Project the switch and every listed domain with its waiting requests."""
+    request_domain = func.lower(func.split_part(waitlist_entry.c.email, "@", 2))
+    # A request the sweep refused for good waits for an operator, not for the sweep.
+    refused = exists().where(
+        ops_action.c.actor_user_id == "sweep", ops_action.c.action == "invite",
+        ops_action.c.outcome.in_(TERMINAL_OUTCOMES),
+        ops_action.c.target == cast(waitlist_entry.c.entry_id, Text),
+    )
+    waiting = {
+        domain: count
+        for domain, count in conn.execute(
+            select(request_domain, func.count())
+            .where(
+                waitlist_entry.c.account_created_at.is_(None),
+                waitlist_entry.c.rejected_at.is_(None),
+                ~refused,
+            )
+            .group_by(request_domain)
+        )
+    }
+    rows = conn.execute(
+        select(
+            organisation_domain.c.domain, organisation_domain.c.enabled,
+            organisation.c.org_id, organisation.c.name,
+        )
+        .join(organisation, organisation.c.org_id == organisation_domain.c.org_id)
+        .order_by(organisation_domain.c.domain)
+    ).mappings()
+    return SelfSignupPageOut(
+        enabled=_sweep_on(conn, settings),
+        max_per_hour=settings.self_signup_max_per_hour,
+        domains=[
+            SignupDomainOut(
+                domain=row["domain"], enabled=row["enabled"],
+                organisation=OrganisationRef(org_id=row["org_id"], name=row["name"]),
+                waiting=waiting.get(row["domain"], 0),
+            )
+            for row in rows
+        ],
+    )
+
+
+def _domain_refusal(run: Callable[[], object]) -> None:
+    """Run one domain command, mapping its refusals to the ordinary errors."""
+    try:
+        run()
+    except NotFound as exc:
+        raise HTTPException(404, str(exc)) from None
+    except OpsError as exc:
+        raise ApiConflict("ops_refused", str(exc)) from None
+
+
+@router.get("/self-signup", response_model=SelfSignupPageOut)
+def get_self_signup(
+    conn: Annotated[Connection, Depends(get_conn)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> SelfSignupPageOut:
+    """Return the self-signup switch and the listed domains."""
+    return _self_signup(conn, settings)
+
+
+@router.post("/self-signup", response_model=SelfSignupPageOut)
+def set_self_signup(
+    body: SwitchSet, request: Request,
+    actor: Annotated[AuthenticatedUser, Depends(require_ops)],
+    conn: Annotated[Connection, Depends(get_conn)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> SelfSignupPageOut:
+    """Turn the whole sweep on or off; the choice replaces the configured value."""
+    commands.set_self_signup(conn, enabled=body.enabled)
+    audit(request, conn, actor=actor.user_id,
+          action="self_signup.on" if body.enabled else "self_signup.off", target="sweep")
+    return _self_signup(conn, settings)
+
+
+@router.post("/self-signup/domains", response_model=SelfSignupPageOut,
+             status_code=status.HTTP_201_CREATED)
+def add_signup_domain(
+    body: SignupDomainCreate, request: Request,
+    actor: Annotated[AuthenticatedUser, Depends(require_ops)],
+    conn: Annotated[Connection, Depends(get_conn)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> SelfSignupPageOut:
+    """List a domain for an organisation. It starts off, so no one gets an account yet."""
+    org = _org(conn, body.org_id)
+    _domain_refusal(lambda: commands.add_domain(conn, domain=body.domain, org=org, enabled=False))
+    audit(request, conn, actor=actor.user_id, action="signup_domain.add",
+          target=f"{body.domain.lower()} -> {org.org_id}")
+    return _self_signup(conn, settings)
+
+
+@router.post("/self-signup/domains/{domain}", response_model=SelfSignupPageOut)
+def set_signup_domain(
+    domain: str, body: SwitchSet, request: Request,
+    actor: Annotated[AuthenticatedUser, Depends(require_ops)],
+    conn: Annotated[Connection, Depends(get_conn)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> SelfSignupPageOut:
+    """Turn one listed domain on or off."""
+    _domain_refusal(lambda: commands.set_domain_enabled(conn, domain=domain, enabled=body.enabled))
+    audit(request, conn, actor=actor.user_id,
+          action="signup_domain.on" if body.enabled else "signup_domain.off",
+          target=domain.lower())
+    return _self_signup(conn, settings)
+
+
+@router.delete("/self-signup/domains/{domain}", response_model=SelfSignupPageOut)
+def remove_signup_domain(
+    domain: str, request: Request,
+    actor: Annotated[AuthenticatedUser, Depends(require_ops)],
+    conn: Annotated[Connection, Depends(get_conn)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> SelfSignupPageOut:
+    """Take a domain off the list; the accounts it already made stay."""
+    _domain_refusal(lambda: commands.remove_domain(conn, domain=domain))
+    audit(request, conn, actor=actor.user_id, action="signup_domain.remove",
+          target=domain.lower())
+    return _self_signup(conn, settings)

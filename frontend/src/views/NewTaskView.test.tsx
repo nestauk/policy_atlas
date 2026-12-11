@@ -84,6 +84,15 @@ describe("NewTaskView — capability step", () => {
     }
   });
 
+  it("marks a capability in testing and says what that means when the reader points at it", async () => {
+    renderNewTask();
+    const row = screen.getByRole("button", { name: /Options scoping/ });
+    expect(within(row).getByText("Testing")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /Evidence search/ })).queryByText("Testing")).toBeNull();
+    await userEvent.hover(row);
+    expect((await screen.findAllByText(/We are testing a near-final version/)).length).toBeGreaterThan(0);
+  });
+
   it("shows a feature that is off, and Mapping stakeholders, as Coming soon, not as buttons", () => {
     mockMe([
       { key: "evidence_search", enabled: true },
@@ -97,6 +106,8 @@ describe("NewTaskView — capability step", () => {
       expect(within(li!).getByText("Coming soon")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: new RegExp(name) })).not.toBeInTheDocument();
     }
+    const stakeholders = screen.getByText("Mapping stakeholders").closest("li");
+    expect(within(stakeholders!).getByText("Prototyping")).toBeInTheDocument();
   });
 
   it.each([

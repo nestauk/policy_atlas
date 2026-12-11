@@ -60,8 +60,9 @@ def provision_user(conn: Connection, user_id: str) -> None:
     """Create the caller's bare ``app_user`` row when it does not exist yet.
 
     ``ON CONFLICT DO NOTHING``, never ``DO UPDATE``: an existing row holds the
-    ``display_name``, ``email`` and ``is_admin`` that ops set out of band, and
-    a sign-in must not overwrite them (see ``api/routers/me.py``).
+    ``display_name``, ``email`` and ``is_admin`` that ops set out of band (or the
+    name the person gave themselves), and a sign-in must not overwrite them (see
+    ``api/routers/me.py``).
 
     Args:
         conn: Open database connection.

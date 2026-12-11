@@ -794,6 +794,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops/self-signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Self Signup
+         * @description Return the self-signup switch and the listed domains.
+         */
+        get: operations["get_self_signup_api_v1_ops_self_signup_get"];
+        put?: never;
+        /**
+         * Set Self Signup
+         * @description Turn the whole sweep on or off; the choice replaces the configured value.
+         */
+        post: operations["set_self_signup_api_v1_ops_self_signup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/self-signup/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Signup Domain
+         * @description List a domain for an organisation. It starts off, so no one gets an account yet.
+         */
+        post: operations["add_signup_domain_api_v1_ops_self_signup_domains_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/self-signup/domains/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Signup Domain
+         * @description Turn one listed domain on or off.
+         */
+        post: operations["set_signup_domain_api_v1_ops_self_signup_domains__domain__post"];
+        /**
+         * Remove Signup Domain
+         * @description Take a domain off the list; the accounts it already made stay.
+         */
+        delete: operations["remove_signup_domain_api_v1_ops_self_signup_domains__domain__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -2172,8 +2240,8 @@ export interface components {
          * @description The self-signup sweep's state, shown above the Requests list (contract C3, C4).
          *
          *     Args:
-         *         enabled: Whether the sweep runs on this service.
-         *         domains: The listed domains.
+         *         enabled: Whether the sweep is on.
+         *         domains: The listed domains that are on.
          *         sent_this_hour: Invitations the sweep sent in the last hour.
          *         max_per_hour: The hourly cap.
          */
@@ -2186,6 +2254,66 @@ export interface components {
             max_per_hour: number;
             /** Sent This Hour */
             sent_this_hour: number;
+        };
+        /**
+         * SelfSignupPageOut
+         * @description Answer to ``GET /api/v1/ops/self-signup`` and to each write under it.
+         *
+         *     Args:
+         *         enabled: Whether the sweep is on (the operator's choice, or the
+         *             configured value until there is one).
+         *         max_per_hour: The hourly cap on accounts the sweep creates.
+         *         domains: The listed domains, by name.
+         */
+        SelfSignupPageOut: {
+            /** Domains */
+            domains: components["schemas"]["SignupDomainOut"][];
+            /** Enabled */
+            enabled: boolean;
+            /** Max Per Hour */
+            max_per_hour: number;
+        };
+        /**
+         * SignupDomainCreate
+         * @description Body of ``POST /api/v1/ops/self-signup/domains``. The domain starts off.
+         */
+        SignupDomainCreate: {
+            /** Domain */
+            domain: string;
+            /**
+             * Org Id
+             * Format: uuid
+             */
+            org_id: string;
+        };
+        /**
+         * SignupDomainOut
+         * @description One listed email domain on the Self-signup page.
+         *
+         *     Args:
+         *         domain: The email domain, lower-case.
+         *         organisation: The organisation its addresses join.
+         *         enabled: Whether the sweep serves the domain.
+         *         waiting: Requests from the domain that have no account yet, that no
+         *             operator rejected and that the sweep did not refuse for good: the
+         *             people the sweep serves when the domain is on.
+         */
+        SignupDomainOut: {
+            /** Domain */
+            domain: string;
+            /** Enabled */
+            enabled: boolean;
+            organisation: components["schemas"]["OrganisationRef"];
+            /** Waiting */
+            waiting: number;
+        };
+        /**
+         * SwitchSet
+         * @description Body that turns the sweep, or one domain, on or off.
+         */
+        SwitchSet: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -3623,6 +3751,158 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_self_signup_api_v1_ops_self_signup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfSignupPageOut"];
+                };
+            };
+        };
+    };
+    set_self_signup_api_v1_ops_self_signup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfSignupPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_signup_domain_api_v1_ops_self_signup_domains_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupDomainCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfSignupPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_signup_domain_api_v1_ops_self_signup_domains__domain__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfSignupPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_signup_domain_api_v1_ops_self_signup_domains__domain__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfSignupPageOut"];
+                };
             };
             /** @description Validation Error */
             422: {

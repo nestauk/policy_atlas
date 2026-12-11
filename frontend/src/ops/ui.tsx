@@ -2,6 +2,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "../ui/brand/Button";
+import { StatusMark } from "../ui/brand/Card";
 import { cn } from "../ui/brand/cn";
 import { InfoHint } from "../ui/brand/InfoHint";
 import { MultiSelect } from "../ui/brand/MultiSelect";
@@ -838,5 +839,15 @@ export function RowMenu({ id, label, items }: { id?: string; label: string; item
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** On or off as a table value: a tone square and the word, never a chip. */
+export function OnOff({ value }: { value: boolean }) {
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <StatusMark tone={value ? "complete" : "idle"} className={cn(!value && "border border-grey bg-transparent")} />
+      {value ? "On" : "Off"}
+    </span>
   );
 }
