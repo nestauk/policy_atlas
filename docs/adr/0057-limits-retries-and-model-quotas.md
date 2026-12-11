@@ -87,8 +87,7 @@ owner's rulings). The decisions above stand except where a point below says othe
   shares can add up to more than the limit (the provider's throttle and the retry layer
   bound the rest). The start check against the largest worker count is not built: there is
   no setting for that count. Inside a process the task that holds the fewest places is
-  served first, then turn order (turn order alone failed the fairness figures). Fairness
-  between tasks on the three walk pools is not built. The tiers are `fast`, `standard`,
+  served first, then turn order (turn order alone failed the fairness figures). The tiers are `fast`, `standard`,
   `frontier` and `embed`. The model-call limits have no value in any environment until the
   load test sets them, so the limiter is off until then.
 - **One retry layer (decision 3).** The call layer sends a call at most three times after a
@@ -108,3 +107,20 @@ owner's rulings). The decisions above stand except where a point below says othe
   the set share of the cap. The cap is set in both environments' config from the first deploy
   (staging's figure is larger than production's and awaits the owner's confirmation). The
   stale-figure alarm also fires when no figure arrives at all.
+- **Added at the build's end.**
+  - **The floor table (decision 2).** Each tier's figure equals its widest single fan-out
+    (a test checks it both ways): `fast` 48, `standard` 16, `embed` the route's embedding pool
+    width, and `frontier` 1, because every frontier step sends one call at a time.
+  - **Fair turns on the three walk pools (decision 2).** The option-search, Theory of change
+    item-search and assessment pools admit child walks through the same fair limiter, keyed
+    by task (owner ruling). A child waiting for a place holds an idle thread (no place, no
+    database connection, no model call), and idle threads stay after a burst: a known
+    deviation from the plan's "a fan-out holds threads only for calls that hold a slot".
+    Fairness is within one process.
+  - **The Bedrock key comes from the task role in both environments (decision 5; owner, 11
+    December).** The app makes its own short-term Bedrock key from the service's task role
+    and renews it; the stored key is no longer injected. A switch back is one setting
+    (`bedrock_key_source` back to `stored` in the environment's `infra/pa_config.json`) and a
+    deploy. Production is deployed only
+    after a key renewal (a second `bedrock_key.renewed` log line) has been seen on staging.
+    Developers and evaluations keep their own keys in the staging account.
