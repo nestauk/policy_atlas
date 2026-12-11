@@ -58,6 +58,22 @@ describe("usePlanStart — apply-failure copy", () => {
     expect(startRun.mutate).not.toHaveBeenCalled();
   });
 
+  it("says the plan change did not finish when its job was lost", () => {
+    mockPlan();
+    const { startRun } = mockMutations({
+      mutate: vi.fn((_body, handlers) => handlers.onError(Object.assign(new Error("Something went wrong"), { code: "lost" }))),
+      isPending: false,
+    });
+
+    const { result } = renderHook(() =>
+      usePlanStart({ taskId: "t1", overlay: DIRTY_OVERLAY, runActive: false }),
+    );
+    act(() => result.current.start());
+
+    expect(result.current.startNotice).toBe("The plan change did not finish. Try again.");
+    expect(startRun.mutate).not.toHaveBeenCalled();
+  });
+
   it("falls back to generic copy with no message, and never claims a start-without-them path", () => {
     mockPlan();
     mockMutations({

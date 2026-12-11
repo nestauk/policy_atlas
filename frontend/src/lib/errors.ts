@@ -94,6 +94,9 @@ export const BUSY_NOTICE = "Policy Atlas is busy. Try again in a moment.";
 /** An action the firewall blocked (a 429 with none of the API's own codes). */
 export const BLOCKED_NOTICE = "Too many requests from your network. Try again in a minute.";
 
+/** A Theory of change review that failed, or was lost when the server stopped. */
+export const TOC_REVIEW_NOT_FINISHED = "The review did not finish. Run it again.";
+
 /** The plan change whose result never came (`lost`). */
 export const PLAN_CHANGE_LOST = "The plan change did not finish. Try again.";
 
