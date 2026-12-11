@@ -13,10 +13,9 @@ from policy_atlas.api.routers.toc import toc_graph_out
 from policy_atlas.core import events
 from policy_atlas.core.schema import runs, toc_item_evidence
 from policy_atlas.theory_of_change import edits
-from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.review import report_stale
 from tests.helpers import seed_toc_task
-from tests.theory_of_change.test_check_steps import _run
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_edits import _last_event
 
 ME = "user-ada"
@@ -162,15 +161,16 @@ def test_moving_a_box_leaves_the_report_current(engine: Engine, ids: Any) -> Non
 
 
 def test_the_graph_read_carries_stale_on_the_report(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id = _run(engine, cleanup, StubTocBackend())
+    task_id = stub_walk.task_id
     with engine.connect() as conn:
         report = toc_graph_out(conn, task_id).report
     assert report is not None and report.stale is False
     with engine.connect() as conn:
         box = toc_graph_out(conn, task_id).boxes[0]
-    with engine.begin() as conn:
+    # The walk is shared: the edit is rolled back once the report is read.
+    with engine.connect() as conn, conn.begin() as transaction:
         edits.edit_box(
             conn,
             task_id=task_id,
@@ -179,8 +179,8 @@ def test_the_graph_read_carries_stale_on_the_report(
             expected_revision=box.revision,
             fields={"text": "A new wording"},
         )
-    with engine.connect() as conn:
         report = toc_graph_out(conn, task_id).report
+        transaction.rollback()
     assert report is not None and report.stale is True
 
 

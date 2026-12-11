@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -53,6 +54,7 @@ from policy_atlas.theory_of_change.check.summarise import (
 from policy_atlas.theory_of_change.check.summary_prompt import LinkSentencesWire
 from policy_atlas.theory_of_change.draft_prompt import DraftPathwayWire
 from policy_atlas.theory_of_change.graph import Box, Graph, Link, Pathway
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_walks import (
     Records,
     _start,
@@ -151,12 +153,8 @@ def test_neighbour_lines_name_the_steps_before_and_after() -> None:
     assert neighbour_lines(lone, "ab") == ""
 
 
-def test_each_judge_call_carries_its_neighbouring_steps(
-    engine: Engine, cleanup: list[uuid.UUID]
-) -> None:
-    backend = StubTocBackend()
-    _run(engine, cleanup, backend)
-    sent = {call["neighbours"] for call in backend.inputs["judge"]}
+def test_each_judge_call_carries_its_neighbouring_steps(stub_walk: FinishedWalk) -> None:
+    sent = {call["neighbours"] for call in stub_walk.backend.inputs["judge"]}
     # Stub draft: l1 b1->b2, l2 b2->b3, l3 b3->b6, l4 b2->b5, l5 b6->b4.
     # l2 shares its source b2 with l4: the same cause by another route is "Alongside".
     assert (
@@ -246,9 +244,9 @@ class _Unverifiable(StubTocBackend):
 
 
 def test_the_judge_stores_support_quote_and_relevance(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id = _run(engine, cleanup, StubTocBackend())
+    task_id = stub_walk.task_id
     with engine.connect() as conn:
         rows = conn.execute(
             select(toc_item_evidence).where(toc_item_evidence.c.task_id == task_id)
@@ -271,10 +269,9 @@ def test_the_judge_stores_support_quote_and_relevance(
 
 
 def test_an_unverified_quote_is_dropped_and_counted(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, unverifiable_walk: FinishedWalk
 ) -> None:
-    backend = _Unverifiable()
-    task_id = _run(engine, cleanup, backend)
+    task_id, backend = unverifiable_walk
     judge = _summary(engine, task_id, "toc_judge")
     # Every link is left thin, so the second search (C44) judges once more.
     again = _summary(engine, task_id, "toc_search_again")
@@ -295,9 +292,9 @@ def test_an_unverified_quote_is_dropped_and_counted(
 
 
 def test_each_link_reads_at_most_k_documents_of_its_own_search(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk_12: FinishedWalk
 ) -> None:
-    task_id = _run(engine, cleanup, StubTocBackend(), per_call=12)
+    task_id = stub_walk_12.task_id
     with engine.connect() as conn:
         per_link = conn.execute(
             select(toc_item_evidence.c.link_id, toc_item_evidence.c.task_source_snapshot_id).where(
@@ -368,9 +365,9 @@ class _Discovers(StubTocBackend):
 
 
 def test_discovered_links_are_judged_against_the_whole_pool(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, discovered_walk: FinishedWalk
 ) -> None:
-    task_id = _run(engine, cleanup, _Discovers())
+    task_id = discovered_walk.task_id
     with engine.connect() as conn:
         found = (
             conn.execute(
@@ -754,10 +751,10 @@ class _DiscoversThenMerges(_Discovers):
 
 
 def test_the_check_message_leaves_found_pathways_to_the_result_tab(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, discovered_walk: FinishedWalk
 ) -> None:
     # The added pathway is on the Result tab; the chat no longer lists it.
-    reply = _replies(engine, _run(engine, cleanup, _Discovers()))[-1]
+    reply = _replies(engine, discovered_walk.task_id)[-1]
     assert "Found route" not in reply
 
 
@@ -769,6 +766,20 @@ def test_the_check_message_leaves_out_a_found_pathway_merged_in_the_same_check(
     assert "Merged pathway" not in reply
 
 
+def test_toc_item_searches_never_queue_behind_option_searches() -> None:
+    from policy_atlas.runtime import option_search, walk_pool
+
+    toc_stages = (
+        option_search.TOC_ITEM_SEARCHES_STAGE,
+        option_search.TOC_NEW_LINK_SEARCHES_STAGE,
+        option_search.TOC_RETRY_SEARCHES_STAGE,
+    )
+    pools = {option_search._STAGE_POOLS[stage]() for stage in toc_stages}
+    assert pools == {walk_pool.toc_item_pool()}
+    assert option_search._STAGE_POOLS[option_search.OPTION_SEARCHES_STAGE]() not in pools
+
+
+@pytest.mark.slow
 def test_an_os_longlist_and_a_toc_check_join_side_by_side(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:

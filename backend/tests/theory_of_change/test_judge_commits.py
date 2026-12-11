@@ -16,7 +16,8 @@ from policy_atlas.core.schema import event_log, runs, toc_item_evidence
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.check import judge, shared
-from tests.theory_of_change.test_check_steps import _run, _summary, _Unverifiable
+from tests.theory_of_change.conftest import FinishedWalk
+from tests.theory_of_change.test_check_steps import _run, _summary
 
 
 def _check_walk(engine: Engine, task_id: uuid.UUID) -> uuid.UUID:
@@ -151,10 +152,10 @@ def test_a_graph_read_between_two_link_commits_shows_the_first_link_graded(
 
 
 def test_the_judge_writes_one_change_event_per_step(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, unverifiable_walk: FinishedWalk
 ) -> None:
     # Every link is left thin, so the second search (C44) judges once more.
-    task_id = _run(engine, cleanup, _Unverifiable())
+    task_id = unverifiable_walk.task_id
     judged = Counter(_judge_changes(engine, task_id))
     steps = _attempts(engine, task_id, "toc_judge") + _attempts(
         engine, task_id, "toc_search_again"
