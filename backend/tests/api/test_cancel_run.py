@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -24,7 +25,14 @@ from policy_atlas.core.schema import (
 from policy_atlas.runtime import option_search, runner, stops
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
-from tests.helpers import delete_task_data, now, run_queued, seed_scope, seed_walk
+from tests.helpers import (
+    an_event_insert_waits,
+    delete_task_data,
+    now,
+    run_queued,
+    seed_scope,
+    seed_walk,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -434,6 +442,80 @@ def test_a_run_a_deploy_hands_back_waits_again_and_the_claim_clears_its_flag(
     finally:
         for each in holders:
             each.stop()
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+
+def test_a_walk_s_event_written_while_its_run_is_handed_back_lands_and_the_run_goes_back(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child step writes its event just as the hand-back holds the task row: neither fails.
+
+    The hand-back locks the task row, then appends ``run.queued``. The child's
+    event, written in between, takes the next event number first; the
+    hand-back's append must then retry the number, not lock the child out.
+    """
+    from policy_atlas.api import run_queue
+    from policy_atlas.core import events
+    from policy_atlas.runtime import fencing
+
+    task_id, walk_id = _owned_task_with_queued_run(engine, f"owner-{uuid.uuid4()}")
+    holder = Worker(engine, WorkerConfig(cap=1, ceiling=100), execute=lambda _w, _c: None,
+                    heartbeat_engine=engine)
+    holder.register()
+    locked, child_in = threading.Event(), threading.Event()
+    child_errors: list[BaseException] = []
+    original = events.append
+
+    def append(conn: Any, **kwargs: Any) -> Any:
+        if kwargs["event_type"] == "run.queued":
+            locked.set()  # the task row is locked by now
+            assert child_in.wait(timeout=60)
+        return original(conn, **kwargs)
+
+    monkeypatch.setattr(events, "append", append)
+    try:
+        claim = holder.claim()
+        assert claim is not None and claim.capability_run_id == walk_id
+        held = claim.held
+
+        def child_step() -> None:
+            assert locked.wait(timeout=60)
+            try:
+                with fencing.holding(held), fencing.fenced_begin(engine) as conn:
+                    original(conn, task_id=task_id, run_id=None,
+                             event_type="component.started", payload={})
+            except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+                child_errors.append(exc)
+
+        _deploy_stop(engine, walk_id)
+        child = threading.Thread(target=child_step)
+        child.start()
+        back = threading.Thread(
+            target=lambda: run_queue.release_for_deploy(engine, claim, run_resume=True)
+        )
+        back.start()
+        assert locked.wait(timeout=60)
+        # The child's write has ended, or waits on a lock inside its insert.
+        deadline = time.monotonic() + 60
+        while child.is_alive() and not an_event_insert_waits(engine):
+            assert time.monotonic() < deadline, "the child's write neither ended nor waited"
+            time.sleep(0.01)
+        child_in.set()
+        child.join(timeout=60)
+        back.join(timeout=60)
+        assert child_errors == []
+        assert _row(engine, walk_id)["status"] == "queued"
+        with engine.connect() as conn:
+            written = set(
+                conn.execute(
+                    select(event_log.c.event_type).where(event_log.c.task_id == task_id)
+                ).scalars()
+            )
+        assert {"component.started", "run.queued"} <= written
+    finally:
+        child_in.set()
+        holder.stop()
         with engine.begin() as conn:
             delete_task_data(conn, task_id)
 

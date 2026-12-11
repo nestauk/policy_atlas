@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from openai._models import construct_type
 from openai.types.responses import Response, ResponseStreamEvent
 from sqlalchemy import delete, select, text, update
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.usage import UsageResult
 from policy_atlas.evidence_search.sourcing.search_loop import CallVerb, ExecutedCall, QueryOrigin
@@ -37,6 +37,18 @@ _UNSET: Any = object()
 
 def now() -> datetime:
     return datetime.now(UTC)
+
+
+def an_event_insert_waits(engine: Engine) -> bool:
+    """Whether a session of this test database waits on a lock inside an event insert."""
+    # Autocommit: each look is its own transaction, so it sees the sessions as they are now.
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        return conn.execute(
+            text(
+                "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() "
+                "AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO event_log%'"
+            )
+        ).first() is not None
 
 
 # --- Fake OpenAI client for the Responses endpoint ---
