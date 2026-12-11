@@ -83,7 +83,7 @@ def _fail_rows_of_walks(
                 reason=reason,
             )
 
-    fencing.wait_while_unreachable(fail_rows, name="assessment.rows_failed")
+    fencing.retry_write(fail_rows, name="assessment.rows_failed")
 
 
 def _walk_request(row: Any, *, plan: Any, plan_row: Mapping[str, Any]) -> ChildSearchRequest:

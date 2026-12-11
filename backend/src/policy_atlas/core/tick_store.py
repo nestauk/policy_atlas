@@ -126,7 +126,7 @@ class TickWriter:
                 with self._engine.begin() as conn:
                     written = self._write(conn, [state], {})
             except DBAPIError as exc:
-                if fencing.connection_lost(exc):
+                if fencing.classify(exc) == "unreachable":
                     retry.add(state.task_id)
                 self._written.pop(state.run_id, None)
                 continue
