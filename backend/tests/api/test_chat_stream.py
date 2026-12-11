@@ -592,10 +592,16 @@ def test_a_chat_cancel_that_reaches_another_api_process_cancels_the_turn(
     inside = threading.Event()
     release = threading.Event()
 
+    calls: list[int] = []
+
     class Held(StubChatBackend):
         def chat_turn(self, *args: Any, **kwargs: Any) -> Any:
-            inside.set()
-            release.wait(30)
+            calls.append(1)
+            # Held from the second call on: the first call's tool use has sent the stream
+            # its first line by then.
+            if len(calls) > 1:
+                inside.set()
+                release.wait(30)
             return super().chat_turn(*args, **kwargs)
 
     monkeypatch.setattr(answer_core, "build_section_tools", _citable_tools)
