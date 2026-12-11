@@ -299,9 +299,10 @@ ask* / *flag & continue* / *silently log & continue*, by **kind of decision × m
   correctness no longer rests on one active writer. Each claim raises a **fencing number** on
   the run, and every write for the run carries the number its worker claimed; a write with an
   older number is refused, so a worker that stalled and lost its lease cannot write over the
-  one that took the run. Event numbers stay "the highest so far plus one" for each task, with
-  a retry when two writers collide, so a higher number never commits before a lower one: the
-  event stream and the browser depend on that order, which a database sequence would not
+  one that took the run. Event numbers stay "the highest so far plus one" for each task, given
+  when the transaction commits under a per-task lock taken last, so the numbers of a task
+  have no gaps, follow commit order, and a higher number never commits before a lower one:
+  the event stream and the browser depend on that order, which a database sequence would not
   keep.
 
 ## Capacity and limits

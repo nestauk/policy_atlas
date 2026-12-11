@@ -4,6 +4,9 @@
 Owner-accepted spec changes SC1 to SC10 of [the contract](../tasks/074-scaling-robustness/contract.md)
 (§ Spec items), accepted on 2026-12-09, written as built ([verification](../tasks/074-scaling-robustness/verification.md);
 ADRs 0054 to 0058).
+* **Update**: [execution-orchestration § Durability](system/execution-orchestration.md) — an
+  event's number is given when its transaction commits, under a per-task lock taken last;
+  the retry on a collision is gone (owner, 11 December).
 * **Update**: [web-api § Deployment posture](system/web-api.md) — three services from one
   image; runs are walked by workers, or inside the API where a setting keeps that shape; "one
   API instance" is gone (SC1). The deploy rule: a migration says whether the release before
