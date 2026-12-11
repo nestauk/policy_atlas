@@ -1,11 +1,13 @@
 import { retryAfterMs } from "../lib/errors";
 import { narrowSseFrame, type SseFrame } from "./sseFrame";
-import { REPLAY_DONE_COMMENT } from "./streamFrames";
 import { noteResponse } from "./networkBlocked";
 
 /** Default API base: same-origin — the events path below already carries
  * the full /api/v1 prefix (matches the REST client convention). */
 const DEFAULT_BASE_URL = "";
+
+/** The SSE comment the server sends once after a connection's backlog. */
+export const REPLAY_DONE_COMMENT = "replay.done";
 
 /** Minimum reconnect backoff, per web-api.md's fetch-stream reconnect posture. */
 const MIN_BACKOFF_MS = 1000;

@@ -4,12 +4,12 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { components } from "../api/gen/types";
 import { queryKeys } from "../api/queries";
 import { connectEventStream } from "../api/sse";
-import type { UserRunStatusFrame } from "../api/streamFrames";
 import { useAuth } from "../auth";
 import { isActiveStatus } from "../ui/brand/taskStatus";
 import { setUserStreamStatus } from "./streamPresence";
 
 type TaskOut = components["schemas"]["TaskOut"];
+type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
 type RunStatus = UserRunStatusFrame["status"];
 
 /** Collapses the burst of a connect (one frame per active run) into one list read. */

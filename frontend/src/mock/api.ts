@@ -1,6 +1,6 @@
 import { tocEvidenceFixture, tocGraphFixture } from "../views/toc/fixture";
 import type { SseFrame } from "../api/sseFrame";
-import { REPLAY_DONE_COMMENT, type UserRunStatusFrame } from "../api/streamFrames";
+import { REPLAY_DONE_COMMENT } from "../api/sse";
 import type { AuthApi } from "../auth/types";
 import type { components } from "../api/gen/types";
 import { PROJECT, TASK } from "../lib/vocabulary";
@@ -95,6 +95,7 @@ type ProjectOut = components["schemas"]["ProjectOut"];
 
 type RunOut = components["schemas"]["RunOut"];
 type TaskOut = components["schemas"]["TaskOut"];
+type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
 type TaskAgentTranscriptTurnOut = components["schemas"]["TaskAgentTranscriptTurnOut"];
 type EvidenceItemOut = components["schemas"]["EvidenceItemOut"];
 type ConversationOut = components["schemas"]["ConversationOut"];
