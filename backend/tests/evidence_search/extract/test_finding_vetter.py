@@ -36,6 +36,7 @@ from policy_atlas.evidence_search.extract.finding_vetter import (
     build_judge_messages,
     validate_verdict_coverage,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     FakeResponsesClient,
     profile_counts,
@@ -96,7 +97,7 @@ def _run_with_judge(
     """Seed a fresh extract run and execute extract_scope with both backends."""
     run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(

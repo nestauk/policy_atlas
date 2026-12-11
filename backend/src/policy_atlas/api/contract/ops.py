@@ -612,12 +612,62 @@ class RequestOut(BaseModel):
     invite: RequestInvite | None = None
 
 
+class SignupDomainOut(BaseModel):
+    """One listed email domain on the Self-signup page.
+
+    Args:
+        domain: The email domain, lower-case.
+        organisation: The organisation its addresses join.
+        enabled: Whether the sweep serves the domain.
+        waiting: Requests from the domain that have no account yet, that no
+            operator rejected and that the sweep did not refuse for good: the
+            people the sweep serves when the domain is on.
+    """
+
+    domain: str
+    organisation: OrganisationRef
+    enabled: bool
+    waiting: int
+
+
+class SelfSignupPageOut(BaseModel):
+    """Answer to ``GET /api/v1/ops/self-signup`` and to each write under it.
+
+    Args:
+        enabled: Whether the sweep is on (the operator's choice, or the
+            configured value until there is one).
+        max_per_hour: The hourly cap on accounts the sweep creates.
+        domains: The listed domains, by name.
+    """
+
+    enabled: bool
+    max_per_hour: int
+    domains: list[SignupDomainOut]
+
+
+class SwitchSet(BaseModel):
+    """Body that turns the sweep, or one domain, on or off."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class SignupDomainCreate(BaseModel):
+    """Body of ``POST /api/v1/ops/self-signup/domains``. The domain starts off."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    domain: str = Field(min_length=1, max_length=253)
+    org_id: uuid.UUID
+
+
 class SelfSignupOut(BaseModel):
     """The self-signup sweep's state, shown above the Requests list (contract C3, C4).
 
     Args:
-        enabled: Whether the sweep runs on this service.
-        domains: The listed domains.
+        enabled: Whether the sweep is on.
+        domains: The listed domains that are on.
         sent_this_hour: Invitations the sweep sent in the last hour.
         max_per_hour: The hourly cap.
     """

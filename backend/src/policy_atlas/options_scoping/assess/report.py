@@ -84,7 +84,7 @@ from policy_atlas.options_scoping.reads.write import (
     write_sections,
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -265,7 +265,7 @@ def _rows_check(short_ids: list[str]) -> Callable[[ScopingReportWire], bool]:
 
 
 def scoping_report_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -277,7 +277,7 @@ def scoping_report_scope(
     """Write and store the report over the assessed shortlisted options.
 
     Args:
-        target: The step's database access (or one open connection). The
+        io: The step's database access. The
             calls run holding no connection; the report and its artefact are
             written with the step's end, so a stopped step leaves neither.
         task_id: The task.
@@ -297,7 +297,6 @@ def scoping_report_scope(
         WriteFailed: If no writer reply held the sections in order, the
             comparison rows and one next step for each option.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         scope = report_scope(conn, task_id)
         if len(scope.covered) < REPORT_MINIMUM:

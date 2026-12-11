@@ -17,7 +17,6 @@ from collections.abc import Collection
 from typing import Any
 
 import structlog
-from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
@@ -45,7 +44,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -75,7 +74,7 @@ def known_handles(handles: list[str], held: Collection[str]) -> tuple[list[str],
 
 
 def scheme_ledger_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -86,7 +85,7 @@ def scheme_ledger_scope(
     """Move the option's assessment to ``analysing`` and store its scheme ledger.
 
     Args:
-        target: The step's database access (or one open connection). The
+        io: The step's database access. The
             call runs holding no connection; the ledger commits with the step's end.
         task_id: The task.
         run_id: This component run.
@@ -101,7 +100,6 @@ def scheme_ledger_scope(
     Raises:
         RuntimeError: If the call fails after its retry.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(

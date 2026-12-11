@@ -49,7 +49,8 @@ def test_the_newest_revision_goes_down_and_up_again(engine: Engine) -> None:
     newest = ScriptDirectory.from_config(cfg).get_revision("head")
     assert newest is not None
     try:
-        command.downgrade(cfg, "-1")
+        # To one parent, not "-1": a merge revision as head makes "-1" ambiguous.
+        command.downgrade(cfg, to_tuple(newest.down_revision)[0])
         assert _current(engine) == set(to_tuple(newest.down_revision))
     finally:
         command.upgrade(cfg, "head")

@@ -42,6 +42,7 @@ from policy_atlas.evidence_search.assess.classify_prompt import (
 )
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.helpers import (
     FakeResponsesClient,
@@ -71,7 +72,7 @@ def test_table_count(conn: Connection) -> None:
     # token-day and deploy-state tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 79
+    assert len(metadata.tables) == 80
 
 
 # --- Stub logic (pure Python, no DB) ---
@@ -130,7 +131,9 @@ def test_classify_sources_round_trip(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     rows = conn.execute(
         select(source_classification_result).where(
@@ -154,7 +157,9 @@ def test_classify_sources_fan_out_by_type_matches_sentinels(conn: Connection) ->
         seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["classified"] == 4
     assert counts["by_type"] == {
@@ -184,7 +189,9 @@ def test_classify_sources_non_evidence_persists(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     row = conn.execute(
         select(source_classification_result).where(
@@ -203,7 +210,9 @@ def test_classify_sources_skips_not_relevant(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_not_relevant, status="not_relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["classified"] == 1
     assert counts["skipped"] == 1
@@ -235,7 +244,9 @@ def test_classify_sources_skips_failed(conn: Connection) -> None:
         ))
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["classified"] == 0
     assert counts["skipped"] == 1
@@ -274,7 +285,9 @@ def test_classify_sources_uses_effective_screen_rows(conn: Connection) -> None:
     ))
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["classified"] == 1
     assert counts["skipped"] == 1
@@ -309,7 +322,9 @@ def test_classify_count_invariant(conn: Connection) -> None:
     ))
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["classified"] + counts["skipped"] + counts["already_classified"] == 3
 
@@ -328,7 +343,9 @@ def test_excluded_retracted_never_reaches_classify_eligibility(conn: Connection)
     )
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["classified"] == 1
     assert counts["skipped"] == 1
@@ -350,11 +367,15 @@ def test_classify_sources_idempotent_rerun(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    first = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    first = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
     assert first["classified"] == 1
     assert first["already_classified"] == 0
 
-    second = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    second = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
     assert second["classified"] == 0
     assert second["already_classified"] == 1
     assert second["classified"] + second["skipped"] + second["already_classified"] == 1
@@ -374,7 +395,9 @@ def test_classified_by_run_id(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     row = conn.execute(
         select(source_classification_result).where(
@@ -412,7 +435,9 @@ def test_uq_scope_source_duplicate(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     with pytest.raises(IntegrityError):
         conn.execute(source_classification_result.insert().values(
@@ -465,7 +490,9 @@ def test_classify_sources_doc_exception_isolated(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_fine, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["classified"] == 1
     assert counts["failed"] == 1
@@ -486,7 +513,12 @@ def test_classify_sources_doc_exception_isolated(conn: Connection) -> None:
     ]
 
     retry_run = seed_run(conn, pid)
-    retry_counts = classify_sources(conn, task_id=pid, run_id=retry_run, context=ctx)
+    retry_counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=retry_run),
+        task_id=pid,
+        run_id=retry_run,
+        context=ctx,
+    )
 
     assert retry_counts["classified"] == 0
     assert retry_counts["already_classified"] == 1
@@ -522,7 +554,12 @@ def test_harness_classify_component(conn: Connection) -> None:
     # Screen first so there are relevant rows
     from policy_atlas.evidence_search.assess.screen import ScreenContext, screen_sources
     screen_ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
-    screen_sources(conn, task_id=pid, run_id=rid_screen, context=screen_ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid_screen),
+        task_id=pid,
+        run_id=rid_screen,
+        context=screen_ctx,
+    )
 
     # Create a second run for classify
     rid_classify = uuid.uuid4()
@@ -575,7 +612,9 @@ def test_source_classified_event_payload(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     log_entries = events.read(conn, pid)
     classified_events = [e for e in log_entries if e["event_type"] == "source.classified"]
@@ -611,7 +650,9 @@ def test_classify_sources_writes_bounded_methodological_tags(conn: Connection) -
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    counts = classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     expected_tags = ["longitudinal cohort", "multi-country comparison", *valid_tags[:8]]
     assert counts["classified"] == 1
@@ -641,7 +682,9 @@ def test_delete_task_data_removes_classification(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid, scope_id, tss_id, status="relevant")
 
     ctx = ClassifyContext(scope_id=scope_id, intent="Test", context={})
-    classify_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    classify_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     # Verify row exists
     count_before = conn.execute(

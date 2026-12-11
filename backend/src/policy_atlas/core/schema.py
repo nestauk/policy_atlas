@@ -164,7 +164,20 @@ organisation_domain = Table(
     Column("domain", Text, primary_key=True),
     Column("org_id", UUID(as_uuid=True), ForeignKey("organisation.org_id"), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    # Off: the domain stays listed, and the sweep gives its addresses no account.
+    Column("enabled", Boolean, nullable=False, server_default=text("true")),
     CheckConstraint("domain = lower(domain)", name="ck_organisation_domain_lower"),
+)
+
+# An operator's on or off for the whole self-signup sweep. One row at most; no
+# row means the configured value (`Settings.self_signup_enabled`) applies.
+self_signup_setting = Table(
+    "self_signup_setting",
+    metadata,
+    Column("only_row", Boolean, primary_key=True, server_default=text("true")),
+    Column("enabled", Boolean, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("only_row", name="ck_self_signup_setting_only_row"),
 )
 
 # Named groups of people for pilots and research.
@@ -3028,6 +3041,8 @@ FEEDBACK_TARGET_TYPES: tuple[str, ...] = (
     "assessment",
     # A source as its pane shows it. ``document`` is a citation or strength flag's.
     "source",
+    # A section of a theory-of-change report, which takes a rating.
+    "toc_section",
 )
 #: What a follow-up ("Did you use this in your work?") can be about: a report,
 #: or the task for a theory of change, which has no report row.
@@ -3059,8 +3074,10 @@ PROFILE_SOURCES: tuple[str, ...] = ("signup", "migration", "waitlist")
 #: Stable codes for the government professions, from the four types on GOV.UK
 #: ("Government professions", updated 30 September 2026): operational delivery,
 #: policy, the functional professions, then the specialist professions. The
-#: labels live in one frontend file and are not stored.
+#: labels live in one frontend file and are not stored. ``none`` is the answer
+#: "No profession": NULL means that the user gave no answer.
 PROFILE_PROFESSIONS: tuple[str, ...] = (
+    "none",
     "operational_delivery",
     "policy",
     # Functional professions.
@@ -3220,6 +3237,8 @@ user_profile = Table(
     Column("profession", Text, nullable=True),
     # The uses that the user picked: one or more codes from PROFILE_JOBS.
     Column("jobs", ARRAY(Text), nullable=True),
+    # Optional: what the user typed for the use ``other`` ("Something else").
+    Column("jobs_other", Text, nullable=True),
     Column("panel_opt_in", Boolean, nullable=True),
     # How the user arrived. Nothing in the app knows this; ops supply it.
     Column("source", Text, nullable=True),

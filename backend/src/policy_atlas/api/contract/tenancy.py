@@ -15,10 +15,11 @@ about its owner is `owner_display`, which never falls back to an address.
 
 from __future__ import annotations
 
+import unicodedata
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 #: How widely a `task` or `project` row is shared. `org` means every
 #: enrolled member of the row's organisation may read it; `private` means its
@@ -63,6 +64,61 @@ class FeatureOut(BaseModel):
 
     key: str
     enabled: bool
+
+
+#: The longest name a person can give themselves (the same as an operator can set).
+DISPLAY_NAME_MAX = 200
+
+#: Letters that show as nothing (Hangul fillers, the blank Braille cell).
+_BLANK_LETTERS = frozenset("\u115f\u1160\u3164\u2800")
+#: The two joiners that Persian, several Indian scripts and emoji need in ordinary spelling.
+_JOINERS = frozenset("\u200c\u200d")
+
+
+def _hidden(character: str) -> bool:
+    """Whether a character shows as nothing or changes how the text around it shows."""
+    category = unicodedata.category(character)
+    return (
+        character in _BLANK_LETTERS
+        or category in ("Zl", "Zp")
+        or (category.startswith("C") and character not in _JOINERS)
+    )
+
+
+class MeUpdate(BaseModel):
+    """Body of ``PATCH /api/v1/me``: the one thing a person can change about themselves.
+
+    Args:
+        display_name: The new name, without leading or trailing spaces.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    display_name: str = Field(min_length=1, max_length=DISPLAY_NAME_MAX)
+
+    @field_validator("display_name")
+    @classmethod
+    def _a_name_that_shows(cls, name: str) -> str:
+        """Refuse an address and a name that would not show.
+
+        Args:
+            name: The trimmed name.
+
+        Returns:
+            The name unchanged.
+
+        Raises:
+            ValueError: On an ``@`` (a name is never an address), a control,
+                invisible or text-direction character, or a name with no
+                letter and no number.
+        """
+        if "@" in name:
+            raise ValueError("a name cannot contain @")
+        if any(_hidden(character) for character in name):
+            raise ValueError("a name cannot contain hidden characters")
+        if not any(unicodedata.category(character)[0] in "LN" for character in name):
+            raise ValueError("a name needs a letter or a number")
+        return name
 
 
 class MeOut(BaseModel):

@@ -407,6 +407,7 @@ def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
         # The privacy notice says no content of a person's work goes to PostHog:
         # model calls send their usage figures, not their prompts and answers.
         privacy_mode=True,
+        super_properties={"environment": settings.posthog_environment},
     )
     app.state.posthog = client
     configure_posthog_log_exporter(project_token, host)
@@ -849,17 +850,16 @@ def _ops_lifespan(
             resume_all(engine, mailer, mail_settings)
         if settings.ops_ui_dir is None or not settings.ops_ui_dir.is_dir():
             log.info("ops.ui_absent", ops_ui_dir=str(settings.ops_ui_dir))
-        task: asyncio.Task[None] | None = None
-        if settings.self_signup_enabled:
-            task = asyncio.create_task(_sweep_loop(engine, identity, settings))
-            app.state.sweep_task = task
+        # Always running: each tick reads the self-signup switch, so an operator
+        # turns the sweep on or off from the ops pages without a deploy.
+        task = asyncio.create_task(_sweep_loop(engine, identity, settings))
+        app.state.sweep_task = task
         try:
             yield
         finally:
-            if task is not None:
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
             http_client.close()
             engine.dispose()
 
@@ -922,6 +922,8 @@ async def _lost_job_loop(engine: Engine, settings: Settings) -> None:
 
 async def _sweep_loop(engine: Engine, identity: Identity, settings: Settings) -> None:
     """Run the self-signup sweep every minute; a failing tick is logged, never fatal.
+
+    A tick does nothing while the self-signup switch is off.
 
     The sweep itself lives in :mod:`policy_atlas.ops.sweep` and takes the clock,
     so its tests call it directly and never sleep (plan P10).

@@ -58,6 +58,7 @@ from policy_atlas.evidence_search.extract.iof_records import (
     IOFStratum,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_tools import make_findings_reader
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.helpers import (
     EVIDENCE_TYPE,
@@ -257,7 +258,7 @@ def _run(
     """Seed a fresh extract run and execute extract_scope; return (summary, run_id)."""
     run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(
@@ -565,7 +566,7 @@ def test_unknown_and_duplicate_profile_ids_fail_closed(conn: Connection) -> None
 
     with pytest.raises(ExtractError, match="unknown extraction profile"):
         extract_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=context,
@@ -574,7 +575,7 @@ def test_unknown_and_duplicate_profile_ids_fail_closed(conn: Connection) -> None
         )
     with pytest.raises(ExtractError, match="duplicate extraction profile"):
         extract_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=context,
@@ -649,7 +650,7 @@ def test_icf_vetter_excludes_icf_without_affecting_iof(conn: Connection) -> None
     run_id = seed_run(conn, task_id)
 
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(
@@ -716,7 +717,7 @@ def test_icf_vetter_paraphrased_label_excludes_and_accounts(
     run_id = seed_run(conn, task_id)
 
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(
@@ -1110,7 +1111,9 @@ def test_missing_selection_row_raises(conn: Connection) -> None:
     run_id = seed_run(conn, task_id)
     try:
         extract_scope(
-            conn, task_id=task_id, run_id=run_id,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+            task_id=task_id,
+            run_id=run_id,
             context=ExtractContext(
                 scope_id=scope_id, intent="unused", context={}, selection_run_id=uuid.uuid4()
             ),
@@ -1206,7 +1209,9 @@ def test_nul_bearing_model_output_is_scrubbed(conn: Connection) -> None:
 
     run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn, task_id=task_id, run_id=run_id,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
         context=ExtractContext(
             scope_id=scope_id, intent="unused", context={}, selection_run_id=sel_run
         ),

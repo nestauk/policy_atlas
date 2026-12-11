@@ -43,6 +43,7 @@ from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
 from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_runner import _cleanup
@@ -200,7 +201,7 @@ def test_past_the_read_limit_a_policy_document_is_chosen_before_a_paper_at_equal
 
 def _first_read(conn: Connection, task_id: uuid.UUID, walk: Any, backend: StubReadsBackend) -> Any:
     return first_read_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="baseline", context={}),
@@ -313,7 +314,7 @@ def test_a_first_read_outlasts_a_later_failure_of_the_step(engine: Engine) -> No
 
         with pytest.raises(RuntimeError), engine.begin() as conn:
             first_read_scope(
-                conn,
+                StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                 task_id=task_id,
                 run_id=walk.run_id,
                 context=context,
@@ -370,7 +371,7 @@ def test_a_document_another_walk_read_during_the_step_is_not_stored_twice(
 
         with engine.connect() as conn:
             summary = first_read_scope(
-                conn,
+                StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                 task_id=task_id,
                 run_id=walk.run_id,
                 context=ScopeContext(scope_id=walk.scope_id, intent="baseline", context={}),
@@ -522,7 +523,7 @@ def _ingest_with_reader(
             connect=engine.begin,
         )
         summary = ingest_full_text_sources(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
             task_id=task_id,
             run_id=walk.run_id,
             context=IngestFullTextContext(

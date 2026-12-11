@@ -46,12 +46,13 @@ _bedrock_instrumented = False
 _bedrock_provider: Any | None = None
 
 
-def build_client(project_token: str | None, host: str | None) -> Posthog | None:
+def build_client(project_token: str | None, host: str | None, environment: str) -> Posthog | None:
     """Build the PostHog client of a process that serves no request (a worker).
 
     Args:
         project_token: The PostHog project token, or ``None``.
         host: The PostHog host address, or ``None``.
+        environment: The deployment every event names in its ``environment`` property.
 
     Returns:
         The client in privacy mode, or ``None`` when the token or the host is
@@ -60,7 +61,12 @@ def build_client(project_token: str | None, host: str | None) -> Posthog | None:
     if not project_token or not host:
         return None
     # Privacy mode, as in the API's client (``_configure_posthog`` in api/app.py).
-    return Posthog(project_token, host=host, privacy_mode=True)
+    return Posthog(
+        project_token,
+        host=host,
+        privacy_mode=True,
+        super_properties={"environment": environment},
+    )
 
 
 def install(client: Posthog | None) -> None:

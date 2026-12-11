@@ -41,6 +41,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseContext,
     synthesise_scope,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.synthesis.test_synthesise_skeleton import (
     _RecordingEmitter,
 )
@@ -121,7 +122,7 @@ def _run(conn: Connection, backend: Any) -> tuple[uuid.UUID, _RecordingEmitter]:
     _seed_baseline_corpus(conn, task_id=task_id, run_id=run_id, scope_id=scope_id)
     emitter = _RecordingEmitter()
     synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(

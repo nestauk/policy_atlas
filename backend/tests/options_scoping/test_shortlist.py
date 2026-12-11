@@ -51,6 +51,7 @@ from policy_atlas.runtime.scoping_plan import (
     SHORTLIST_PURPOSE,
     compose_scoping,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import now
 from tests.options_scoping.test_constrain import (
     SCREEN_IDS,
@@ -96,7 +97,7 @@ def _shortlist(
     )
     run_id = walk.run(walk._walk(scope_id))
     summary = shortlist_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=scope_id, intent="shortlist", context=context),
@@ -229,7 +230,7 @@ def test_a_previous_pick_not_reproposed_is_cleared_not_set_aside(conn: Connectio
     )
     scope_id = walk._scope(SHORTLIST_PURPOSE)
     shortlist_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=scope_id, intent="shortlist", context={}),

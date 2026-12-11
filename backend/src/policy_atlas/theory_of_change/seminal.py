@@ -33,7 +33,7 @@ from policy_atlas.evidence_search.sourcing.pool import (
 )
 from policy_atlas.evidence_search.sourcing.search_loop import ExecutedCall, openalex_wire_params
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import TocPlan, toc_scope_constraints
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.check.shared import saved_by_slot
@@ -48,7 +48,7 @@ SEMINAL_ORIGIN: Final = "seminal"
 
 
 def fetch_seminal_works(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -69,7 +69,7 @@ def fetch_seminal_works(
     still waiting.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run; the stored works' events go on it.
         context: The check walk's intent record.
@@ -91,7 +91,6 @@ def fetch_seminal_works(
     }
     if not pool_ids:
         return counts
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     acquire_context = AcquireContext(
         scope_id=context.scope_id, intent=context.intent, context=context.context
     )

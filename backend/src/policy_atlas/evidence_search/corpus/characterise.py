@@ -50,7 +50,7 @@ from policy_atlas.evidence_search.corpus.theme_grouping import (
     Theme,
     ThemeGroupingBackend,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -797,7 +797,7 @@ def _summary(
 
 
 def characterise_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -818,7 +818,7 @@ def characterise_scope(
     in the step's end transaction, so a stop before then leaves nothing.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task.
         run_id: Run writing the characterisation.
         context: Scope-level characterise input.
@@ -836,7 +836,6 @@ def characterise_scope(
     themes_directive, guidance = _parse_characterise_directive(
         context.context.get("characterise")
     )
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         coverage, sources = _coverage(conn, task_id=task_id, context=context)
     docs = [_doc_for_grouping(source) for source in sources]

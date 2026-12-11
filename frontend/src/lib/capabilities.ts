@@ -12,10 +12,21 @@ import type { components } from "../api/gen/types";
  */
 const CAPABILITIES = [
   { key: "evidence_search", name: "Evidence search" },
-  { key: "options_scoping", name: "Options scoping" },
-  { key: "theory_of_change", name: "Theory of change" },
-  { key: "map_stakeholders", name: "Mapping stakeholders" },
+  { key: "options_scoping", name: "Options scoping", status: "Testing" },
+  { key: "theory_of_change", name: "Theory of change", status: "Testing" },
+  { key: "map_stakeholders", name: "Mapping stakeholders", status: "Prototyping" },
 ] as const;
+
+/**
+ * What each status of unfinished work means. The What's new page and the New
+ * page show these words when the reader points at a status or moves the
+ * keyboard focus to it.
+ */
+export const STATUS_MEANING = {
+  Testing: "We are testing a near-final version with users and making final changes.",
+  Prototyping: "We are developing and testing an early version with a small group of users.",
+  Planned: "We have decided to build this and will start soon.",
+};
 
 const LABEL_BY_KEY = new Map<string, string>(
   CAPABILITIES.map((capability) => [capability.key, capability.name]),
@@ -28,6 +39,8 @@ export type SelectableCapabilityKey = "evidence_search" | "options_scoping" | "t
 export type CapabilityRow = {
   key: (typeof CAPABILITIES)[number]["key"];
   name: string;
+  /** Set while the capability is not final; the New page shows it as a chip. */
+  status?: keyof typeof STATUS_MEANING;
   available: boolean;
 };
 

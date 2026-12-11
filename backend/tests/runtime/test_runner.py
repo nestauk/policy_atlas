@@ -29,6 +29,7 @@ from policy_atlas.evidence_search.extract.extract import KNOWN_PROFILE_IDS
 from policy_atlas.evidence_search.sourcing.ingest_upload import ingest_upload
 from policy_atlas.runtime import fencing, harness
 from policy_atlas.runtime.runner import RunnerBackends, run_plan
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.task_plan import ComponentStep, TaskPlan, compose
 from tests.helpers import delete_task_data, now
 
@@ -624,7 +625,7 @@ def test_spine_component_retries_once_then_continues(
     calls = 0
 
     def scripted_screen_sources(
-        conn: Connection,
+        io: StepIO,
         *,
         task_id: uuid.UUID,
         run_id: uuid.UUID,
@@ -636,7 +637,7 @@ def test_spine_component_retries_once_then_continues(
         if calls == 1:
             raise RuntimeError("forced transient screen failure")
         return screen_sources(
-            conn,
+            io,
             task_id=task_id,
             run_id=run_id,
             context=context,

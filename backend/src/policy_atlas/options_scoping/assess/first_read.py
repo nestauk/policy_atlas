@@ -37,7 +37,7 @@ from policy_atlas.options_scoping.reads.first_read import (
 )
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -106,7 +106,7 @@ def landed_reader(
 
 
 def chain_first_read_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -117,7 +117,7 @@ def chain_first_read_scope(
     """Run the built first read; for an option walk, as ``reading`` and to its limit.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The task.
         run_id: This component run.
         context: The walk's intent record.
@@ -128,7 +128,6 @@ def chain_first_read_scope(
     Returns:
         The built step's counts.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     if OPTION_ASSESSMENT_KEY not in context.context:
         return first_read_scope(
             io, task_id=task_id, run_id=run_id, context=context, backend=backend, connect=connect

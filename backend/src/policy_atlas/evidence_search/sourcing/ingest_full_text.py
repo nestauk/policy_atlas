@@ -1691,7 +1691,7 @@ _FINAL_STATUSES = ("ingested", "fetch_failed", "parse_failed")
 
 
 def ingest_full_text_sources(
-    target: "Connection | StepIO",
+    io: "StepIO",
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1742,9 +1742,9 @@ def ingest_full_text_sources(
     walk's own: the stage waits for them and sends them no second message.
 
     Args:
-        target: The step's database access. Given one connection (tests,
-            direct calls), the reads, the polls and the inline embedding pass
-            run on it, inside its transaction.
+        io: The step's database access. Over one connection (tests), the
+            reads, the polls and the inline embedding pass run on it, inside
+            its transaction.
         task_id: Owning task.
         run_id: The run, recorded on each ingested link row.
         context: Scope-level input naming the evidence scope.
@@ -1793,11 +1793,6 @@ def ingest_full_text_sources(
         make_ingest_handler,
     )
 
-    # Imported here: the cloud function imports this module and must not load
-    # the runtime.
-    from policy_atlas.runtime.step_io import as_step_io
-
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     started_at = clock()
     stage_started = datetime.now(UTC)
     if embedder is None:

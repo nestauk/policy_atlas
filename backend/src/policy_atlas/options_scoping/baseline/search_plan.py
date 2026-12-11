@@ -41,7 +41,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -119,7 +119,7 @@ def merge_scope_context(
 
 
 def baseline_search_plan_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -129,7 +129,7 @@ def baseline_search_plan_scope(
     """Plan the baseline's searches and store the plan on the scope.
 
     Args:
-        target: The step's database access (or one open connection). It reads
+        io: The step's database access. It reads
             in a short transaction, calls holding no connection, and merges the
             plan into the scope's context with the step's end.
         task_id: The scoping task.
@@ -145,7 +145,6 @@ def baseline_search_plan_scope(
     Raises:
         RuntimeError: If the call fails, or plans no query, after its retry.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         scope_context = dict(
             conn.execute(

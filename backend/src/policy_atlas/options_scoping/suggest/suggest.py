@@ -68,7 +68,7 @@ from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.inherit import linked_reports
 from policy_atlas.runtime.scoping_plan import ScopingPlan, YourOption
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -302,7 +302,7 @@ def _mint(
 
 
 def suggest_options(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -319,7 +319,7 @@ def suggest_options(
     a step stopped part-way leaves none of them behind.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This ``suggest`` run (``option.created_by_run_id``).
         context: The walk's intent record.
@@ -335,7 +335,6 @@ def suggest_options(
         ``report_sections`` (``{option_id: heading}`` for the report's; a
         heading the model named but no linked report carries is ``None``).
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
         # Every option already on the task, every origin, in creation order: on a

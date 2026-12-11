@@ -15,6 +15,7 @@ from policy_atlas.evidence_search.sourcing.search_loop import (
     run_search,
 )
 from policy_atlas.evidence_search.sourcing.search_prompts import SearchQueriesWire
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.sourcing.test_search_single_pass import (
     ScriptedBackend,
     ov_record,
@@ -66,7 +67,7 @@ def test_link_depth_runs_five_calls_and_keeps_every_distinct_result(
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(
@@ -118,7 +119,7 @@ def test_find_more_evidence_asks_every_call_for_twice_the_results(conn: Connecti
     openalex = ScriptedBackend(keyed={"search_semantic": {}, "search": {}})
     overton = ScriptedBackend(name="overton", keyed={"search": {}})
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(
@@ -140,7 +141,7 @@ def test_a_reformulated_search_searches_by_meaning_on_the_paraphrase(conn: Conne
     openalex = ScriptedBackend(keyed={"search_semantic": {}, "search": {}})
     overton = ScriptedBackend(name="overton", keyed={"search": {}})
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(
@@ -162,7 +163,7 @@ def test_link_depth_without_a_keyword_query_still_searches_by_meaning(conn: Conn
     scope_id = seed_scope(conn, task_id)
     openalex = ScriptedBackend(keyed={"search_semantic": {SENTENCE: [oa_record("a0")]}})
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(

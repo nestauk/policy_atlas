@@ -77,7 +77,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.lines import load_documents, quote_lines
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change.check.grade import (
     VERDICT_LABELS,
     DocAppraisal,
@@ -335,7 +335,7 @@ def verdict_of(placements: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def option_claims_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -346,7 +346,7 @@ def option_claims_scope(
     """Build, check and store the option's chain, its placements and each step's balance.
 
     Args:
-        target: The step's database access (or one open connection). The
+        io: The step's database access. The
             calls run holding no connection; the chain commits with the step's end.
         task_id: The task.
         run_id: This component run.
@@ -365,7 +365,6 @@ def option_claims_scope(
             after the repair.
     """
     del connect
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         row = assessment_for_step(conn, task_id=task_id, context=context)
         stored = stored_for_option(

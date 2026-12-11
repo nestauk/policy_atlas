@@ -92,6 +92,7 @@ from policy_atlas.options_scoping.reads.write import (
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
 from policy_atlas.runtime.steering import PausePoint
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     now,
     seed_screening_result,
@@ -221,7 +222,7 @@ def _write(
     summary_judge: StubSynthesisBackend | None = None,
 ) -> dict[str, Any]:
     return baseline_write_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -970,7 +971,7 @@ def test_the_stored_search_plan_names_its_departments_and_tiers(conn: Connection
         )
 
     baseline_search_plan_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1007,7 +1008,7 @@ def test_a_planned_query_the_runner_would_refuse_is_dropped_and_counted(
         )
 
     summary = baseline_search_plan_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1089,7 +1090,11 @@ def test_a_measures_dates_are_stored_as_dated_events_and_a_malformed_date_is_not
     )
 
     summary = measures_ledger_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     (row,) = conn.execute(select(baseline_measure)).all()
@@ -1145,13 +1150,20 @@ def test_the_ledger_call_gets_a_first_read_notes_quote_taken_from_its_lines(
         return wire.model_copy(update={"notes": [note]})
 
     first_read_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
         backend=StubReadsBackend(read),
     )
     backend = StubReadsBackend()
 
     measures_ledger_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     parts = [m for step, m in backend.structured_calls if step == "measures_ledger_part"]
@@ -1208,7 +1220,11 @@ def test_the_merge_joins_and_drops_part_rows_by_id_and_stores_the_unions(
     )
 
     summary = measures_ledger_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     stored = {
@@ -1286,7 +1302,7 @@ def test_part_ledgers_outlast_a_failed_merge_and_a_rerun_makes_no_part_call(
         def run() -> dict[str, Any]:
             with engine.begin() as conn:
                 return measures_ledger_scope(
-                    conn,
+                    StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                     task_id=task_id,
                     run_id=walk.run_id,
                     context=_context(walk),
@@ -1323,7 +1339,7 @@ def test_the_analysts_store_five_papers(conn: Connection) -> None:
     _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
     baseline_analysts_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1373,7 +1389,11 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
 
     backend = StubReadsBackend(analyst=analyst)
     baseline_analysts_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     rows = {
@@ -1442,7 +1462,7 @@ def test_drivers_and_powers_are_stored_as_rows_and_the_writer_links_measures_to_
         return {"paper": wire.model_validate(values), "tool_calls": []}
 
     baseline_analysts_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1484,7 +1504,11 @@ def test_only_the_in_place_analyst_gets_the_whole_ledger_and_each_card_is_one_se
     backend = StubReadsBackend()
 
     baseline_analysts_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     briefs = {
@@ -1558,7 +1582,7 @@ def test_finished_papers_outlast_a_failed_analyst_and_a_rerun_makes_only_the_res
         def run() -> dict[str, Any]:
             with engine.begin() as conn:
                 return baseline_analysts_scope(
-                    conn,
+                    StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                     task_id=task_id,
                     run_id=walk.run_id,
                     context=_context(walk),
@@ -1651,7 +1675,7 @@ def test_analysts_with_their_own_connections_read_at_the_same_time(engine: Engin
             doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
         with engine.begin() as conn:
             baseline_analysts_scope(
-                conn,
+                StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                 task_id=task_id,
                 run_id=walk.run_id,
                 context=_context(walk),
@@ -1724,7 +1748,10 @@ def test_a_stored_paper_whose_tool_calls_ran_out_ends_with_the_line_that_says_so
         ), "tool_calls": []}
 
     baseline_analysts_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
         backend=StubReadsBackend(analyst=analyst),
     )
 

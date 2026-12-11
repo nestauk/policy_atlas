@@ -40,7 +40,7 @@ from policy_atlas.evidence_search.assess.classify_prompt import (
     provider_priors,
 )
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -445,7 +445,7 @@ def _bounded_tags(tags: list[str]) -> tuple[list[str], int]:
 
 
 def classify_sources(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -473,7 +473,7 @@ def classify_sources(
     counted as ``resolved_elsewhere``; with no directive nothing changes.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task.
         run_id: Run recording classification results.
         context: Evidence-scope context for the classify component.
@@ -486,7 +486,6 @@ def classify_sources(
     Raises:
         ClassifyDirectiveError: If ``context.context["classify"]`` is malformed.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     if classification_backend is None:
         classification_backend = StubClassificationBackend()
 

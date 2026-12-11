@@ -12,6 +12,9 @@ often than enrolment, and `DO UPDATE` would let every sign-in overwrite the
 `display_name`, `email` and `is_admin` that ops set out of band — silently, and
 with a one-line spec a test would stay green forever. Ops enrolment is the
 upsert that updates; this one only ever creates.
+
+`PATCH /api/v1/me` lets a person change their own `display_name`, and nothing
+else. The email, the organisation and the administrator flag stay ops-owned.
 """
 
 from __future__ import annotations
@@ -19,12 +22,19 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
+import structlog
 from fastapi import APIRouter, Depends
 from sqlalchemy import select, update
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.auth import AuthenticatedUser
-from policy_atlas.api.contract import FeatureOut, MeOut, OrganisationRef, TaskQuotaOut
+from policy_atlas.api.contract import (
+    FeatureOut,
+    MeOut,
+    MeUpdate,
+    OrganisationRef,
+    TaskQuotaOut,
+)
 from policy_atlas.api.deps import get_conn, get_current_user, get_settings
 from policy_atlas.api.identity import provision_user
 from policy_atlas.api.routers.common import (
@@ -35,6 +45,8 @@ from policy_atlas.api.routers.common import (
 )
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import app_user, organisation
+
+log = structlog.get_logger()
 
 router = APIRouter(
     prefix="/api/v1/me",
@@ -121,3 +133,35 @@ def get_me(
             FeatureOut(key=key, enabled=access[key].enabled) for key in feature_order(conn)
         ],
     )
+
+
+@router.patch("", response_model=MeOut)
+def rename_me(
+    payload: MeUpdate,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    conn: Annotated[Connection, Depends(get_conn)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> MeOut:
+    """Change the caller's own name.
+
+    The name is the only field a person can change here. The email, the
+    organisation and the administrator flag stay with the operations team.
+
+    Args:
+        payload: The new name.
+        user: The authenticated caller.
+        conn: Open database connection.
+        settings: Application settings.
+
+    Returns:
+        The caller's identity with the new name.
+    """
+    provision_user(conn, user.user_id)
+    conn.execute(
+        update(app_user)
+        .where(app_user.c.user_id == user.user_id)
+        .values(display_name=payload.display_name)
+    )
+    # The id only, never the name: an operator can then see that a name changed.
+    log.info("me.renamed", user_id=user.user_id)
+    return get_me(user, conn, settings)

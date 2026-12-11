@@ -60,6 +60,7 @@ from policy_atlas.options_scoping.scoping_backend import (
 )
 from policy_atlas.runtime import harness
 from policy_atlas.runtime.scoping_plan import PROFILE_LINE_KEYS
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.options_scoping.test_longlist import _Scripted, _Walk
 from tests.options_scoping.test_theme import _longlist_walk
@@ -76,7 +77,7 @@ def _profile(walk: _Walk, backend: Any) -> tuple[uuid.UUID, dict[str, Any]]:
     """One ``option_profile`` run of the walk; returns its run and summary."""
     run_id = walk.run()
     summary = option_profile_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="longlist intent", context={}),

@@ -38,6 +38,7 @@ from policy_atlas.evidence_search.assess.screen_prompt import (
     build_screen_messages,
 )
 from policy_atlas.evidence_search.assess.screening_backend import OpenAIScreeningBackend
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     FakeResponsesClient,
     seed_ingested_full_text,
@@ -230,7 +231,7 @@ def _run_one_stage1(
     _, tss_id = seed_source(conn, task_id, meta=doc_metadata)
 
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -345,7 +346,7 @@ def test_stage2_demotes_fulltext_doc_and_effective_row_flips(conn: Connection) -
     stage2_run_id = seed_run(conn, task_id)
 
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=stage2_run_id),
         task_id=task_id,
         run_id=stage2_run_id,
         context=_context(scope_id, {"screening": {"stage": 2}}),
@@ -369,10 +370,11 @@ def test_stage2_unsure_confirms_relevant_at_half_with_flag(conn: Connection) -> 
     scope_id = seed_scope(conn, task_id)
     tss_id = _seed_stage2_candidate(conn, task_id, run_id, scope_id)
 
+    step_run_id = seed_run(conn, task_id)
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=_context(scope_id, {"screening": {"stage": 2}}),
         screening_backend=ScriptedScreeningBackend(fulltext_scripts={"doc": [_rep("unsure", 0.9)]}),
     )
@@ -394,10 +396,11 @@ def test_stage2_failure_writes_failed_row_and_stage1_stays_effective(
     scope_id = seed_scope(conn, task_id)
     tss_id = _seed_stage2_candidate(conn, task_id, run_id, scope_id)
 
+    step_run_id = seed_run(conn, task_id)
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=_context(scope_id, {"screening": {"stage": 2}}),
         screening_backend=ScriptedScreeningBackend(
             fulltext_scripts={"doc": [RuntimeError("stage2 first"), RuntimeError("stage2 retry")]}
@@ -425,10 +428,11 @@ def test_stage2_skips_abstract_only_doc_without_row(conn: Connection) -> None:
     )
     seed_screening_result(conn, task_id, run_id, scope_id, tss_id, status="relevant")
 
+    step_run_id = seed_run(conn, task_id)
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=_context(scope_id, {"screening": {"stage": 2}}),
         screening_backend=ScriptedScreeningBackend(
             fulltext_scripts={"doc": [_rep("not_relevant", 0.9)]}
@@ -454,10 +458,11 @@ def test_stage2_no_rescue_invariant_blocks_stage1_excludes(conn: Connection) -> 
     with pytest.raises(RuntimeError, match="requires a relevant stage-1 row"):
         _assert_stage1_relevant(conn, scope_id=scope_id, tss_id=tss_id, generation=0)
 
+    step_run_id = seed_run(conn, task_id)
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=_context(scope_id, {"screening": {"stage": 2}}),
         screening_backend=ScriptedScreeningBackend(
             fulltext_scripts={"doc": [_rep("relevant", 0.99)]}
@@ -482,7 +487,7 @@ def test_screen_directive_fail_closed(conn: Connection, directive: dict[str, Any
 
     with pytest.raises(ScreenDirectiveError):
         screen_sources(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=_context(scope_id, directive),
@@ -509,7 +514,7 @@ def test_paired_injection_fixture_persists_identical_decisions_and_prompt_data(
     )
 
     screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),

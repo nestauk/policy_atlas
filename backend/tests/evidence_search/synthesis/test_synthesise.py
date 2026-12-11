@@ -95,6 +95,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     synthesise_scope,
 )
 from policy_atlas.runtime.agent import persist_approved_plan
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.task_plan import TaskPlan
 from tests import progress_recorder
 from tests.evidence_search.group.test_group import (
@@ -830,7 +831,7 @@ def _run_synthesise(
     judge_backend: Any | None = None,
 ) -> dict[str, Any]:
     return synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(

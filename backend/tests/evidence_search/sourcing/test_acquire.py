@@ -39,6 +39,7 @@ from policy_atlas.evidence_search.sourcing.acquire import (
 )
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.helpers import (
     delete_task_data,
@@ -190,7 +191,7 @@ def test_acquire_table_count(conn: Connection) -> None:
     # token-day and deploy-state tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 79
+    assert len(metadata.tables) == 80
 
 
 def seed_coverage_row(
@@ -1021,7 +1022,7 @@ def test_full_chain_over_both_fixture_corpora(conn: Connection) -> None:
     assert acquired["acquired"] == 24
 
     screened = screen_sources(
-        conn, task_id=pid, run_id=rid,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid,
         context=ScreenContext(scope_id=scope_id, intent="Test intent", context={}),
     )
     assert screened["screened"] == 24
@@ -1043,7 +1044,7 @@ def test_full_chain_over_both_fixture_corpora(conn: Connection) -> None:
     assert all(row[0] == pytest.approx(0.7) for row in title_only_rows)
 
     classified = classify_sources(
-        conn, task_id=pid, run_id=rid,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid,
         context=ClassifyContext(scope_id=scope_id, intent="Test intent", context={}),
     )
     # no sentinels in real metadata: everything lands Unknown

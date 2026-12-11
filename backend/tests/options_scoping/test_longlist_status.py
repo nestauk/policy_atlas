@@ -13,6 +13,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.status.longlist_status_prompt import LonglistStatusWire
 from policy_atlas.options_scoping.status.status import longlist_status_scope
+from policy_atlas.runtime.step_io import StepIO
 from tests.options_scoping.test_longlist import _Walk
 
 
@@ -31,10 +32,11 @@ def _status(**values: Any) -> dict[str, Any]:
 
 
 def _run(walk: _Walk, backend: StubReadsBackend) -> dict[str, Any]:
+    run_id = walk.run()
     return longlist_status_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
-        run_id=walk.run(),
+        run_id=run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="longlist intent", context={}),
         backend=backend,
     )

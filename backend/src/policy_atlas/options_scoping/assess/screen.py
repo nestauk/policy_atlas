@@ -87,7 +87,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT, FIRST
 from policy_atlas.options_scoping.reads.lines import document_metadata
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -265,7 +265,7 @@ def _confidence(decision: Mapping[str, Any]) -> float:
 
 
 def option_screen_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -276,7 +276,7 @@ def option_screen_scope(
     """Screen every document the option's searches found, and the baseline's held in full.
 
     Args:
-        target: The step's database access (or one open connection). The
+        io: The step's database access. The
             batches run holding no connection; the decisions commit with the
             step's end.
         task_id: The task.
@@ -294,7 +294,6 @@ def option_screen_scope(
         documents kept now) and ``usage_totals``.
     """
     del connect
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         row = assessment_for_step(conn, task_id=task_id, context=context)
         stored = stored_for_option(

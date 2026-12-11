@@ -304,6 +304,10 @@ class TocReportOut(BaseModel):
     #: decision or an Undo after the report's walk started; moving a box does
     #: not count. Set on the read, never stored.
     stale: bool = False
+    #: A short hash of the stored report: a new check gives a new value. It is
+    #: part of the stored id of a rating of a section. Set on the read, never
+    #: stored.
+    version: str | None = None
 
 
 class TocGradeRuleOut(BaseModel):

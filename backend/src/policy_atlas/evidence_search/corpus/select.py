@@ -40,7 +40,7 @@ from policy_atlas.evidence_search.corpus.ranking import (
     validate_ranked,
 )
 from policy_atlas.evidence_search.corpus.theme_grouping import UNCLUSTERED, GroupingDoc
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -1691,7 +1691,7 @@ def _empty_summary(
 
 
 def select_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1705,7 +1705,7 @@ def select_scope(
     step's end transaction.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task.
         run_id: Run writing the selection result.
         context: Scope-level select input.
@@ -1720,7 +1720,6 @@ def select_scope(
     """
     strategy = "llm_rerank_v1" if ranking_backend is not None else "coverage_stratified_v1"
     directive, directive_source = _parse_directive(context.context.get("selection"))
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         candidates = screened_sources(conn, task_id=task_id, scope_id=context.scope_id)
     non_evidence_free = [

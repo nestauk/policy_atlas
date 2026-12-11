@@ -142,7 +142,7 @@ from policy_atlas.evidence_search.extract.relevance_annotator import (
 from policy_atlas.evidence_search.extract.relevance_prompt import (
     FINDING_RELEVANCE_PROMPT_VERSION,
 )
-from policy_atlas.runtime.step_io import ItemWrite, StepIO, as_step_io
+from policy_atlas.runtime.step_io import ItemWrite, StepIO
 
 log = structlog.get_logger()
 
@@ -2260,7 +2260,7 @@ def _run_relevance_annotator(
 
 
 def extract_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -2293,7 +2293,7 @@ def extract_scope(
     written (the memo) and calls only for the rest.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task.
         run_id: Run writing the extraction result.
         context: Scope-level extract input (carries the explicit selection run).
@@ -2337,7 +2337,6 @@ def extract_scope(
             than the intervention profile, or a tagging context is given
             without the intervention profile.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     if interventions_context is not None and INTERVENTIONS_PROFILE_ID not in tuple(profiles):
         raise ExtractError(
             "a tagging context is for the intervention profile only "

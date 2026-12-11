@@ -22,6 +22,7 @@ from policy_atlas.evidence_search.sourcing.search_prompts import (
     SearchSuggestWire,
     SuggestPayload,
 )
+from policy_atlas.runtime.step_io import StepIO
 
 if TYPE_CHECKING:
     import pytest
@@ -1112,7 +1113,7 @@ def run_select(
 
     run_id = seed_run(conn, task_id)
     summary = select_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SelectContext(

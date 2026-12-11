@@ -8,6 +8,7 @@
  * and surface for each type of output (`RATING_RULES` in the feedback
  * router).
  */
+import type { FeedbackBody } from "../../api/feedback";
 import { feedbackEnabled, type FeedbackElement } from "../../lib/feedback";
 import { usePublicView } from "../publicView";
 import { OutputActions } from "./OutputActions";
@@ -15,10 +16,14 @@ import { RATING_REASONS } from "./questions";
 
 // A claim has its own row (`ClaimFlag`), so it has no entry here.
 type RatedType = Exclude<keyof typeof RATING_REASONS, "claim">;
+/** The sections of a theory-of-change report that take a rating: the API's keys. */
+export type TocSectionKey = NonNullable<Extract<FeedbackBody, { kind: "rating" }>["section_key"]>;
 
 const ROWS = {
   chat_answer: { element: "rating_chat", surface: "chat_answer", noun: "answer", quiet: true },
   section: { element: "rating_section", surface: "report_section", noun: "section", quiet: true },
+  // A section of a theory-of-change report: the flag and the surface of a report section.
+  toc_section: { element: "rating_section", surface: "report_section", noun: "section", quiet: true },
   finding: { element: "rating_finding", surface: "findings_row", noun: "finding", quiet: false },
   toc_link: { element: "rating_toc_link", surface: "toc_link_panel", noun: "link", quiet: false },
   assessment: {
@@ -52,6 +57,7 @@ export function useOutputRating(type: RatedType): boolean {
  *   id: The output's id, as the API takes it. Undefined: no row.
  *   storedId: The target id of a stored rating, when it is not `id` (a
  *     theory-of-change link: the link id and its evidence version).
+ *   sectionKey: The section of a theory-of-change report. That output only.
  *   copyText: The text that Copy puts on the clipboard.
  *   className: Placement.
  */
@@ -60,6 +66,7 @@ export function OutputRating({
   type,
   id,
   storedId,
+  sectionKey,
   copyText,
   className,
 }: {
@@ -67,6 +74,7 @@ export function OutputRating({
   type: RatedType;
   id: string | undefined;
   storedId?: string;
+  sectionKey?: TocSectionKey;
   copyText: string;
   className?: string;
 }) {
@@ -76,7 +84,7 @@ export function OutputRating({
   return (
     <OutputActions
       taskId={taskId}
-      target={{ type, id, storedId }}
+      target={{ type, id, storedId, sectionKey }}
       surface={row.surface}
       noun={row.noun}
       copyText={copyText}

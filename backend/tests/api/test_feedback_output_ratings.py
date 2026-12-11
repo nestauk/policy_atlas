@@ -600,6 +600,59 @@ def test_a_rating_of_a_links_old_evidence_survives_a_new_check(
         assert len(active) == 2
 
 
+def _write_toc_report(engine: Engine, task_id: str, summary: str, trace_id: str) -> None:
+    """Store a theory-of-change report as the report step of one check does."""
+    task_uuid = uuid.UUID(task_id)
+    with engine.begin() as conn:
+        walk = seed_walk(
+            conn,
+            task_uuid,
+            capability="theory_of_change",
+            purpose="toc",
+            context={"toc_walk": "check"},
+        )
+        run_id = seed_component_run(conn, task_uuid, walk.walk_id, "toc_report", trace_id=trace_id)
+        events.append(
+            conn,
+            task_id=task_uuid,
+            run_id=run_id,
+            event_type="component.completed",
+            payload={"component": "toc_report", "report": {"summary": summary}},
+        )
+
+
+def test_a_section_of_a_theory_of_change_report_takes_a_rating(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """The stored id names the section and the report version; a new check starts again."""
+    with feedback_client(tmp_path, "rating_section") as (client, owner, _other, _langfuse):
+        task_id = create_task(client, owner, capability="theory_of_change")
+        body = {
+            **_rating(task_id, "section", task_id),
+            "target_type": "toc_section",
+            "section_key": "pathways",
+        }
+        # No check has written a report.
+        assert client.post(URL, headers=owner, json=body).status_code == 404
+        _write_toc_report(engine, task_id, "First.", "trace-report-1")
+
+        first = client.post(URL, headers=owner, json=body)
+
+        assert first.status_code == 201, first.text
+        row = _row(engine, first.json()["feedback_event_id"])
+        assert row["target_type"] == "toc_section"
+        assert row["trace_id"] == "trace-report-1"
+        assert row["payload"]["section_key"] == "pathways"
+        assert row["target_id"] == f"{task_id}:pathways:{row['payload']['report_version']}"
+        # A section key is needed, and it belongs to this output only.
+        without = {key: value for key, value in body.items() if key != "section_key"}
+        assert client.post(URL, headers=owner, json=without).status_code == 422
+        # A new report is a new output: its rating does not replace the old one.
+        _write_toc_report(engine, task_id, "Second.", "trace-report-2")
+        second = client.post(URL, headers=owner, json=body).json()
+        assert second["feedback_event_id"] != first.json()["feedback_event_id"]
+
+
 def test_a_rating_of_a_source_is_stored_with_no_trace_and_no_score(
     tmp_path: Path, engine: Engine
 ) -> None:

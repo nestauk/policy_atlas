@@ -56,6 +56,7 @@ from policy_atlas.evidence_search.sourcing.ingest_queue import (
 )
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.sourcing.light_corpus import light_corpus_dir, light_corpus_fetcher
 from tests.helpers import (
     delete_task_data,
@@ -102,12 +103,17 @@ def seed_corpus(conn: Connection) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     ctx = AcquireContext(scope_id=scope_id, intent="test", context={})
     backends = [OpenAlexFixtureBackend(), OvertonFixtureBackend()]
     acquire_sources(
-        conn, task_id=task_id, run_id=run_id, context=ctx,
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=ctx,
         backends=cast("list[SearchBackend]", backends),
         executed_calls=executed_calls_for(backends, ctx.intent),
     )
     screen_sources(
-        conn, task_id=task_id, run_id=run_id,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
         context=ScreenContext(scope_id=scope_id, intent="test", context={}),
     )
     return task_id, run_id, scope_id
@@ -193,7 +199,7 @@ def run_ingest(
     # stays PARSE_TIMEOUT_SECONDS in src.
     kwargs.setdefault("parse_timeout", 300.0)
     return ingest_full_text_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=IngestFullTextContext(scope_id=scope_id, intent="test", context={}),
@@ -1353,7 +1359,7 @@ def test_migration_roundtrip_and_checks(conn: Connection) -> None:
     # token-day and deploy-state tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 79
+    assert len(metadata.tables) == 80
     task_id, _ = seed_task_and_run(conn)
     snap_id, tss_id = seed_source(conn, task_id)
 
@@ -1710,7 +1716,9 @@ def test_delete_task_data_with_fulltext(conn: Connection) -> None:
 def test_downstream_unchanged(conn: Connection) -> None:
     task_id, run_id, scope_id = seed_small_corpus(conn)
     classify_sources(
-        conn, task_id=task_id, run_id=run_id,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
         context=ClassifyContext(scope_id=scope_id, intent="test", context={}),
     )
     appraise_sources(

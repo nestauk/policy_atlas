@@ -81,6 +81,7 @@ from policy_atlas.options_scoping.option_profile.option_profile import (
 )
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend, StubLonglistBackend
 from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, find_default
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.helpers import now
 from tests.options_scoping.test_longlist import _Walk
@@ -179,7 +180,7 @@ def _pairs(*pairs: tuple[uuid.UUID | str, uuid.UUID | str, str]) -> DistinctResp
 def _constrain(walk: _Walk, backend: Any) -> tuple[uuid.UUID, dict[str, Any]]:
     run_id = walk.run()
     summary = constrain_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="longlist intent", context={}),
@@ -1360,10 +1361,11 @@ def _who_decides(text: str = WHO_CAN_ACT, *, hard: bool = True) -> dict[str, Any
 def _run_profile(walk: _Walk) -> None:
     """One ``option_profile`` run on the stub: every option not merged gets the
     ``who_decides`` sentence ``"Stub who_decides sentence."``."""
+    run_id = walk.run()
     option_profile_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
-        run_id=walk.run(),
+        run_id=run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="longlist intent", context={}),
         backend=StubLonglistBackend(),
     )

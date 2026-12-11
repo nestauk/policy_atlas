@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -22,7 +23,7 @@ from posthog import Posthog
 from posthog.integrations.asgi import PosthogASGIMiddleware
 
 from policy_atlas.api import app as app_module
-from policy_atlas.api.settings import Settings
+from policy_atlas.api.settings import Settings, load_worker_settings
 from policy_atlas.core import posthog_ai
 
 
@@ -63,7 +64,9 @@ def test_the_worker_client_runs_in_privacy_mode(monkeypatch: pytest.MonkeyPatch)
     """The client a worker process builds at start redacts model prompts and answers."""
     monkeypatch.setattr(posthog_ai, "Posthog", _RecordingClient)
 
-    client = cast(_RecordingClient, posthog_ai.build_client("phc_test", "http://127.0.0.1"))
+    client = cast(
+        _RecordingClient, posthog_ai.build_client("phc_test", "http://127.0.0.1", "local")
+    )
 
     assert client.init_kwargs["privacy_mode"] is True
 
@@ -76,12 +79,47 @@ def test_the_api_client_runs_in_privacy_mode(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("atexit.register", lambda function: function)
     settings = cast(
         Settings,
-        SimpleNamespace(posthog_project_token="phc_test", posthog_host="http://127.0.0.1"),
+        SimpleNamespace(
+            posthog_project_token="phc_test", posthog_host="http://127.0.0.1",
+            posthog_environment="local",
+        ),
     )
 
     client = cast(_RecordingClient, app_module._configure_posthog(FastAPI(), settings))
 
     assert client.init_kwargs["privacy_mode"] is True
+
+
+def test_each_client_names_its_deployment_in_every_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API's client and the worker's client both add the property ``environment``."""
+    monkeypatch.setenv("LANGFUSE_TRACING_ENVIRONMENT", "staging")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@localhost/db")
+    monkeypatch.setattr(posthog_ai, "_client", None)
+    monkeypatch.setattr(posthog_ai, "Posthog", _RecordingClient)
+    monkeypatch.setattr(app_module, "Posthog", _RecordingClient)
+    monkeypatch.setattr(app_module, "configure_posthog_log_exporter", lambda token, host: True)
+    monkeypatch.setattr("atexit.register", lambda function: function)
+    settings = replace(
+        load_worker_settings(), posthog_project_token="phc_test", posthog_host="http://127.0.0.1"
+    )
+
+    worker_client = cast(
+        _RecordingClient,
+        posthog_ai.build_client(
+            settings.posthog_project_token, settings.posthog_host, settings.posthog_environment
+        ),
+    )
+    api_client = cast(_RecordingClient, app_module._configure_posthog(FastAPI(), settings))
+
+    assert worker_client.init_kwargs["super_properties"] == {"environment": "staging"}
+    assert api_client.init_kwargs["super_properties"] == {"environment": "staging"}
+
+
+def test_a_process_that_names_no_deployment_says_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LANGFUSE_TRACING_ENVIRONMENT", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@localhost/db")
+
+    assert load_worker_settings().posthog_environment == "local"
 
 
 def _api_before_send(monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -92,7 +130,10 @@ def _api_before_send(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr("atexit.register", lambda function: function)
     settings = cast(
         Settings,
-        SimpleNamespace(posthog_project_token="phc_test", posthog_host="http://127.0.0.1"),
+        SimpleNamespace(
+            posthog_project_token="phc_test", posthog_host="http://127.0.0.1",
+            posthog_environment="local",
+        ),
     )
     api_client = cast(_RecordingClient, app_module._configure_posthog(FastAPI(), settings))
     return api_client.init_kwargs["before_send"]
@@ -327,7 +368,8 @@ def test_the_worker_installs_its_client_at_start_and_flushes_it_at_stop(
         worker_main,
         "load_worker_settings",
         lambda: SimpleNamespace(
-            release="r", posthog_project_token="phc_test", posthog_host="http://127.0.0.1"
+            release="r", posthog_project_token="phc_test", posthog_host="http://127.0.0.1",
+            posthog_environment="local",
         ),
     )
     monkeypatch.setattr(worker_main, "configure_logging", lambda: None)

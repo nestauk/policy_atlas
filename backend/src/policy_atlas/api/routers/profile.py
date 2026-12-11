@@ -82,8 +82,8 @@ def save_profile(
     replaces the answers and leaves that time unchanged.
 
     The profile is mirrored to PostHog person properties: ``jobs`` and
-    ``source``. Each holds codes. The workplace (``department``) and the
-    ``role`` hold typed text and are not sent.
+    ``source``. Each holds codes. The workplace (``department``), the ``role``
+    and the typed use (``jobs_other``) hold typed text and are not sent.
 
     Args:
         payload: The validated answers.

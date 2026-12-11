@@ -53,7 +53,7 @@ from policy_atlas.evidence_search.sourcing.search_live import crossref_abstracts
 from policy_atlas.evidence_search.sourcing.search_loop import RCT_CLAUSE, SR_CLAUSE
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
     TOC_FIND_MORE_PER_LINK,
@@ -330,7 +330,7 @@ def _fill_abstracts(
 
 
 def toc_select_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -374,7 +374,7 @@ def toc_select_scope(
     saves nothing more.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -389,7 +389,6 @@ def toc_select_scope(
         Screen counts, pick call counts, the pick usage and the seminal works
         counts (``seminal_*``).
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
         saved = saved_by_slot(conn, io, PICKED_EVENT)
@@ -809,7 +808,7 @@ def links_without_search(conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.
 
 
 def toc_search_new_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -827,7 +826,7 @@ def toc_search_new_scope(
     picks, and the judge falls back to the nearest pool documents.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -837,7 +836,6 @@ def toc_search_new_scope(
     Returns:
         The same counts as :func:`toc_select_scope`.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
         picks = _walk_picks(conn, task_id=task_id, walk_id=walk_id)

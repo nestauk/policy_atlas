@@ -66,7 +66,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle, resolve_
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -636,7 +636,7 @@ def _store_part(
 
 
 def measures_ledger_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -652,7 +652,7 @@ def measures_ledger_scope(
     written in short transactions of their own.
 
     Args:
-        target: The step's database access (or one open connection).
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
@@ -670,7 +670,6 @@ def measures_ledger_scope(
     Raises:
         RuntimeError: If a part or merge call fails after its retry.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         walk = capability_run_of(conn, run_id)
         stored = load_ledger(

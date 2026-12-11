@@ -146,7 +146,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     source_labelling,
 )
 from policy_atlas.runtime.progress import INTRO_SECTION_LINE, ProgressEmitter
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -5458,7 +5458,7 @@ def _write_full_report_intro(
 
 
 def synthesise_scope(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -5487,7 +5487,7 @@ def synthesise_scope(
     no report call again; it only writes the summaries.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task.
         run_id: Current run id.
         context: Scope and optional upstream references.
@@ -5507,7 +5507,6 @@ def synthesise_scope(
         SynthesiseFailure: Structural/backend failure. Nothing of the report
             is saved on failure.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         # Loud before any write: a same-run re-execution must fail.
         # The uq_synr_scope_run unique stays as the concurrent-writer backstop.

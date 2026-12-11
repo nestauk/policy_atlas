@@ -53,6 +53,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseFailure,
     synthesise_scope,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     now,
     run_select,
@@ -137,7 +138,7 @@ def _run_synthesise(
     grounding_judge_backend: Any | None = None,
 ) -> dict[str, Any]:
     return synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(
