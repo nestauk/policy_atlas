@@ -279,6 +279,33 @@ def test_a_worker_claims_no_run_over_its_cap(
         made.stop()
 
 
+def test_child_walks_do_not_count_toward_the_ceiling(
+    engine: Engine, quiet_queue: list[uuid.UUID]
+) -> None:
+    made = _worker(engine, ceiling=2)
+    try:
+        parent = _queue(engine, quiet_queue, status="running")
+        with engine.begin() as conn:
+            task_id = conn.execute(
+                select(capability_run.c.task_id).where(capability_run.c.capability_run_id == parent)
+            ).scalar_one()
+            for _ in range(4):
+                seed_walk(
+                    conn, task_id, capability="evidence_search", status="running", parent=parent
+                )
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.task_id == task_id)
+                .values(claimed_by=made.worker_id)
+            )
+        _queue(engine, quiet_queue)
+        _queue(engine, quiet_queue)
+        assert made.claim() is not None
+        assert made.claim() is None
+    finally:
+        made.stop()
+
+
 def test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run(
     engine: Engine, quiet_queue: list[uuid.UUID]
 ) -> None:
