@@ -208,7 +208,7 @@ def check_status(walk: Row[Any] | None) -> CheckStatus:
 
 
 def _report(conn: Connection, task_id: uuid.UUID) -> TocReportOut | None:
-    """The latest check walk's narrative report (C38), from its step payload."""
+    """The latest check walk's narrative report, from its step payload."""
     report = latest_report(conn, task_id)
     if report is None:
         return None
@@ -656,7 +656,7 @@ def get_toc(
 
 
 def _can_edit(conn: Connection, task_id: uuid.UUID, user_id: str) -> bool:
-    """Whether the caller holds the write grade (C50); never raises."""
+    """Whether the caller holds the write grade; never raises."""
     try:
         accessible_task(conn, task_id=task_id, user_id=user_id, write=True)
     except HTTPException:
@@ -754,7 +754,7 @@ def get_toc_evidence_context(
 
 
 def _editable_toc(conn: Connection, task_id: uuid.UUID, user: AuthenticatedUser) -> None:
-    """The write grade on a theory-of-change task (C50), or 403/404."""
+    """The write grade on a theory-of-change task, or 403/404."""
     access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
     if access.row["capability"] != THEORY_OF_CHANGE:
         raise ApiNotFound("toc_not_found", "this task is not a theory of change")
@@ -793,7 +793,7 @@ def _start_check(
     mode: str,
     studies: dict[str, list[str]] | None = None,
 ) -> TocCheckOut:
-    """Start a check walk (C40), or queue it behind the running walk."""
+    """Start a check walk, or queue it behind the running walk."""
     walk_id = start_toc_check(
         engine,
         task_id=task_id,
@@ -818,7 +818,7 @@ def create_toc_box(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCreatedOut:
-    """Add a box the user wrote (C41)."""
+    """Add a box the user wrote."""
     _editable_toc(conn, task_id, user)
     box_id = edits.create_box(
         conn,
@@ -840,7 +840,7 @@ def patch_toc_box(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Edit a box's text, layer, description or how we'd know it happened (C41)."""
+    """Edit a box's text, layer, description or how we'd know it happened."""
     _editable_toc(conn, task_id, user)
     fields: dict[str, Any] = body.model_dump(
         exclude_unset=True, exclude={"expected_revision", "criteria"}
@@ -877,7 +877,7 @@ def delete_toc_box(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
-    """Delete a box and its links; Undo restores them with their evidence (C41)."""
+    """Delete a box and its links; Undo restores them with their evidence."""
     _editable_toc(conn, task_id, user)
     # The box's links are deleted with it.
     link_ids = conn.execute(
@@ -905,7 +905,7 @@ def move_toc_box(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Save where the user dropped a box (C47)."""
+    """Save where the user dropped a box."""
     _editable_toc(conn, task_id, user)
     revision = edits.move_box(
         conn,
@@ -924,7 +924,7 @@ def reset_toc_layout(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
-    """Return every moved box to the computed layout (C47)."""
+    """Return every moved box to the computed layout."""
     _editable_toc(conn, task_id, user)
     edits.reset_layout(conn, task_id=task_id, actor=user.user_id)
 
@@ -936,7 +936,7 @@ def create_toc_link(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCreatedOut:
-    """Connect two boxes (C41). The sentence starts from the box texts."""
+    """Connect two boxes. The sentence starts from the box texts."""
     _editable_toc(conn, task_id, user)
     link_id = edits.create_link(
         conn,
@@ -957,7 +957,7 @@ def patch_toc_link(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Edit a link's title, parts or conditions, or mark it critical (C41)."""
+    """Edit a link's title, parts or conditions, or mark it critical."""
     _editable_toc(conn, task_id, user)
     actor = user.user_id
     if body.critical:
@@ -990,7 +990,7 @@ def delete_toc_link(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
-    """Delete a link; Undo restores it with its evidence (C41)."""
+    """Delete a link; Undo restores it with its evidence."""
     _editable_toc(conn, task_id, user)
     edits.delete_link(
         conn,
@@ -1008,7 +1008,7 @@ def get_toc_history(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> list[TocHistoryEntryOut]:
-    """Who changed what, newest first (C41). Editors only: it names people."""
+    """Who changed what, newest first. Editors only: it names people."""
     _editable_toc(conn, task_id, user)
     return [
         TocHistoryEntryOut(
@@ -1030,7 +1030,7 @@ def undo_toc_edit(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocUndoOut:
-    """Put back the state before one edit; rows changed since are skipped and named (C10)."""
+    """Put back the state before one edit; rows changed since are skipped and named."""
     _editable_toc(conn, task_id, user)
     skipped = edits.undo(
         conn,
@@ -1050,7 +1050,7 @@ def start_toc_link_check(
     engine: Annotated[Engine, Depends(get_engine)],
     runner: Annotated[_CheckRunner, Depends(_check_runner)],
 ) -> TocCheckOut:
-    """Check named links only (C40): search, pick, judge, figures, summarise."""
+    """Check named links only: search, pick, judge, figures, summarise."""
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
         known = _known_links(conn, task_id, body.link_ids)
@@ -1068,7 +1068,7 @@ def patch_toc_evidence(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Remove a document from its link, restore it, or set or clear the user's scores (C42)."""
+    """Remove a document from its link, restore it, or set or clear the user's scores."""
     _editable_toc(conn, task_id, user)
     edits.edit_evidence(
         conn,
@@ -1091,7 +1091,7 @@ def keep_toc_evidence(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCountOut:
-    """Keep the evidence of edited links for their new wording (C43)."""
+    """Keep the evidence of edited links for their new wording."""
     _editable_toc(conn, task_id, user)
     return TocCountOut(
         count=edits.keep_evidence(conn, task_id=task_id, actor=user.user_id, link_ids=body.link_ids)
@@ -1111,7 +1111,7 @@ def add_toc_study(
     engine: Annotated[Engine, Depends(get_engine)],
     runner: Annotated[_CheckRunner, Depends(_check_runner)],
 ) -> TocCheckOut:
-    """Add a study to a link by its DOI (C42): Policy Atlas fetches, judges and adds it.
+    """Add a study to a link by its DOI: Policy Atlas fetches, judges and adds it.
 
     A check named on the link runs with the DOI as its only search; the judge,
     figures, classify and appraise read it as any other document, and its
@@ -1150,7 +1150,7 @@ def decide_toc_pending(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCountOut:
-    """Accept or reject all the new evidence Find more evidence found on one link (C44)."""
+    """Accept or reject all the new evidence Find more evidence found on one link."""
     _editable_toc(conn, task_id, user)
     pending = conn.execute(
         select(toc_item_evidence.c.evidence_id).where(
@@ -1285,7 +1285,7 @@ def get_toc_upload(
     conn: Annotated[Connection, Depends(get_conn)],
     upload_store: Annotated[UploadStore, Depends(get_upload_store)],
 ) -> Response:
-    """The uploaded original, to people who can read the task; never on the public leg (C8)."""
+    """The uploaded original, to people who can read the task; never on the public leg."""
     accessible_task(conn, task_id=task_id, user_id=user.user_id, write=False)
     found = uploads.find(conn, task_id=task_id, upload_id=upload_id)
     if found is None:
@@ -1324,7 +1324,7 @@ def stop_toc_check(
     conn: Annotated[Connection, Depends(get_conn)],
     engine: Annotated[Engine, Depends(get_engine)],
 ) -> dict[str, str]:
-    """Stop the running check before its next step; what it finished stays (C48).
+    """Stop the running check before its next step; what it finished stays.
 
     The check's run is cancelled: the checks that waited behind it are dropped,
     and it ends ``aborted`` at its next step end, or at once from a join.
@@ -1355,7 +1355,7 @@ def start_toc_review(
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     process_id: Annotated[uuid.UUID, Depends(get_process_id)],
 ) -> JobAcceptedOut:
-    """Review the theory after edits, off the request path; the Task Agent reports (C45).
+    """Review the theory after edits, off the request path; the Task Agent reports.
 
     Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
     when the review starts and when it ends, whether it ended well or not.
@@ -1445,7 +1445,7 @@ def decide_toc_proposal(
     corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocProblemsOut:
-    """Accept or reject one suggested edit, or all; accepted edits apply as the user's (C45)."""
+    """Accept or reject one suggested edit, or all; accepted edits apply as the user's."""
     _editable_toc(conn, task_id, user)
     decided = proposals.decide(
         conn,
@@ -1480,7 +1480,7 @@ def update_toc_report(
     runner: Annotated[_CheckRunner, Depends(_check_runner)],
     proposal_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> TocCheckOut:
-    """Rewrite the titles, sentences and the report for the theory as it is now (C45)."""
+    """Rewrite the titles, sentences and the report for the theory as it is now."""
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
         if proposal_id is not None:

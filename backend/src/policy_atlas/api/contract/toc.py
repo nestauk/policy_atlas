@@ -43,7 +43,7 @@ class TocResultCriteriaOut(BaseModel):
 
 
 class TocPositionOut(BaseModel):
-    """Where the user dropped a box on the canvas (C47)."""
+    """Where the user dropped a box on the canvas."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -77,7 +77,7 @@ class TocBoxOut(BaseModel):
 
 
 class TocWeightsOut(BaseModel):
-    """The numbers behind a link's verdict (C36)."""
+    """The numbers behind a link's verdict."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -151,7 +151,7 @@ class TocPathwayOut(BaseModel):
 
 
 class TocReportSummaryOut(BaseModel):
-    """The report's Summary (C38)."""
+    """The report's Summary."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -271,7 +271,7 @@ class TocReportExpansionOut(BaseModel):
 
 
 class TocReportOut(BaseModel):
-    """Detailed information as a short narrative report (C38), written on each check."""
+    """Detailed information as a short narrative report, written on each check."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -307,7 +307,7 @@ class TocReportOut(BaseModel):
 
 
 class TocGradeRuleOut(BaseModel):
-    """One row of the verdict rule, generated from the verdict constants (C36)."""
+    """One row of the verdict rule, generated from the verdict constants."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -343,7 +343,7 @@ class TocGraphOut(BaseModel):
 
 
 class TocDocumentOut(BaseModel):
-    """One judged document of one link, with what it adds to the verdict (C36)."""
+    """One judged document of one link, with what it adds to the verdict."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -385,7 +385,7 @@ class TocDocumentOut(BaseModel):
 
 
 class TocFigureOut(BaseModel):
-    """One number a document reports about a link's cause or effect (C37), with its source."""
+    """One number a document reports about a link's cause or effect, with its source."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -498,7 +498,7 @@ class TocCriteriaIn(TocResultCriteriaOut):
 
 
 class TocBoxPatch(BaseModel):
-    """A change to one box, with the revision the client saw (C10)."""
+    """A change to one box, with the revision the client saw."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -519,7 +519,7 @@ class TocLinkCreate(BaseModel):
 
 
 class TocLinkPatch(BaseModel):
-    """A change to one link, with the revision the client saw (C10)."""
+    """A change to one link, with the revision the client saw."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -560,7 +560,7 @@ class TocRevisionOut(BaseModel):
 
 
 class TocHistoryEntryOut(BaseModel):
-    """One change in History (C41)."""
+    """One change in History."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -572,7 +572,7 @@ class TocHistoryEntryOut(BaseModel):
 
 
 class TocUndoOut(BaseModel):
-    """What Undo could not put back because it changed since (C10)."""
+    """What Undo could not put back because it changed since."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -580,7 +580,7 @@ class TocUndoOut(BaseModel):
 
 
 class TocCheckIn(BaseModel):
-    """Check named links (C40): new items, or the ones the user picked."""
+    """Check named links: new items, or the ones the user picked."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -637,7 +637,7 @@ class TocCheckOut(BaseModel):
 
 
 class TocEvidencePatch(BaseModel):
-    """Change how one judged document counts for its link (C42), with its revision (C10)."""
+    """Change how one judged document counts for its link, with its revision."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -664,7 +664,7 @@ class TocCountOut(BaseModel):
 
 
 class TocStudyIn(BaseModel):
-    """A study the user adds to a link: a DOI or a web address (C42)."""
+    """A study the user adds to a link: a DOI or a web address."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -672,7 +672,7 @@ class TocStudyIn(BaseModel):
 
 
 class TocDecideIn(BaseModel):
-    """Accept or reject every pending document on one link (C44)."""
+    """Accept or reject every pending document on one link."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -704,7 +704,7 @@ class TocProposalEditOut(BaseModel):
 
 
 class TocReportFindingOut(BaseModel):
-    """A report section that no longer matches the theory (C45)."""
+    """A report section that no longer matches the theory."""
 
     model_config = ConfigDict(extra="forbid")
 

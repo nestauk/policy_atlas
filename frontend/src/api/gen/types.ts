@@ -1565,7 +1565,7 @@ export interface paths {
          *     version unchanged rather than minting an identical one, so a double-tap
          *     does not fill the plan's history with duplicates.
          *
-         *     **The longlist walk** (task 045, S3): once the confirmed version has
+         *     **The longlist walk**: once the confirmed version has
          *     committed, the route re-reads it and opens the longlist walk on it outside
          *     any transaction (P6: the task-row transaction is closed before the opener
          *     takes the dispatch lock, the order ``create_run`` uses), returning the walk
@@ -1853,11 +1853,11 @@ export interface paths {
          *     that joins the turn to the plan it approved — is shared with them. What the
          *     capability picks is which Task Agent is called, which plan model validates
          *     what it returns, and which of the two draft projections the turn carries
-         *     back (task 044, C9).
+         *     back.
          *
          *     A turn that arrives while an options-scoping walk is paused on its baseline
          *     gate is admitted, sorted, and dispatched to an answer or a decision before
-         *     any planner call (task 044, S5). One shape crosses back into the ordinary
+         *     any planner call. One shape crosses back into the ordinary
          *     path: "change the plan" carrying an instruction commits the decision and
          *     then continues, on the *same* reserved row, as an ordinary planning turn.
          *
@@ -1908,7 +1908,7 @@ export interface paths {
         put?: never;
         /**
          * Create Toc Box
-         * @description Add a box the user wrote (C41).
+         * @description Add a box the user wrote.
          */
         post: operations["create_toc_box_api_v1_tasks__task_id__toc_boxes_post"];
         delete?: never;
@@ -1929,14 +1929,14 @@ export interface paths {
         post?: never;
         /**
          * Delete Toc Box
-         * @description Delete a box and its links; Undo restores them with their evidence (C41).
+         * @description Delete a box and its links; Undo restores them with their evidence.
          */
         delete: operations["delete_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__delete"];
         options?: never;
         head?: never;
         /**
          * Patch Toc Box
-         * @description Edit a box's text, layer, description or how we'd know it happened (C41).
+         * @description Edit a box's text, layer, description or how we'd know it happened.
          */
         patch: operations["patch_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__patch"];
         trace?: never;
@@ -1956,7 +1956,7 @@ export interface paths {
         head?: never;
         /**
          * Move Toc Box
-         * @description Save where the user dropped a box (C47).
+         * @description Save where the user dropped a box.
          */
         patch: operations["move_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__position_patch"];
         trace?: never;
@@ -1972,7 +1972,7 @@ export interface paths {
         put?: never;
         /**
          * Start Toc Link Check
-         * @description Check named links only (C40): search, pick, judge, figures, summarise.
+         * @description Check named links only: search, pick, judge, figures, summarise.
          */
         post: operations["start_toc_link_check_api_v1_tasks__task_id__toc_check_post"];
         delete?: never;
@@ -2012,7 +2012,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Toc Check
-         * @description Stop the running check before its next step; what it finished stays (C48).
+         * @description Stop the running check before its next step; what it finished stays.
          *
          *     The check's run is cancelled: the checks that waited behind it are dropped,
          *     and it ends ``aborted`` at its next step end, or at once from a join.
@@ -2035,7 +2035,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Toc Edit
-         * @description Put back the state before one edit; rows changed since are skipped and named (C10).
+         * @description Put back the state before one edit; rows changed since are skipped and named.
          */
         post: operations["undo_toc_edit_api_v1_tasks__task_id__toc_events__event_id__undo_post"];
         delete?: never;
@@ -2079,7 +2079,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Toc Evidence
-         * @description Remove a document from its link, restore it, or set or clear the user's scores (C42).
+         * @description Remove a document from its link, restore it, or set or clear the user's scores.
          */
         patch: operations["patch_toc_evidence_api_v1_tasks__task_id__toc_evidence__evidence_id__patch"];
         trace?: never;
@@ -2113,7 +2113,7 @@ export interface paths {
         };
         /**
          * Get Toc History
-         * @description Who changed what, newest first (C41). Editors only: it names people.
+         * @description Who changed what, newest first. Editors only: it names people.
          */
         get: operations["get_toc_history_api_v1_tasks__task_id__toc_history_get"];
         put?: never;
@@ -2135,7 +2135,7 @@ export interface paths {
         put?: never;
         /**
          * Reset Toc Layout
-         * @description Return every moved box to the computed layout (C47).
+         * @description Return every moved box to the computed layout.
          */
         post: operations["reset_toc_layout_api_v1_tasks__task_id__toc_layout_reset_post"];
         delete?: never;
@@ -2155,7 +2155,7 @@ export interface paths {
         put?: never;
         /**
          * Create Toc Link
-         * @description Connect two boxes (C41). The sentence starts from the box texts.
+         * @description Connect two boxes. The sentence starts from the box texts.
          */
         post: operations["create_toc_link_api_v1_tasks__task_id__toc_links_post"];
         delete?: never;
@@ -2175,7 +2175,7 @@ export interface paths {
         put?: never;
         /**
          * Keep Toc Evidence
-         * @description Keep the evidence of edited links for their new wording (C43).
+         * @description Keep the evidence of edited links for their new wording.
          */
         post: operations["keep_toc_evidence_api_v1_tasks__task_id__toc_links_keep_post"];
         delete?: never;
@@ -2196,14 +2196,14 @@ export interface paths {
         post?: never;
         /**
          * Delete Toc Link
-         * @description Delete a link; Undo restores it with its evidence (C41).
+         * @description Delete a link; Undo restores it with its evidence.
          */
         delete: operations["delete_toc_link_api_v1_tasks__task_id__toc_links__link_id__delete"];
         options?: never;
         head?: never;
         /**
          * Patch Toc Link
-         * @description Edit a link's title, parts or conditions, or mark it critical (C41).
+         * @description Edit a link's title, parts or conditions, or mark it critical.
          */
         patch: operations["patch_toc_link_api_v1_tasks__task_id__toc_links__link_id__patch"];
         trace?: never;
@@ -2219,7 +2219,7 @@ export interface paths {
         put?: never;
         /**
          * Decide Toc Pending
-         * @description Accept or reject all the new evidence Find more evidence found on one link (C44).
+         * @description Accept or reject all the new evidence Find more evidence found on one link.
          */
         post: operations["decide_toc_pending_api_v1_tasks__task_id__toc_links__link_id__decide_post"];
         delete?: never;
@@ -2239,7 +2239,7 @@ export interface paths {
         put?: never;
         /**
          * Add Toc Study
-         * @description Add a study to a link by its DOI (C42): Policy Atlas fetches, judges and adds it.
+         * @description Add a study to a link by its DOI: Policy Atlas fetches, judges and adds it.
          *
          *     A check named on the link runs with the DOI as its only search; the judge,
          *     figures, classify and appraise read it as any other document, and its
@@ -2283,7 +2283,7 @@ export interface paths {
         put?: never;
         /**
          * Decide Toc Proposal
-         * @description Accept or reject one suggested edit, or all; accepted edits apply as the user's (C45).
+         * @description Accept or reject one suggested edit, or all; accepted edits apply as the user's.
          */
         post: operations["decide_toc_proposal_api_v1_tasks__task_id__toc_proposals__proposal_id__decide_post"];
         delete?: never;
@@ -2323,7 +2323,7 @@ export interface paths {
         put?: never;
         /**
          * Update Toc Report
-         * @description Rewrite the titles, sentences and the report for the theory as it is now (C45).
+         * @description Rewrite the titles, sentences and the report for the theory as it is now.
          */
         post: operations["update_toc_report_api_v1_tasks__task_id__toc_report_update_post"];
         delete?: never;
@@ -2343,7 +2343,7 @@ export interface paths {
         put?: never;
         /**
          * Start Toc Review
-         * @description Review the theory after edits, off the request path; the Task Agent reports (C45).
+         * @description Review the theory after edits, off the request path; the Task Agent reports.
          *
          *     Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
          *     when the review starts and when it ends, whether it ended well or not.
@@ -2396,7 +2396,7 @@ export interface paths {
         };
         /**
          * Get Toc Upload
-         * @description The uploaded original, to people who can read the task; never on the public leg (C8).
+         * @description The uploaded original, to people who can read the task; never on the public leg.
          */
         get: operations["get_toc_upload_api_v1_tasks__task_id__toc_uploads__upload_id__get"];
         put?: never;
@@ -5357,7 +5357,7 @@ export interface components {
          *             in finished pauses at check-ins; its timer leaves them out.
          *         stage: On `TaskOut.active_run` only: the public stage the task's
          *             parentless active walk last started, so a scoping task shows the
-         *             parent's stage rather than a child's (task 058, N15). `None` before
+         *             parent's stage rather than a child's. `None` before
          *             the walk starts a stage, and on every other use of this shape.
          *         stage_label: The server's label for `stage` (the stage vocabulary),
          *             or `None` with it.
@@ -9248,7 +9248,7 @@ export interface components {
          * TaskCreate
          * @description Inbound body for `POST /api/v1/tasks`.
          *
-         *     Everything a task needs to exist arrives in **one** request (C10). Before
+         *     Everything a task needs to exist arrives in **one** request. Before
          *     task 044 the frontend created the task and then patched its projects,
          *     which cannot be atomic: a failed patch left a real, unassigned task, and
          *     "Starts from" would have had the same shape with a worse failure — a
@@ -9303,10 +9303,10 @@ export interface components {
          *             read (ADR 0037 decision 2), so a colleague reading a task whose
          *             source has since become private sees the link, flagged, without
          *             its name.
-         *         source_capability_run_id: The **pinned** walk of the source (C11).
+         *         source_capability_run_id: The **pinned** walk of the source.
          *             What the target inherited cannot change under it when the source
          *             runs again.
-         *         flagged: Whether the two tasks currently share no project (C12).
+         *         flagged: Whether the two tasks currently share no project.
          *             Derived at read time, not stored: the link is never broken by a
          *             membership change, only marked, because the inheritance already
          *             happened and deleting it would silently rewrite the target's
@@ -9802,7 +9802,7 @@ export interface components {
         };
         /**
          * TocBoxPatch
-         * @description A change to one box, with the revision the client saw (C10).
+         * @description A change to one box, with the revision the client saw.
          */
         TocBoxPatch: {
             criteria?: components["schemas"]["TocCriteriaIn"] | null;
@@ -9854,7 +9854,7 @@ export interface components {
         };
         /**
          * TocCheckIn
-         * @description Check named links (C40): new items, or the ones the user picked.
+         * @description Check named links: new items, or the ones the user picked.
          */
         TocCheckIn: {
             /** Link Ids */
@@ -9912,7 +9912,7 @@ export interface components {
         };
         /**
          * TocDecideIn
-         * @description Accept or reject every pending document on one link (C44).
+         * @description Accept or reject every pending document on one link.
          */
         TocDecideIn: {
             /** Accept */
@@ -9920,7 +9920,7 @@ export interface components {
         };
         /**
          * TocDocumentOut
-         * @description One judged document of one link, with what it adds to the verdict (C36).
+         * @description One judged document of one link, with what it adds to the verdict.
          */
         TocDocumentOut: {
             /** Added By */
@@ -10003,7 +10003,7 @@ export interface components {
         };
         /**
          * TocEvidencePatch
-         * @description Change how one judged document counts for its link (C42), with its revision (C10).
+         * @description Change how one judged document counts for its link, with its revision.
          */
         TocEvidencePatch: {
             /**
@@ -10020,7 +10020,7 @@ export interface components {
         };
         /**
          * TocFigureOut
-         * @description One number a document reports about a link's cause or effect (C37), with its source.
+         * @description One number a document reports about a link's cause or effect, with its source.
          */
         TocFigureOut: {
             /**
@@ -10098,7 +10098,7 @@ export interface components {
         };
         /**
          * TocGradeRuleOut
-         * @description One row of the verdict rule, generated from the verdict constants (C36).
+         * @description One row of the verdict rule, generated from the verdict constants.
          */
         TocGradeRuleOut: {
             /** Label */
@@ -10156,7 +10156,7 @@ export interface components {
         };
         /**
          * TocHistoryEntryOut
-         * @description One change in History (C41).
+         * @description One change in History.
          */
         TocHistoryEntryOut: {
             /**
@@ -10287,7 +10287,7 @@ export interface components {
         };
         /**
          * TocLinkPatch
-         * @description A change to one link, with the revision the client saw (C10).
+         * @description A change to one link, with the revision the client saw.
          */
         TocLinkPatch: {
             /** Because Text */
@@ -10496,7 +10496,7 @@ export interface components {
         };
         /**
          * TocPositionOut
-         * @description Where the user dropped a box on the canvas (C47).
+         * @description Where the user dropped a box on the canvas.
          */
         TocPositionOut: {
             /** X */
@@ -10644,7 +10644,7 @@ export interface components {
         };
         /**
          * TocReportFindingOut
-         * @description A report section that no longer matches the theory (C45).
+         * @description A report section that no longer matches the theory.
          */
         TocReportFindingOut: {
             /** Section */
@@ -10654,7 +10654,7 @@ export interface components {
         };
         /**
          * TocReportOut
-         * @description Detailed information as a short narrative report (C38), written on each check.
+         * @description Detailed information as a short narrative report, written on each check.
          */
         TocReportOut: {
             /** Assumptions */
@@ -10738,7 +10738,7 @@ export interface components {
         };
         /**
          * TocReportSummaryOut
-         * @description The report's Summary (C38).
+         * @description The report's Summary.
          */
         TocReportSummaryOut: {
             /** Context */
@@ -10855,7 +10855,7 @@ export interface components {
         };
         /**
          * TocStudyIn
-         * @description A study the user adds to a link: a DOI or a web address (C42).
+         * @description A study the user adds to a link: a DOI or a web address.
          */
         TocStudyIn: {
             /** Identifier */
@@ -10887,7 +10887,7 @@ export interface components {
         };
         /**
          * TocUndoOut
-         * @description What Undo could not put back because it changed since (C10).
+         * @description What Undo could not put back because it changed since.
          */
         TocUndoOut: {
             /** Skipped */
@@ -11028,7 +11028,7 @@ export interface components {
         };
         /**
          * TocWeightsOut
-         * @description The numbers behind a link's verdict (C36).
+         * @description The numbers behind a link's verdict.
          */
         TocWeightsOut: {
             /** Mean Support */

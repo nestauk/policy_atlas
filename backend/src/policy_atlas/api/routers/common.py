@@ -94,7 +94,7 @@ class Limits:
 
 
 def active_parentless_walk(conn: Connection, task_id: uuid.UUID) -> RowMapping | None:
-    """Return the task's running or paused parentless walk, or ``None`` (task 045, S15).
+    """Return the task's running or paused parentless walk, or ``None``.
 
     The admission fences' one question: any such walk refuses a new walk,
     a plan edit and a longlist action.
@@ -388,7 +388,7 @@ def feature_order(conn: Connection) -> list[str]:
 
 
 def executor_walk() -> ColumnElement[bool]:
-    """Return the predicate "this walk runs on the walk executor" (task 045, A12).
+    """Return the predicate "this walk runs on the walk executor".
 
     An option search (a walk under a ``targeted`` intent record) runs on the
     option-search pool, never on an executor worker — including the one the
@@ -568,7 +568,7 @@ def _active_stage(conn: Connection, task_id: uuid.UUID, active: RowMapping) -> S
 def _active_stages(
     conn: Connection, actives: Mapping[uuid.UUID, RowMapping]
 ) -> dict[uuid.UUID, StageKey | None]:
-    """Return the public stage each task's active walk last started (task 058, N15).
+    """Return the public stage each task's active walk last started.
 
     The walk read is the parentless active walk when there is one, else the
     active row itself: a scoping task whose option searches are running shows
@@ -704,7 +704,7 @@ def run_scope_context_column() -> Any:
     """The walk's intent-record context, as a labelled scalar subquery.
 
     Selected beside ``capability_run`` so :func:`run_out` can name a theory of
-    change walk's kind and the draft a check follows (task 054, S3).
+    change walk's kind and the draft a check follows.
     """
     return (
         select(evidence_scope.c.context)
@@ -717,7 +717,7 @@ def run_scope_context_column() -> Any:
 
 
 def _toc_walk(row: RowMapping | dict[str, Any]) -> tuple[TocWalkKind | None, uuid.UUID | None]:
-    """A theory-of-change walk's kind and the draft walk a check follows (task 054, S3).
+    """A theory-of-change walk's kind and the draft walk a check follows.
 
     Args:
         row: A capability-run row selected with :func:`run_purpose_column` and
@@ -802,7 +802,7 @@ def links_for_tasks(
     The grade is decided inside the join that already fetches the source
     (:func:`access.readable_task_leg`), so this costs no extra query.
 
-    ``flagged`` is derived here rather than stored (C12): a Link whose two
+    ``flagged`` is derived here rather than stored: a Link whose two
     tasks stop sharing a project is **marked, not broken**. The inheritance
     already happened — the target's plan and its Task Agent context were built
     from that source — so deleting the row would rewrite the target's

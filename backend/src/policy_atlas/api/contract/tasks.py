@@ -34,7 +34,7 @@ Capability = Literal["evidence_search", "options_scoping", "theory_of_change"]
 class TaskCreate(BaseModel):
     """Inbound body for `POST /api/v1/tasks`.
 
-    Everything a task needs to exist arrives in **one** request (C10). Before
+    Everything a task needs to exist arrives in **one** request. Before
     task 044 the frontend created the task and then patched its projects,
     which cannot be atomic: a failed patch left a real, unassigned task, and
     "Starts from" would have had the same shape with a worse failure — a
@@ -201,7 +201,7 @@ class LatestRun(BaseModel):
             in finished pauses at check-ins; its timer leaves them out.
         stage: On `TaskOut.active_run` only: the public stage the task's
             parentless active walk last started, so a scoping task shows the
-            parent's stage rather than a child's (task 058, N15). `None` before
+            parent's stage rather than a child's. `None` before
             the walk starts a stage, and on every other use of this shape.
         stage_label: The server's label for `stage` (the stage vocabulary),
             or `None` with it.
@@ -234,10 +234,10 @@ class TaskLinkOut(BaseModel):
             read (ADR 0037 decision 2), so a colleague reading a task whose
             source has since become private sees the link, flagged, without
             its name.
-        source_capability_run_id: The **pinned** walk of the source (C11).
+        source_capability_run_id: The **pinned** walk of the source.
             What the target inherited cannot change under it when the source
             runs again.
-        flagged: Whether the two tasks currently share no project (C12).
+        flagged: Whether the two tasks currently share no project.
             Derived at read time, not stored: the link is never broken by a
             membership change, only marked, because the inheritance already
             happened and deleting it would silently rewrite the target's

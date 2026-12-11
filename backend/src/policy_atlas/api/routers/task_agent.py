@@ -329,7 +329,7 @@ def _apply_scoping_patch(
 
 
 def _labelled_answer(payload: AnswerPayloadOut | None) -> AnswerPayloadOut | None:
-    """Apply the read-time appraisal labels to one turn's citations (C2).
+    """Apply the read-time appraisal labels to one turn's citations.
 
     ``appraise`` pins its labels as read-time copy and never persists them —
     a stored label could drift from its score — so a citation persists the
@@ -482,7 +482,7 @@ def _with_current_steps(stored: dict[str, Any]) -> dict[str, Any]:
 
     A stored response carries the plan steps as they were projected when the
     turn landed. Their label, blurb and row key are presentation the server
-    owns (task 058, N17): every read shows today's words, and a turn stored
+    owns: every read shows today's words, and a turn stored
     before the row key existed still validates.
     """
     plan = stored.get("plan")
@@ -549,7 +549,7 @@ class _Reserved:
             (X6), so the only case worth a query to look.
         longlist: The longlist this turn is sorted against, when the task is
             an options-scoping task with a longlist and no parentless walk is
-            active (task 045, S11); ``None`` for every other turn.
+            active; ``None`` for every other turn.
     """
 
     transcript_id: uuid.UUID
@@ -1012,11 +1012,11 @@ def create_task_agent_turn(
     that joins the turn to the plan it approved — is shared with them. What the
     capability picks is which Task Agent is called, which plan model validates
     what it returns, and which of the two draft projections the turn carries
-    back (task 044, C9).
+    back.
 
     A turn that arrives while an options-scoping walk is paused on its baseline
     gate is admitted, sorted, and dispatched to an answer or a decision before
-    any planner call (task 044, S5). One shape crosses back into the ordinary
+    any planner call. One shape crosses back into the ordinary
     path: "change the plan" carrying an instruction commits the decision and
     then continues, on the *same* reserved row, as an ordinary planning turn.
 
@@ -1279,7 +1279,7 @@ def _planner_turn(
 ) -> TaskAgentTurnOut:
     """Call the planner, then store the turn and any plan it approved.
 
-    Runs in the stream's worker thread (task 058, N9); the body is the
+    Runs in the stream's worker thread; the body is the
     planner half of the turn route as it was before streaming.
 
     Raises:
@@ -1945,7 +1945,7 @@ def _open_shortlist_after_patch(
     current: ScopingPlan,
     out: PlanOut,
 ) -> PlanOut:
-    """Re-propose the shortlist after an appetite change (task 055, P10).
+    """Re-propose the shortlist after an appetite change.
 
     Called outside any transaction, after the new version has committed. It
     opens a shortlist walk (Policy Atlas's picks are released and proposed
@@ -2056,7 +2056,7 @@ def _persist_new_scoping_version(
 
     The version is minted through ``persist_approved_plan``, which for a
     scoping plan inserts a **new** scope row carrying ``purpose='baseline'``
-    and the new ``plan_id`` (C3) — never a copy of the previous version's
+    and the new ``plan_id`` — never a copy of the previous version's
     scope id, so "which plan version was this baseline built from" keeps one
     answer per version.
     """
@@ -2081,7 +2081,7 @@ def _patch_design_call(
     """The model call that proposes designs for a patch's new or reworded options.
 
     Keyed by the options' words; the edit's transaction applies them to
-    whichever options still lack a design (task 045, D19).
+    whichever options still lack a design.
 
     Returns:
         The call to make before the edit, or ``None`` when no option needs a
@@ -2170,7 +2170,7 @@ def confirm_baseline(
     version unchanged rather than minting an identical one, so a double-tap
     does not fill the plan's history with duplicates.
 
-    **The longlist walk** (task 045, S3): once the confirmed version has
+    **The longlist walk**: once the confirmed version has
     committed, the route re-reads it and opens the longlist walk on it outside
     any transaction (P6: the task-row transaction is closed before the opener
     takes the dispatch lock, the order ``create_run`` uses), returning the walk

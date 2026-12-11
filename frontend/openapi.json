@@ -5121,7 +5121,7 @@
         "type": "object"
       },
       "LatestRun": {
-        "description": "The derived latest-run read model carried on a task.\n\nArgs:\n    capability_run_id: Identity of the task's most recent run.\n    status: That run's current status. `queued` while it waits for a\n        worker.\n    started_at: When that run's start was accepted.\n    first_claimed_at: When a worker first took that run, or `None` while\n        it is `queued`.\n    waiting_reason: Why a `queued` run still waits, or `None`.\n    stop_requested: Whether a person asked that run to stop while it\n        runs and it has not ended yet.\n    end_reason: For an ended run, why, when it is one the page names\n        (`cancelled`, `resumes_exhausted`); `None` otherwise.\n    ended_at: When that run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: On `TaskOut.active_run` only: seconds that run spent\n        in finished pauses at check-ins; its timer leaves them out.\n    stage: On `TaskOut.active_run` only: the public stage the task's\n        parentless active walk last started, so a scoping task shows the\n        parent's stage rather than a child's (task 058, N15). `None` before\n        the walk starts a stage, and on every other use of this shape.\n    stage_label: The server's label for `stage` (the stage vocabulary),\n        or `None` with it.",
+        "description": "The derived latest-run read model carried on a task.\n\nArgs:\n    capability_run_id: Identity of the task's most recent run.\n    status: That run's current status. `queued` while it waits for a\n        worker.\n    started_at: When that run's start was accepted.\n    first_claimed_at: When a worker first took that run, or `None` while\n        it is `queued`.\n    waiting_reason: Why a `queued` run still waits, or `None`.\n    stop_requested: Whether a person asked that run to stop while it\n        runs and it has not ended yet.\n    end_reason: For an ended run, why, when it is one the page names\n        (`cancelled`, `resumes_exhausted`); `None` otherwise.\n    ended_at: When that run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: On `TaskOut.active_run` only: seconds that run spent\n        in finished pauses at check-ins; its timer leaves them out.\n    stage: On `TaskOut.active_run` only: the public stage the task's\n        parentless active walk last started, so a scoping task shows the\n        parent's stage rather than a child's. `None` before\n        the walk starts a stage, and on every other use of this shape.\n    stage_label: The server's label for `stage` (the stage vocabulary),\n        or `None` with it.",
         "properties": {
           "capability_run_id": {
             "format": "uuid",
@@ -13275,7 +13275,7 @@
       },
       "TaskCreate": {
         "additionalProperties": false,
-        "description": "Inbound body for `POST /api/v1/tasks`.\n\nEverything a task needs to exist arrives in **one** request (C10). Before\ntask 044 the frontend created the task and then patched its projects,\nwhich cannot be atomic: a failed patch left a real, unassigned task, and\n\"Starts from\" would have had the same shape with a worse failure \u2014 a\nscoping task linked to nothing.\n\nArgs:\n    name: Task display name, 1-200 characters. Outer whitespace is\n        stripped before the length constraint is applied\n        (`str_strip_whitespace`).\n    question: Optional initial evidence question.\n    capability: The kind of work. Defaults to `evidence_search`, so every\n        pre-044 caller is unchanged.\n    project_ids: Projects to assign the new task to, under exactly the\n        rules `PATCH` applies (dedupe, colleague-mutation grade, the\n        multi-organisation 409, the visibility derivation). Empty means\n        unassigned, which is a normal state.\n    from_task_ids: Tasks this one starts from \u2014 one `task_link` row each,\n        written in the same transaction. At most ten \u2014 a guard against an\n        accidental flood, not a design limit (owner, 2026-09-18): every\n        linked source is inherited into the Task Agent's context on every\n        turn, and the models' context windows carry that comfortably at\n        today's sizes. Refused 422 on an `evidence_search` create: in this slice a\n        Link is how a scoping task inherits an Evidence search, and the\n        reverse direction lands with task 5.",
+        "description": "Inbound body for `POST /api/v1/tasks`.\n\nEverything a task needs to exist arrives in **one** request. Before\ntask 044 the frontend created the task and then patched its projects,\nwhich cannot be atomic: a failed patch left a real, unassigned task, and\n\"Starts from\" would have had the same shape with a worse failure \u2014 a\nscoping task linked to nothing.\n\nArgs:\n    name: Task display name, 1-200 characters. Outer whitespace is\n        stripped before the length constraint is applied\n        (`str_strip_whitespace`).\n    question: Optional initial evidence question.\n    capability: The kind of work. Defaults to `evidence_search`, so every\n        pre-044 caller is unchanged.\n    project_ids: Projects to assign the new task to, under exactly the\n        rules `PATCH` applies (dedupe, colleague-mutation grade, the\n        multi-organisation 409, the visibility derivation). Empty means\n        unassigned, which is a normal state.\n    from_task_ids: Tasks this one starts from \u2014 one `task_link` row each,\n        written in the same transaction. At most ten \u2014 a guard against an\n        accidental flood, not a design limit (owner, 2026-09-18): every\n        linked source is inherited into the Task Agent's context on every\n        turn, and the models' context windows carry that comfortably at\n        today's sizes. Refused 422 on an `evidence_search` create: in this slice a\n        Link is how a scoping task inherits an Evidence search, and the\n        reverse direction lands with task 5.",
         "properties": {
           "capability": {
             "default": "evidence_search",
@@ -13329,7 +13329,7 @@
         "type": "object"
       },
       "TaskLinkOut": {
-        "description": "One Link, read from the target's side (\"Starts from\").\n\nArgs:\n    link_id: The link row's identity.\n    source_task_id: The task this one starts from.\n    source_task_name: That task's display name, so the plan document can\n        render the link without a second request per source \u2014 `None` when\n        the reader holds no read grade on the source. A Link grants no\n        read (ADR 0037 decision 2), so a colleague reading a task whose\n        source has since become private sees the link, flagged, without\n        its name.\n    source_capability_run_id: The **pinned** walk of the source (C11).\n        What the target inherited cannot change under it when the source\n        runs again.\n    flagged: Whether the two tasks currently share no project (C12).\n        Derived at read time, not stored: the link is never broken by a\n        membership change, only marked, because the inheritance already\n        happened and deleting it would silently rewrite the target's\n        provenance.",
+        "description": "One Link, read from the target's side (\"Starts from\").\n\nArgs:\n    link_id: The link row's identity.\n    source_task_id: The task this one starts from.\n    source_task_name: That task's display name, so the plan document can\n        render the link without a second request per source \u2014 `None` when\n        the reader holds no read grade on the source. A Link grants no\n        read (ADR 0037 decision 2), so a colleague reading a task whose\n        source has since become private sees the link, flagged, without\n        its name.\n    source_capability_run_id: The **pinned** walk of the source.\n        What the target inherited cannot change under it when the source\n        runs again.\n    flagged: Whether the two tasks currently share no project.\n        Derived at read time, not stored: the link is never broken by a\n        membership change, only marked, because the inheritance already\n        happened and deleting it would silently rewrite the target's\n        provenance.",
         "properties": {
           "flagged": {
             "title": "Flagged",
@@ -14294,7 +14294,7 @@
       },
       "TocBoxPatch": {
         "additionalProperties": false,
-        "description": "A change to one box, with the revision the client saw (C10).",
+        "description": "A change to one box, with the revision the client saw.",
         "properties": {
           "criteria": {
             "anyOf": [
@@ -14459,7 +14459,7 @@
       },
       "TocCheckIn": {
         "additionalProperties": false,
-        "description": "Check named links (C40): new items, or the ones the user picked.",
+        "description": "Check named links: new items, or the ones the user picked.",
         "properties": {
           "link_ids": {
             "items": {
@@ -14590,7 +14590,7 @@
       },
       "TocDecideIn": {
         "additionalProperties": false,
-        "description": "Accept or reject every pending document on one link (C44).",
+        "description": "Accept or reject every pending document on one link.",
         "properties": {
           "accept": {
             "title": "Accept",
@@ -14605,7 +14605,7 @@
       },
       "TocDocumentOut": {
         "additionalProperties": false,
-        "description": "One judged document of one link, with what it adds to the verdict (C36).",
+        "description": "One judged document of one link, with what it adds to the verdict.",
         "properties": {
           "added_by": {
             "anyOf": [
@@ -14869,7 +14869,7 @@
       },
       "TocEvidencePatch": {
         "additionalProperties": false,
-        "description": "Change how one judged document counts for its link (C42), with its revision (C10).",
+        "description": "Change how one judged document counts for its link, with its revision.",
         "properties": {
           "action": {
             "enum": [
@@ -14928,7 +14928,7 @@
       },
       "TocFigureOut": {
         "additionalProperties": false,
-        "description": "One number a document reports about a link's cause or effect (C37), with its source.",
+        "description": "One number a document reports about a link's cause or effect, with its source.",
         "properties": {
           "box": {
             "enum": [
@@ -15208,7 +15208,7 @@
       },
       "TocGradeRuleOut": {
         "additionalProperties": false,
-        "description": "One row of the verdict rule, generated from the verdict constants (C36).",
+        "description": "One row of the verdict rule, generated from the verdict constants.",
         "properties": {
           "label": {
             "title": "Label",
@@ -15345,7 +15345,7 @@
       },
       "TocHistoryEntryOut": {
         "additionalProperties": false,
-        "description": "One change in History (C41).",
+        "description": "One change in History.",
         "properties": {
           "at": {
             "format": "date-time",
@@ -15662,7 +15662,7 @@
       },
       "TocLinkPatch": {
         "additionalProperties": false,
-        "description": "A change to one link, with the revision the client saw (C10).",
+        "description": "A change to one link, with the revision the client saw.",
         "properties": {
           "because_text": {
             "anyOf": [
@@ -16193,7 +16193,7 @@
       },
       "TocPositionOut": {
         "additionalProperties": false,
-        "description": "Where the user dropped a box on the canvas (C47).",
+        "description": "Where the user dropped a box on the canvas.",
         "properties": {
           "x": {
             "title": "X",
@@ -16594,7 +16594,7 @@
       },
       "TocReportFindingOut": {
         "additionalProperties": false,
-        "description": "A report section that no longer matches the theory (C45).",
+        "description": "A report section that no longer matches the theory.",
         "properties": {
           "section": {
             "title": "Section",
@@ -16614,7 +16614,7 @@
       },
       "TocReportOut": {
         "additionalProperties": false,
-        "description": "Detailed information as a short narrative report (C38), written on each check.",
+        "description": "Detailed information as a short narrative report, written on each check.",
         "properties": {
           "assumptions": {
             "items": {
@@ -16890,7 +16890,7 @@
       },
       "TocReportSummaryOut": {
         "additionalProperties": false,
-        "description": "The report's Summary (C38).",
+        "description": "The report's Summary.",
         "properties": {
           "context": {
             "title": "Context",
@@ -17142,7 +17142,7 @@
       },
       "TocStudyIn": {
         "additionalProperties": false,
-        "description": "A study the user adds to a link: a DOI or a web address (C42).",
+        "description": "A study the user adds to a link: a DOI or a web address.",
         "properties": {
           "identifier": {
             "maxLength": 2000,
@@ -17209,7 +17209,7 @@
       },
       "TocUndoOut": {
         "additionalProperties": false,
-        "description": "What Undo could not put back because it changed since (C10).",
+        "description": "What Undo could not put back because it changed since.",
         "properties": {
           "skipped": {
             "items": {
@@ -17422,7 +17422,7 @@
       },
       "TocWeightsOut": {
         "additionalProperties": false,
-        "description": "The numbers behind a link's verdict (C36).",
+        "description": "The numbers behind a link's verdict.",
         "properties": {
           "mean_support": {
             "title": "Mean Support",
@@ -22303,7 +22303,7 @@
     },
     "/api/v1/tasks/{task_id}/plan/confirm-baseline": {
       "post": {
-        "description": "Record that a plan version was confirmed, and open the longlist walk.\n\n\"Confirm plan and build longlist\" cannot be a steering event: by the time\nthe user presses it the walk has ended, and a steering event needs a\n``capability_run`` to hang on (S4, X5). So the confirmation is\n**plan-scoped** \u2014 a new approved plan version carrying\n``baseline_confirmed`` \u2014 which History already renders and which task 2's\nlonglist walk will read as its opening decision.\n\nIdempotent by construction: confirming the same ``(artefact_id,\nplan_version)`` pair that the current version already records returns that\nversion unchanged rather than minting an identical one, so a double-tap\ndoes not fill the plan's history with duplicates.\n\n**The longlist walk** (task 045, S3): once the confirmed version has\ncommitted, the route re-reads it and opens the longlist walk on it outside\nany transaction (P6: the task-row transaction is closed before the opener\ntakes the dispatch lock, the order ``create_run`` uses), returning the walk\nin ``opened_run``. On the idempotent path a version already confirmed but\nwithout a longlist walk \u2014 the opener refused, or the process died between\nthe two \u2014 opens one now rather than returning unchanged. A confirm on a\nnewer version than the last longlist's is a **rebuild** (D14): it opens a\nlonglist walk too, whose fan-out searches only entrants without a search.",
+        "description": "Record that a plan version was confirmed, and open the longlist walk.\n\n\"Confirm plan and build longlist\" cannot be a steering event: by the time\nthe user presses it the walk has ended, and a steering event needs a\n``capability_run`` to hang on (S4, X5). So the confirmation is\n**plan-scoped** \u2014 a new approved plan version carrying\n``baseline_confirmed`` \u2014 which History already renders and which task 2's\nlonglist walk will read as its opening decision.\n\nIdempotent by construction: confirming the same ``(artefact_id,\nplan_version)`` pair that the current version already records returns that\nversion unchanged rather than minting an identical one, so a double-tap\ndoes not fill the plan's history with duplicates.\n\n**The longlist walk**: once the confirmed version has\ncommitted, the route re-reads it and opens the longlist walk on it outside\nany transaction (P6: the task-row transaction is closed before the opener\ntakes the dispatch lock, the order ``create_run`` uses), returning the walk\nin ``opened_run``. On the idempotent path a version already confirmed but\nwithout a longlist walk \u2014 the opener refused, or the process died between\nthe two \u2014 opens one now rather than returning unchanged. A confirm on a\nnewer version than the last longlist's is a **rebuild** (D14): it opens a\nlonglist walk too, whose fan-out searches only entrants without a search.",
         "operationId": "confirm_baseline_api_v1_tasks__task_id__plan_confirm_baseline_post",
         "parameters": [
           {
@@ -23020,7 +23020,7 @@
         ]
       },
       "post": {
-        "description": "Advance one task's durable task_agent conversation once per client turn id.\n\nTwo capabilities share this route, and everything durable about it \u2014 the\nphase-one reservation, the idempotency key, the run fences, the transaction\nthat joins the turn to the plan it approved \u2014 is shared with them. What the\ncapability picks is which Task Agent is called, which plan model validates\nwhat it returns, and which of the two draft projections the turn carries\nback (task 044, C9).\n\nA turn that arrives while an options-scoping walk is paused on its baseline\ngate is admitted, sorted, and dispatched to an answer or a decision before\nany planner call (task 044, S5). One shape crosses back into the ordinary\npath: \"change the plan\" carrying an instruction commits the decision and\nthen continues, on the *same* reserved row, as an ordinary planning turn.\n\nThe route reserves the turn's row (refusals \u2014 an unknown task, a turn\nalready running, a run in progress \u2014 are the usual JSON errors) and\nanswers 202. The rest runs in this process's job pool: the gate, the\nlonglist verbs or the planner. The planner's reply is kept on the row as it\nis written, for the caller's streams (``agent_turn.delta``); the end is one\n``agent_turn.completed`` or ``agent_turn.failed`` event on the task's log. A\nreplay of a settled turn sends its ``agent_turn.completed`` again. The\ntask's turn lock is held, in the database, until the turn ends.",
+        "description": "Advance one task's durable task_agent conversation once per client turn id.\n\nTwo capabilities share this route, and everything durable about it \u2014 the\nphase-one reservation, the idempotency key, the run fences, the transaction\nthat joins the turn to the plan it approved \u2014 is shared with them. What the\ncapability picks is which Task Agent is called, which plan model validates\nwhat it returns, and which of the two draft projections the turn carries\nback.\n\nA turn that arrives while an options-scoping walk is paused on its baseline\ngate is admitted, sorted, and dispatched to an answer or a decision before\nany planner call. One shape crosses back into the ordinary\npath: \"change the plan\" carrying an instruction commits the decision and\nthen continues, on the *same* reserved row, as an ordinary planning turn.\n\nThe route reserves the turn's row (refusals \u2014 an unknown task, a turn\nalready running, a run in progress \u2014 are the usual JSON errors) and\nanswers 202. The rest runs in this process's job pool: the gate, the\nlonglist verbs or the planner. The planner's reply is kept on the row as it\nis written, for the caller's streams (``agent_turn.delta``); the end is one\n``agent_turn.completed`` or ``agent_turn.failed`` event on the task's log. A\nreplay of a settled turn sends its ``agent_turn.completed`` again. The\ntask's turn lock is held, in the database, until the turn ends.",
         "operationId": "create_task_agent_turn_api_v1_tasks__task_id__task_agent_turns_post",
         "parameters": [
           {
@@ -23128,7 +23128,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/boxes": {
       "post": {
-        "description": "Add a box the user wrote (C41).",
+        "description": "Add a box the user wrote.",
         "operationId": "create_toc_box_api_v1_tasks__task_id__toc_boxes_post",
         "parameters": [
           {
@@ -23187,7 +23187,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/boxes/{box_id}": {
       "delete": {
-        "description": "Delete a box and its links; Undo restores them with their evidence (C41).",
+        "description": "Delete a box and its links; Undo restores them with their evidence.",
         "operationId": "delete_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__delete",
         "parameters": [
           {
@@ -23246,7 +23246,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a box's text, layer, description or how we'd know it happened (C41).",
+        "description": "Edit a box's text, layer, description or how we'd know it happened.",
         "operationId": "patch_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__patch",
         "parameters": [
           {
@@ -23315,7 +23315,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/boxes/{box_id}/position": {
       "patch": {
-        "description": "Save where the user dropped a box (C47).",
+        "description": "Save where the user dropped a box.",
         "operationId": "move_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__position_patch",
         "parameters": [
           {
@@ -23384,7 +23384,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/check": {
       "post": {
-        "description": "Check named links only (C40): search, pick, judge, figures, summarise.",
+        "description": "Check named links only: search, pick, judge, figures, summarise.",
         "operationId": "start_toc_link_check_api_v1_tasks__task_id__toc_check_post",
         "parameters": [
           {
@@ -23492,7 +23492,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/check/stop": {
       "post": {
-        "description": "Stop the running check before its next step; what it finished stays (C48).\n\nThe check's run is cancelled: the checks that waited behind it are dropped,\nand it ends ``aborted`` at its next step end, or at once from a join.",
+        "description": "Stop the running check before its next step; what it finished stays.\n\nThe check's run is cancelled: the checks that waited behind it are dropped,\nand it ends ``aborted`` at its next step end, or at once from a join.",
         "operationId": "stop_toc_check_api_v1_tasks__task_id__toc_check_stop_post",
         "parameters": [
           {
@@ -23545,7 +23545,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/events/{event_id}/undo": {
       "post": {
-        "description": "Put back the state before one edit; rows changed since are skipped and named (C10).",
+        "description": "Put back the state before one edit; rows changed since are skipped and named.",
         "operationId": "undo_toc_edit_api_v1_tasks__task_id__toc_events__event_id__undo_post",
         "parameters": [
           {
@@ -23653,7 +23653,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/evidence/{evidence_id}": {
       "patch": {
-        "description": "Remove a document from its link, restore it, or set or clear the user's scores (C42).",
+        "description": "Remove a document from its link, restore it, or set or clear the user's scores.",
         "operationId": "patch_toc_evidence_api_v1_tasks__task_id__toc_evidence__evidence_id__patch",
         "parameters": [
           {
@@ -23798,7 +23798,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/history": {
       "get": {
-        "description": "Who changed what, newest first (C41). Editors only: it names people.",
+        "description": "Who changed what, newest first. Editors only: it names people.",
         "operationId": "get_toc_history_api_v1_tasks__task_id__toc_history_get",
         "parameters": [
           {
@@ -23851,7 +23851,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/layout/reset": {
       "post": {
-        "description": "Return every moved box to the computed layout (C47).",
+        "description": "Return every moved box to the computed layout.",
         "operationId": "reset_toc_layout_api_v1_tasks__task_id__toc_layout_reset_post",
         "parameters": [
           {
@@ -23893,7 +23893,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links": {
       "post": {
-        "description": "Connect two boxes (C41). The sentence starts from the box texts.",
+        "description": "Connect two boxes. The sentence starts from the box texts.",
         "operationId": "create_toc_link_api_v1_tasks__task_id__toc_links_post",
         "parameters": [
           {
@@ -23952,7 +23952,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/keep": {
       "post": {
-        "description": "Keep the evidence of edited links for their new wording (C43).",
+        "description": "Keep the evidence of edited links for their new wording.",
         "operationId": "keep_toc_evidence_api_v1_tasks__task_id__toc_links_keep_post",
         "parameters": [
           {
@@ -24011,7 +24011,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/{link_id}": {
       "delete": {
-        "description": "Delete a link; Undo restores it with its evidence (C41).",
+        "description": "Delete a link; Undo restores it with its evidence.",
         "operationId": "delete_toc_link_api_v1_tasks__task_id__toc_links__link_id__delete",
         "parameters": [
           {
@@ -24070,7 +24070,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a link's title, parts or conditions, or mark it critical (C41).",
+        "description": "Edit a link's title, parts or conditions, or mark it critical.",
         "operationId": "patch_toc_link_api_v1_tasks__task_id__toc_links__link_id__patch",
         "parameters": [
           {
@@ -24139,7 +24139,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/{link_id}/decide": {
       "post": {
-        "description": "Accept or reject all the new evidence Find more evidence found on one link (C44).",
+        "description": "Accept or reject all the new evidence Find more evidence found on one link.",
         "operationId": "decide_toc_pending_api_v1_tasks__task_id__toc_links__link_id__decide_post",
         "parameters": [
           {
@@ -24208,7 +24208,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/{link_id}/studies": {
       "post": {
-        "description": "Add a study to a link by its DOI (C42): Policy Atlas fetches, judges and adds it.\n\nA check named on the link runs with the DOI as its only search; the judge,\nfigures, classify and appraise read it as any other document, and its\njudgement is marked as added by the user.",
+        "description": "Add a study to a link by its DOI: Policy Atlas fetches, judges and adds it.\n\nA check named on the link runs with the DOI as its only search; the judge,\nfigures, classify and appraise read it as any other document, and its\njudgement is marked as added by the user.",
         "operationId": "add_toc_study_api_v1_tasks__task_id__toc_links__link_id__studies_post",
         "parameters": [
           {
@@ -24330,7 +24330,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/proposals/{proposal_id}/decide": {
       "post": {
-        "description": "Accept or reject one suggested edit, or all; accepted edits apply as the user's (C45).",
+        "description": "Accept or reject one suggested edit, or all; accepted edits apply as the user's.",
         "operationId": "decide_toc_proposal_api_v1_tasks__task_id__toc_proposals__proposal_id__decide_post",
         "parameters": [
           {
@@ -24451,7 +24451,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/report/update": {
       "post": {
-        "description": "Rewrite the titles, sentences and the report for the theory as it is now (C45).",
+        "description": "Rewrite the titles, sentences and the report for the theory as it is now.",
         "operationId": "update_toc_report_api_v1_tasks__task_id__toc_report_update_post",
         "parameters": [
           {
@@ -24517,7 +24517,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/review": {
       "post": {
-        "description": "Review the theory after edits, off the request path; the Task Agent reports (C45).\n\nAnswers 202 with the job's id. ``toc.review_changed`` frames tell the stream\nwhen the review starts and when it ends, whether it ended well or not.",
+        "description": "Review the theory after edits, off the request path; the Task Agent reports.\n\nAnswers 202 with the job's id. ``toc.review_changed`` frames tell the stream\nwhen the review starts and when it ends, whether it ended well or not.",
         "operationId": "start_toc_review_api_v1_tasks__task_id__toc_review_post",
         "parameters": [
           {
@@ -24676,7 +24676,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/uploads/{upload_id}": {
       "get": {
-        "description": "The uploaded original, to people who can read the task; never on the public leg (C8).",
+        "description": "The uploaded original, to people who can read the task; never on the public leg.",
         "operationId": "get_toc_upload_api_v1_tasks__task_id__toc_uploads__upload_id__get",
         "parameters": [
           {
