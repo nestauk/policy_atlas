@@ -179,10 +179,10 @@ def note_usage(*, model: str, usage: TokenUsage | None) -> None:
     if usage is None or not metrics.enabled():
         return
     weighted = token_day.weighted_tokens(
-        prompt=usage.prompt or 0,
+        prompt=usage.input or 0,
         cached=usage.cached or 0,
         cache_write=usage.cache_write or 0,
-        completion=usage.completion or 0,
+        completion=usage.output or 0,
     )
     metrics.count("WeightedTokens", weighted, tier=_call_tier(model))
 

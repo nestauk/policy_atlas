@@ -509,7 +509,7 @@ class _UsageClassificationBackend:
                 confidence=0.8,
                 reason="Fake backend with token usage.",
             ),
-            TokenUsage(prompt=11, completion=7, total=18),
+            TokenUsage(input=11, output=7, total=18),
         )
 
 
@@ -688,7 +688,7 @@ def test_classify_backend_passes_model_and_reasoning_effort(
     )
 
     assert result.primary_evidence_type == "RCTs and Quasi-Experimental Studies"
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
     [kwargs] = calls
     assert kwargs["model"] == CLASSIFY_MODEL
     assert kwargs["effort"] == "medium"  # task 056 P5: medium

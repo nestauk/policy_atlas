@@ -407,8 +407,8 @@ class ClaudeSearchGenerationBackend:
             if not isinstance(usage_data, dict):
                 raise RuntimeError("usage fields must be integers")
             values = {
-                "prompt": usage_data.get("inputTokens"),
-                "completion": usage_data.get("outputTokens"),
+                "input": usage_data.get("inputTokens"),
+                "output": usage_data.get("outputTokens"),
                 "total": usage_data.get("totalTokens"),
             }
             if any(
@@ -481,8 +481,8 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
             return None
         totals = accumulator.payload()
         return TokenUsage(
-            prompt=totals["prompt"],
-            completion=totals["completion"],
+            input=totals["prompt"],
+            output=totals["completion"],
             total=totals["total"],
             cached=totals["cached"],
             cache_write=totals["cache_write"],

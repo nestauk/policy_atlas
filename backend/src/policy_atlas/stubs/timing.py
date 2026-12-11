@@ -329,8 +329,8 @@ class StubClock:
                 return result
             answer: Any = cast(tuple[Any, Any], result)[0]
             tokens = TokenUsage(
-                prompt=draw.input_tokens,
-                completion=draw.output_tokens,
+                input=draw.input_tokens,
+                output=draw.output_tokens,
                 total=draw.input_tokens + draw.output_tokens,
             )
             return cast(T, (answer, tokens))

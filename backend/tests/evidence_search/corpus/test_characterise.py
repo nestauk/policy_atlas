@@ -1570,7 +1570,7 @@ def test_judgment_duplicate_same_theme_deduped_at_openai_grouping_seam(
         themes=_valid_themes(),
     )
 
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
     assert assignments == {"doc-1": "Housing", "doc-2": "Health"}
     assert len(client.calls) == 1
 

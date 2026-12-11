@@ -2978,8 +2978,8 @@ def test_ready_turn_runs_the_streamed_write_in_the_same_loop_turn(
 def test_ready_turn_and_write_usages_are_added_together(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ready_usage = TokenUsage(prompt=100, completion=5, total=105, cached=90)
-    write_usage = TokenUsage(prompt=110, completion=400, total=510, cached=100, cache_write=10)
+    ready_usage = TokenUsage(input=100, output=5, total=105, cached=90)
+    write_usage = TokenUsage(input=110, output=400, total=510, cached=100, cache_write=10)
 
     class _Backend(_ReadyThenStreamBackend):
         def section_turn(
@@ -3017,11 +3017,11 @@ def test_ready_turn_without_the_stream_method_uses_the_forced_tool() -> None:
 
 
 def test_add_token_usage_sums_fields_and_keeps_unreported_ones_none() -> None:
-    first = TokenUsage(prompt=10, completion=None, total=10, cached=4)
-    second = TokenUsage(prompt=5, completion=3, total=8)
+    first = TokenUsage(input=10, output=None, total=10, cached=4)
+    second = TokenUsage(input=5, output=3, total=8)
 
     assert add_token_usage(first, second) == TokenUsage(
-        prompt=15, completion=3, total=18, cached=4, cache_write=None, reasoning=None
+        input=15, output=3, total=18, cached=4, cache_write=None, reasoning=None
     )
     assert add_token_usage(None, second) is second
     assert add_token_usage(first, None) is first

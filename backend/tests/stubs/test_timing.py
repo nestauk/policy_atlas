@@ -54,7 +54,7 @@ def test_a_stub_call_waits_for_its_drawn_time_and_reports_the_profiles_tokens() 
 
     assert answer == "verdict"
     assert slept == [2.5]
-    assert usage == TokenUsage(prompt=1200, completion=90, total=1290)
+    assert usage == TokenUsage(input=1200, output=90, total=1290)
 
 
 def test_a_draw_reads_the_quantile_list_with_straight_lines_between_points() -> None:

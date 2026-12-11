@@ -212,7 +212,7 @@ def test_the_answer_counts_the_reply_tokens_beside_the_parse_tokens(
     )
 
     # The parse answer's usage is the builder's default: 10 in, 5 out.
-    assert usage == TokenUsage(prompt=110, completion=45, total=155, cached=60, reasoning=0)
+    assert usage == TokenUsage(input=110, output=45, total=155, cached=60, reasoning=0)
 
 
 def _stopped_tool_turn(
@@ -242,7 +242,7 @@ def test_a_tool_turn_cut_off_at_the_token_limit_returns_its_call_with_empty_argu
     # The turn does not raise: the cut call comes back with empty arguments, and
     # with no ``carried`` entry.
     assert result == {"answer": None, "tool_calls": [{"tool": "search_chunks", "arguments": {}}]}
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
 
 
 def test_a_tool_turn_cut_off_before_any_tool_call_raises(

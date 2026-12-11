@@ -297,7 +297,7 @@ def test_the_streamed_draft_request_is_todays_request_streamed(
     )
     assert streamed == parsed == DRAFT
     assert "".join(pieces) == DRAFT.model_dump_json()
-    assert usage is not None and usage.completion == 40
+    assert usage is not None and usage.output == 40
     # No option asks for usage: the Responses endpoint always sends it on its last event.
     [streamed_request] = stream_calls
     assert "stream_options" not in streamed_request
@@ -320,7 +320,7 @@ def test_a_stream_that_fails_at_the_parse_still_counts_its_tokens(hub: TickHub) 
     result, usage = draft_streamed(backend, **INPUTS, frames=SketchFrames())
     assert result == DRAFT
     # The stream's 40 completion tokens (paid for) plus the ordinary call's 5.
-    assert usage is not None and usage.completion == 45 and usage.prompt == 200
+    assert usage is not None and usage.output == 45 and usage.input == 200
 
 
 def test_the_streamed_draft_is_traced_under_the_tasks_session(

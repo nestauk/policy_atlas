@@ -63,7 +63,7 @@ def test_generate_queries_passes_model_and_returns_parsed_wire(
     result, usage = backend.generate_queries(QueriesPayload(intent="policy evaluation"))
 
     assert result == wire
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
     [kwargs] = calls
     assert kwargs["model"] == SEARCH_QUERIES_MODEL
     assert kwargs["model"] == "gpt-6-luna"
@@ -94,13 +94,13 @@ def test_v2_generate_queries_uses_split_prompt_versions_and_aggregates_usage(
             openalex_counter += 1
             return (
                 V2SingleQueryWire(query=f"openalex query {openalex_counter}"),
-                TokenUsage(prompt=1, completion=2, total=3, cached=0),
+                TokenUsage(input=1, output=2, total=3, cached=0),
             )
         if kwargs["prompt_version"] == SEARCH_QUERIES_V2_OVERTON_PROMPT_VERSION:
             overton_counter += 1
             return (
                 V2SingleQueryWire(query=f"overton query {overton_counter}"),
-                TokenUsage(prompt=1, completion=2, total=3, cached=0),
+                TokenUsage(input=1, output=2, total=3, cached=0),
             )
         raise AssertionError(f"unexpected prompt version {kwargs['prompt_version']!r}")
 
@@ -113,8 +113,8 @@ def test_v2_generate_queries_uses_split_prompt_versions_and_aggregates_usage(
         f"overton query {index}" for index in range(1, MAX_PARAPHRASES + 1)
     ]
     assert usage == TokenUsage(
-        prompt=(N_QUERIES + MAX_PARAPHRASES),
-        completion=(N_QUERIES + MAX_PARAPHRASES) * 2,
+        input=(N_QUERIES + MAX_PARAPHRASES),
+        output=(N_QUERIES + MAX_PARAPHRASES) * 2,
         total=(N_QUERIES + MAX_PARAPHRASES) * 3,
         cached=0,
         cache_write=0,
@@ -264,7 +264,7 @@ def test_claude_generate_queries_sends_converse_request_and_parses_reply(
         queries=["policy evaluation", "randomized trial"],
         overton_paraphrases=["Evidence about policy evaluation"],
     )
-    assert usage == TokenUsage(prompt=11, completion=7, total=18, cached=3)
+    assert usage == TokenUsage(input=11, output=7, total=18, cached=3)
 
 
 def test_claude_generate_queries_uses_route_model_only_in_model_id(

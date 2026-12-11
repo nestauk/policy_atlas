@@ -442,8 +442,8 @@ def shortlist_scope(
         wire, tokens = backend.propose_shortlist(messages=request)
         usage.append(
             {
-                "input_tokens": (tokens.prompt or 0) if tokens is not None else 0,
-                "output_tokens": (tokens.completion or 0) if tokens is not None else 0,
+                "input_tokens": (tokens.input or 0) if tokens is not None else 0,
+                "output_tokens": (tokens.output or 0) if tokens is not None else 0,
                 "elapsed_ms": int((time.monotonic() - started) * 1000),
             }
         )
