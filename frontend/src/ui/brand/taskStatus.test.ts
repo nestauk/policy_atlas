@@ -34,8 +34,7 @@ describe("taskStatusWord", () => {
     expect(taskStatusWord(undefined)).toBe("Not started");
   });
 
-  // Round 10 (lead rulings P2 and 4): who a paused task waits on, one
-  // separator, and the archived word.
+  // Who a paused task waits on, one separator, and the archived word.
   it("names who a paused task waits on", () => {
     expect(taskStatusWord("paused", { isOwner: true })).toBe("Paused · waiting on you");
     expect(taskStatusWord("paused", { isOwner: false, ownerName: "Grace Hopper" })).toBe("Paused · waiting on Grace");

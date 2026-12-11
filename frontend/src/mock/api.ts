@@ -376,7 +376,7 @@ function compareMockEvidenceSort(
 }
 
 /**
- * Scripted event-stream variants (contract strand 13 fixture requirement):
+ * Scripted event-stream variants:
  * `"default"` is the full skeleton -> writing -> filled -> succeeded flow the
  * main journey drives (the search first says it is writing its
  * queries, then sends five topic queries and one citations pass as
@@ -384,7 +384,7 @@ function compareMockEvidenceSort(
  * stage sends its four themes as `characterise.themes` before its batches); `"paused"` holds indefinitely at a mid-synthesis
  * "writing" state (a demo/screenshot fixture — the run never resolves);
  * `"failed-partial"` streams both sections then ends the run `failed`, the
- * terminal-partial banner fixture the contract names. `"reload-mid-section"`
+ * terminal-partial banner fixture. `"reload-mid-section"`
  * is what a reconnect sees mid-write: the durable replay up to
  * `artefact.section_started` for the streamed section (display index 1), one
  * `replace` delta carrying the first half of the prose, then appends for the
@@ -799,7 +799,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     return json(task, 201);
   }
 
-  // --- Project lifecycle (landing rename/archive, contract strand 8) ------
+  // --- Project lifecycle (landing rename/archive) ------
   if (method === "PATCH" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}`)) {
     const body = await requestBody(request, init);
     // i.5 — a Task's own visibility can't be set while
@@ -841,7 +841,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     return json(mockTask);
   }
 
-  // --- Durable task_agent transcript (contract strand 12) -------------------
+  // --- Durable task_agent transcript -------------------
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/task-agent-turns`)) {
     return json(page(taskAgentTurns));
   }
@@ -1810,7 +1810,7 @@ function createMockChatTurnStream(conversationId: string, clientTurnId: string, 
                 },
               ]
             : [],
-        // appraisal_label/evidence_type (030 fold): server-shape faithful —
+        // appraisal_label/evidence_type, server-shape faithful:
         // the same "moderate" label + `mockEvidence[2].evidence_type` the
         // artefact fixture's own citation onto this source carries (see
         // `mockArtefact`'s claims[0].citations[0] in fixtures.ts).
@@ -2000,8 +2000,8 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         { activity: "screening 61 abstracts · 107 relevant" },
         { activity: "screening 23 abstracts · 112 relevant" },
       ], { relevant: 118, screened_out: 317 });
-      // The run genuinely parks at this boundary (028 pause salience: paused
-      // must read distinct from executing on every tab) — an explicit
+      // The run genuinely parks at this boundary (paused must read distinct
+      // from executing on every tab): an explicit
       // `run.status` frame, not just the pending check-in itself.
       emit(runStatus("paused", nextSequence()));
       emit({ type: "checkin.pending", check_in: mockCheckIn, occurred_at: FRAME_TIME, sequence: nextSequence() });

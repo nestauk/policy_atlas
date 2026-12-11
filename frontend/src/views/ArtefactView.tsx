@@ -223,7 +223,7 @@ export const CITATION_SPAN_CLASS = `citation-marker cursor-pointer transition-co
  *  border/bg chrome, `disabled:` variants for a muted look) — exported so
  *  chat's literal `[n]` markers (both the inline prose marker and the
  *  References row marker) share this one copy instead of the superscript-link
- *  treatment drifting apart from the report (029/030 parity fix). */
+ *  treatment drifting apart from the report. */
 export const CITATION_MARKER_CLASS =
   "citation-marker citation-number ml-1 cursor-pointer border border-blue/25 bg-blue-tint-2 px-1.5 align-[2px] text-caption font-semibold text-blue/80 hover:border-blue/60 hover:text-blue disabled:cursor-default disabled:border-line disabled:bg-ground disabled:text-grey disabled:hover:border-line disabled:hover:text-grey";
 
@@ -1107,7 +1107,7 @@ export function ClaimPanel({
  *  chars with an ellipsis) — with a caller-supplied tier/verdict node
  *  beneath. Exported so chat's tooltips (the claim-span hover and the bare
  *  `[n]` marker hover) mirror this exact shape instead of showing only their
- *  own verdict line (029/030 parity fix). */
+ *  own verdict line. */
 export function CitationTooltipBody({
   sourceTitle,
   quote,
@@ -1410,7 +1410,7 @@ function sliceSegment(segment: BulletSegment, start: number, end: number): Bulle
 }
 
 /**
- * Bold everything before the first `: ` on a key-findings bullet (034 S3).
+ * Bold everything before the first `: ` on a key-findings bullet.
  *
  * The split is display-only. A claim span that crosses the colon is sliced
  * into two affordances of the same claim rather than mis-joined. No colon
@@ -1481,7 +1481,7 @@ function renderLeadColonBullet(
     }
   }
   // Claims whose span crosses the colon appear in both halves: show [n] only
-  // in the rest half so the marker is never duplicated (034 S3 fix).
+  // in the rest half so the marker is never duplicated.
   const restClaimIds = new Set(
     restPieces
       .filter((s): s is Extract<BulletSegment, { kind: "claim" }> => s.kind === "claim")
@@ -4468,8 +4468,8 @@ type ReferenceRow = {
 };
 
 /** References as a collapsible entry with an always-visible summary line —
- *  it is the ArtefactOut.references collection, not a synthesis section
- *  (028 strand 10, binding record). While the report is written the same
+ *  it is the ArtefactOut.references collection, not a synthesis section.
+ *  While the report is written the same
  *  list grows as sections are checked, open, titles only and no links;
  * the committed report adds the links and the
  *  details in place.

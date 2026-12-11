@@ -236,7 +236,7 @@ function TocPage({ taskId }: { taskId: string }) {
   const updating = report !== null && (updateRunning || requested !== null);
 
   // The swap: the committed report replaces the live one, or the old
-  // one, in place; what it brings fades in once (058's swap). A cut under
+  // one, in place; what it brings fades in once. A cut under
   // reduced motion. A reader who watched it written finds its sections open.
   const [swap, setSwap] = useState<{ from: string | null; waiting: boolean; arriving: boolean }>({ from: null, waiting: false, arriving: false });
   if ((showLive || updating) && !swap.waiting) {

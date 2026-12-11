@@ -1,5 +1,5 @@
 /*
- * A task's status words (consolidation batch B): the one place a
+ * A task's status words: the one place a
  * task row or a run says what state it is in. The task list's row, the run
  * trace, the run status bar and the browser title all come here, and the
  * caller adds only what is live (the step in progress, its timer).

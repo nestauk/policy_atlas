@@ -126,7 +126,7 @@ export function useUpdateTask(taskId: string) {
     },
     // The bare "tasks" root covers BOTH this task's detail key and the
     // tasks-list key (["tasks", "list", …]) — a rename must refresh the
-    // landing card, not just the workspace header (F.2 finding).
+    // landing card, not just the workspace header.
     // "projects" is invalidated too: `visibility` and
     // `project_ids` are both patchable here, and either can change a
     // project's derived `task_count` or member visibility — a cross-family
