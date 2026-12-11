@@ -14,6 +14,7 @@ import type { RunStreamState, StageEntry, TaskAgentThreadDecision, TaskAgentThre
 import { ToastProvider } from "../../ui/radix/Toast";
 import { TooltipProvider } from "../../ui/radix/Tooltip";
 import { Composer, TaskAgentPane, taskAgentComposerPlaceholder, threadInputs } from "./TaskAgentPane";
+import { waitingLine, waitingReasonSentence } from "./runProgress";
 
 type CheckInOut = components["schemas"]["CheckInOut"];
 
@@ -1231,6 +1232,34 @@ describe("TaskAgentPane — the run trace", () => {
     const trace = screen.getByRole("region", { name: "Analysis run" });
     expect(within(trace).queryByRole("button", { name: "Stop" })).toBeNull();
     expect(trace).toHaveTextContent("Stopping after this step.");
+  });
+
+  it("says why a waiting run has not started, in the run status bar's words, and nothing once it runs", () => {
+    const waiting = (queuedAt: string) =>
+      liveStream({ run: { id: LIVE, status: "queued", startedAt: queuedAt, queuedAt }, stages: [] });
+    const reasons = [
+      ["ceiling", "Other runs are in progress."],
+      ["deploy", "Policy Atlas is being updated."],
+      ["token_limit", "Policy Atlas has reached today's usage limit; the run starts when capacity returns."],
+    ] as const;
+    for (const [reason, sentence] of reasons) {
+      taskReadOf({ status: "queued", waiting_reason: reason }, "active_run");
+      const view = renderPane({ runStatus: "queued", stream: waiting("2026-11-05T09:30:00Z") });
+      const trace = screen.getByRole("region", { name: "Analysis run" });
+      expect(trace).toHaveTextContent(sentence);
+      // One home: the run status bar's line ends with the same sentence.
+      expect(waitingLine(reason)).toBe(`Waiting to start. ${waitingReasonSentence(reason)}`);
+      expect(waitingReasonSentence(reason)).toBe(sentence);
+      view.unmount();
+    }
+    // A run that has only just begun to wait says nothing yet.
+    taskReadOf({ status: "queued", waiting_reason: "deploy" }, "active_run");
+    const fresh = renderPane({ runStatus: "queued", stream: waiting(new Date().toISOString()) });
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("being updated");
+    fresh.unmount();
+    taskReadOf({ status: "running", waiting_reason: "deploy" }, "active_run");
+    renderPane();
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("being updated");
   });
 
   it("says the reader stopped the run when its read says it ended cancelled", () => {

@@ -49,6 +49,8 @@ const taskState = vi.hoisted(() => ({
   hasLonglist: false,
   // Round 12: the header's "Add to project" reads the task's projects.
   projectIds: [] as string[],
+  // Access ended: the task's read, read again, answers 404 and keeps its last data.
+  gone: false,
 }));
 
 // Round 12: the projects the header's "Add to project" offers, and its change.
@@ -97,6 +99,8 @@ vi.mock("../api/queries", () => ({
           project_ids: taskState.projectIds,
         }
       : undefined,
+    isError: taskState.gone,
+    error: taskState.gone ? { status: 404 } : null,
   }),
   useProjects: () => ({ data: { data: projectsState.rows } }),
   // Round 14: the capability line names the task's first project.
@@ -203,6 +207,23 @@ describe("AppShell — pending check-in nav badge (027 strand 14)", () => {
   it("hides the badge while already on the Agent tab", () => {
     renderShell(`/tasks/${TASK_ID}`);
     expect(screen.queryByText("Check-in pending")).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell when access to the task ends", () => {
+  afterEach(() => {
+    taskState.gone = false;
+  });
+
+  it("shows the unavailable view with no task name or tabs, as a reload does", () => {
+    taskState.gone = true;
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    expect(screen.getByRole("heading", { name: "This task is unavailable" })).toBeInTheDocument();
+    expect(screen.queryByText("Acme task")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Task stages" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Agent" })).not.toBeInTheDocument();
+    // The tab's own view is not shown under it.
+    expect(screen.queryByText("task")).not.toBeInTheDocument();
   });
 });
 

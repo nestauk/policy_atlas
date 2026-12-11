@@ -494,6 +494,9 @@ type TraceProps = {
   /** A stop was asked of the running run (the run's read says so): the slot
    *  that held Stop says the run stops after its step. */
   stopping?: boolean;
+  /** Why the run waits to start, once it has waited a moment: the run status
+   *  bar's sentence, in the stopping line's slot. A stop asked wins. */
+  waitingReason?: string | null;
   /** The run ended because the reader stopped it: the trace says so. */
   stoppedByYou?: boolean;
   /** The run was interrupted too often to continue (its read's end reason):
@@ -532,6 +535,7 @@ function TraceCard({
   awaitingShortlistReview = false,
   stop,
   stopping = false,
+  waitingReason = null,
   stoppedByYou = false,
   resumesExhausted = false,
   resumes = [],
@@ -576,6 +580,9 @@ function TraceCard({
   const waiting = ended === null && status === "queued";
   const label = split ? head : ended !== null ? scrub(ended.words) : waiting ? WAITING_WORD : RUNNING_WORD;
   const rest = split ? restParts.join(" · ") : "";
+  // The line under the words while the run has not ended: a stop asked wins
+  // over why the run waits.
+  const slotLine = ended !== null ? null : stopping ? STOPPING_LINE : waiting ? waitingReason : null;
   const time = waiting ? "" : ended !== null ? formatElapsed(seconds, { withSeconds: false }) : formatElapsed(seconds);
   const mark =
     ended !== null ? (
@@ -643,7 +650,7 @@ function TraceCard({
       {!past && (
         <p role="status" aria-live="polite" className="sr-only">
           {scrub(words)}
-          {ended === null && stopping && ` ${STOPPING_LINE}`}
+          {slotLine !== null && ` ${slotLine}`}
         </p>
       )}
       <div
@@ -668,11 +675,8 @@ function TraceCard({
         {ended !== null && status === "interrupted" && resumesExhausted && (
           <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{RESUMES_EXHAUSTED_LINE}</p>
         )}
-        {ended === null && stopping ? (
-          <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{STOPPING_LINE}</p>
-        ) : (
-          ended === null && stop !== undefined && <StopControl {...stop} />
-        )}
+        {slotLine !== null && <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{slotLine}</p>}
+        {ended === null && !stopping && stop !== undefined && <StopControl {...stop} />}
         {/* Ended, the steps fold behind one quiet control under the words.
             It stays where it is when the rows open below
             it, so the pointer that opened them can close them. */}

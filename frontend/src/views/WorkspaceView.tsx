@@ -7,7 +7,6 @@ import { LIFECYCLE_LABELS } from "../lib/vocabulary";
 import { useRunStream } from "../store";
 import { usePlanEdits } from "../store/planEdits";
 import { cn } from "../ui/brand/cn";
-import { NotFoundView } from "../ui/feedback/NotFoundView";
 import { AppFooter } from "./AppFooter";
 import { usePlanPanel } from "./planPanel";
 import { isScoping } from "./scopingActivity";
@@ -113,14 +112,6 @@ export function WorkspaceView() {
       onOverlayChange={setPlanOverlay}
     />
   );
-
-  // useTask now throws a plain Error carrying
-  // `status`, not the API's `{error:{code}}` envelope — read the status
-  // directly rather than a `code` field that no longer exists.
-  const taskErrorStatus = (task.error as { status?: number } | null)?.status;
-  if (task.isError && taskErrorStatus === 404) {
-    return <NotFoundView />;
-  }
 
   // The rail belongs to the plan; a chat in the main column never carries it.
   const railOpen = chatId === null && planOpen;

@@ -25,6 +25,7 @@ import { RunStatusBar } from "./RunStatusBar";
 import { TaskLiveProvider, useTaskLive, withTabMarks } from "./taskLive";
 import { useTabOptions } from "./taskResult";
 import { ErrorBoundary } from "../ui/feedback/ErrorBoundary";
+import { NotFoundView } from "../ui/feedback/NotFoundView";
 import { RunStreamProvider } from "../store";
 import { useTaskStreamConnected } from "../store/streamPresence";
 import { useUserStream } from "../store/userStream";
@@ -332,7 +333,10 @@ export function AppShell() {
   // already invalidates this query on `stage.completed` / `run.status`, but
   // polling covers a reconnect gap so lifecycle locking stays honest.
   const task = useTask(taskId ?? "", { pollWhileRunning: true });
-  const base = taskId === undefined ? null : `/tasks/${taskId}`;
+  // The task's read answers 404 (it is gone, or access ended while the tab
+  // was open): the page is the unavailable view with no task name or tabs.
+  const taskGone = task.isError && (task.error as { status?: number } | null)?.status === 404;
+  const base = taskId === undefined || taskGone ? null : `/tasks/${taskId}`;
   // Public-leg access: a signed-in outsider reading a public Task
   // gets the same two-tab view as an anonymous visitor — no chat, no SSE,
   // no Plan/Share/History (their URLs redirect in LifecycleRoute).
@@ -574,7 +578,7 @@ export function AppShell() {
             )}
           >
             <ErrorBoundary key={location.pathname}>
-              <Outlet />
+              {taskGone ? <NotFoundView /> : <Outlet />}
             </ErrorBoundary>
             {footerInScrollPane && <AppFooter />}
           </div>

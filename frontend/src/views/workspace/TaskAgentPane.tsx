@@ -51,7 +51,7 @@ import { GrowBox } from "./GrowBox";
 import { PlanCard } from "./PlanCard";
 import type { PlanOverlay } from "./planOverlay";
 import { PastRunLine, RunTrace } from "./RunTrace";
-import { runRead, threadRunStages } from "./runProgress";
+import { runRead, threadRunStages, WAITING_LINE_AFTER_MS, waitingReasonSentence } from "./runProgress";
 import { usePacedText, PacedReply } from "./PacedReply";
 import { joinTocWalks, pendingLead, waitsForCheck } from "./tocWalks";
 import { useNow } from "../../lib/freshness";
@@ -1048,6 +1048,12 @@ export function TaskAgentPane({
           notice: cancel.isError ? actionFailedNotice(cancel.error, "The run could not be stopped. Try again.") : null,
         }
       : undefined;
+  // Why the run waits, once it has waited as long as the run status bar
+  // waits before it says so.
+  const waiting = stream.run?.status === "queued";
+  const waitedMs = useNow(waiting) - Date.parse(stream.run?.queuedAt ?? stream.run?.startedAt ?? "");
+  const waitingReason =
+    waiting && waitedMs >= WAITING_LINE_AFTER_MS ? waitingReasonSentence(liveRunRead?.waiting_reason) : null;
 
   // The run trace: the one place the live run
   // shows, in the Agent tab and the sidebar alike.
@@ -1075,6 +1081,7 @@ export function TaskAgentPane({
         awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
         stop={stop}
         stopping={stopAsked && stream.run.status === "running"}
+        waitingReason={waitingReason}
         stoppedByYou={isOwner && liveRunRead?.end_reason === "cancelled"}
         resumesExhausted={liveRunRead?.end_reason === "resumes_exhausted"}
         resumes={stream.run.resumes}
