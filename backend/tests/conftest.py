@@ -5,9 +5,12 @@ each test a connection inside a transaction that rolls back — clean isolation
 without re-migrating on every test.
 """
 
+import functools
+import itertools
 import os
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
@@ -139,6 +142,61 @@ def _migrated_database() -> None:
     """
     # Idempotent: alembic checks the current head.
     command.upgrade(_alembic_cfg(), "head")
+
+
+class _ReusedKeys:
+    """The development issuer's ``rsa`` module, with keys made once per test process.
+
+    Making a 2048-bit RSA key takes about a tenth of a second, and nearly every API
+    test makes one for its throwaway issuer. Here the issuer takes its keys in turn
+    from a pool of distinct keys made once: two issuers in one test still sign with
+    different keys, so a token signed by the other issuer is still refused.
+    """
+
+    def __init__(self, size: int = 16) -> None:
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        self._rsa = rsa
+        self._pool = [rsa.generate_private_key(public_exponent=65537, key_size=2048)
+                      for _ in range(size)]
+        self._turn = itertools.count()
+
+    def generate_private_key(self, public_exponent: int, key_size: int) -> Any:
+        assert (public_exponent, key_size) == (65537, 2048)
+        return self._pool[next(self._turn) % len(self._pool)]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._rsa, name)
+
+
+class _ReadKeys:
+    """The development issuer's ``serialization`` module, reading each key file's bytes once.
+
+    Reading a PEM private key checks the key, which takes about a tenth of a second;
+    every token a test mints reads its issuer's key again.
+    """
+
+    def __init__(self) -> None:
+        from cryptography.hazmat.primitives import serialization
+
+        self._serialization = serialization
+        self.load_pem_private_key = functools.lru_cache(maxsize=64)(
+            serialization.load_pem_private_key
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._serialization, name)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _quick_issuer_keys() -> Generator[None, None, None]:
+    """Let every test's throwaway issuer reuse keys made once per test process."""
+    from policy_atlas.api import dev_issuer
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(dev_issuer, "rsa", _ReusedKeys())
+        patch.setattr(dev_issuer, "serialization", _ReadKeys())
+        yield
 
 
 @pytest.fixture(scope="session")
