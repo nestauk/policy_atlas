@@ -1176,6 +1176,27 @@ def test_a_run_that_died_without_ending_is_forgotten_after_the_ttl() -> None:
     assert TASK not in hub._tasks
 
 
+def test_a_sweep_while_a_run_has_no_stage_keeps_the_run_until_the_ttl() -> None:
+    hub, clock = _hub()
+    run = uuid.uuid4()
+    hub.begin_run(TASK, run)
+    clock.now = 10.0
+    hub.sweep()  # before the run's first tick
+    hub.publish_tick(TASK, stage="acquire", activity="Searching")
+    hub.end_stage(TASK, "acquire")
+    clock.now = 20.0
+    hub.sweep()  # between one stage's end and the next stage's first tick
+    hub.publish_tick(TASK, stage="screen", activity="Screening")
+    states, ended = hub.take_changes()
+    assert [state.run_id for state in states] == [run]
+    assert ("tick", "screen|") in states[0].rows
+    assert run not in ended
+    hub.end_stage(TASK, "screen")
+    clock.now = 20.0 + MEMORY_TTL_SECONDS
+    hub.sweep()
+    assert TASK not in hub._tasks
+
+
 def test_an_open_call_keeps_its_stage_fresh_and_heartbeating_past_the_ttl() -> None:
     async def body() -> None:
         hub, clock = _hub()

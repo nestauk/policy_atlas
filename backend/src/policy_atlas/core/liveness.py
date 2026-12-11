@@ -534,6 +534,9 @@ class _TaskMemory:
     #: Stages the run has ended: a late tick for one is ignored, so it cannot
     #: bring the stage back until it starts again.
     ended_stages: set[_StageKey] = field(default_factory=set)
+    #: When the run began or last ended a stage: a run with no stage open is
+    #: kept until this is :data:`MEMORY_TTL_SECONDS` old.
+    run_touched_at: float = 0.0
 
     def keeps_run_lists(self) -> bool:
         """Whether the run's source notes, search queries, themes or sketch are remembered."""
@@ -1170,7 +1173,9 @@ class TickHub:
             earlier = self._tasks.get(task_id)
             if earlier is not None and earlier.run_id is not None and earlier.run_id != run_id:
                 self._ended[earlier.run_id] = (task_id, earlier.fence)
-            self._tasks[task_id] = _TaskMemory(run_id=run_id, fence=fence)
+            self._tasks[task_id] = _TaskMemory(
+                run_id=run_id, fence=fence, run_touched_at=self._clock()
+            )
             self._dropped.pop(task_id, None)
             self._changed.add(task_id)
 
@@ -1211,6 +1216,7 @@ class TickHub:
                 return
             memory.stages.pop((stage, run_id), None)
             memory.ended_stages.add((stage, run_id))
+            memory.run_touched_at = self._clock()
             self._changed.add(task_id)
             if stage == "synthesise":
                 memory.draft = None
@@ -1324,6 +1330,12 @@ class TickHub:
                     and memory.draft is None
                     and memory.pending_delta is None
                     and not memory.keeps_run_lists()
+                    # A run between stages (or before its first) is still going:
+                    # forgotten, its later ticks would never reach the tick store.
+                    and (
+                        memory.run_id is None
+                        or now - memory.run_touched_at >= MEMORY_TTL_SECONDS
+                    )
                 ):
                     # Nothing left to remember: drop the task (and its run id) for good.
                     del self._tasks[task_id]
