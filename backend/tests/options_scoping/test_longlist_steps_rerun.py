@@ -283,6 +283,23 @@ def test_a_longlist_step_cut_before_its_end_runs_again_to_the_rows_of_a_run_neve
     assert sum(backend.calls.values()) == expected
 
 
+@pytest.mark.slow
+def test_shortlist_cut_after_its_lost_picks_were_cleared_runs_again_to_the_rows_of_a_run_never_cut(
+    walks: Callable[[str], Walk],
+) -> None:
+    rows, calls = _clean(walks, "shortlist")
+    walk = walks("shortlist")
+    _, cutting = _watched("shortlist")
+    # Its first save clears the lost picks; the second, cut here, saves the picks.
+    with cut_at(step_io.StepIO, "write_item", after=1), pytest.raises(Cut):
+        walk.slot("shortlist", cutting)
+    rerun, backends = _watched("shortlist")
+    assert walk.slot("shortlist", backends).status == "succeeded"
+    assert walk.rows() == rows
+    # No pick was saved, so the rerun asks for them once, as the clean run did.
+    assert sum(rerun.calls.values()) == calls
+
+
 def test_suggest_keeps_the_user_s_own_options_when_its_call_is_cut(
     walks: Callable[[str], Walk],
 ) -> None:
