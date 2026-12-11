@@ -278,13 +278,15 @@ def test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run(
     engine: Engine, quiet_queue: list[uuid.UUID]
 ) -> None:
     workers = [_worker(engine, ceiling=2) for _ in range(4)]
+    # The same three runs are queued again for every round: a race needs a
+    # fresh claim, not a fresh task.
+    waiting = [_queue(engine, quiet_queue) for _ in range(3)]
     try:
         for _ in range(100):
             # Each worker stays live however long the loop takes under load: a
             # lapsed lease would stop its claims counting toward the ceiling.
             for each in workers:
                 each.heartbeat()
-            waiting = [_queue(engine, quiet_queue) for _ in range(3)]
             barrier = threading.Barrier(len(workers))
             taken: list[Claim | None] = [None] * len(workers)
 
@@ -308,7 +310,7 @@ def test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run(
                 conn.execute(
                     update(capability_run)
                     .where(capability_run.c.capability_run_id.in_(waiting))
-                    .values(status="succeeded", ended_at=now())
+                    .values(status="queued", claimed_by=None)
                 )
     finally:
         for each in workers:
