@@ -40,6 +40,8 @@ const SSE_FRAME_TYPE_RECORD: Record<SseFrame["type"], true> = {
   "option.design_failed": true,
   "toc.upload_read": true,
   "toc.upload_failed": true,
+  "feedback.paper_resolved": true,
+  "feedback.paper_failed": true,
 };
 const SSE_FRAME_TYPES: ReadonlySet<string> = new Set(Object.keys(SSE_FRAME_TYPE_RECORD));
 

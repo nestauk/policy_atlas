@@ -180,10 +180,9 @@ export interface paths {
          *     For a toggle kind, a second submit for the same target replaces the first:
          *     the earlier record is retracted and its score is deleted.
          *
-         *     A missing-paper report is resolved on a worker thread. The request waits
-         *     for the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has
-         *     a pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer
-         *     when the resolver is done.
+         *     A missing-paper report answers at once with a pending resolution and the
+         *     ``job_id`` of its lookup. The lookup runs as a stored job; its end arrives
+         *     on the task's stream, and ``GET /api/v1/feedback/{id}`` then has the answer.
          *
          *     Args:
          *         body: The validated record of one kind.
@@ -197,6 +196,8 @@ export interface paths {
          *         mailer: The mailer, or ``None`` when the sender settings are unset.
          *         mail_settings: The sender settings; the reply address is the team inbox.
          *         background: Runs the problem report emails after the response.
+         *         executor: The process's pool for jobs (a missing paper's lookup).
+         *         process_id: The process that runs the jobs this route starts.
          *
          *     Returns:
          *         The stored record.
@@ -224,21 +225,20 @@ export interface paths {
         };
         /**
          * List Follow Ups
-         * @description List the follow-up questions that are due for the caller.
+         * @description List the follow-up question of one task that is due for the caller.
          *
-         *     The tasks list reads it with no ``task_id``. An output page reads it with
-         *     its ``task_id``.
+         *     The output page reads it. The follow-up is returned while it is due,
+         *     answered or not, with the id of the stored answer.
          *
          *     Args:
          *         user: The authenticated caller.
          *         engine: The process engine.
          *         settings: The application settings (the flag, and when a follow-up is due).
-         *         task_id: Read one task only. Its follow-up is then returned while it
-         *             is due, answered or not, with the id of the stored answer.
+         *         task_id: The task of the output page.
          *
          *     Returns:
-         *         The due follow-ups of tasks that the caller owns, newest output first.
-         *         Empty for a task that the caller does not own.
+         *         The task's due follow-up, or an empty list. Empty for a task that the
+         *         caller does not own.
          *
          *     Raises:
          *         HTTPException: 404 when the follow-up is off.
@@ -263,14 +263,14 @@ export interface paths {
         put?: never;
         /**
          * Mark Follow Ups Shown
-         * @description Store that the browser showed follow-up questions to the caller.
+         * @description Store that the browser showed a task's follow-up question to the caller.
          *
-         *     Only the first show of each output is kept. A target that is not a due
-         *     follow-up of the caller is ignored, so the caller cannot mark an output of
-         *     another person.
+         *     Only the first show of each output is kept. A task with no due follow-up
+         *     of the caller is ignored, so the caller cannot mark an output of another
+         *     person.
          *
          *     Args:
-         *         body: The outputs whose question was shown.
+         *         body: The task whose question was shown.
          *         user: The authenticated caller.
          *         engine: The process engine.
          *         settings: The application settings (the flag, and when a follow-up is due).
@@ -299,7 +299,10 @@ export interface paths {
          * Get Feedback
          * @description Return one of the caller's records.
          *
-         *     The frontend polls this while a missing paper's resolution is pending.
+         *     After a missing paper's lookup has ended (its frame is on the task's
+         *     stream), the person who reported it reads the answer here; a page that
+         *     opens later reads it here too. The answer is the reporter's alone, so the
+         *     frame carries ids only.
          *
          *     Args:
          *         feedback_event_id: The record.
@@ -4773,6 +4776,11 @@ export interface components {
              */
             feedback_event_id: string;
             /**
+             * Job Id
+             * @description On the answer to a missing-paper submit whose lookup it started: the lookup's job. Its end arrives on the task's stream as ``feedback.paper_resolved`` or ``feedback.paper_failed``.
+             */
+            job_id?: string | null;
+            /**
              * Kind
              * @enum {string}
              */
@@ -4790,10 +4798,81 @@ export interface components {
             /** Target Type */
             target_type: string;
         };
+        /**
+         * FeedbackPaperFailedFrame
+         * @description The lookup of a reported missing paper failed; the report stays pending.
+         *
+         *     ``lookup_failed`` when the paper could not be looked up just now (the same
+         *     report sent again tries once more), ``lost`` when the server that ran it
+         *     stopped.
+         */
+        FeedbackPaperFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "feedback.paper_failed";
+        };
+        /**
+         * FeedbackPaperResolvedFrame
+         * @description The lookup of a reported missing paper has ended, and its answer is stored.
+         *
+         *     Ids only: every reader of the task gets the frame, and the answer is for
+         *     the person who reported the paper. They read it from
+         *     ``GET /api/v1/feedback/{feedback_event_id}``.
+         */
+        FeedbackPaperResolvedFrame: {
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "feedback.paper_resolved";
+        };
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
         /**
          * FollowUpListOut
-         * @description The caller's due follow-ups, newest output first.
+         * @description The caller's due follow-up on one task: one row, or none.
          */
         FollowUpListOut: {
             /** Data */
@@ -4814,7 +4893,7 @@ export interface components {
             completed_at: string;
             /**
              * Outcome Event Id
-             * @description The caller's stored answer. Always null in the list of every task, which leaves out an answered follow-up.
+             * @description The caller's stored answer.
              */
             outcome_event_id?: string | null;
             /**
@@ -4837,28 +4916,14 @@ export interface components {
         };
         /**
          * FollowUpShownIn
-         * @description The follow-ups that the browser has just shown to the caller.
+         * @description The task whose follow-up question the browser has just shown to the caller.
          */
         FollowUpShownIn: {
-            /** Targets */
-            targets: components["schemas"]["FollowUpTarget"][];
-        };
-        /**
-         * FollowUpTarget
-         * @description The output that a follow-up is about.
-         */
-        FollowUpTarget: {
             /**
-             * Target Id
+             * Task Id
              * Format: uuid
-             * @description The report's ``artefact_id``, or the ``task_id`` of a theory of change.
              */
-            target_id: string;
-            /**
-             * Target Type
-             * @enum {string}
-             */
-            target_type: "report" | "task";
+            task_id: string;
         };
         /**
          * FreeTextCompileOut
@@ -5734,7 +5799,8 @@ export interface components {
          * MissingPaperResolutionOut
          * @description The resolver's answer for one missing-paper record.
          *
-         *     ``failure_stage`` is null while the resolver is still at work (pending).
+         *     ``failure_stage`` is null while the lookup is still at work, or after it
+         *     failed (pending).
          *     ``resolved_id`` is the document's task source identity when the task holds
          *     the paper, else the paper's own id (an OpenAlex address or a DOI).
          */
@@ -7187,6 +7253,11 @@ export interface components {
              */
             email_copy: boolean;
             /**
+             * End Reason
+             * @description Why the run ended, as the run read names it.
+             */
+            end_reason?: ("cancelled" | "resumes_exhausted") | null;
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -7210,6 +7281,12 @@ export interface components {
             step_reached?: string | null;
             /** Step Status */
             step_status?: string | null;
+            /**
+             * Stop Requested
+             * @description Whether a person asked the run to stop.
+             * @default false
+             */
+            stop_requested: boolean;
             /**
              * Surface
              * @constant
@@ -8720,7 +8797,7 @@ export interface components {
             /** Tag Type */
             tag_type: string;
         };
-        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
+        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["FeedbackPaperResolvedFrame"] | components["schemas"]["FeedbackPaperFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
         /**
          * StageCompletedFrame
          * @description A component reached its terminal (successful) outcome.
@@ -11681,8 +11758,8 @@ export interface operations {
     };
     list_follow_ups_api_v1_feedback_follow_ups_get: {
         parameters: {
-            query?: {
-                task_id?: string | null;
+            query: {
+                task_id: string;
             };
             header?: never;
             path?: never;

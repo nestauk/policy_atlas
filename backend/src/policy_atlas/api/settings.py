@@ -335,6 +335,8 @@ def load_worker_settings() -> Settings:
         db_max_overflow=_nonnegative_int("DB_MAX_OVERFLOW", default=10),
         ingest_mode=ingest_mode,
         ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
+        posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
+        posthog_host=_optional("POSTHOG_HOST"),
         limits=limits_from_env(),
         events_notify=_flag("EVENTS_NOTIFY"),
         **worker_settings_from_env(run_executor_max),

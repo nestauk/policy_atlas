@@ -5,11 +5,14 @@ The application already centralises OpenAI client construction in
 :mod:`policy_atlas.core.tracing`. This module joins those two seams so every
 wrapped OpenAI call and local tool execution shares the same AI session, trace,
 and authenticated subject without changing model request semantics.
+
+Each process builds its PostHog client once at start and hands it here with
+:func:`install`: the API in its application factory, a worker process in its
+``main``. With no client installed, every function here does nothing.
 """
 
 from __future__ import annotations
 
-import atexit
 import contextvars
 import os
 import uuid
@@ -39,43 +42,62 @@ _context: contextvars.ContextVar[AIContext | None] = contextvars.ContextVar(
     "posthog_ai_context", default=None
 )
 _client: Posthog | None = None
-_fallback_client_created = False
 _bedrock_instrumented = False
 _bedrock_provider: Any | None = None
 
 
-def configure_posthog_client(client: Posthog | None) -> None:
-    """Reuse the process-scoped PostHog client created by the application factory.
+def build_client(project_token: str | None, host: str | None) -> Posthog | None:
+    """Build the PostHog client of a process that serves no request (a worker).
 
     Args:
-        client: The API's client, or ``None`` to leave the current one in place.
+        project_token: The PostHog project token, or ``None``.
+        host: The PostHog host address, or ``None``.
+
+    Returns:
+        The client in privacy mode, or ``None`` when the token or the host is
+        not set.
+    """
+    if not project_token or not host:
+        return None
+    # Privacy mode, as in the API's client (``_configure_posthog`` in api/app.py).
+    return Posthog(project_token, host=host, privacy_mode=True)
+
+
+def install(client: Posthog | None) -> None:
+    """Hand this process its PostHog client, built once at start.
+
+    Args:
+        client: The client, or ``None`` when PostHog is not configured.
     """
     global _client
-    if client is not None:
-        _client = client
+    _client = client
 
 
 def configured_client() -> Posthog | None:
-    """Return the shared client, creating a CLI/worker client only when configured.
+    """Return the client that the process installed at start.
 
     Returns:
-        The client, or ``None`` when ``POSTHOG_PROJECT_TOKEN`` or ``POSTHOG_HOST``
-        is unset and the API gave no client.
+        The client, or ``None`` when none is installed.
     """
-    global _client, _fallback_client_created
+    return _client
+
+
+def flush() -> None:
+    """Send the buffered events and Bedrock spans, on the process's shutdown path.
+
+    Waits up to :data:`POSTHOG_FLUSH_TIMEOUT_MS` for the spans. Never raises.
+    """
     if _client is not None:
-        return _client
-    token = os.environ.get("POSTHOG_PROJECT_TOKEN")
-    host = os.environ.get("POSTHOG_HOST")
-    if not token or not host:
-        return None
-    # Privacy mode, as in the API's client (``_configure_posthog`` in api/app.py).
-    client = Posthog(token, host=host, privacy_mode=True)
-    _client = client
-    if not _fallback_client_created:
-        atexit.register(client.shutdown)
-        _fallback_client_created = True
-    return client
+        try:
+            _client.flush()
+        except Exception:
+            log.warning("posthog.flush_failed")
+    if _bedrock_provider is None:
+        return
+    try:
+        _bedrock_provider.force_flush(timeout_millis=POSTHOG_FLUSH_TIMEOUT_MS)
+    except Exception:
+        log.warning("posthog.bedrock_flush_failed")
 
 
 def _default_context() -> AIContext:
@@ -193,16 +215,16 @@ def capture_tool_span(name: str, latency_s: float) -> None:
 def configure_bedrock_observability() -> None:
     """Instrument Bedrock before its boto3 client is constructed when available.
 
-    Does nothing when PostHog is not configured, when the instrumentation is
-    already on, or when the OpenTelemetry packages are not installed.
+    Does nothing when no PostHog client is installed, when the instrumentation
+    is already on, or when the OpenTelemetry packages are not installed. The
+    span processor sends to the project and host of the installed client.
     """
     global _bedrock_instrumented, _bedrock_provider
-    if _bedrock_instrumented or configured_client() is None:
+    client = configured_client()
+    if _bedrock_instrumented or client is None:
         return
-    token = os.environ.get("POSTHOG_PROJECT_TOKEN")
-    host = os.environ.get("POSTHOG_HOST")
-    if not token or not host:
-        return
+    token = client.api_key
+    host = client.host
     try:
         from opentelemetry.instrumentation.botocore import BotocoreInstrumentor
         from opentelemetry.sdk.resources import SERVICE_NAME, Resource
@@ -225,16 +247,3 @@ def configure_bedrock_observability() -> None:
         _bedrock_instrumented = True
     except ImportError:
         log.warning("posthog.bedrock_instrumentation_unavailable")
-
-
-def flush_bedrock_observability() -> None:
-    """Flush buffered Bedrock spans during the application's normal shutdown.
-
-    Waits up to :data:`POSTHOG_FLUSH_TIMEOUT_MS`. Never raises.
-    """
-    if _bedrock_provider is None:
-        return
-    try:
-        _bedrock_provider.force_flush(timeout_millis=POSTHOG_FLUSH_TIMEOUT_MS)
-    except Exception:
-        log.warning("posthog.bedrock_flush_failed")

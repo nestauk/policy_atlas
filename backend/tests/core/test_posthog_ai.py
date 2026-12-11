@@ -28,6 +28,9 @@ from policy_atlas.core import posthog_ai
 class _RecordingClient:
     """Stands in for the PostHog client and keeps what it was given."""
 
+    api_key = "phc_test"
+    host = "http://127.0.0.1"
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.init_kwargs = kwargs
         self.captured: list[dict[str, Any]] = []
@@ -56,14 +59,10 @@ def test_a_tool_span_carries_no_tool_input_or_output(monkeypatch: pytest.MonkeyP
 
 
 def test_the_worker_client_runs_in_privacy_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The client a CLI or worker process builds redacts model prompts and answers."""
-    monkeypatch.setenv("POSTHOG_PROJECT_TOKEN", "phc_test")
-    monkeypatch.setenv("POSTHOG_HOST", "http://127.0.0.1")
-    monkeypatch.setattr(posthog_ai, "_client", None)
-    monkeypatch.setattr(posthog_ai, "_fallback_client_created", True)
+    """The client a worker process builds at start redacts model prompts and answers."""
     monkeypatch.setattr(posthog_ai, "Posthog", _RecordingClient)
 
-    client = cast(_RecordingClient, posthog_ai.configured_client())
+    client = cast(_RecordingClient, posthog_ai.build_client("phc_test", "http://127.0.0.1"))
 
     assert client.init_kwargs["privacy_mode"] is True
 
@@ -207,8 +206,6 @@ def _configure_bedrock(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any],
         built.append(kwargs)
         return real_processor(**kwargs)
 
-    monkeypatch.setenv("POSTHOG_PROJECT_TOKEN", "phc_test")
-    monkeypatch.setenv("POSTHOG_HOST", "http://127.0.0.1")
     monkeypatch.setattr(posthog_ai, "_client", _RecordingClient())
     monkeypatch.setattr(posthog_ai, "_bedrock_instrumented", False)
     monkeypatch.setattr(posthog_ai, "_bedrock_provider", None)
@@ -267,3 +264,81 @@ def test_a_handled_error_in_an_ai_context_is_not_an_exception_event(
         pass
 
     assert asked == [{"capture_exceptions": False}]
+
+
+def test_a_process_with_no_client_installed_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client is built at start only: the environment alone does not start one."""
+    monkeypatch.setenv("POSTHOG_PROJECT_TOKEN", "phc_test")
+    monkeypatch.setenv("POSTHOG_HOST", "http://127.0.0.1")
+    monkeypatch.setattr(posthog_ai, "_client", None)
+    monkeypatch.setattr(posthog_ai, "Posthog", _RecordingClient)
+
+    posthog_ai.capture_tool_span("search_corpus", 0.25)
+    posthog_ai.flush()
+
+    assert posthog_ai.configured_client() is None
+    assert posthog_ai.call_kwargs() == {}
+
+
+def test_the_worker_installs_its_client_at_start_and_flushes_it_at_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker builds the client from its settings and sends what is buffered when it stops."""
+    import signal
+
+    from policy_atlas import worker as worker_main
+    from policy_atlas.core import otel, tracing
+    from policy_atlas.runtime import process
+
+    flushed: list[bool] = []
+
+    class _FlushingClient(_RecordingClient):
+        def flush(self) -> None:
+            """Note the flush."""
+            flushed.append(True)
+
+    handlers: dict[int, Any] = {}
+    seen_at_build: list[Any] = []
+
+    class _Worker:
+        worker_id = "w"
+
+        def register(self) -> None:
+            pass
+
+        def start(self) -> None:
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+        def shutdown(self) -> None:
+            assert flushed == []
+
+    def build_runtime(settings: Any) -> Any:
+        seen_at_build.append(posthog_ai.configured_client())
+        return SimpleNamespace(
+            executor=SimpleNamespace(shutdown=lambda wait: None),
+            engine=SimpleNamespace(dispose=lambda: None),
+        )
+
+    monkeypatch.setattr(posthog_ai, "_client", None)
+    monkeypatch.setattr(posthog_ai, "Posthog", _FlushingClient)
+    monkeypatch.setattr(
+        worker_main,
+        "load_worker_settings",
+        lambda: SimpleNamespace(
+            release="r", posthog_project_token="phc_test", posthog_host="http://127.0.0.1"
+        ),
+    )
+    monkeypatch.setattr(worker_main, "configure_logging", lambda: None)
+    monkeypatch.setattr(otel, "configure", lambda: False)
+    monkeypatch.setattr(otel, "shutdown", lambda timeout: None)
+    monkeypatch.setattr(
+        signal, "signal", lambda signum, handler: handlers.update({signum: handler})
+    )
+    monkeypatch.setattr(process, "build_runtime", build_runtime)
+    monkeypatch.setattr(process, "build_worker", lambda *args, **kwargs: _Worker())
+    monkeypatch.setattr(tracing, "get_langfuse", lambda: None)
+
+    assert worker_main.main([]) == 0
+
+    assert isinstance(seen_at_build[0], _FlushingClient)
+    assert flushed == [True]

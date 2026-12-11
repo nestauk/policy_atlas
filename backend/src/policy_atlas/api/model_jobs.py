@@ -33,7 +33,7 @@ from policy_atlas.theory_of_change.review import REVIEW_FINISHED
 
 log = structlog.get_logger()
 
-JobKind = Literal["compile", "plan_patch", "review", "option_design", "upload"]
+JobKind = Literal["compile", "plan_patch", "review", "option_design", "upload", "paper_lookup"]
 
 #: Jobs one process runs at once. They wait on a model, not on this machine;
 #: more wait in the pool's queue.
@@ -49,6 +49,7 @@ _DONE_EVENT: dict[str, str | None] = {
     "review": REVIEW_FINISHED,
     "option_design": "option.designed",
     "upload": "toc.upload_read",
+    "paper_lookup": "feedback.paper_resolved",
 }
 #: The event written when a job of each kind fails.
 _FAILED_EVENT: dict[str, str] = {
@@ -57,11 +58,17 @@ _FAILED_EVENT: dict[str, str] = {
     "review": REVIEW_FINISHED,
     "option_design": "option.design_failed",
     "upload": "toc.upload_failed",
+    "paper_lookup": "feedback.paper_failed",
 }
 #: The payload field that names a job's ``subject_id``, for the kinds that have one.
-_SUBJECT_FIELD = {"compile": "check_in_id", "upload": "upload_id"}
+_SUBJECT_FIELD = {
+    "compile": "check_in_id",
+    "upload": "upload_id",
+    "paper_lookup": "feedback_event_id",
+}
 #: The kinds whose stored result is public to every reader of the task, so it
-#: goes in the success event (a compile's result is for its caller alone).
+#: goes in the success event (a compile's result, and where a reported paper was
+#: lost, are for their caller alone).
 _RESULT_IN_EVENT = frozenset({"option_design", "upload"})
 AGENT_TURN_COMPLETED = "agent_turn.completed"
 AGENT_TURN_FAILED = "agent_turn.failed"
@@ -149,10 +156,12 @@ def create(
     Args:
         engine: Database engine.
         task_id: The task the job belongs to.
-        kind: ``compile``, ``plan_patch``, ``review``, ``option_design`` or ``upload``.
+        kind: ``compile``, ``plan_patch``, ``review``, ``option_design``, ``upload``
+            or ``paper_lookup``.
         caller: The user id that asked.
         owner_process: The id of the process that will run it.
-        subject_id: The check-in a compile is for, or the upload a read is for.
+        subject_id: The check-in a compile is for, the upload a read is for, or
+            the missing-paper record a lookup is for.
 
     Returns:
         The new job's id.

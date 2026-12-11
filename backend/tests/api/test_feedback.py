@@ -309,6 +309,37 @@ def test_a_problem_report_is_stored_and_mirrored(tmp_path: Path, engine: Engine)
         assert "query_text" not in score["metadata"]
 
 
+def test_a_problem_report_carries_why_the_run_ended(tmp_path: Path, engine: Engine) -> None:
+    """The end reason and the stop request are stored and in the team's email."""
+    mail = MailSettings(
+        from_address="Policy Atlas <updates@example.test>",
+        reply_to="team@example.test",
+        site_url="https://example.test",
+        api_url="https://api.example.test",
+    )
+    mailer = MemoryMailer(mail)
+    with feedback_client(tmp_path, "problem_report") as (client, owner, _other, _langfuse):
+        client.app.state.mailer = mailer  # type: ignore[attr-defined]
+        client.app.state.mail_settings = mail  # type: ignore[attr-defined]
+        body = _problem(
+            step_reached="Search",
+            step_status="interrupted",
+            end_reason="resumes_exhausted",
+            stop_requested=True,
+        )
+
+        response = client.post(URL, headers=owner, json=body)
+
+        assert response.status_code == 201, response.text
+        payload = _row(engine, response.json()["feedback_event_id"])["payload"]
+        assert (payload["end_reason"], payload["stop_requested"]) == ("resumes_exhausted", True)
+        (team_copy,) = mailer.sent
+        assert (
+            "Step reached: Search · interrupted · resumes_exhausted · stop requested"
+            in team_copy.text
+        )
+
+
 def test_a_problem_report_before_any_run_has_no_run_and_no_score(
     tmp_path: Path, engine: Engine
 ) -> None:

@@ -57,8 +57,8 @@ function FollowUpOrIntent({
   const targetId = output.artefactId ?? output.taskId;
   const targetType = due.data?.find((row) => row.target_id === targetId)?.target_type;
   const onShown = useCallback(() => {
-    if (targetType !== undefined) markShown([{ target_type: targetType, target_id: targetId }]);
-  }, [markShown, targetType, targetId]);
+    if (targetType !== undefined) markShown(output.taskId);
+  }, [markShown, targetType, output.taskId]);
 
   // Nothing is asked until the read ends: the intent question must not open
   // in front of a reader whose follow-up is due. A failed read asks the

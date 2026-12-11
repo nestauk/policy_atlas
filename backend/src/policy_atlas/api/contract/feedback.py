@@ -16,13 +16,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from policy_atlas.api.contract.runs import RunEndReason
+
 #: Upper bounds keep a POST from accepting arbitrarily large strings.
 FEEDBACK_NOTE_MAX = 2000
 FEEDBACK_DESCRIPTION_MAX = 5000
 FEEDBACK_SHORT_TEXT_MAX = 500
-#: How many follow-ups the card on the tasks list shows, so how many "shown"
-#: marks one request can hold.
-FOLLOW_UP_CARD_ROWS = 3
 
 FeedbackKind = Literal[
     "citation_flag",
@@ -133,6 +132,12 @@ class ProblemReportIn(BaseModel):
     page: str = Field(max_length=FEEDBACK_SHORT_TEXT_MAX, description="The page path.")
     step_reached: str | None = Field(default=None, max_length=FEEDBACK_SHORT_TEXT_MAX)
     step_status: str | None = Field(default=None, max_length=FEEDBACK_SHORT_TEXT_MAX)
+    end_reason: RunEndReason | None = Field(
+        default=None, description="Why the run ended, as the run read names it."
+    )
+    stop_requested: bool = Field(
+        default=False, description="Whether a person asked the run to stop."
+    )
     query_text: str | None = Field(
         default=None,
         max_length=FEEDBACK_DESCRIPTION_MAX,
@@ -387,7 +392,8 @@ FeedbackIn = Annotated[
 class MissingPaperResolutionOut(BaseModel):
     """The resolver's answer for one missing-paper record.
 
-    ``failure_stage`` is null while the resolver is still at work (pending).
+    ``failure_stage`` is null while the lookup is still at work, or after it
+    failed (pending).
     ``resolved_id`` is the document's task source identity when the task holds
     the paper, else the paper's own id (an OpenAlex address or a DOI).
     """
@@ -412,6 +418,12 @@ class FeedbackOut(BaseModel):
     resolution: MissingPaperResolutionOut | None = Field(
         default=None, description="For a missing-paper record only."
     )
+    job_id: uuid.UUID | None = Field(
+        default=None,
+        description="On the answer to a missing-paper submit whose lookup it started: "
+        "the lookup's job. Its end arrives on the task's stream as "
+        "``feedback.paper_resolved`` or ``feedback.paper_failed``.",
+    )
 
 
 class FeedbackListOut(BaseModel):
@@ -420,23 +432,12 @@ class FeedbackListOut(BaseModel):
     data: list[FeedbackOut]
 
 
-class FollowUpTarget(BaseModel):
-    """The output that a follow-up is about."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    target_type: Literal["report", "task"]
-    target_id: uuid.UUID = Field(
-        description="The report's ``artefact_id``, or the ``task_id`` of a theory of change."
-    )
-
-
 class FollowUpShownIn(BaseModel):
-    """The follow-ups that the browser has just shown to the caller."""
+    """The task whose follow-up question the browser has just shown to the caller."""
 
     model_config = ConfigDict(extra="forbid")
 
-    targets: list[FollowUpTarget] = Field(min_length=1, max_length=FOLLOW_UP_CARD_ROWS)
+    task_id: uuid.UUID
 
 
 class FollowUpOut(BaseModel):
@@ -450,12 +451,11 @@ class FollowUpOut(BaseModel):
     completed_at: datetime = Field(description="When the output was completed.")
     outcome_event_id: uuid.UUID | None = Field(
         default=None,
-        description="The caller's stored answer. Always null in the list of every "
-        "task, which leaves out an answered follow-up.",
+        description="The caller's stored answer.",
     )
 
 
 class FollowUpListOut(BaseModel):
-    """The caller's due follow-ups, newest output first."""
+    """The caller's due follow-up on one task: one row, or none."""
 
     data: list[FollowUpOut]

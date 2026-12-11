@@ -581,3 +581,49 @@ def test_the_sweep_fails_a_lost_option_design_and_a_lost_upload_read(engine: Eng
         with engine.begin() as conn:
             conn.execute(worker.delete().where(worker.c.worker_id == dead))
         _cleanup(engine, task_id)
+
+
+def test_the_sweep_fails_a_lost_paper_lookup(engine: Engine) -> None:
+    """A lost lookup of a missing paper ends ``lost``, naming its record for the frame."""
+    task_id: uuid.UUID | None = None
+    dead = uuid.uuid4()
+    feedback_event_id = uuid.uuid4()
+    try:
+        task_id, _scope, _run, _check_in = _park_walk(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(worker).values(
+                    worker_id=dead,
+                    kind="api",
+                    runs_walks=False,
+                    release=0,
+                    heartbeat_at=datetime.now(UTC) - timedelta(minutes=5),
+                )
+            )
+        lookup = model_jobs.create(
+            engine,
+            task_id=task_id,
+            kind="paper_lookup",
+            caller="user-1",
+            owner_process=dead,
+            subject_id=feedback_event_id,
+        )
+        model_jobs.sweep_lost(engine, lease_s=60)
+        with engine.connect() as conn:
+            failed = [
+                event["payload"]
+                for event in events.read(conn, task_id)
+                if event["event_type"] == "feedback.paper_failed"
+            ]
+        assert failed == [
+            {
+                "job_id": str(lookup),
+                "feedback_event_id": str(feedback_event_id),
+                "code": model_jobs.LOST,
+                "message": None,
+            }
+        ]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(worker.delete().where(worker.c.worker_id == dead))
+        _cleanup(engine, task_id)

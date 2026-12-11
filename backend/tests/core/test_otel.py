@@ -290,7 +290,11 @@ def test_the_worker_flushes_its_traces_once_after_its_runs_stop(
         executor=SimpleNamespace(shutdown=lambda wait: None),
         engine=SimpleNamespace(dispose=lambda: None),
     )
-    monkeypatch.setattr(worker_main, "load_worker_settings", lambda: SimpleNamespace(release="r"))
+    monkeypatch.setattr(
+        worker_main,
+        "load_worker_settings",
+        lambda: SimpleNamespace(release="r", posthog_project_token=None, posthog_host=None),
+    )
     monkeypatch.setattr(worker_main, "configure_logging", lambda: None)
     monkeypatch.setattr(
         signal, "signal", lambda signum, handler: handlers.update({signum: handler})

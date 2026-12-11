@@ -41,9 +41,8 @@ from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
 from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import Settings, load_settings
 from policy_atlas.api.streams import StreamLimit, StreamRegistry, chain_stop_signal, listen
-from policy_atlas.core import db, otel, tracing
+from policy_atlas.core import db, otel, posthog_ai, tracing
 from policy_atlas.core.logging import configure_logging
-from policy_atlas.core.posthog_ai import configure_posthog_client, flush_bedrock_observability
 from policy_atlas.core.posthog_logs import (
     configure_posthog_log_exporter,
     flush_posthog_logs,
@@ -411,7 +410,6 @@ def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
         privacy_mode=True,
     )
     app.state.posthog = client
-    configure_posthog_client(client)
     configure_posthog_log_exporter(project_token, host)
     atexit.register(client.shutdown)
     return client
@@ -459,6 +457,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     # security headers, and a browser can read it. Both service roles get it.
     app.add_middleware(BodyLimitMiddleware)
     posthog_client = _configure_posthog(app, app_settings)
+    posthog_ai.install(posthog_client)
     if posthog_client is not None:
         _add_posthog_middleware(app, posthog_client)
     app.add_middleware(
@@ -805,13 +804,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                 # still lose its tail spans; accepted.
                 langfuse_client.shutdown()
             otel.shutdown(otel.SHUTDOWN_FLUSH_S)
-            posthog_client = getattr(app.state, "posthog", None)
-            if posthog_client is not None:
-                try:
-                    posthog_client.flush()
-                except Exception:
-                    log.warning("posthog.flush_failed")
-            flush_bedrock_observability()
+            posthog_ai.flush()
             flush_posthog_logs()
             engine.dispose()
 
