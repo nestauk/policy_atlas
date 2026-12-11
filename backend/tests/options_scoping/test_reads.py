@@ -43,6 +43,7 @@ from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
 from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_runner import _cleanup
@@ -522,7 +523,7 @@ def _ingest_with_reader(
             connect=engine.begin,
         )
         summary = ingest_full_text_sources(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
             task_id=task_id,
             run_id=walk.run_id,
             context=IngestFullTextContext(

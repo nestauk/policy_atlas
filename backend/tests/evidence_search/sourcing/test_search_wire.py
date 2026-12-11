@@ -27,6 +27,7 @@ from policy_atlas.evidence_search.sourcing.search_loop import (
     to_wire_params,
 )
 from policy_atlas.evidence_search.sourcing.search_prompts import SearchQueriesWire
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import ScriptedGenerationBackend, seed_scope, seed_task_and_run
 from tests.provider_fixtures import OpenAlexFixtureBackend, OvertonFixtureBackend
 
@@ -400,7 +401,7 @@ def test_live_backends_receive_backend_native_wire_params_via_run_search(
     overton = OvertonLiveBackend("overton-test-key", fetch=overton_fetch)
 
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -511,7 +512,7 @@ def test_overton_post_filter_without_capable_backend_fails_closed(
 
     with pytest.raises(SearchDirectiveError, match="search_with_post_filter"):
         run_search(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=AcquireContext(
@@ -554,7 +555,7 @@ def test_overton_post_filter_exclusion_count_reaches_event_and_coverage(
 
     overton = OvertonLiveBackend("overton-test-key", fetch=fetch)
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(

@@ -37,6 +37,7 @@ from policy_atlas.evidence_search.corpus import select as select_corpus
 from policy_atlas.evidence_search.corpus.characterise import screened_sources
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     now,
     seed_scope,
@@ -247,7 +248,7 @@ def test_appraise_sources_round_trip_via_classify(conn: Connection) -> None:
         seed_screening_result(conn, pid, rid, scope_id, tss_id)
         tss_by_score[tss_id] = score
     classify_sources(
-        conn, task_id=pid, run_id=rid,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid,
         context=ClassifyContext(scope_id=scope_id, intent="Test", context={}),
     )
 
@@ -650,7 +651,9 @@ def test_harness_appraise_component(conn: Connection) -> None:
     seed_screening_result(conn, pid, rid_screen, scope_id, tss_sr)
     seed_screening_result(conn, pid, rid_screen, scope_id, tss_non_ev)
     classify_sources(
-        conn, task_id=pid, run_id=rid_screen,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid_screen),
+        task_id=pid,
+        run_id=rid_screen,
         context=ClassifyContext(scope_id=scope_id, intent="Test", context={}),
     )
 

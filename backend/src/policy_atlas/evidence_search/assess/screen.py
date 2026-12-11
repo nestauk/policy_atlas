@@ -44,7 +44,7 @@ from policy_atlas.evidence_search.assess.screening_backend import (
     ScreeningBackend,
     StubScreeningBackend,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -1482,7 +1482,7 @@ def _run_stage2(
 
 
 def screen_sources(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1498,7 +1498,7 @@ def screen_sources(
     began (pinned in the intent record's context).
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task id.
         run_id: Run id responsible for rows/events.
         context: Scope-level screening context and optional stage directive.
@@ -1514,7 +1514,6 @@ def screen_sources(
         ScreenSupersessionError: If a stage-2 re-screen collides with an
             existing stage-2 row at the effective generation.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     backend = screening_backend if screening_backend is not None else StubScreeningBackend()
     stage, criteria, rescreen = _parse_screen_directive(context.context)
     effective_intent = _compose_screen_intent(context.intent, criteria)

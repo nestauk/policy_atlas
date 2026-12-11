@@ -40,6 +40,7 @@ from policy_atlas.evidence_search.assess.classify import (
     classify_sources,
 )
 from policy_atlas.runtime.runner import leg_directive, resolved_skip_ids
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.task_plan import ComponentStep
 from tests.helpers import now, seed_screening_result, seed_source
 from tests.options_scoping.test_labels import (
@@ -132,7 +133,7 @@ def test_classify_skips_the_listed_documents_and_counts_them(conn: Connection) -
     skipped, classified = _screened(conn, owner), _screened(conn, owner)
 
     summary = classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=owner.task_id, run_id=owner.run_id),
         task_id=owner.task_id,
         run_id=owner.run_id,
         context=ClassifyContext(
@@ -153,7 +154,7 @@ def test_classify_without_the_key_reports_no_new_count(conn: Connection) -> None
     both = {_screened(conn, owner), _screened(conn, owner)}
 
     summary = classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=owner.task_id, run_id=owner.run_id),
         task_id=owner.task_id,
         run_id=owner.run_id,
         context=ClassifyContext(scope_id=owner.scope_id, intent="", context={}),

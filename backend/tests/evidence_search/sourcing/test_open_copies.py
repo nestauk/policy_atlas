@@ -20,6 +20,7 @@ from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     IngestFullTextContext,
     ingest_full_text_sources,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.sourcing.light_corpus import light_document
 from tests.evidence_search.sourcing.test_ingest_full_text import _seed_relevant_acquired
 from tests.helpers import oa_record, seed_scope, seed_task_and_run
@@ -74,7 +75,7 @@ def _ingest(
     scope_id = seed_scope(conn, task_id)
     tss_id = _seed_relevant_acquired(conn, task_id, run_id, scope_id, meta)
     summary = ingest_full_text_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=IngestFullTextContext(scope_id=scope_id, intent="test", context={}),

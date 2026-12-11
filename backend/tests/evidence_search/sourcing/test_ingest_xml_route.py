@@ -31,6 +31,7 @@ from policy_atlas.evidence_search.sourcing.parse_jats import (
     JATS_PARSE_PROFILE,
     JATS_SEGMENTATION_POLICY,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.sourcing.light_corpus import (
     light_corpus_dir,
     light_corpus_fetcher,
@@ -72,7 +73,7 @@ def _run(
     conn: Connection, task_id: uuid.UUID, run_id: uuid.UUID, scope_id: uuid.UUID, fetcher: Any
 ) -> dict[str, Any]:
     return ingest_full_text_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=IngestFullTextContext(scope_id=scope_id, intent="test", context={}),

@@ -46,6 +46,7 @@ from policy_atlas.evidence_search.extract.relevance_prompt import (
     RelevanceAnnotationWire,
     build_relevance_messages,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     profile_doc,
     seed_run,
@@ -233,7 +234,7 @@ def _run(
 ) -> tuple[dict[str, Any], uuid.UUID]:
     run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(

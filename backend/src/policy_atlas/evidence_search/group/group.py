@@ -72,7 +72,7 @@ from policy_atlas.evidence_search.group.group_clustering import (
 from policy_atlas.evidence_search.group.group_clustering import (
     GROUP_RESIDUAL_LABEL as _GROUP_RESIDUAL_LABEL,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -418,7 +418,7 @@ class FacetAssembly:
 
 
 def group_findings(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -431,7 +431,7 @@ def group_findings(
     the grouping row is written in the step's end transaction.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task.
         run_id: Run writing the grouping result.
         context: Scope-level group input with the explicit extraction run.
@@ -450,7 +450,6 @@ def group_findings(
         else StubGroupClusteringBackend()
     )
 
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     facets, facet_source, granularity, guidance = parse_grouping_directive(context.context)
     with io.read() as conn:
         docs, extraction_profile_counts, extraction_profile_provenance, raw_counts = (

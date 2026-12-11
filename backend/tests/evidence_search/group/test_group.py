@@ -47,6 +47,7 @@ from policy_atlas.evidence_search.group.group import (
     group_findings,
     group_max_labels,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import now, seed_run, seed_scope, seed_source, seed_task_and_run
 
 DocSpec = tuple[uuid.UUID, list[dict[str, Any]]]
@@ -473,7 +474,7 @@ def _run_group(
 ) -> tuple[dict[str, Any], uuid.UUID]:
     run_id = run_id or seed_run(conn, task_id)
     summary = group_findings(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=GroupContext(

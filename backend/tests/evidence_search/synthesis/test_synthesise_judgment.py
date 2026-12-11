@@ -70,6 +70,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     generation_budget_max,
     synthesise_scope,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     now,
     seed_characterisation,
@@ -141,7 +142,7 @@ def _run_synthesise(
     judge_backend: Any = None,
 ) -> dict[str, Any]:
     return synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(

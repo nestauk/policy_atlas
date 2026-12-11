@@ -45,6 +45,7 @@ from policy_atlas.evidence_search.corpus.select import (
 from policy_atlas.evidence_search.corpus.theme_grouping import GroupingDoc
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     EVIDENCE_TYPE,
     delete_task_data,
@@ -586,10 +587,11 @@ def test_missing_characterisation_empty_scope_and_unclustered_select_all(
     assert _selection_row_count(conn, pid) == 0
 
     empty_scope = seed_scope(conn, pid)
+    step_run_id = seed_run(conn, pid)
     summary = select_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=pid, run_id=step_run_id),
         task_id=pid,
-        run_id=seed_run(conn, pid),
+        run_id=step_run_id,
         context=SelectContext(
             scope_id=empty_scope,
             intent="Empty",
@@ -755,7 +757,7 @@ def test_empty_scope_rerank_provenance_carries_call_budget(conn: Connection) -> 
     run_id = seed_run(conn, pid)
 
     summary = select_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=pid, run_id=run_id),
         task_id=pid,
         run_id=run_id,
         context=SelectContext(

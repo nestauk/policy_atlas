@@ -49,7 +49,7 @@ from policy_atlas.evidence_search.sourcing.search_prompts import (
     QueriesPayload,
     validated_queries,
 )
-from policy_atlas.runtime.step_io import StepIO, as_step_io
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -2215,7 +2215,7 @@ def _saved_acquire(
 
 
 def run_search(
-    target: Connection | StepIO,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -2240,7 +2240,7 @@ def run_search(
     committed searches nothing again: it embeds what is left and returns.
 
     Args:
-        target: The step's database access (a connection works too).
+        io: The step's database access.
         task_id: Owning task.
         run_id: The acquire run id.
         context: Scope-level acquire context.
@@ -2255,7 +2255,6 @@ def run_search(
         SearchDirectiveError: If the search directive or filters are malformed.
         RuntimeError: If generation fails.
     """
-    io = as_step_io(target, task_id=task_id, run_id=run_id)
     with io.read() as conn:
         saved = _saved_acquire(conn, io, task_id=task_id, scope_id=context.scope_id)
         round_index = count_search_runs(conn, task_id=task_id, scope_id=context.scope_id) + 1
