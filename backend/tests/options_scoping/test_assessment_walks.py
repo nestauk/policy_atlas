@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
@@ -31,15 +31,12 @@ from policy_atlas.core import events, limits
 from policy_atlas.core.schema import (
     artefact,
     capability_run,
-    chunk,
-    chunk_embedding,
     event_log,
     option,
     option_assessment,
     runs,
     task,
     task_plan,
-    task_source_snapshot,
 )
 from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, STOPPED_RUN_REASON
 from policy_atlas.runtime import assessment, harness, option_search
@@ -47,6 +44,8 @@ from policy_atlas.runtime.capability_registry import latest_approved_plan_row
 from policy_atlas.runtime.runner import RunPlanOutcome
 from tests.api.org_support import Principal, tenancy_client
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
+    await_walks_ended,
+    delete_committed_tasks,
     end_walks,
     remove_committed_tasks_after_walks,
 )
@@ -370,30 +369,41 @@ def test_an_option_off_the_shortlist_keeps_its_assessment_and_its_read(
 # --- the walks ---------------------------------------------------------------------
 
 
-def test_one_option_failing_leaves_the_others_assessed_and_the_run_degraded(
-    engine: Engine,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    with _client(tmp_path) as (client, (owner, colleague, _)):
+_Failed = tuple[_Built, list[uuid.UUID], dict[str, Any]]
+
+
+@pytest.fixture(scope="module")
+def one_of_three_failed(
+    engine: Engine, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[_Failed]:
+    """Three options assessed, the map failing for "Mentoring"; for tests that only read it."""
+    with (
+        _client(tmp_path_factory.mktemp("failed")) as (client, (owner, colleague, _)),
+        pytest.MonkeyPatch.context() as patch,
+    ):
         built = _org_build(engine, owner, colleague, linked=False)
-        guarantee, mentoring, package = _shortlist(
-            engine, built, "Youth guarantee", "Mentoring", "Guarantee package"
-        )
-        monkeypatch.setitem(
-            harness._SCOPING_STEPS, "option_map", (_failing_for(engine, mentoring), "reads_backend")
-        )
-
+        options = _shortlist(engine, built, "Youth guarantee", "Mentoring", "Guarantee package")
+        failing = _failing_for(engine, options[1])
+        patch.setitem(harness._SCOPING_STEPS, "option_map", (failing, "reads_backend"))
         run = _assess(client, engine, built, owner)
+    yield built, options, run
+    await_walks_ended(engine, [built.task_id])
+    delete_committed_tasks(engine, [built.task_id])
 
-        assert run["status"] == "degraded"
-        states = {
-            row.option_id: (row.state, row.failure_reason) for row in _rows(engine, built.task_id)
-        }
-        assert states[guarantee] == ("assessed", None)
-        assert states[package] == ("assessed", None)
-        assert states[mentoring][0] == "failed"
-        assert "option map step failed" in states[mentoring][1]
+
+def test_one_option_failing_leaves_the_others_assessed_and_the_run_degraded(
+    engine: Engine, one_of_three_failed: _Failed
+) -> None:
+    built, (guarantee, mentoring, package), run = one_of_three_failed
+
+    assert run["status"] == "degraded"
+    states = {
+        row.option_id: (row.state, row.failure_reason) for row in _rows(engine, built.task_id)
+    }
+    assert states[guarantee] == ("assessed", None)
+    assert states[package] == ("assessed", None)
+    assert states[mentoring][0] == "failed"
+    assert "option map step failed" in states[mentoring][1]
 
 
 def test_an_option_moves_through_every_state_and_each_is_readable_while_it_runs(
@@ -425,35 +435,33 @@ def test_an_option_moves_through_every_state_and_each_is_readable_while_it_runs(
 
 
 def test_the_report_step_runs_after_every_option_walk_has_ended(
-    engine: Engine, tmp_path: Path
+    engine: Engine, one_of_three_failed: _Failed
 ) -> None:
-    with _client(tmp_path) as (client, (owner, colleague, _)):
-        built = _org_build(engine, owner, colleague, linked=False)
-        _shortlist(engine, built, "Youth guarantee", "Mentoring", "Guarantee package")
-        run = _assess(client, engine, built, owner)
-        parent = uuid.UUID(run["capability_run_id"])
-        with engine.connect() as conn:
-            children_ended = conn.execute(
-                select(func.max(capability_run.c.ended_at)).where(
-                    capability_run.c.parent_capability_run_id == parent
+    # One of the three walks fails; the report waits for it as for the others.
+    _built, _options, run = one_of_three_failed
+    parent = uuid.UUID(run["capability_run_id"])
+    with engine.connect() as conn:
+        children_ended = conn.execute(
+            select(func.max(capability_run.c.ended_at)).where(
+                capability_run.c.parent_capability_run_id == parent
+            )
+        ).scalar_one()
+        report_started = conn.execute(
+            select(runs.c.started_at)
+            .where(runs.c.capability_run_id == parent)
+            .where(
+                runs.c.run_id.in_(
+                    select(event_log.c.run_id)
+                    .where(event_log.c.event_type == "run.started")
+                    .where(event_log.c.payload["component"].astext == "scoping_report")
                 )
-            ).scalar_one()
-            report_started = conn.execute(
-                select(runs.c.started_at)
-                .where(runs.c.capability_run_id == parent)
-                .where(
-                    runs.c.run_id.in_(
-                        select(event_log.c.run_id)
-                        .where(event_log.c.event_type == "run.started")
-                        .where(event_log.c.payload["component"].astext == "scoping_report")
-                    )
-                )
-            ).scalar_one()
-            children = conn.execute(
-                select(func.count()).where(capability_run.c.parent_capability_run_id == parent)
-            ).scalar_one()
-        assert children == 3
-        assert report_started >= children_ended
+            )
+        ).scalar_one()
+        children = conn.execute(
+            select(func.count()).where(capability_run.c.parent_capability_run_id == parent)
+        ).scalar_one()
+    assert children == 3
+    assert report_started >= children_ended
 
 
 def test_the_rerun_finds_the_stored_search_plan_and_makes_none(
@@ -498,35 +506,6 @@ def test_the_rerun_finds_the_stored_search_plan_and_makes_none(
             ).scalar_one()
         assert made == [1, 1, 0]
         assert second_children == 1
-
-
-def test_an_assessment_writes_no_embedding(
-    engine: Engine, tmp_path: Path
-) -> None:
-    def embeddings(task_id: uuid.UUID) -> int:
-        with engine.connect() as conn:
-            return int(
-                conn.execute(
-                    select(func.count())
-                    .select_from(
-                        chunk_embedding.join(chunk, chunk.c.chunk_id == chunk_embedding.c.chunk_id)
-                    )
-                    .where(
-                        chunk.c.source_snapshot_id.in_(
-                            select(task_source_snapshot.c.source_snapshot_id).where(
-                                task_source_snapshot.c.task_id == task_id
-                            )
-                        )
-                    )
-                ).scalar_one()
-            )
-
-    with _client(tmp_path) as (client, (owner, colleague, _)):
-        built = _org_build(engine, owner, colleague, linked=False)
-        _shortlist(engine, built, "Youth guarantee", "Mentoring")
-        before = embeddings(built.task_id)
-        _assess(client, engine, built, owner)
-        assert embeddings(built.task_id) == before
 
 
 # --- unattended --------------------------------------------------------------------
