@@ -2347,7 +2347,9 @@ export interface paths {
          * @description Review the theory after edits, off the request path; the Task Agent reports.
          *
          *     Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
-         *     when the review starts and when it ends, whether it ended well or not.
+         *     when the review starts and when it ends; an end that did not finish well
+         *     carries the failure's ``code`` and ``message`` (``lost`` when the server
+         *     that ran it stopped).
          */
         post: operations["start_toc_review_api_v1_tasks__task_id__toc_review_post"];
         delete?: never;
@@ -10860,8 +10862,26 @@ export interface components {
         /**
          * TocReviewChangedFrame
          * @description The Theory of change review started (``reviewing``) or ended.
+         *
+         *     Args:
+         *         reviewing: True when it started, false when it ended.
+         *         code: On an end, why the review did not finish: the failure's code,
+         *             or ``lost`` when the server that ran it stopped. Null when it
+         *             started or ended well.
+         *         message: The failure's message for the person; null otherwise and
+         *             for ``lost``.
          */
         TocReviewChangedFrame: {
+            /**
+             * Code
+             * @default null
+             */
+            code: string | null;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
             /**
              * Occurred At
              * Format: date-time

@@ -57,7 +57,8 @@ class _Kind:
             the kinds that have one.
         result_in_event: Whether its stored result goes in the success event:
             only when every reader of the task may see it.
-        bare: Whether its events carry no payload (the review's do not).
+        bare: Whether its events carry no job id or result, only a failure's
+            code and message (the review's).
     """
 
     done: str | None
@@ -137,7 +138,7 @@ def _event_payload(
 ) -> dict[str, Any]:
     kind = _KINDS[row.kind]
     if kind.bare:
-        return {}
+        return {} if code is None else {"code": code, "message": message}
     payload: dict[str, Any] = {"job_id": str(row.job_id)}
     if row.subject_id is not None and kind.subject is not None:
         payload[kind.subject] = str(row.subject_id)

@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api import continuation, model_jobs, turn_lock
 from policy_atlas.api.deps import get_agent_backend, get_runner_backends, get_upload_store
+from policy_atlas.api.routers import sse
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
@@ -287,10 +288,90 @@ def test_a_theory_review_answers_202_and_the_stream_shows_it_start_and_end(
                 await stream.aclose()
                 changes = [item.data for item in items if item.event == "toc.review_changed"]
                 assert [change["reviewing"] for change in changes if change] == [True, False]
+                assert changes[-1] is not None and changes[-1]["code"] is None
         finally:
             _cleanup(engine, task_id)
 
     asyncio.run(exercise())
+
+
+def test_a_theory_review_that_fails_ends_with_its_code(engine: Engine, tmp_path: Path) -> None:
+    """The review's end frame carries the failure's code, so the page can say it did not finish."""
+    from policy_atlas.runtime.agent import persist_approved_plan
+    from tests.theory_of_change.test_walks import toc_plan
+
+    toc = StubTocBackend({"review": [RuntimeError("the model gave no review")]})
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path,
+                overrides={get_runner_backends: lambda: RunnerBackends(toc=toc)},
+                features_on=frozenset(FEATURE_KEYS),
+            ) as api:
+                created = await api.client.post(
+                    "/api/v1/tasks",
+                    headers=api.owner_headers,
+                    json={"name": "T", "question": "Q?", "capability": "theory_of_change"},
+                )
+                assert created.status_code == 201, created.text
+                task_id = uuid.UUID(created.json()["task_id"])
+                with engine.begin() as conn:
+                    persist_approved_plan(conn, task_id=task_id, plan=toc_plan())
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/toc/review", headers=api.owner_headers
+                )
+                assert answered.status_code == 202, answered.text
+                items = await stream.collect_until(
+                    lambda item: item.event == "toc.review_changed"
+                    and item.data is not None
+                    and item.data["reviewing"] is False
+                )
+                await stream.aclose()
+                started, ended = [item.data for item in items if item.event == "toc.review_changed"]
+                assert started is not None and ended is not None
+                assert (started["code"], ended["code"]) == (None, "model_failed")
+                assert ended["message"] == "internal server error"
+        finally:
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
+def test_the_sweep_ends_a_lost_theory_review_with_lost(engine: Engine) -> None:
+    """A lost review ends with the review's end event, carrying ``lost``."""
+    task_id: uuid.UUID | None = None
+    dead = uuid.uuid4()
+    try:
+        task_id, _scope, _run, _check_in = _park_walk(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(worker).values(
+                    worker_id=dead,
+                    kind="api",
+                    runs_walks=False,
+                    release=0,
+                    heartbeat_at=datetime.now(UTC) - timedelta(minutes=5),
+                )
+            )
+        model_jobs.create(
+            engine, task_id=task_id, kind="review", caller="user-1", owner_process=dead
+        )
+        model_jobs.sweep_lost(engine, lease_s=60)
+        with engine.connect() as conn:
+            rows = sse._event_rows(conn, task_id=task_id, after=0, through=None)
+            frames = sse._map_rows(conn, task_id=task_id, rows=rows, through=None)
+        ended = [frame for frame in frames if frame["type"] == "toc.review_changed"]
+        assert [(f["reviewing"], f["code"], f["message"]) for f in ended] == [
+            (False, model_jobs.LOST, None)
+        ]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(worker.delete().where(worker.c.worker_id == dead))
+        _cleanup(engine, task_id)
 
 
 def test_a_turn_is_refused_while_another_process_holds_the_tasks_turn_lock(

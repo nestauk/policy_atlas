@@ -17146,8 +17146,32 @@
         "type": "object"
       },
       "TocReviewChangedFrame": {
-        "description": "The Theory of change review started (``reviewing``) or ended.",
+        "description": "The Theory of change review started (``reviewing``) or ended.\n\nArgs:\n    reviewing: True when it started, false when it ended.\n    code: On an end, why the review did not finish: the failure's code,\n        or ``lost`` when the server that ran it stopped. Null when it\n        started or ended well.\n    message: The failure's message for the person; null otherwise and\n        for ``lost``.",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -24611,7 +24635,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/review": {
       "post": {
-        "description": "Review the theory after edits, off the request path; the Task Agent reports.\n\nAnswers 202 with the job's id. ``toc.review_changed`` frames tell the stream\nwhen the review starts and when it ends, whether it ended well or not.",
+        "description": "Review the theory after edits, off the request path; the Task Agent reports.\n\nAnswers 202 with the job's id. ``toc.review_changed`` frames tell the stream\nwhen the review starts and when it ends; an end that did not finish well\ncarries the failure's ``code`` and ``message`` (``lost`` when the server\nthat ran it stopped).",
         "operationId": "start_toc_review_api_v1_tasks__task_id__toc_review_post",
         "parameters": [
           {

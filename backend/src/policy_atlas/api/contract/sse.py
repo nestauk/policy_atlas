@@ -477,10 +477,21 @@ class TocUploadFailedFrame(_FailedFrameBase):
 
 
 class TocReviewChangedFrame(_PersistedFrameBase):
-    """The Theory of change review started (``reviewing``) or ended."""
+    """The Theory of change review started (``reviewing``) or ended.
+
+    Args:
+        reviewing: True when it started, false when it ended.
+        code: On an end, why the review did not finish: the failure's code,
+            or ``lost`` when the server that ran it stopped. Null when it
+            started or ended well.
+        message: The failure's message for the person; null otherwise and
+            for ``lost``.
+    """
 
     type: Literal["toc.review_changed"]
     reviewing: bool
+    code: str | None = None
+    message: str | None = None
 
 
 class AgentTurnDeltaFrame(BaseModel):

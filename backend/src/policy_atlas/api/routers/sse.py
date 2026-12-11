@@ -588,9 +588,14 @@ def _frames_for_row(
         except (TypeError, ValueError):
             return []
     if event_type in (REVIEW_STARTED, REVIEW_FINISHED):
+        code, message = payload.get("code"), payload.get("message")
         return [
             TocReviewChangedFrame(
-                type="toc.review_changed", reviewing=event_type == REVIEW_STARTED, **persisted
+                type="toc.review_changed",
+                reviewing=event_type == REVIEW_STARTED,
+                code=code if isinstance(code, str) else None,
+                message=message if isinstance(message, str) else None,
+                **persisted,
             ).model_dump(mode="json")
         ]
     # Both generations: rows written before the project-to-task rename say
