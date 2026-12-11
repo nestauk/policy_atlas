@@ -2,7 +2,9 @@
 
 Each test starts an assessment through the route on a built longlist task,
 with an OpenAlex-shaped search backend that answers each planned query with
-its own records and the stub reads backend, then reads the stored rows.
+its own records and the stub reads backend, then reads the stored rows. The
+tests that only read share one assessment (``walked``); a test with its own
+input runs its own.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import json
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -72,6 +74,8 @@ from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.runner import RunnerBackends
 from tests.api.org_support import tenancy_client
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
+    await_walks_ended,
+    delete_committed_tasks,
     end_walks,
     remove_committed_tasks_after_walks,
 )
@@ -356,13 +360,29 @@ def _user_message(messages: list[Any]) -> str:
     return str(messages[-1]["content"])
 
 
+@pytest.fixture(scope="module")
+def walked(
+    engine: Engine, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[tuple[_Built, uuid.UUID, _Analysts]]:
+    """One assessment on the plain stub analysts, for the tests that only read it.
+
+    No test that uses it writes: a test that needs another input or changes a
+    row runs its own assessment.
+    """
+    backend = _Analysts()
+    built, option_id = _run(engine, tmp_path_factory.mktemp("walked"), backend)
+    yield built, option_id, backend
+    await_walks_ended(engine, [built.task_id])
+    delete_committed_tasks(engine, [built.task_id])
+
+
 # --- the search plan ---------------------------------------------------------------
 
 
 def test_the_stored_search_plan_has_six_lanes_and_a_mechanism_and_acquire_runs_its_queries(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     assert [lane["lane"] for lane in row.search_plan["lanes"]] == list(LANES)
@@ -400,9 +420,9 @@ def test_each_lane_runs_at_most_its_limit_of_searches_and_the_rest_are_counted()
 
 
 def test_each_kept_document_keeps_the_lane_that_found_it(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     documents = _documents(engine, built.task_id)
@@ -481,9 +501,9 @@ def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
 
 
 def test_a_document_with_no_full_text_is_held_and_marked_abstract_only(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     held = _documents(engine, built.task_id)["A scheme with no abstract"]
@@ -494,9 +514,9 @@ def test_a_document_with_no_full_text_is_held_and_marked_abstract_only(
 
 
 def test_a_screened_out_document_gets_no_first_read(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     documents = _documents(engine, built.task_id)
@@ -704,9 +724,9 @@ def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
 
 
 def test_the_scheme_ledger_is_stored_without_handles_no_document_has(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, _Analysts())
+    _built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     (scheme,) = row.scheme_ledger["schemes"]
@@ -716,9 +736,9 @@ def test_the_scheme_ledger_is_stored_without_handles_no_document_has(
 
 
 def test_the_map_is_stored_without_handles_no_document_has(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, _Analysts())
+    _built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     (question,) = row.map["questions"]
@@ -915,10 +935,9 @@ def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_retur
 
 
 def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    backend = _Analysts()
-    _built, option_id = _run(engine, tmp_path, backend)
+    _built, option_id, backend = walked
 
     (row,) = _assessments(engine, option_id)
     papers = _papers(engine, row.option_assessment_id)
@@ -931,9 +950,9 @@ def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
 
 
 def test_the_happened_papers_chain_is_in_its_meta(
-    engine: Engine, tmp_path: Path
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, _Analysts())
+    _built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     meta = _papers(engine, row.option_assessment_id)["happened"].meta
@@ -943,10 +962,28 @@ def test_the_happened_papers_chain_is_in_its_meta(
     assert meta["tool_calls"] == 0
 
 
-def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_paper(
-    engine: Engine, tmp_path: Path
-) -> None:
+class _CountingSearch(_PerQuery):
+    """The per-query search backend, counting its searches."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def search(self, query: str, **kwargs: Any) -> list[dict[str, Any]]:
+        self.calls += 1
+        return super().search(query, **kwargs)
+
+
+@pytest.fixture(scope="module")
+def rerun_after_a_failed_analyst(
+    engine: Engine, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[tuple[uuid.UUID, _Analysts, _CountingSearch, dict[str, int]]]:
+    """An assessment whose ``views`` analyst fails, then its rerun with every analyst well.
+
+    Yields the option, the stub, the search backend and the counts taken
+    between the two runs.
+    """
     backend = _Analysts(failing="views")
+    search = _CountingSearch()
     counted: dict[str, int] = {}
 
     def heal() -> None:
@@ -954,10 +991,23 @@ def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_pap
         backend.briefs.clear()
         counted["structured"] = len(backend.structured_calls)
         counted["first_reads"] = len(backend.calls)
+        counted["searches"] = search.calls
 
-    _built, option_id = _run(
-        engine, tmp_path, backend, runs=2, between=heal
+    built, option_id = _run(
+        engine, tmp_path_factory.mktemp("rerun"), backend, runs=2, between=heal, search=search
     )
+    yield option_id, backend, search, counted
+    await_walks_ended(engine, [built.task_id])
+    delete_committed_tasks(engine, [built.task_id])
+
+
+_Rerun = tuple[uuid.UUID, _Analysts, _CountingSearch, dict[str, int]]
+
+
+def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_paper(
+    engine: Engine, rerun_after_a_failed_analyst: _Rerun
+) -> None:
+    option_id, backend, _search, counted = rerun_after_a_failed_analyst
 
     first, second = _assessments(engine, option_id)
     assert first.state == "failed"
@@ -974,10 +1024,25 @@ def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_pap
     assert len(backend.calls) == counted["first_reads"]
 
 
-def test_an_option_assessment_writes_no_embedding(
-    engine: Engine, tmp_path: Path
+def test_a_rerun_of_a_failed_option_makes_no_search_and_keeps_its_documents(
+    engine: Engine, rerun_after_a_failed_analyst: _Rerun
 ) -> None:
-    built, _option_id = _run(engine, tmp_path, _Analysts())
+    option_id, _backend, search, counted = rerun_after_a_failed_analyst
+
+    first, second = _assessments(engine, option_id)
+    assert counted["searches"] > 0
+    assert search.calls == counted["searches"]
+    assert second.state == "assessed"
+    assert (second.basis["documents_found"], second.basis["held"]) == (
+        first.basis["documents_found"], first.basis["held"]
+    )
+    assert second.basis["searches_run"] == first.basis["searches_run"]
+
+
+def test_an_option_assessment_writes_no_embedding(
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
+) -> None:
+    built, _option_id, _ = walked
 
     with engine.connect() as conn:
         vectors = conn.execute(
