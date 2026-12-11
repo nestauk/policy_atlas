@@ -32,12 +32,12 @@ const PROFESSION_OPTIONS: SelectOption<ProfileProfession | typeof NO_PROFESSION>
   })),
 ];
 /** The API's limit for a typed answer (`PROFILE_TEXT_MAX` in the contract). */
-const TEXT_MAX = 200;
+export const TEXT_MAX = 200;
 
-const QUESTION_CLASS = "text-body font-bold text-navy";
-const FIELD_CLASS =
+export const QUESTION_CLASS = "text-body font-bold text-navy";
+export const FIELD_CLASS =
   "min-h-11 w-full border border-line-2 bg-paper px-3 text-body text-navy outline-none focus:border-blue";
-const ERROR_CLASS = "mt-2 text-meta text-red";
+export const ERROR_CLASS = "mt-2 text-meta text-red";
 
 /**
  * One required question with a typed answer.

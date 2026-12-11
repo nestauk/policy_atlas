@@ -625,21 +625,23 @@ describe("AppShell — global chrome", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(trigger).toHaveAttribute("data-state", "open");
     const menu = screen.getByRole("menu", { name: "Account" });
-    const signOut = screen.getByRole("menuitem", { name: "Sign out" });
-    expect(menu).toContainElement(signOut);
-    expect(signOut).toHaveFocus();
+    const profile = screen.getByRole("menuitem", { name: "Your profile" });
+    expect(menu).toContainElement(profile);
+    expect(menu).toContainElement(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(profile).toHaveFocus();
   });
 
   it("moves between items with the arrow keys and Home and End", async () => {
     const user = userEvent.setup();
     renderShell("/");
     await user.click(screen.getByRole("button", { name: "Account" }));
+    const profile = screen.getByRole("menuitem", { name: "Your profile" });
     const signOut = screen.getByRole("menuitem", { name: "Sign out" });
     await user.keyboard("{ArrowDown}");
     expect(signOut).toHaveFocus();
     await user.keyboard("{ArrowUp}{End}{Home}");
-    expect(signOut).toHaveFocus();
-    await user.keyboard("{Enter}");
+    expect(profile).toHaveFocus();
+    await user.keyboard("{End}{Enter}");
     expect(authState.signOut).toHaveBeenCalledOnce();
   });
 

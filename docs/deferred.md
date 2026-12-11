@@ -1490,10 +1490,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - Self-signup without an operator has two ways in: a listed email domain (one today,
   `nesta.org.uk`; every address of the domain gets an account) and an invite link (one
   organisation, its cohorts and 1 to 10 email domains, for a pilot where only some people of a
-  domain get access). Both work only where `self_signup.enabled` is true: production has it
-  true and staging has it false. Condition for another listed domain: an organisation wants
-  every address to get in; that is `org domain add`, not a deploy. Condition for staging: the
-  sweep needs a test there; that is a config change and a deploy.
+  domain get access). Both work only where self-signup is on: the switch on the ops
+  "Self-signup" page, or `self_signup.enabled` until an operator has used that switch
+  (production starts true and staging false). Condition for another listed domain: an
+  organisation wants every address to get in; an operator adds it on that page, not a deploy.
 - An invite link always has a domain rule; there is no link that any address can use, and the
   public form has no visible code field. Condition: a pilot group has no common email domain.
 - The domains of an invite link do not change after it is made; an operator revokes the link and
@@ -1510,10 +1510,16 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   approves it. Options: keep the first code only (a person whose link expired then cannot use a
   new one), or let the sweep remember the last code that matched a link. Condition: it happens,
   or links go to a group where this kind of mischief is likely.
-- The ops pages do not say when the sweep is off. Where `self_signup.enabled` is false
-  (staging), an operator can still make an invite link, and a request that carries its code
-  shows "waiting for the next run" for good. Condition: operators make links on staging and
-  are confused; then the list answer carries the switch and the pages say so.
+- The Invite links page does not say when self-signup is off (the Self-signup and Waitlist
+  pages do). With it off, an operator can still make an invite link, and a request that
+  carries its code shows "waiting for the next run" for good. Condition: operators make
+  links while it is off and are confused; then that page and the request's line say so.
+- The self-signup switch on the ops pages replaces `self_signup.enabled` for good once an
+  operator has used it; there is no "back to the configured value". The page lets an operator
+  list any domain: the shape is checked and about twenty public email providers are refused,
+  but not who owns the domain. Condition: an operator lists a public provider that is not on
+  the list,
+  or the two sources of the switch confuse a deploy.
 - A request the sweep refused for good (another organisation, deactivated, refused by Cognito) is
   never tried again, also when the person sends a new, valid invite code. It shows as Check with
   no invite line, and an operator decides. Condition: operators miss such requests.
