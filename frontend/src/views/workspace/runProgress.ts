@@ -9,6 +9,7 @@ import {
   SHORTLIST_REVIEW_GUIDANCE,
   type StatusContext,
   taskStatusWord,
+  WAITING_WORD,
   type WalkKind,
 } from "../../ui/brand/taskStatus";
 import type { components } from "../../api/gen/types";
@@ -451,21 +452,35 @@ export type WaitingReason = "no_worker" | "ceiling" | "token_limit" | "deploy" |
 export const WAITING_LINE_AFTER_MS = 5_000;
 
 /**
+ * Why a waiting run has not started, in one sentence: the run status bar's
+ * line after its state word, and the run trace's line under it.
+ *
+ * Args:
+ *   reason: The server's reason, or none.
+ *
+ * Returns:
+ *   The sentence: the day's limit and an update each say so; any other wait
+ *   says other runs are in progress.
+ */
+export function waitingReasonSentence(reason: WaitingReason): string {
+  if (reason === "token_limit") {
+    return "Policy Atlas has reached today's usage limit; the run starts when capacity returns.";
+  }
+  if (reason === "deploy") return "Policy Atlas is being updated.";
+  return "Other runs are in progress.";
+}
+
+/**
  * The run status bar's line while a run waits to start.
  *
  * Args:
  *   reason: The server's reason, or none.
  *
  * Returns:
- *   The line: the day's limit and an update each say so; any other wait
- *   says other runs are in progress.
+ *   The state word, then why the run waits.
  */
 export function waitingLine(reason: WaitingReason): string {
-  if (reason === "token_limit") {
-    return "Waiting to start. Policy Atlas has reached today's usage limit; the run starts when capacity returns.";
-  }
-  if (reason === "deploy") return "Waiting to start. Policy Atlas is being updated.";
-  return "Waiting to start. Other runs are in progress.";
+  return `${WAITING_WORD}. ${waitingReasonSentence(reason)}`;
 }
 
 /** Why a run ended `interrupted` when it ran out of resumes, and how to carry on. */
