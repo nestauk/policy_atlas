@@ -237,6 +237,8 @@ A read-only `deep-reasoner` checked every rubric box against the committed tests
 - **A safety flag on one lane**: the queue lane ran `rm -rf /tmp` by mistake (the system refused it; nothing was lost) and deleted one empty file it had created by error in the main worktree. The lead read that lane's 158 commands and scanned the other three lanes' commands: no AWS command, no push, no stash, no secret file.
 - **For the review**: with one stored draft, the last streamed text of a report section is not shown live when the next section's card arrives in the same tick-writer pass (the finished section still arrives through events).
 
+- **The accepted spec sentences** (`task/074-specs2`, 38c8c20d, `deep-reasoner`, each confirmed against the code before it was written): ticks and the sketch come from the tick store, not process memory, and the tick has no `dropped`; `artefact.section_delta` carries `attempt` and `start`; the chat cap of 4 in flight for each task beside 2 for each person; the firewall's 429 `rate_limited`; one Deprecations entry dated 2026-12-11 (removals, the routes that now answer 202 with a job id, additions); the full-text stage runs outside the process that walks the run; the rows for the newest frames and the note route's 202. `make okf-validate`: 217 concepts, 0 violations. **One proposal left for the owner, not edited:** the error envelope's code list lacks 429 `stream_limit`.
+
 ## What the browser now needs from the server (Phase 8 builds it)
 
 1. The SSE comment `: replay.done` once after each connection's backlog (without it the client waits 2 s).
