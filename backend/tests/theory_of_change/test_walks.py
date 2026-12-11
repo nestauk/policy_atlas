@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -287,6 +288,27 @@ def _walks(engine: Engine, task_id: uuid.UUID) -> list[Any]:
         )
 
 
+def test_start_drafts_a_task_without_a_graph_and_checks_one_with_a_graph(
+    engine: Engine, cleanup: list[uuid.UUID], stub_walk: Any
+) -> None:
+    from policy_atlas.api.toc_start import start_scope
+
+    task_id, plan_row = seed_toc(engine)
+    cleanup.append(task_id)
+    with engine.connect() as conn, conn.begin() as transaction:
+        assert start_scope(conn, task_id=task_id, plan_row=plan_row) == plan_row[
+            "evidence_scope_id"
+        ]
+        drawn = dict(latest_approved_plan_row(conn, stub_walk.task_id) or {})
+        scope_id = start_scope(conn, task_id=stub_walk.task_id, plan_row=drawn)
+        context = conn.execute(
+            select(evidence_scope.c.context).where(evidence_scope.c.evidence_scope_id == scope_id)
+        ).scalar_one()
+        transaction.rollback()  # the shared walk is read only
+    assert scope_id != drawn["evidence_scope_id"] and context["toc_walk"] == "check"
+
+
+@pytest.mark.slow
 def test_start_drafts_then_checks_and_the_thread_stays_open(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
