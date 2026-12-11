@@ -91,7 +91,7 @@
         },
         "deploy_analytics": true,
         "name_prefix": "",
-        "tags": {"Team": "data-science", "Project": "policy-atlas"},
+        "tags": {"Team": "policy-atlas", "Project": "policy-atlas"},
         "bedrock_identities": {
             "deployment": "pa-bedrock-staging-app",
             "developers": ["pa-bedrock-dev-1", "pa-bedrock-dev-2", "pa-bedrock-dev-3"],
@@ -196,6 +196,6 @@
         },
         "deploy_analytics": true,
         "name_prefix": "",
-        "tags": {"Team": "data-science", "Project": "policy-atlas"}
+        "tags": {"Team": "policy-atlas", "Project": "policy-atlas"}
     }
 }
