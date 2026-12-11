@@ -219,7 +219,9 @@ Item 8 ruled by the owner (11 December): the monthly budget is 1,500 USD in both
 
 Ruled by the owner (11 December): item 27, the day's token caps stay at 600 million (staging) and 310 million (production) for now; the owner expects the provider to raise the quotas as usage grows, and the caps follow then. Item 14, the alarm thresholds stay provisional until the load test.
 
-Still waiting for the owner: items 5 (the font licence: the owner's first view is that it is fine; the lead put one fact to the owner first), 10.
+Item 5 ruled by the owner (11 December): the font licence covers use on a website (the organisation uses the typeface across its websites and publications), so the five files may be converted to `woff2` and uploaded; the conversion and upload stay an action by hand at the deploy.
+
+Still waiting for the owner: item 10 (read the change set for the database writer on the first staging deploy: an action at Phase 14, not a ruling now).
 
 ## What the browser now needs from the server (Phase 8 builds it)
 
