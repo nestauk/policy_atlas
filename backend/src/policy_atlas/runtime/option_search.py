@@ -77,6 +77,7 @@ from policy_atlas.runtime import fencing, stops
 from policy_atlas.runtime.capability_registry import (
     OPTIONS_SCOPING,
     THEORY_OF_CHANGE,
+    AnyPlan,
     validate_plan,
 )
 from policy_atlas.runtime.scoping_plan import (
@@ -415,6 +416,20 @@ def unattended_plan(payload: Mapping[str, Any]) -> ScopingPlan:
     plan = validate_plan(OPTIONS_SCOPING, data)
     assert isinstance(plan, ScopingPlan)
     return plan
+
+
+def walk_plan(capability: str, payload: Mapping[str, Any], *, unattended: bool) -> AnyPlan:
+    """The plan a walk runs from its stored plan version.
+
+    Args:
+        capability: The walk's capability.
+        payload: The stored plan version's payload.
+        unattended: Whether the walk runs unattended (:func:`unattended_plan`).
+
+    Returns:
+        The validated plan.
+    """
+    return unattended_plan(payload) if unattended else validate_plan(capability, payload)
 
 
 def _run_child(
@@ -1501,11 +1516,7 @@ def take_children_as_found(
 
         fencing.fenced_write(engine, requeue, name="child.requeued")
         unattended = _STAGE_POOLS[stage] is not toc_item_pool
-        plan = (
-            unattended_plan(row.payload)
-            if unattended
-            else validate_plan(THEORY_OF_CHANGE, row.payload)
-        )
+        plan = walk_plan(THEORY_OF_CHANGE, row.payload, unattended=unattended)
         _submit_child(
             engine,
             _Child(

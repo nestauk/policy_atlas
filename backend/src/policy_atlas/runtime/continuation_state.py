@@ -25,7 +25,6 @@ from policy_atlas.runtime.capability_registry import (
     context_of_scope,
     lattice_for,
     purpose_of_scope,
-    validate_plan,
 )
 from policy_atlas.runtime.steering import PausePoint, pause_points
 from policy_atlas.runtime.task_plan import ComposedChain
@@ -161,7 +160,7 @@ def build(
         OPTION_SEARCHES_STAGE,
         TOC_ITEM_SEARCHES_STAGE,
         dispatched_children,
-        unattended_plan,
+        walk_plan,
     )
     from policy_atlas.runtime.runner import (
         DISCRETIONARY_REQUIREMENTS,
@@ -237,11 +236,7 @@ def build(
     # single authority.
     unattended = bool(stored.get("unattended")) if has_state else False
     # The plan as the walk ran it: unattended over its stored mode, or as stored.
-    plan = (
-        unattended_plan(plan_data["payload"])
-        if unattended
-        else validate_plan(capability, plan_data["payload"])
-    )
+    plan = walk_plan(capability, plan_data["payload"], unattended=unattended)
     # The walk's own intent record picks the chain: a parked
     # longlist walk resumes on the longlist chain, not the baseline one.
     chain = compose_plan(capability, plan, purpose=purpose, context=scope_context)

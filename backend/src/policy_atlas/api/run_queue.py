@@ -731,31 +731,37 @@ def _execute_continuation(engine: Engine, claim: Claim, *, backends: Any) -> Non
         )
 
 
+def _stored_plan(conn: Connection, claim: Claim) -> RowMapping:
+    """The run's intent record id and its plan version row, as it was queued."""
+    return (
+        conn.execute(
+            select(capability_run.c.evidence_scope_id, task_plan)
+            .select_from(
+                capability_run.join(task_plan, task_plan.c.plan_id == capability_run.c.plan_id)
+            )
+            .where(capability_run.c.capability_run_id == claim.capability_run_id)
+        )
+        .mappings()
+        .one()
+    )
+
+
 def _first_step(engine: Engine, claim: Claim) -> str:
     """The first step of a run's chain, as its walk composes it from its stored plan."""
     from policy_atlas.runtime.capability_registry import (
         compose_plan,
         context_of_scope,
         purpose_of_scope,
-        validate_plan,
     )
-    from policy_atlas.runtime.option_search import unattended_plan
+    from policy_atlas.runtime.option_search import walk_plan
 
     with engine.connect() as conn:
-        row = conn.execute(
-            select(capability_run.c.evidence_scope_id, task_plan.c.payload)
-            .select_from(
-                capability_run.join(task_plan, task_plan.c.plan_id == capability_run.c.plan_id)
-            )
-            .where(capability_run.c.capability_run_id == claim.capability_run_id)
-        ).one()
-        scope = {"task_id": claim.task_id, "evidence_scope_id": row.evidence_scope_id}
+        row = _stored_plan(conn, claim)
+        scope = {"task_id": claim.task_id, "evidence_scope_id": row["evidence_scope_id"]}
         purpose = purpose_of_scope(conn, **scope)
         context = context_of_scope(conn, **scope)
-    plan = (
-        unattended_plan(row.payload)
-        if claim.queue_payload.get("unattended")
-        else validate_plan(claim.capability, row.payload)
+    plan = walk_plan(
+        claim.capability, row["payload"], unattended=bool(claim.queue_payload.get("unattended"))
     )
     return compose_plan(claim.capability, plan, purpose=purpose, context=context).steps[0].component
 
@@ -774,18 +780,13 @@ def _walk(
     """
     from policy_atlas.api.deps import get_agent_backend
     from policy_atlas.api.run_io import ParkIO
-    from policy_atlas.runtime.capability_registry import THEORY_OF_CHANGE, validate_plan
-    from policy_atlas.runtime.option_search import unattended_plan
+    from policy_atlas.runtime.capability_registry import THEORY_OF_CHANGE
+    from policy_atlas.runtime.option_search import walk_plan
     from policy_atlas.runtime.runner import run_plan
 
+    unattended = bool(claim.queue_payload.get("unattended"))
     with engine.connect() as conn:
-        row = conn.execute(
-            select(capability_run.c.evidence_scope_id, task_plan)
-            .select_from(
-                capability_run.join(task_plan, task_plan.c.plan_id == capability_run.c.plan_id)
-            )
-            .where(capability_run.c.capability_run_id == claim.capability_run_id)
-        ).mappings().one()
+        row = _stored_plan(conn, claim)
     with tracing.trace_scope(session_id=claim.task_id, user_id=claim.started_by):
         if resume_from is not None:
             outcome = run_plan(
@@ -806,11 +807,7 @@ def _walk(
                 engine,
                 task_id=claim.task_id,
                 evidence_scope_id=row["evidence_scope_id"],
-                plan=(
-                    unattended_plan(row["payload"])
-                    if claim.queue_payload.get("unattended")
-                    else validate_plan(claim.capability, row["payload"])
-                ),
+                plan=walk_plan(claim.capability, row["payload"], unattended=unattended),
                 plan_id=row["plan_id"],
                 plan_version=row["version"],
                 plan_row_id=row["plan_id"],
@@ -818,7 +815,7 @@ def _walk(
                 io=ParkIO(),
                 session_id=claim.task_id,
                 capability_run_id=claim.capability_run_id,
-                unattended=bool(claim.queue_payload.get("unattended")),
+                unattended=unattended,
             )
     if claim.capability == THEORY_OF_CHANGE:
         from policy_atlas.api.toc_start import post_walk_message

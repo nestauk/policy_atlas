@@ -435,7 +435,7 @@ def test_a_check_behind_a_walk_waits_and_is_queued_when_that_walk_ends(
 ) -> None:
     """The second check waits in the first walk's payload, then runs as its own walk."""
     from policy_atlas.api import toc_start
-    from policy_atlas.runtime import capability_registry, runner
+    from policy_atlas.runtime import option_search, runner
 
     settings = Settings("i", "c", None, None, "o", "db", run_executor_max=1000)
     owner = f"user-{uuid.uuid4()}"
@@ -456,7 +456,7 @@ def test_a_check_behind_a_walk_waits_and_is_queued_when_that_walk_ends(
             task_id=kwargs["task_id"],
         )
 
-    monkeypatch.setattr(capability_registry, "validate_plan", lambda *_a: None)
+    monkeypatch.setattr(option_search, "walk_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(runner, "run_plan", walk)
     monkeypatch.setattr(
         toc_start, "mint_scope", lambda conn, *, task_id, **_k: seed_scope(conn, task_id)
@@ -495,7 +495,7 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
     allows one active parentless walk for each task); it is left alone. Once
     it ends, the task can be started again (no ``run_active``).
     """
-    from policy_atlas.runtime import capability_registry, runner
+    from policy_atlas.runtime import option_search, runner
 
     others: list[uuid.UUID] = []
 
@@ -516,7 +516,7 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
     monkeypatch.setattr(
         runs_router, "validate_plan", lambda *_a: SimpleNamespace(source_turn_index=None)
     )
-    monkeypatch.setattr(capability_registry, "validate_plan", lambda *_a: None)
+    monkeypatch.setattr(option_search, "walk_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(runner, "run_plan", fail_after_a_child)
     with tenancy_client(tmp_path, count=1, overrides={get_settings: _wide_executor}) as (
         client,

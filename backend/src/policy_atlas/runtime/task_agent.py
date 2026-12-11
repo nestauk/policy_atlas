@@ -314,39 +314,20 @@ class OpenAITaskAgentBackend:
         a timeout, a dropped connection, a throttle or a 5xx, with the short
         budget of a person who is waiting).
         """
-        logical_call_id = uuid.uuid4().hex[:12]
-        retries = tracing.Retries(name="task_agent.turn", step=profile.step)
-        attempt = 0
-        while True:
-            attempt += 1
-            started: list[bool] = []
-            try:
-                return tracing.with_model_place(profile.step, self._stream_attempt)(
-                    profile,
-                    messages,
-                    on_delta=on_delta,
-                    started=started,
-                    session_id=session_id,
-                    metadata={
-                        **metadata,
-                        "attempt": attempt,
-                        "logical_call_id": logical_call_id,
-                    },
-                )
-            except Exception as exc:
-                # The same rule traced_attempts retries by.
-                wait_s = None if started else retries.wait_after(exc)
-                if wait_s is None:
-                    raise
-                log.warning(
-                    "task_agent.turn.pre_token_retry",
-                    step=profile.step,
-                    attempt=attempt,
-                    logical_call_id=logical_call_id,
-                    error=type(exc).__name__,
-                    wait_s=wait_s,
-                )
-                time.sleep(wait_s)
+        return tracing.retry_before_first_token(
+            lambda started, ids: tracing.with_model_place(profile.step, self._stream_attempt)(
+                profile,
+                messages,
+                on_delta=on_delta,
+                started=started,
+                session_id=session_id,
+                metadata={**metadata, **ids},
+            ),
+            name="task_agent.turn",
+            step=profile.step,
+            log_event="task_agent.turn.pre_token_retry",
+            sleep=time.sleep,
+        )
 
     def _stream_attempt(
         self,

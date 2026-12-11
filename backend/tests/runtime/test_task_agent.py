@@ -630,12 +630,13 @@ def test_streamed_turn_sends_a_strict_schema_stream_and_deltas_join_to_the_reply
 def test_streamed_turn_retries_once_on_a_connection_error_before_the_first_piece(
     monkeypatch: pytest.MonkeyPatch, retry_waits: list[float]
 ) -> None:
-    from policy_atlas.runtime import task_agent as task_agent_module
+    from policy_atlas.core import tracing
     from policy_atlas.runtime.task_agent import EVIDENCE_SEARCH_TASK_AGENT
 
     warnings: list[tuple[str, dict[str, Any]]] = []
+    # The retry's line is written by the one retry helper.
     monkeypatch.setattr(
-        task_agent_module.log,
+        tracing.log,
         "warning",
         lambda event, **kwargs: warnings.append((event, kwargs)),
     )

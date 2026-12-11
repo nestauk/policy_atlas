@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
@@ -302,37 +301,20 @@ class OpenAIChatBackend(ChatBackend):
         Returns:
             The reply prose and its token usage.
         """
-        logical_call_id = uuid.uuid4().hex[:12]
-        retries = tracing.Retries(name="chat.reply", step="chat")
-        attempt = 0
-        while True:
-            attempt += 1
-            started: list[bool] = []
-            try:
-                return tracing.with_model_place("chat", self._reply_attempt)(
-                    messages,
-                    traced=traced,
-                    max_output_tokens=max_output_tokens,
-                    on_delta=on_delta,
-                    started=started,
-                    metadata={
-                        "step": "chat",
-                        "attempt": attempt,
-                        "logical_call_id": logical_call_id,
-                    },
-                )
-            except Exception as exc:
-                wait_s = None if started else retries.wait_after(exc)
-                if wait_s is None:
-                    raise
-                log.warning(
-                    "chat.reply.pre_token_retry",
-                    attempt=attempt,
-                    logical_call_id=logical_call_id,
-                    error=type(exc).__name__,
-                    wait_s=wait_s,
-                )
-                time.sleep(wait_s)
+        return tracing.retry_before_first_token(
+            lambda started, ids: tracing.with_model_place("chat", self._reply_attempt)(
+                messages,
+                traced=traced,
+                max_output_tokens=max_output_tokens,
+                on_delta=on_delta,
+                started=started,
+                metadata={"step": "chat", **ids},
+            ),
+            name="chat.reply",
+            step="chat",
+            log_event="chat.reply.pre_token_retry",
+            sleep=time.sleep,
+        )
 
     def _reply_attempt(
         self,

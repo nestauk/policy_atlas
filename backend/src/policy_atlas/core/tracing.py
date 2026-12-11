@@ -618,6 +618,57 @@ class Retries:
         return wait_s
 
 
+def retry_before_first_token[T](
+    attempt: Callable[[list[bool], dict[str, Any]], T],
+    *,
+    name: str,
+    step: str,
+    log_event: str,
+    sleep: Callable[[float], None] = time.sleep,
+) -> T:
+    """Run a streamed model call, sending it again only while no text has arrived yet.
+
+    In plain terms: a reply reaches the person piece by piece, so a failure
+    after the first piece fails the call (sending again would show the same
+    words twice). A passing failure before the first piece has shown nothing,
+    so the request is sent again, each time as its own traced attempt, by the
+    rule every other model call retries on (:class:`Retries`).
+
+    Args:
+        attempt: Sends the request once. It gets a list that it appends to
+            once the first piece of text has gone out, and the ``attempt``
+            number and ``logical_call_id`` to put in its trace metadata.
+        name: The call's name, for :class:`Retries`.
+        step: The model call site, for :class:`Retries`.
+        log_event: The log line written before each new try.
+        sleep: Waits between tries (the caller's ``time.sleep``).
+
+    Returns:
+        What the attempt that succeeded returned.
+    """
+    logical_call_id = uuid.uuid4().hex[:12]
+    retries = Retries(name=name, step=step)
+    number = 0
+    while True:
+        number += 1
+        started: list[bool] = []
+        try:
+            return attempt(started, {"attempt": number, "logical_call_id": logical_call_id})
+        except Exception as exc:
+            wait_s = None if started else retries.wait_after(exc)
+            if wait_s is None:
+                raise
+            log.warning(
+                log_event,
+                step=step,
+                attempt=number,
+                logical_call_id=logical_call_id,
+                error=type(exc).__name__,
+                wait_s=wait_s,
+            )
+            sleep(wait_s)
+
+
 @dataclass
 class RequestIdHolder:
     """Where one attempt's provider request id is written.
