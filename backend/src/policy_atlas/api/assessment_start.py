@@ -33,6 +33,7 @@ from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.locks import task_lock
 from policy_atlas.api.routers.common import active_parentless_walk
 from policy_atlas.api.run_queue import RunRefused, check_user_capacity, queue_run, wake
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import capability_run, evidence_scope, option_assessment, runs
 from policy_atlas.options_scoping.assess.limits import ASSESS_LIMIT
 from policy_atlas.options_scoping.assess.report import REPORT_MINIMUM
@@ -127,7 +128,7 @@ def _assessment_walk_active(conn: Connection, task_id: uuid.UUID) -> bool:
                 & (evidence_scope.c.task_id == capability_run.c.task_id),
             )
             .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.status.in_(("queued", "running", "paused")))
+            .where(capability_run.c.status.in_(run_status.ACTIVE))
             .where(evidence_scope.c.purpose == ASSESSMENT_PURPOSE)
             .limit(1)
         ).first()
@@ -411,7 +412,7 @@ def queue_follow_on_assessment(
     Returns:
         The opened run, or ``None``.
     """
-    if status not in ("succeeded", "degraded"):
+    if status not in run_status.WITH_RESULT:
         return None
     walk = conn.execute(
         select(

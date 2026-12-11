@@ -14,19 +14,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .common import StageKey
+from policy_atlas.core.run_status import RunStatus as RunStatus
 
-#: Run lifecycle status. Contract (spec § Runs).
-RunStatus = Literal[
-    "queued",
-    "running",
-    "paused",
-    "succeeded",
-    "degraded",
-    "failed",
-    "aborted",
-    "interrupted",
-]
+from .common import StageKey
 
 #: Why a queued run still waits for a worker (computed when read).
 WaitingReason = Literal["no_worker", "ceiling", "token_limit", "deploy"]

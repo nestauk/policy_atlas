@@ -46,7 +46,7 @@ from policy_atlas.api.routers.common import (
     tasks_created_since,
 )
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events
+from policy_atlas.core import events, run_status
 from policy_atlas.core.schema import (
     app_user,
     capability_run,
@@ -373,7 +373,7 @@ def _write_task_links(
             )
             .limit(1)
         ).mappings().one_or_none()
-        if latest is None or latest["status"] not in ("succeeded", "degraded"):
+        if latest is None or latest["status"] not in run_status.WITH_RESULT:
             raise ApiConflict(
                 "link_source_unfinished",
                 "a task can only start from a task whose latest run has "
@@ -656,7 +656,7 @@ def archive_task_route(
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest in {"queued", "running", "paused"}:
+    if latest in run_status.ACTIVE:
         raise ApiConflict("run_active", "the latest run is still active")
     archived = archive_task(conn, task_id, user.user_id)
     refreshed = conn.execute(

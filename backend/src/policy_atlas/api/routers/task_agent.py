@@ -86,7 +86,7 @@ from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import STAGE_PRESENTATION, STAGE_ROW
 from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_question
 from policy_atlas.api.toc_start import walk_kind as toc_walk_kind
-from policy_atlas.core import events, tracing
+from policy_atlas.core import events, run_status, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.schema import (
     artefact,
@@ -1863,7 +1863,7 @@ def _apply_patch(
             conn.execute(
                 select(capability_run.c.status)
                 .where(capability_run.c.task_id == task_id)
-                .where(capability_run.c.status.in_(("queued", "running", "paused")))
+                .where(capability_run.c.status.in_(run_status.ACTIVE))
                 .limit(1)
             ).scalar_one_or_none()
             is not None

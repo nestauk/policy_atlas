@@ -105,7 +105,7 @@ from policy_atlas.api.routers.runs import start_toc_check
 from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.toc_start import post_agent_message, queued_link_ids
-from policy_atlas.core import events, tracing, uploads
+from policy_atlas.core import events, run_status, tracing, uploads
 from policy_atlas.core.schema import (
     capability_run,
     event_log,
@@ -195,9 +195,9 @@ def check_status(walk: Row[Any] | None) -> CheckStatus:
     if walk is None:
         return "none"
     kind = (walk.context or {}).get(TOC_WALK_KEY)
-    if walk.status in ("queued", "running", "paused"):
+    if walk.status in run_status.ACTIVE:
         return "checking" if kind == TOC_WALK_CHECK else "drafting"
-    if walk.status in ("succeeded", "degraded"):
+    if walk.status in run_status.WITH_RESULT:
         if kind == TOC_WALK_CHECK:
             return "checked"
         # A draft that landed is followed at once by its check, unless it

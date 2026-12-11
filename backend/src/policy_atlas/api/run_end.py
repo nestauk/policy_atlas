@@ -26,7 +26,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.lifecycle import touch_task
-from policy_atlas.core import events
+from policy_atlas.core import events, run_status
 from policy_atlas.core.liveness import tick_hub
 from policy_atlas.core.schema import capability_run, evidence_scope
 from policy_atlas.options_scoping.assess.store import (
@@ -39,9 +39,6 @@ from policy_atlas.runtime import stops
 from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
 from policy_atlas.runtime.scoping_plan import ASSESSMENT_PURPOSE, TARGETED_PURPOSE
 from policy_atlas.runtime.toc_plan import TOC_PURPOSE
-
-#: The statuses of a walk that has not ended.
-ACTIVE_STATUSES = ("queued", "running", "paused")
 
 
 def end_run(
@@ -120,7 +117,7 @@ def end_run(
         update(capability_run)
         .where(capability_run.c.task_id == task_id)
         .where(capability_run.c.capability_run_id == walk_id)
-        .where(capability_run.c.status.in_(ACTIVE_STATUSES))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
         .values(
             status=status,
             ended_at=ended_at,
@@ -147,7 +144,7 @@ def end_run(
         ids = [uuid.UUID(str(own))] if own is not None else listed_assessment_ids(context)
         fail_unfinished(conn, task_id=task_id, ids=ids, reason=assessment_reason)
     if (
-        status in ("succeeded", "degraded")
+        status in run_status.WITH_RESULT
         and started_by_user
         and walk.purpose not in (TARGETED_PURPOSE, TOC_PURPOSE)
     ):

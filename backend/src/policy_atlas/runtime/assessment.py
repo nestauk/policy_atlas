@@ -34,7 +34,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
-from policy_atlas.core import limits
+from policy_atlas.core import limits, run_status
 from policy_atlas.core.schema import evidence_scope, option, option_assessment
 from policy_atlas.options_scoping.assess.inputs import option_text
 from policy_atlas.options_scoping.assess.store import (
@@ -304,6 +304,6 @@ def end_reason(
     failed = next((step for step in reversed(outcomes) if step.status == "failed"), None)
     if failed is not None:
         return f"The {failed.component.replace('_', ' ')} step failed: {failed.reason}"
-    if status in ("succeeded", "degraded"):
+    if status in run_status.WITH_RESULT:
         return "The option's walk ended before its page was written."
     return "The option's walk was stopped before it finished."

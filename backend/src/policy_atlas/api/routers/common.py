@@ -25,6 +25,7 @@ from policy_atlas.api.routers.access import readable_task_leg
 from policy_atlas.api.run_queue import run_end_facts, waiting_reason
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import presentation, stage_for_payload
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
@@ -64,8 +65,6 @@ from policy_atlas.runtime.toc_plan import (
 _RESOLVE = object()
 
 
-#: A walk that is still going: the admission fences and ``active_run`` read these.
-ACTIVE_WALK_STATUSES: tuple[str, ...] = ("queued", "running", "paused")
 
 
 LimitKind = Literal["person", "cohort", "organisation", "default", "administrator"]
@@ -128,7 +127,7 @@ def active_parentless_walk(conn: Connection, task_id: uuid.UUID) -> RowMapping |
             capability_run.c.plan_version,
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
         .where(parentless_walk())
         .limit(1)
     ).mappings().one_or_none()
@@ -482,7 +481,7 @@ def _active_walks(conn: Connection, task_ids: Sequence[uuid.UUID]) -> dict[uuid.
     found = conn.execute(
         select(capability_run)
         .where(capability_run.c.task_id.in_(task_ids))
-        .where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
         .distinct(capability_run.c.task_id)
         .order_by(
             capability_run.c.task_id,
@@ -607,7 +606,7 @@ def _active_stages(
         conn.execute(  # type: ignore[arg-type]
             select(capability_run.c.task_id, capability_run.c.capability_run_id)
             .where(capability_run.c.task_id.in_(list(actives)))
-            .where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES))
+            .where(capability_run.c.status.in_(run_status.ACTIVE))
             .where(parentless_walk())
             .distinct(capability_run.c.task_id)
             .order_by(
@@ -1091,7 +1090,7 @@ def task_outs(
             if task_id in with_longlist
             and task_id not in actives
             and task_id in latest_runs
-            and latest_runs[task_id]["status"] in ("succeeded", "degraded")
+            and latest_runs[task_id]["status"] in run_status.WITH_RESULT
         ],
     )
     # Why a queued run waits does not depend on the task: read it once a page.

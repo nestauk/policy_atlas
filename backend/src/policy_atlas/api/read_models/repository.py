@@ -92,6 +92,7 @@ from policy_atlas.api.contract.read_models import (
 from policy_atlas.api.lifecycle import LIFECYCLE_EVENT_KINDS, both_generations
 from policy_atlas.api.read_models import history
 from policy_atlas.api.stage_vocabulary import activity
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
     GROUPING_FACETS,
     OPTION_SHORTLIST_STATES,
@@ -4364,7 +4365,7 @@ def _added_searches(
     ended = {
         oid: walk.evidence_scope_id
         for oid, walk in latest.items()
-        if walk.status not in ("queued", "running", "paused")
+        if walk.status not in run_status.ACTIVE
     }
     record_ids: dict[uuid.UUID, list[uuid.UUID]] = {}
     if ended:

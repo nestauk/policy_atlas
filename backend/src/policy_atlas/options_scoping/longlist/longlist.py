@@ -83,7 +83,7 @@ from sqlalchemy import and_, exists, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import liveness
+from policy_atlas.core import liveness, run_status
 from policy_atlas.core.clustering_engine import (
     AssignmentOutput,
     ClusterAssignment,
@@ -1346,7 +1346,7 @@ def _option_search_scopes(conn: Connection, *, task_id: uuid.UUID) -> list[uuid.
         .where(capability_run.c.task_id == task_id)
         .where(evidence_scope.c.purpose == TARGETED_PURPOSE)
         .where(capability_run.c.parent_capability_run_id.is_(None))
-        .where(capability_run.c.status.in_(("succeeded", "degraded")))
+        .where(capability_run.c.status.in_(run_status.WITH_RESULT))
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
     ).all()
     latest: dict[str, uuid.UUID] = {}

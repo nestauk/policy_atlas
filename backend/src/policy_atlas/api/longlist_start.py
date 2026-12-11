@@ -35,7 +35,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.contract import LatestRun
 from policy_atlas.api.locks import task_lock
-from policy_atlas.api.routers.common import ACTIVE_WALK_STATUSES, active_parentless_walk
+from policy_atlas.api.routers.common import active_parentless_walk
 from policy_atlas.api.run_queue import (
     RunRefused,
     check_user_capacity,
@@ -44,6 +44,7 @@ from policy_atlas.api.run_queue import (
     waiting_reason,
     wake,
 )
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
     capability_run,
     evidence_scope,
@@ -530,7 +531,7 @@ def longlist_walk_exists(engine: Engine, *, task_id: uuid.UUID, plan_id: uuid.UU
             .where(evidence_scope.c.purpose == LONGLIST_PURPOSE)
             .where(evidence_scope.c.plan_id == plan_id)
             .where(
-                walk_row.where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES)).exists()
+                walk_row.where(capability_run.c.status.in_(run_status.ACTIVE)).exists()
                 | select(longlist_result.c.longlist_result_id)
                 .where(longlist_result.c.task_id == evidence_scope.c.task_id)
                 .where(longlist_result.c.evidence_scope_id == evidence_scope.c.evidence_scope_id)

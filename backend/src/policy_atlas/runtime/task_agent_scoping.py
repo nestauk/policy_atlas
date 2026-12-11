@@ -21,7 +21,8 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from policy_atlas.api.contract import PlanStep, ScopingPlanDraft
-from policy_atlas.api.routers.common import ACTIVE_WALK_STATUSES, parentless_walk
+from policy_atlas.api.routers.common import parentless_walk
+from policy_atlas.core import run_status
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.schema import (
     artefact,
@@ -165,7 +166,7 @@ def read_baseline_state(conn: Connection, task_id: uuid.UUID) -> str:
         )
         .where(capability_run.c.task_id == task_id)
         .where(capability_run.c.capability == OPTIONS_SCOPING)
-        .where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
         .where(parentless_walk())
         .where(evidence_scope.c.purpose == LONGLIST_PURPOSE)
         .limit(1)
@@ -225,7 +226,7 @@ def baseline_built_from(conn: Connection, task_id: uuid.UUID) -> int | None:
         )
         .where(capability_run.c.task_id == task_id)
         .where(capability_run.c.capability == OPTIONS_SCOPING)
-        .where(capability_run.c.status.notin_(("queued", "running", "paused")))
+        .where(capability_run.c.status.notin_(run_status.ACTIVE))
         .order_by(capability_run.c.started_at.desc())
         .limit(1)
     ).scalars().first()

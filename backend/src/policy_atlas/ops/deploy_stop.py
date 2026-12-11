@@ -27,6 +27,7 @@ import structlog
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
+from policy_atlas.core import run_status
 from policy_atlas.core.logging import configure_logging
 
 log = structlog.get_logger()
@@ -84,7 +85,7 @@ def stop_runs(engine: Engine) -> int:
             text(
                 "UPDATE capability_run SET stop_reason = 'deploy' "
                 "WHERE parent_capability_run_id IS NULL "
-                "AND status IN ('queued', 'running', 'paused') AND stop_reason IS NULL"
+                f"AND status IN {run_status.sql_list(run_status.ACTIVE)} AND stop_reason IS NULL"
             )
         ).rowcount
 

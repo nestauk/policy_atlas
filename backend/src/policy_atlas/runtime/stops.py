@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import capability_run
 
 #: A person cancelled the run, or a parent stopped its child walk.
@@ -179,10 +180,10 @@ def cancel_tree(conn: Connection, *, root_id: uuid.UUID) -> None:
     conn.execute(
         text(
             _TREE
-            + """
+            + f"""
             UPDATE capability_run r SET stop_reason = 'cancel'
             FROM tree WHERE r.capability_run_id = tree.capability_run_id
-              AND r.status IN ('queued', 'running', 'paused')
+              AND r.status IN {run_status.sql_list(run_status.ACTIVE)}
             """
         ),
         {"root": root_id},
@@ -203,10 +204,10 @@ def active_descendants(conn: Connection, *, root_id: uuid.UUID) -> list[uuid.UUI
         conn.execute(
             text(
                 _TREE
-                + """
+                + f"""
                 SELECT r.capability_run_id FROM capability_run r JOIN tree USING (capability_run_id)
                 WHERE r.capability_run_id <> :root
-                  AND r.status IN ('queued', 'running', 'paused')
+                  AND r.status IN {run_status.sql_list(run_status.ACTIVE)}
                 """
             ),
             {"root": root_id},

@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import TocPlanDraft
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import capability_run, evidence_scope
 from policy_atlas.runtime.capability_registry import (
     THEORY_OF_CHANGE,
@@ -126,7 +127,7 @@ def read_theory_state(conn: Connection, task_id: uuid.UUID) -> tuple[str, bool]:
     check = latest[TOC_WALK_CHECK]
     if check in (None, "running"):
         return CHECKING, True
-    return (CHECKED if check in ("succeeded", "degraded") else NOT_CHECKED), True
+    return (CHECKED if check in run_status.WITH_RESULT else NOT_CHECKED), True
 
 
 def load_toc_inputs(conn: Connection, task_id: uuid.UUID) -> TocInputs:

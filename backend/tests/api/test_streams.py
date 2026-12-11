@@ -13,7 +13,7 @@ import json
 import os
 import signal
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, MutableMapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -55,7 +55,7 @@ class _Api:
     headers: dict[str, str]
     owner_id: str
     #: Log lines from the moment the app starts.
-    logged: list[dict[str, Any]]
+    logged: list[MutableMapping[str, Any]]
 
     async def open_stream(self, task_id: uuid.UUID) -> _SseStream:
         context = self.client.stream("GET", f"/api/v1/tasks/{task_id}/events", headers=self.headers)
@@ -153,7 +153,7 @@ def test_a_new_event_reaches_a_stream_after_its_notice_and_nothing_is_read_betwe
     asyncio.run(exercise())
 
 
-async def _listener_connected(logged: list[dict[str, Any]]) -> None:
+async def _listener_connected(logged: list[MutableMapping[str, Any]]) -> None:
     async with asyncio.timeout(5.0):
         while not any(entry["event"] == "api.listener_connected" for entry in logged):
             await asyncio.sleep(0.01)

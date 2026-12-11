@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
-from policy_atlas.core import events, metrics, otel, token_day, tracing
+from policy_atlas.core import events, metrics, otel, run_status, token_day, tracing
 from policy_atlas.core.schema import capability_run, task, task_plan
 from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime.continuation_state import ContinuationState
@@ -350,7 +350,7 @@ def cancel_run(
     ).one_or_none()
     if row is None or row.parent_capability_run_id is not None:
         return None
-    if row.status not in ("queued", "running", "paused"):
+    if row.status not in run_status.ACTIVE:
         return str(row.status)
     if walk_kind(conn, task_id=task_id, capability_run_id=run_id) == TOC_WALK_CHECK:
         clear_queue(conn, task_id)

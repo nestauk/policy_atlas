@@ -34,6 +34,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.locks import task_lock
 from policy_atlas.api.routers.common import active_parentless_walk
 from policy_atlas.api.run_queue import RunRefused, queue_run
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
     capability_run,
     event_log,
@@ -81,7 +82,6 @@ STRESS_TEST_MESSAGE = (
     "When you are ready, ask in the chat what would make the critical connection fail here."
 )
 
-_ENDED_WELL = ("succeeded", "degraded")
 
 
 class TocRefused(Exception):
@@ -314,7 +314,7 @@ def post_walk_message(engine: Engine, *, task_id: uuid.UUID, ended: RunPlanOutco
     if ended.status in _ENDED_BADLY:
         post_failure_message(engine, task_id=task_id, walk_id=walk_id)
         return
-    if ended.status not in _ENDED_WELL:
+    if ended.status not in run_status.WITH_RESULT:
         return
     with engine.connect() as conn:
         context = walk_context(conn, task_id=task_id, capability_run_id=walk_id) or {}
@@ -343,7 +343,7 @@ def follow_draft(conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.UUID, st
     Returns:
         Whether a check walk was queued.
     """
-    if status not in _ENDED_WELL:
+    if status not in run_status.WITH_RESULT:
         return False
     context = walk_context(conn, task_id=task_id, capability_run_id=walk_id) or {}
     if context.get(TOC_WALK_KEY) != TOC_WALK_DRAFT or context.get(TOC_REVIEW_FIRST_KEY):

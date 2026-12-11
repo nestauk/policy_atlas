@@ -60,7 +60,7 @@ from sqlalchemy.exc import OperationalError
 
 from policy_atlas.api import run_end
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import events, limits, tracing
+from policy_atlas.core import events, limits, run_status, tracing
 from policy_atlas.core.liveness import tick_hub
 from policy_atlas.core.schema import (
     capability_run,
@@ -122,8 +122,6 @@ _SUGGESTED_ORIGIN = "suggested"
 _ENTRANT_ORIGINS = (*_KEPT_ORIGINS, _SUGGESTED_ORIGIN)
 
 #: Child statuses that end a child walk, and which of them count as finished.
-_TERMINAL = frozenset({"succeeded", "degraded", "failed", "aborted", "interrupted"})
-_FINISHED = frozenset({"succeeded", "degraded"})
 
 # The fan-out's progress polls, one per longlist walk:
 # the thread and the event that stops it.
@@ -638,7 +636,7 @@ def searched_option_ids(conn: Connection, *, task_id: uuid.UUID) -> set[uuid.UUI
         )
         .where(evidence_scope.c.task_id == task_id)
         .where(evidence_scope.c.purpose == TARGETED_PURPOSE)
-        .where(capability_run.c.status.in_(_FINISHED))
+        .where(capability_run.c.status.in_(run_status.WITH_RESULT))
     ).scalars()
     found: set[uuid.UUID] = set()
     for value in values:
@@ -1095,7 +1093,7 @@ def join_option_searches(
     interrupted = cut
     for child in cut:
         statuses[child] = "interrupted"
-    finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
+    finished = sum(1 for child in child_ids if statuses.get(child) in run_status.WITH_RESULT)
     outcome = JoinOutcome(
         total=len(child_ids),
         finished=finished,
@@ -1178,7 +1176,7 @@ def _publish_progress_on(
     """:func:`_publish_progress` on an open connection."""
     statuses = child_walks(conn, task_id=task_id, parent_id=parent_id)
     sources = child_acquired_total(conn, child_ids=child_ids)
-    finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
+    finished = sum(1 for child in child_ids if statuses.get(child) in run_status.WITH_RESULT)
     unit = "searches"
     if stage == OPTION_SEARCHES_STAGE:
         line = activity(
@@ -1186,7 +1184,7 @@ def _publish_progress_on(
         )
     elif stage == OPTION_ASSESSMENTS_STAGE:
         # An option is done when its walk has ended, however it ended.
-        finished = sum(1 for child in child_ids if statuses.get(child) in _TERMINAL)
+        finished = sum(1 for child in child_ids if statuses.get(child) in run_status.ENDED)
         line = activity("option_assessments.progress", done=finished, total=len(child_ids))
         unit = "options"
     else:
@@ -1329,7 +1327,7 @@ def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.
             .where(capability_run.c.capability_run_id == capability_run_id)
         ).one_or_none()
     return walk is not None and (
-        walk.stop_reason is not None or walk.status not in ("queued", "running", "paused")
+        walk.stop_reason is not None or walk.status not in run_status.ACTIVE
     )
 
 
@@ -1381,7 +1379,7 @@ def child_walk_cut_off_before_commit(
         if isinstance(exc.orig, LockNotAvailable):
             return True
         raise
-    return locked.stop_reason is not None or locked.status not in ("queued", "running", "paused")
+    return locked.stop_reason is not None or locked.status not in run_status.ACTIVE
 
 
 def _ended(child: uuid.UUID, status: str | None) -> bool:
@@ -1391,7 +1389,7 @@ def _ended(child: uuid.UUID, status: str | None) -> bool:
     with no row is one no worker can run (written before rows were).
     """
     del child
-    return status is None or status in _TERMINAL
+    return status is None or status in run_status.ENDED
 
 
 def _interrupt_children(
@@ -1479,7 +1477,7 @@ def take_children_as_found(
     restarted: list[uuid.UUID] = []
     for child in child_ids or []:
         row = rows.get(child)
-        if row is None or row.status in _TERMINAL:
+        if row is None or row.status in run_status.ENDED:
             continue
         if row.stop_reason is not None:
             _end_child(engine, task_id=task_id, child_id=child, status="interrupted")
@@ -1489,7 +1487,7 @@ def take_children_as_found(
             conn.execute(
                 update(capability_run)
                 .where(capability_run.c.capability_run_id == child)
-                .where(capability_run.c.status.in_(("queued", "running", "paused")))
+                .where(capability_run.c.status.in_(run_status.ACTIVE))
                 .values(status="queued")
             )
             # An option walk's assessment row starts its states again too.

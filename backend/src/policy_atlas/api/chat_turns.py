@@ -20,6 +20,7 @@ from policy_atlas.api.answer_core import (
 from policy_atlas.api.app import ApiCapacity, ApiConflict
 from policy_atlas.api.chat_scope import resolve_terminal_run_components
 from policy_atlas.api.routers.access import own_chat_leg
+from policy_atlas.core import run_status
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.schema import capability_run, chat_turn, conversation, task
 from policy_atlas.runtime.chat_backend import ChatBackend
@@ -250,7 +251,7 @@ def _phase_one_turn(
     active_run = conn.execute(
         select(capability_run.c.capability_run_id)
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(("queued", "running", "paused")))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
         .limit(1)
     ).scalar_one_or_none()
     if active_run is not None:
@@ -258,7 +259,7 @@ def _phase_one_turn(
     completed_run = conn.execute(
         select(capability_run.c.capability_run_id)
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(("succeeded", "degraded")))
+        .where(capability_run.c.status.in_(run_status.WITH_RESULT))
         .limit(1)
     ).scalar_one_or_none()
     if completed_run is None:

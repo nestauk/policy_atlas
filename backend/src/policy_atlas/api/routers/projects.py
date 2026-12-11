@@ -44,6 +44,7 @@ from policy_atlas.api.routers.access import (
     trace_admin_listing,
 )
 from policy_atlas.api.routers.common import resolve_owner_display
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
     app_user,
     capability_run,
@@ -563,7 +564,7 @@ def _run_active(conn: Connection, task_id: uuid.UUID) -> bool:
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    return latest in {"queued", "running", "paused"}
+    return latest in run_status.ACTIVE
 
 
 def _tasks_only_here(

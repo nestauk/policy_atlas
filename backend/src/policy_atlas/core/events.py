@@ -48,7 +48,7 @@ from sqlalchemy import event, func, select, text
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api import analytics
-from policy_atlas.core import metrics
+from policy_atlas.core import metrics, run_status
 from policy_atlas.core.schema import capability_run, event_log, evidence_scope, task
 
 log = structlog.get_logger()
@@ -73,7 +73,6 @@ RUN_STATUS_EVENTS = frozenset(
 WAKE_EVENTS = frozenset({"run.queued", "run.interrupted", "run.finished"})
 
 #: The statuses a run can end with: the values of the ``RunsFinished`` metric's outcome.
-RUN_OUTCOMES = frozenset({"succeeded", "degraded", "failed", "interrupted", "aborted"})
 #: The first half of the two-number advisory lock that guards a task's event
 #: numbers (the second half is :func:`event_lock_key`). The two-number form
 #: never meets the one-number advisory locks used elsewhere.
@@ -204,7 +203,9 @@ def _on_run_end(conn: Connection, payload: dict[str, Any]) -> None:
         )
         .where(capability_run.c.capability_run_id == payload.get("capability_run_id"))
     ).one_or_none()
-    if row is None or row.parent_capability_run_id is not None or row.status not in RUN_OUTCOMES:
+    if row is None or row.parent_capability_run_id is not None:
+        return
+    if row.status not in run_status.ENDED:
         return
     on_commit(
         conn,

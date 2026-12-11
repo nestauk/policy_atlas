@@ -98,6 +98,7 @@ from policy_atlas.api.stage_vocabulary import (
 )
 from policy_atlas.api.streams import StreamRegistry
 from policy_atlas.core import events, tick_store
+from policy_atlas.core import run_status as statuses
 from policy_atlas.core.liveness import (
     HubMessage,
     SearchQuery,
@@ -630,9 +631,6 @@ _RUN_STATUS_OF = {
     # continuing walk as still paused (live-check finding).
     "continuation.claimed": "running",
 }
-_RUN_STATUSES = frozenset(
-    {"queued", "running", "paused", "succeeded", "degraded", "failed", "aborted", "interrupted"}
-)
 
 
 def run_status(event_type: str, payload: dict[str, Any]) -> tuple[uuid.UUID, RunStatus] | None:
@@ -647,7 +645,7 @@ def run_status(event_type: str, payload: dict[str, Any]) -> tuple[uuid.UUID, Run
     """
     capability_run_id = _uuid(payload.get("capability_run_id"))
     status = _RUN_STATUS_OF.get(event_type, payload.get("status"))
-    if capability_run_id is None or status not in _RUN_STATUSES:
+    if capability_run_id is None or status not in statuses.ALL:
         return None
     return capability_run_id, cast(RunStatus, status)
 
@@ -1292,7 +1290,7 @@ def _user_runs_now(
             .join(task, task.c.task_id == capability_run.c.task_id)
             .where(task.c.owner_user_id == user_id)
             .where(capability_run.c.parent_capability_run_id.is_(None))
-            .where(capability_run.c.status.in_(("queued", "running", "paused")))
+            .where(capability_run.c.status.in_(statuses.ACTIVE))
             .order_by(capability_run.c.started_at)
         ).all()
         return [

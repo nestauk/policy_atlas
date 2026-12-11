@@ -36,7 +36,7 @@ from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.elements import ColumnElement
 
-from policy_atlas.core import db, events
+from policy_atlas.core import db, events, run_status
 from policy_atlas.core.liveness import (
     HubMessage,
     LiveState,
@@ -67,7 +67,6 @@ NOTICE_MAX_BYTES = 7_000
 READ_MARGIN = timedelta(seconds=5)
 #: Runs whose ticks a reader shows. Rows of a run that ended are deleted by the
 #: writer within one pass; until then this keeps them out of a stream.
-_ACTIVE = ("queued", "running", "paused")
 #: The order a stream sends the kinds in, as the hub's remembered state did.
 _KIND_ORDER = {"query": 0, "themes": 1, "sketch": 2, "tick": 3, "draft": 4, "note": 5}
 
@@ -379,7 +378,7 @@ def read_rows(
         )
         .join(capability_run, capability_run.c.capability_run_id == live_tick.c.capability_run_id)
         .where(live_tick.c.task_id == task_id)
-        .where(capability_run.c.status.in_(_ACTIVE))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
     )
     if since is not None:
         statement = statement.where(live_tick.c.updated_at > since - READ_MARGIN)

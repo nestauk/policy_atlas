@@ -33,7 +33,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
-from policy_atlas.core import events
+from policy_atlas.core import events, run_status
 from policy_atlas.core.embeddings import EmbeddingBackend, StubEmbeddingBackend
 from policy_atlas.core.schema import (
     capability_run,
@@ -61,7 +61,6 @@ from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, capability
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE
 
 #: A walk whose evidence a chat may answer over.
-_TERMINAL = ("succeeded", "degraded")
 
 
 @dataclass(frozen=True)
@@ -120,7 +119,7 @@ def resolve_terminal_run_components(
         cap_row = conn.execute(
             select(capability_run)
             .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.status.in_(_TERMINAL))
+            .where(capability_run.c.status.in_(run_status.WITH_RESULT))
             .order_by(
                 capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc()
             )
@@ -147,7 +146,7 @@ def _resolve_scoping(conn: Connection, *, task_id: uuid.UUID) -> ResolvedRunScop
             )
         )
         .where(longlist_result.c.task_id == task_id)
-        .where(capability_run.c.status.in_(_TERMINAL))
+        .where(capability_run.c.status.in_(run_status.WITH_RESULT))
         .order_by(longlist_result.c.created_at.desc(), longlist_result.c.longlist_result_id)
         .limit(1)
     ).one_or_none()
@@ -168,7 +167,7 @@ def _resolve_scoping(conn: Connection, *, task_id: uuid.UUID) -> ResolvedRunScop
             )
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(_TERMINAL))
+        .where(capability_run.c.status.in_(run_status.WITH_RESULT))
         .where(capability_run.c.parent_capability_run_id.is_(None))
         .where(evidence_scope.c.purpose.is_distinct_from(TARGETED_PURPOSE))
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
