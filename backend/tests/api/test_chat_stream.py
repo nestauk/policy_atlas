@@ -522,13 +522,19 @@ def test_more_chat_streams_than_the_shared_thread_pool_all_make_progress(
     release = threading.Event()
 
     class Held(StubChatBackend):
-        """Answers only once the test lets every turn go."""
+        """Answers a turn's first call (its progress line follows); holds the rest."""
+
+        first = True
 
         def chat_turn(self, *args: Any, **kwargs: Any) -> Any:
-            release.wait(30)
+            if not self.first:
+                release.wait(30)
+            self.first = False
             return super().chat_turn(*args, **kwargs)
 
     monkeypatch.setattr(answer_core, "build_section_tools", _citable_tools)
+    # One person holds all four turns at once: lift their own cap of two.
+    monkeypatch.setattr(chat_turns, "_USER_PENDING_CAP", 4)
     chats: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = []
 
     async def exercise() -> list[str]:
@@ -549,7 +555,10 @@ def test_more_chat_streams_than_the_shared_thread_pool_all_make_progress(
                 )
                 for _task, _scope, conversation_id in chats
             ]
-            responses = [await context.__aenter__() for context in contexts]
+            # The answer's headers wait for its first line, so entering waits too.
+            responses = [
+                await asyncio.wait_for(context.__aenter__(), timeout=10) for context in contexts
+            ]
             try:
                 firsts = [
                     await asyncio.wait_for(anext(response.aiter_lines()), timeout=10)
