@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.engine import Connection
 
 from policy_atlas.api.settings import load_settings
-from policy_atlas.core import events, limits
+from policy_atlas.core import events, limits, token_day
 from policy_atlas.runtime import option_search, walk_pool
 from policy_atlas.runtime.process import build_runtime
 
@@ -65,6 +66,15 @@ _CHANGED: dict[str, Any] = {
 }
 
 
+#: Each tier's calls-in-flight setting, and a value above its widest call site.
+_MODEL_CALLS: dict[str, tuple[limits.Tier, int]] = {
+    "MODEL_CALLS_FAST": ("fast", 60),
+    "MODEL_CALLS_STANDARD": ("standard", 20),
+    "MODEL_CALLS_FRONTIER": ("frontier", 18),
+    "MODEL_CALLS_EMBED": ("embed", 30),
+}
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("OIDC_ISSUER", "http://dev-issuer.local")
@@ -76,8 +86,11 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for name, _value, _seen in _SETTINGS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("EVENTS_NOTIFY", raising=False)
+    for name in (*_MODEL_CALLS, "TOKEN_DAY_CAP", "TOKEN_DAY_SHARE"):
+        monkeypatch.delenv(name, raising=False)
     yield
     limits.install(limits.Limits())
+    limits.refresh(1)
     events.configure(notify=False)
 
 
@@ -123,3 +136,41 @@ def test_events_notify_is_off_unless_set_on(monkeypatch: pytest.MonkeyPatch) -> 
     assert load_settings().events_notify is False
     monkeypatch.setenv("EVENTS_NOTIFY", "1")
     assert load_settings().events_notify is True
+
+
+@pytest.mark.parametrize("name", sorted(_MODEL_CALLS))
+def test_each_model_call_setting_gives_its_tier_that_many_places(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    tier, value = _MODEL_CALLS[name]
+    monkeypatch.setenv(name, str(value))
+    limits.refresh(1)
+    _start()
+    limiter = limits.model_limiter(tier)
+    assert limiter is not None and limiter.places == value
+    assert all(limits.model_limiter(other) is None for other in limits.TIERS if other != tier)
+
+
+@pytest.mark.parametrize("name", sorted(_MODEL_CALLS))
+def test_a_model_call_setting_below_its_widest_call_site_stops_the_start_naming_it(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    tier, _value = _MODEL_CALLS[name]
+    monkeypatch.setenv(name, str(limits.WIDEST_CALL_SITE[tier] - 1))
+    with pytest.raises(RuntimeError, match=name):
+        load_settings()
+
+
+def test_the_token_day_settings_set_the_share_of_the_cap_above_which_runs_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TOKEN_DAY_CAP", "1000")
+    monkeypatch.setenv("TOKEN_DAY_SHARE", "0.5")
+    _start()
+    today = {"tokens": 0}
+    monkeypatch.setattr(token_day, "read_today", lambda _conn: (today["tokens"], 0.0))
+    opened = []
+    for tokens in (500, 501):
+        today["tokens"] = tokens
+        opened.append(token_day.guard_open(cast(Connection, None)))
+    assert opened == [True, False]
