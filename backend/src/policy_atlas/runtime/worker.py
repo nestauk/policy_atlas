@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
-from policy_atlas.core import db, metrics, tracing
+from policy_atlas.core import db, metrics, token_day, tracing
 from policy_atlas.core.schema import worker as worker_table
 from policy_atlas.runtime import fencing, step_io, stops
 from policy_atlas.runtime.task_protection import TaskProtection
@@ -229,13 +229,6 @@ class WorkerConfig:
             release=settings.release,
             drain_s=settings.drain_seconds,
         )
-
-
-def token_guard_open(conn: Connection) -> bool:
-    """The day's token guard, read under the claim lock (``core/token_day.py``)."""
-    from policy_atlas.core import token_day
-
-    return token_day.guard_open(conn)
 
 
 #: The workers this process runs, woken when a run is stored queued here.
@@ -462,7 +455,7 @@ class Worker:
                     transaction.rollback()
                     log.info("worker.ceiling_reached", live=int(live), ceiling=self.config.ceiling)
                     return None
-                if not token_guard_open(conn):
+                if not token_day.guard_open(conn):
                     transaction.rollback()
                     return None
                 row = conn.execute(
