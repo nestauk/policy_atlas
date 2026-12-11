@@ -73,8 +73,10 @@ class Settings:
         sse_poll_interval_seconds: How often a stream reads the database when
             notices are off (``EVENTS_NOTIFY=0``): the short timer of today.
         stream_slow_seconds: With notices on, how often a stream reads the
-            database even when no notice came: the net for a lost notice
-            (``STREAM_SLOW_SECONDS``).
+            database even when no notice came (``STREAM_SLOW_SECONDS``). It
+            bounds the longest a stream goes without a read when a notice is
+            lost, and so also the longest a person whose access was removed
+            keeps a stream open in that case.
         sse_heartbeat_seconds: Idle interval before an SSE keep-alive comment.
         db_pool_size: SQLAlchemy engine connection pool size.
         db_max_overflow: SQLAlchemy engine pool overflow above ``db_pool_size``.
@@ -177,7 +179,7 @@ class Settings:
     task_quota_per_year: int = 50
     jwks_cache_ttl_seconds: int = 300
     sse_poll_interval_seconds: float = 0.4
-    stream_slow_seconds: float = 15.0
+    stream_slow_seconds: float = 60.0
     sse_heartbeat_seconds: float = 15.0
     db_pool_size: int = 5
     db_max_overflow: int = 10
@@ -274,7 +276,7 @@ def load_settings() -> Settings:
         task_quota_per_year=_positive_int("TASK_QUOTA_PER_YEAR", default=50),
         jwks_cache_ttl_seconds=_positive_int("OIDC_JWKS_CACHE_TTL_SECONDS", default=300),
         sse_poll_interval_seconds=_positive_float("SSE_POLL_INTERVAL_SECONDS", default=0.4),
-        stream_slow_seconds=_positive_float("STREAM_SLOW_SECONDS", default=15.0),
+        stream_slow_seconds=_positive_float("STREAM_SLOW_SECONDS", default=60.0),
         sse_heartbeat_seconds=_positive_float("SSE_HEARTBEAT_SECONDS", default=15.0),
         db_pool_size=_positive_int("DB_POOL_SIZE", default=5),
         db_max_overflow=_nonnegative_int("DB_MAX_OVERFLOW", default=10),
